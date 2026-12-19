@@ -373,7 +373,7 @@ pub fn fill_table<T: Copy>(lens: &[u8], max: u32, dst: &mut [T], f: impl Fn(usiz
 pub struct EncTable {
     pub codes: Vec<u16>,
     pub lens: Vec<u8>,
-    packed: Vec<u32>,
+    pub(crate) packed: Vec<u32>,
 }
 
 impl EncTable {
@@ -406,67 +406,74 @@ impl EncTable {
     }
 }
 
-/// Encodes a byte buffer as 4 interleaved Huffman streams. Writes the table,
-/// then three stream sizes, then the streams. Returns None if not worth it.
-pub fn encode_literals_4(out: &mut Vec<u8>, lits: &[u8], lens: &[u8], with_table: bool) {
+/// Encodes a byte buffer as 4 Huffman streams: the table (if asked), then
+/// the sizes of the first three streams, then the four streams. `buf` is
+/// scratch space reused between calls.
+pub fn encode_literals_4(out: &mut Vec<u8>, lits: &[u8], lens: &[u8], with_table: bool, buf: &mut Vec<u8>) {
     let table = EncTable::from_lengths(lens.to_vec());
     if with_table {
         write_lengths(out, lens);
     }
+    let packed: &[u32; 256] = table.packed[..256].try_into().unwrap();
     let n = lits.len();
     let q = (n + 3) / 4;
-    let mut streams = Vec::with_capacity(4);
-    for s in 0..4 {
-        let a = (s * q).min(n);
-        let b = ((s + 1) * q).min(n);
-        streams.push(encode_stream(&lits[a..b], &table.packed));
+    let r: [&[u8]; 4] = core::array::from_fn(|s| &lits[(s * q).min(n)..((s + 1) * q).min(n)]);
+    // each stream gets at most q * 11 bits plus one 8-byte store of slack
+    let cap = q * MAX_BITS as usize / 8 + 16;
+    if buf.len() < 4 * cap {
+        buf.resize(4 * cap, 0);
     }
-    for s in streams.iter().take(3) {
-        crate::write_varint(out, s.len() as u64);
-    }
-    for s in &streams {
-        out.extend_from_slice(s);
-    }
-}
-
-/// Codes one literal stream LSB-first. Codes are at most MAX_BITS (11) long,
-/// so four of them (44 bits) fit beside the up-to-7 bits left after a flush;
-/// the buffer is sized for the worst case so no write is bounds-checked.
-fn encode_stream(lits: &[u8], packed: &[u32]) -> Vec<u8> {
-    debug_assert!(packed.len() >= 256);
-    let cap = lits.len() * MAX_BITS as usize / 8 + 16;
-    let mut buf = vec![0u8; cap];
-    let packed: &[u32; 256] = packed[..256].try_into().unwrap();
-    let mut acc = 0u64;
-    let mut n = 0u32;
-    let mut pos = 0usize;
     let bp = buf.as_mut_ptr();
-    let mut it = lits.chunks_exact(4);
-    for q in &mut it {
-        for &c in q {
-            let e = packed[c as usize];
-            acc |= ((e & 0xffff) as u64) << n;
-            n += e >> 16;
+    let mut acc = [0u64; 4];
+    let mut nb = [0u32; 4];
+    let mut pos: [usize; 4] = [0, cap, 2 * cap, 3 * cap];
+    // The four streams are coded side by side, four symbols at a time, so
+    // their bit accumulators form independent dependency chains. Codes are
+    // at most 11 bits, so four (44) fit beside the < 8 bits left by a flush.
+    let common = r.iter().map(|x| x.len()).min().unwrap() & !3;
+    let mut k = 0;
+    while k < common {
+        for s in 0..4 {
+            for j in 0..4 {
+                let e = packed[r[s][k + j] as usize];
+                acc[s] |= ((e & 0xffff) as u64) << nb[s];
+                nb[s] += e >> 16;
+            }
+            // SAFETY: stream s has written at most (k + 4) * 11 / 8 bytes
+            // of its cap-byte region, which leaves room for this store
+            unsafe { core::ptr::write_unaligned(bp.add(pos[s]) as *mut u64, acc[s].to_le()) };
+            let bytes = (nb[s] >> 3) as usize;
+            pos[s] += bytes;
+            acc[s] >>= bytes * 8;
+            nb[s] &= 7;
         }
-        // SAFETY: pos counts whole bytes written, at most lits*11/8, and
-        // cap leaves 16 bytes past that for the 8-byte store
-        unsafe { core::ptr::write_unaligned(bp.add(pos) as *mut u64, acc.to_le()) };
-        let bytes = (n >> 3) as usize;
-        pos += bytes;
-        // n <= 51 so bytes <= 6 and the shift is in range
-        acc >>= bytes * 8;
-        n &= 7;
+        k += 4;
     }
-    for &c in it.remainder() {
-        let e = packed[c as usize];
-        acc |= ((e & 0xffff) as u64) << n;
-        n += e >> 16;
+    for s in 0..4 {
+        for c4 in r[s][k..].chunks(4) {
+            for &c in c4 {
+                let e = packed[c as usize];
+                acc[s] |= ((e & 0xffff) as u64) << nb[s];
+                nb[s] += e >> 16;
+            }
+            // SAFETY: as above
+            unsafe { core::ptr::write_unaligned(bp.add(pos[s]) as *mut u64, acc[s].to_le()) };
+            let bytes = (nb[s] >> 3) as usize;
+            pos[s] += bytes;
+            acc[s] >>= bytes * 8;
+            nb[s] &= 7;
+        }
+        if nb[s] > 0 {
+            buf[pos[s]] = acc[s] as u8;
+            pos[s] += 1;
+        }
     }
-    // SAFETY: as above, at most 33 more bits pending
-    unsafe { core::ptr::write_unaligned(bp.add(pos) as *mut u64, acc.to_le()) };
-    pos += ((n + 7) >> 3) as usize;
-    buf.truncate(pos);
-    buf
+    for s in 0..3 {
+        crate::write_varint(out, (pos[s] - s * cap) as u64);
+    }
+    for s in 0..4 {
+        out.extend_from_slice(&buf[s * cap..pos[s]]);
+    }
 }
 
 #[inline(always)]

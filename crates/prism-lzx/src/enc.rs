@@ -1,6 +1,5 @@
 //! Encoder: match finders, parsers and the block entropy coder.
 
-use crate::bits::BitWriter;
 use crate::huff::{self, EncTable};
 use crate::seq::{self, MIN_MATCH};
 use crate::{write_varint, BLOCK_MAX, MAGIC};
@@ -185,11 +184,72 @@ fn write_table(out: &mut Vec<u8>, h: &[u32], prev: &mut Option<Vec<u8>>, maxb: u
 pub struct Scratch {
     lits: Vec<u8>,
     subs: Vec<u8>,
+    /// coded literal streams
+    lbuf: Vec<u8>,
+    /// coded sequence streams A, B and C
+    sbuf: Vec<u8>,
+    codes: Vec<Codes>,
 }
 
 impl Default for Scratch {
     fn default() -> Self {
-        Scratch { lits: vec![0u8; BLOCK_MAX + 16], subs: vec![0u8; BLOCK_MAX + 16] }
+        Scratch { lits: vec![0u8; BLOCK_MAX + 16], subs: vec![0u8; BLOCK_MAX + 16], lbuf: Vec::new(), sbuf: Vec::new(), codes: Vec::new() }
+    }
+}
+
+/// One sequence's symbols and extra bits, computed once for the histograms
+/// and then written.
+#[derive(Clone, Copy, Default)]
+struct Codes {
+    cmd: u8,
+    llc: u8,
+    mlc: u8,
+    ofc: u8,
+    lle: u8,
+    mle: u8,
+    ofe: u8,
+    llv: u32,
+    mlv: u32,
+    ofv: u32,
+}
+
+/// LSB-first bit writer into a region the caller sized for the worst case,
+/// with no bounds checks: `add` appends up to 56 - 7 bits, `flush` stores
+/// the whole bytes.
+struct RawBits {
+    p: *mut u8,
+    pos: usize,
+    acc: u64,
+    n: u32,
+}
+
+impl RawBits {
+    #[inline(always)]
+    fn add(&mut self, v: u64, nb: u32) {
+        self.acc |= v << self.n;
+        self.n += nb;
+    }
+    #[inline(always)]
+    fn code(&mut self, e: u32) {
+        self.add((e & 0xffff) as u64, e >> 16);
+    }
+    /// SAFETY: the caller keeps pos + 8 within the region.
+    #[inline(always)]
+    unsafe fn flush(&mut self) {
+        unsafe { core::ptr::write_unaligned(self.p.add(self.pos) as *mut u64, self.acc.to_le()) };
+        let bytes = (self.n >> 3) as usize;
+        self.pos += bytes;
+        self.acc >>= bytes * 8;
+        self.n &= 7;
+    }
+    /// SAFETY: as for `flush`.
+    unsafe fn finish(&mut self) -> usize {
+        unsafe { self.flush() };
+        if self.n > 0 {
+            unsafe { *self.p.add(self.pos) = self.acc as u8 };
+            self.pos += 1;
+        }
+        self.pos
     }
 }
 
@@ -256,34 +316,23 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     let (hl, hs) = (byte_hist(lits), byte_hist(subs));
     let (cl, cs) = (lit_cost(&hl, nl), lit_cost(&hs, nl));
     if cs + cs / 50 < cl {
-        encode_literals(&mut out, subs, &hs, 3, &mut tabs.prev[T_LIT]);
+        encode_literals(&mut out, subs, &hs, 3, &mut tabs.prev[T_LIT], &mut scratch.lbuf);
     } else {
-        encode_literals(&mut out, lits, &hl, 2, &mut tabs.prev[T_LIT]);
+        encode_literals(&mut out, lits, &hl, 2, &mut tabs.prev[T_LIT], &mut scratch.lbuf);
     }
     write_varint(&mut out, seqs.len() as u64);
     if seqs.is_empty() {
         return Some(out);
     }
     // codes and every histogram in one pass
-    #[derive(Clone, Copy)]
-    struct C {
-        cmd: u8,
-        llc: u8,
-        mlc: u8,
-        ofc: u8,
-        lle: u8,
-        mle: u8,
-        ofe: u8,
-        llv: u32,
-        mlv: u32,
-        ofv: u32,
-    }
-    let mut codes = Vec::with_capacity(seqs.len());
-    let mut hcmd = vec![0u32; seq::CMD_ALPHA];
-    let mut hll = vec![0u32; seq::LL_ALPHA];
-    let mut hml = vec![0u32; seq::ML_ALPHA];
-    let mut hof = vec![0u32; seq::OF_ALPHA];
-    let mut hal = vec![0u32; 16];
+    let codes = &mut scratch.codes;
+    codes.clear();
+    codes.reserve(seqs.len());
+    let mut hcmd = [0u32; seq::CMD_ALPHA];
+    let mut hll = [0u32; seq::LL_ALPHA];
+    let mut hml = [0u32; seq::ML_ALPHA];
+    let mut hof = [0u32; seq::OF_ALPHA];
+    let mut hal = [0u32; 16];
     for s in seqs {
         let cmd = seq::cmd_sym(s.ll, s.ml) as u8;
         hcmd[cmd as usize] += 1;
@@ -323,7 +372,7 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
         if ofe as u32 >= seq::ALIGN_BITS {
             hal[(ofv & 15) as usize] += 1;
         }
-        codes.push(C { cmd, llc: llc as u8, mlc: mlc as u8, ofc: ofc as u8, lle: lle as u8, mle: mle as u8, ofe: ofe as u8, llv, mlv, ofv });
+        codes.push(Codes { cmd, llc: llc as u8, mlc: mlc as u8, ofc: ofc as u8, lle: lle as u8, mle: mle as u8, ofe: ofe as u8, llv, mlv, ofv });
     }
     let tcmd = write_table(&mut out, &hcmd, &mut tabs.prev[T_CMD], SEQ_MAX_BITS);
     let tll = write_table(&mut out, &hll, &mut tabs.prev[T_LL], SEQ_MAX_BITS);
@@ -348,36 +397,54 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     // without a branch on the bit count. The aligned low offset bits go to
     // B, not C, so the decoder's two offset table reads do not wait on
     // each other.
-    let mut wa = BitWriter::with_capacity(seqs.len() * 2 + 16);
-    let mut wb = BitWriter::with_capacity(seqs.len() * 2 + 16);
-    let mut wc = BitWriter::with_capacity(seqs.len() * 3 + 16);
+    // Worst case per sequence: 41 bits in C (11-bit code and 30 extra
+    // bits when aligned bits are off), 39 in A and B, so 6 bytes each plus
+    // one 8-byte store of slack.
+    let cap = seqs.len() * 6 + 16;
+    if scratch.sbuf.len() < 3 * cap {
+        scratch.sbuf.resize(3 * cap, 0);
+    }
+    let base = scratch.sbuf.as_mut_ptr();
+    // SAFETY: the three regions [0, cap), [cap, 2cap), [2cap, 3cap) lie
+    // inside sbuf, and each flush below stores 8 bytes at a position at most
+    // 6 bytes per sequence written so far, so it stays inside its region
+    let (mut wa, mut wb, mut wc) = unsafe {
+        (RawBits { p: base, pos: 0, acc: 0, n: 0 }, RawBits { p: base.add(cap), pos: 0, acc: 0, n: 0 }, RawBits { p: base.add(2 * cap), pos: 0, acc: 0, n: 0 })
+    };
+    let (pcmd, pll, pml, pof, pal) = (&tcmd.packed[..], &tll.packed[..], &tml.packed[..], &tof.packed[..], &tal.packed[..]);
     for (c, s) in codes.iter().zip(seqs) {
-        tcmd.add(&mut wa, c.cmd as usize);
+        wa.code(pcmd[c.cmd as usize]);
         if s.ll >= seq::CMD_ESC {
-            tll.add(&mut wa, c.llc as usize);
+            wa.code(pll[c.llc as usize]);
             wa.add(c.llv as u64, c.lle as u32);
         }
-        wa.flush();
         if s.ml - MIN_MATCH >= seq::CMD_ESC {
-            tml.add(&mut wb, c.mlc as usize);
+            wb.code(pml[c.mlc as usize]);
             wb.add(c.mlv as u64, c.mle as u32);
         }
-        tof.add(&mut wc, c.ofc as usize);
+        wc.code(pof[c.ofc as usize]);
         if use_al && c.ofe as u32 >= seq::ALIGN_BITS {
             wc.add((c.ofv >> 4) as u64, c.ofe as u32 - 4);
-            tal.add(&mut wb, (c.ofv & 15) as usize);
+            wb.code(pal[(c.ofv & 15) as usize]);
         } else {
             wc.add(c.ofv as u64, c.ofe as u32);
         }
-        wb.flush();
-        wc.flush();
+        // SAFETY: see above
+        unsafe {
+            wa.flush();
+            wb.flush();
+            wc.flush();
+        }
     }
-    let (a, b, c) = (wa.finish(), wb.finish(), wc.finish());
+    // SAFETY: see above
+    let (la, lb, lc) = unsafe { (wa.finish(), wb.finish(), wc.finish()) };
+    let sb = &scratch.sbuf;
+    let (a, b, c) = (&sb[..la], &sb[cap..cap + lb], &sb[2 * cap..2 * cap + lc]);
     write_varint(&mut out, a.len() as u64);
     write_varint(&mut out, b.len() as u64);
-    out.extend_from_slice(&a);
-    out.extend_from_slice(&b);
-    out.extend_from_slice(&c);
+    out.extend_from_slice(a);
+    out.extend_from_slice(b);
+    out.extend_from_slice(c);
     Some(out)
 }
 
@@ -413,7 +480,7 @@ fn byte_hist(b: &[u8]) -> Vec<u32> {
     (0..256).map(|i| t[0][i] + t[1][i] + t[2][i] + t[3][i]).collect()
 }
 
-fn encode_literals(out: &mut Vec<u8>, lits: &[u8], h: &[u32], huff_mode: u8, prev: &mut Option<Vec<u8>>) {
+fn encode_literals(out: &mut Vec<u8>, lits: &[u8], h: &[u32], huff_mode: u8, prev: &mut Option<Vec<u8>>, buf: &mut Vec<u8>) {
     let n = lits.len();
     let raw = |out: &mut Vec<u8>| {
         out.push(0);
@@ -441,7 +508,7 @@ fn encode_literals(out: &mut Vec<u8>, lits: &[u8], h: &[u32], huff_mode: u8, pre
         return raw(out);
     }
     let mut sec = Vec::with_capacity(bits as usize / 8 + 300);
-    huff::encode_literals_4(&mut sec, lits, &lens, !rep);
+    huff::encode_literals_4(&mut sec, lits, &lens, !rep, buf);
     if !rep {
         *prev = Some(lens.clone());
     }
@@ -550,8 +617,8 @@ impl<'a> Parser<'a> {
     pub fn new(d: &'a [u8], p: Params) -> Parser<'a> {
         let window = (1usize << p.window_log) - 64;
         let (strat, hash_bits, mls, depth, lazy) = match p.level {
-            1 => (Strategy::Fast, 16, 6, 0, 0),
-            2 => (Strategy::Fast, 17, 5, 0, 0),
+            1 => (Strategy::Fast, 14, 7, 0, 0),
+            2 => (Strategy::Fast, 16, 6, 0, 0),
             3 => (Strategy::Lazy, 17, 5, 4, 1),
             4 => (Strategy::Lazy, 18, 5, 8, 1),
             5 => (Strategy::Lazy, 18, 5, 16, 2),
@@ -605,6 +672,7 @@ impl<'a> Parser<'a> {
 
     fn parse_fast(&mut self, bs: usize, be: usize, reps_in: &[u32; 3], seqs: &mut Vec<Seq>) {
         let d = self.d;
+        // every position examined is below ilimit, so 8 bytes can be read there
         let ilimit = be.saturating_sub(4).min(d.len().saturating_sub(8));
         if ilimit < bs + 8 {
             return;
@@ -633,67 +701,117 @@ impl<'a> Parser<'a> {
             // SAFETY: the caller keeps p + 8 <= d.len()
             unsafe { core::ptr::read_unaligned(d.as_ptr().add(p) as *const u64) }.to_le()
         }
-        // Two-position pipeline: the candidate for the next position is
-        // loaded before the current one is checked, so the two hash-table
-        // misses overlap.
+        let hp = |p: usize| hash(unsafe { r64(d, p) }, hb, mls);
+        // A candidate at c is usable for position p when 1 <= p - c <= window
+        // (empty slots hold u32::MAX, which fails this).
+        let ok = |p: usize, c: usize| p.wrapping_sub(c).wrapping_sub(1) < window;
+        // The search pipeline follows zstd's fast strategy: positions ip0 and
+        // ip1 are next to each other, ip2 and ip3 lie `step` further on. The
+        // table slot for ip1 is read one position early and the hash of ip2
+        // computed two positions early, so the table misses overlap with the
+        // match checks; repeat offsets are tried at ip2. `step` grows by one
+        // every 128 bytes without a match.
+        const STEP_INCR: usize = 128;
         let mut ip0 = bs + (bs == 0) as usize;
-        let mut h0 = hash(unsafe { r64(d, ip0) }, hb, mls);
-        let mut c0 = head[h0] as usize;
-        'outer: while ip0 + 1 < ilimit {
-            let step = 1 + ((ip0 - anchor) >> 7);
-            let ip1 = ip0 + step;
-            if ip1 >= ilimit {
+        'start: loop {
+            let mut step = 2usize;
+            let mut next_step = ip0 + STEP_INCR;
+            let mut ip1 = ip0 + 1;
+            let mut ip2 = ip0 + step;
+            let mut ip3 = ip2 + 1;
+            if ip3 >= ilimit {
                 break;
             }
-            let h1 = hash(unsafe { r64(d, ip1) }, hb, mls);
-            // SAFETY: h1 < 2^hb <= head.len()
-            let c1 = unsafe { *head.get_unchecked(h1) } as usize;
+            let mut h0 = hp(ip0);
+            let mut h1 = hp(ip1);
             // SAFETY: h0 < 2^hb <= head.len()
-            unsafe { *head.get_unchecked_mut(h0) = ip0 as u32 };
-            let (mstart, ml, dist);
-            if rep0 <= ip0 + 1 && unsafe { r32(d, ip0 + 1) } == unsafe { r32(d, ip0 + 1 - rep0) } {
-                mstart = ip0 + 1;
-                ml = 4 + count(d, mstart + 4 - rep0, mstart + 4, be);
-                dist = rep0;
-            } else if c0 < ip0 && ip0 - c0 <= window && unsafe { r32(d, c0) } == unsafe { r32(d, ip0) } {
-                let (mut ms, mut src) = (ip0, c0);
-                let mut l = 4 + count(d, c0 + 4, ip0 + 4, be);
-                while ms > anchor && src > 0 && d[ms - 1] == d[src - 1] {
-                    ms -= 1;
-                    src -= 1;
-                    l += 1;
+            let mut idx = unsafe { *head.get_unchecked(h0) } as usize;
+            // (match start, source position)
+            let (mut ms, mut src);
+            'search: loop {
+                // a repeat match at ip2
+                let rv = if rep0 <= ip2 { unsafe { r32(d, ip2 - rep0) } } else { !unsafe { r32(d, ip2) } };
+                // SAFETY: h0 < 2^hb
+                unsafe { *head.get_unchecked_mut(h0) = ip0 as u32 };
+                if unsafe { r32(d, ip2) } == rv {
+                    // SAFETY: h1 < 2^hb
+                    unsafe { *head.get_unchecked_mut(h1) = ip1 as u32 };
+                    ms = ip2;
+                    src = ip2 - rep0;
+                    if ms > anchor && src > 0 && d[ms - 1] == d[src - 1] {
+                        ms -= 1;
+                        src -= 1;
+                    }
+                    break 'search;
                 }
-                mstart = ms;
-                ml = l;
-                dist = ms - src;
+                if ok(ip0, idx) && unsafe { r32(d, idx) } == unsafe { r32(d, ip0) } {
+                    // SAFETY: h1 < 2^hb
+                    unsafe { *head.get_unchecked_mut(h1) = ip1 as u32 };
+                    ms = ip0;
+                    src = idx;
+                    break 'search;
+                }
+                // SAFETY: h1 < 2^hb
+                idx = unsafe { *head.get_unchecked(h1) } as usize;
+                h0 = h1;
+                h1 = hp(ip2);
+                ip0 = ip1;
+                ip1 = ip2;
+                ip2 = ip3;
+                // second, unrolled position
+                // SAFETY: h0 < 2^hb
+                unsafe { *head.get_unchecked_mut(h0) = ip0 as u32 };
+                if ok(ip0, idx) && unsafe { r32(d, idx) } == unsafe { r32(d, ip0) } {
+                    // SAFETY: h1 < 2^hb
+                    unsafe { *head.get_unchecked_mut(h1) = ip1 as u32 };
+                    ms = ip0;
+                    src = idx;
+                    break 'search;
+                }
+                // SAFETY: h1 < 2^hb
+                idx = unsafe { *head.get_unchecked(h1) } as usize;
+                h0 = h1;
+                h1 = hp(ip2);
+                ip0 = ip1;
+                ip1 = ip2;
+                ip2 = ip0 + step;
+                ip3 = ip1 + step;
+                if ip2 >= next_step {
+                    step += 1;
+                    next_step += STEP_INCR;
+                }
+                if ip3 >= ilimit {
+                    break 'start;
+                }
+            }
+            let dist = ms - src;
+            let mut l = 4 + count(d, src + 4, ms + 4, be);
+            while ms > anchor && src > 0 && d[ms - 1] == d[src - 1] {
+                ms -= 1;
+                src -= 1;
+                l += 1;
+            }
+            if dist != rep0 {
                 rep1 = rep0;
                 rep0 = dist;
-            } else {
-                ip0 = ip1;
-                h0 = h1;
-                c0 = c1;
-                continue;
             }
-            seqs.push(Seq { ll: (mstart - anchor) as u32, ml: ml as u32, dist: dist as u32 });
-            let mut ip = mstart + ml;
+            let cur = ms;
+            seqs.push(Seq { ll: (ms - anchor) as u32, ml: l as u32, dist: dist as u32 });
+            let mut ip = ms + l;
             anchor = ip;
             if ip < ilimit {
-                let p2 = ip - 2;
-                head[hash(unsafe { r64(d, p2) }, hb, mls)] = p2 as u32;
+                head[hp(cur + 2)] = (cur + 2) as u32;
+                head[hp(ip - 2)] = (ip - 2) as u32;
                 while ip < ilimit && rep1 <= ip && unsafe { r32(d, ip) } == unsafe { r32(d, ip - rep1) } {
-                    let l = 4 + count(d, ip + 4 - rep1, ip + 4, be);
+                    let rl = 4 + count(d, ip + 4 - rep1, ip + 4, be);
                     core::mem::swap(&mut rep0, &mut rep1);
-                    seqs.push(Seq { ll: 0, ml: l as u32, dist: rep0 as u32 });
-                    ip += l;
+                    head[hp(ip)] = ip as u32;
+                    seqs.push(Seq { ll: 0, ml: rl as u32, dist: rep0 as u32 });
+                    ip += rl;
                     anchor = ip;
                 }
             }
-            if ip + 1 >= ilimit {
-                break 'outer;
-            }
             ip0 = ip;
-            h0 = hash(unsafe { r64(d, ip0) }, hb, mls);
-            c0 = head[h0] as usize;
         }
     }
 
