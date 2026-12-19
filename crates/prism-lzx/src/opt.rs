@@ -358,14 +358,10 @@ impl<'a> OptState<'a> {
         self.mcache_off.reserve(n + 1);
         let ilimit = be.saturating_sub(4).min(self.d.len().saturating_sub(8));
         let mut pos = bs;
-        let mut skip_until = bs;
         while pos < be {
             self.mcache_off.push(self.mcache.len() as u32);
             if pos < ilimit {
-                if pos < skip_until {
-                    // inside a long match: insert only
-                    self.bt(pos, false);
-                } else {
+                {
                     self.bt(pos, true);
                     let cap = be - pos;
                     let mut longest = 0;

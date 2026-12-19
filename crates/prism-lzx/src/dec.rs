@@ -153,19 +153,33 @@ fn read_table(body: &[u8], pos: &mut usize, alpha: usize) -> Result<DecTable, Er
 unsafe fn sub_lits(outp: *mut u8, op: usize, s: *const u8, ll: usize, rep0: usize) {
     let d = outp.add(op);
     if rep0 >= 16 && rep0 <= op {
+        // wild 16-byte lanes: bytes past `ll` are scratch that the match copy
+        // and later sequences overwrite; reads stay at or before d+ll-1.
         let mut k = 0;
-        while k + 16 <= ll {
-            let a = core::ptr::read_unaligned(s.add(k) as *const u128);
-            let b = core::ptr::read_unaligned(d.add(k).sub(rep0) as *const u128);
-            // bytewise add without carries between lanes
-            let h = 0x8080_8080_8080_8080_8080_8080_8080_8080u128;
-            let sum = ((a & !h) + (b & !h)) ^ ((a ^ b) & h);
-            core::ptr::write_unaligned(d.add(k) as *mut u128, sum);
+        loop {
+            #[cfg(target_arch = "x86_64")]
+            {
+                use core::arch::x86_64::*;
+                let a = _mm_loadu_si128(s.add(k) as *const __m128i);
+                let b = _mm_loadu_si128(d.add(k).sub(rep0) as *const __m128i);
+                _mm_storeu_si128(d.add(k) as *mut __m128i, _mm_add_epi8(a, b));
+            }
+            #[cfg(not(target_arch = "x86_64"))]
+            {
+                let a = core::ptr::read_unaligned(s.add(k) as *const u128);
+                let b = core::ptr::read_unaligned(d.add(k).sub(rep0) as *const u128);
+                let h = 0x8080_8080_8080_8080_8080_8080_8080_8080u128;
+                let sum = ((a & !h) + (b & !h)) ^ ((a ^ b) & h);
+                core::ptr::write_unaligned(d.add(k) as *mut u128, sum);
+            }
             k += 16;
+            if k >= ll {
+                break;
+            }
         }
-        while k < ll {
+    } else if rep0 <= op {
+        for k in 0..ll {
             *d.add(k) = (*s.add(k)).wrapping_add(*d.add(k).sub(rep0));
-            k += 1;
         }
     } else {
         for k in 0..ll {
@@ -281,12 +295,14 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
         let fllp = fll.as_ptr();
         let fmlp = fml.as_ptr();
         let fofp = fof.as_ptr();
+        let (mut rp0, mut rp1, mut rp2) = (reps[0], reps[1], reps[2]);
+        macro_rules! seq_loop {
+            ($sub:expr) => {
         for _ in 0..nseq {
-            if ap > ea + 8 || bpp > eb_ + 8 || cp > ec + 8 {
+            if (ap > ea + 8) | (cp > ec + 8) {
                 return Err(Error::Corrupt("sequence stream overrun"));
             }
             refill!(aa, an, ap);
-            refill!(ba, bn, bpp);
             refill!(ca, cn, cp);
             let (cl, cm, clen) = unsafe { *fcmdp.add((aa & cmdm) as usize) };
             let eo = unsafe { *fofp.add((ca & ofm) as usize) };
@@ -303,22 +319,26 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
             }
             let mut ml = cm as usize + MIN_MATCH as usize;
             if cm as u32 == seq::CMD_ESC {
+                if bpp > eb_ + 8 {
+                    return Err(Error::Corrupt("sequence stream overrun"));
+                }
+                refill!(ba, bn, bpp);
                 let em = unsafe { *fmlp.add((ba & mlm) as usize) };
                 ba >>= em.len;
                 bn -= em.len as u32;
                 ml = em.base as usize + take!(ba, bn, em.eb) as usize;
             }
-            let lrep = reps[0] as usize;
+            let lrep = rp0 as usize;
             let off: usize;
             if eo.eb == 0xff {
                 // branchless LRU rotate: i=0 keeps, 1 -> [r1,r0,r2], 2 -> [r2,r0,r1]
                 let i = eo.base as usize;
-                let (r0, r1, r2) = (reps[0], reps[1], reps[2]);
-                let v = reps[i];
+                let (r0, r1, r2) = (rp0, rp1, rp2);
+                let v = if i == 0 { r0 } else if i == 1 { r1 } else { r2 };
                 off = v as usize;
-                reps[0] = v;
-                reps[1] = if i == 0 { r1 } else { r0 };
-                reps[2] = if i == 2 { r1 } else { r2 };
+                rp0 = v;
+                rp1 = if i == 0 { r1 } else { r0 };
+                rp2 = if i == 2 { r1 } else { r2 };
             } else {
                 let v = if eo.eb as u32 >= seq::ALIGN_BITS {
                     let hi = take!(ca, cn, eo.eb - 4) as usize;
@@ -331,9 +351,9 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
                     take!(ca, cn, eo.eb) as usize
                 };
                 off = eo.base as usize + v + 1;
-                reps[2] = reps[1];
-                reps[1] = reps[0];
-                reps[0] = off as u32;
+                rp2 = rp1;
+                rp1 = rp0;
+                rp0 = off as u32;
             }
             if lp + ll > n_lit || op + ll + ml > block_end || off > op + ll || off > window {
                 return Err(Error::Corrupt("sequence out of bounds"));
@@ -341,7 +361,7 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
             unsafe {
                 let d = outp.add(op);
                 let s = litp.add(lp);
-                if sub {
+                if $sub {
                     sub_lits(outp, op, s, ll, lrep);
                 } else {
                     copy16(d, s);
@@ -392,6 +412,14 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
                 op += ml;
             }
         }
+            };
+        }
+        if sub {
+            seq_loop!(true);
+        } else {
+            seq_loop!(false);
+        }
+        reps = [rp0, rp1, rp2];
         let over = |p: usize, n: u32, start: usize, len: usize| ((p - start) as u64) * 8 - n as u64 > (len as u64) * 8;
         if over(ap, an, 0, la) || over(bpp, bn, la + PAD, lb) || over(cp, cn, la + lb + 2 * PAD, lc) {
             return Err(Error::Corrupt("sequence stream overrun"));
