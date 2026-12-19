@@ -15,8 +15,8 @@ impl Params {
         let level = level.clamp(1, 22);
         let mut wlog: u8 = match level {
             1..=2 => 19,
-            3..=5 => 21,
-            6..=12 => 22,
+            3..=9 => 21,
+            10..=12 => 22,
             13..=17 => 23,
             18..=19 => 24,
             _ => 27,
@@ -817,6 +817,7 @@ fn tag_mask(tags: &[u8], tag: u8) -> u64 {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Strategy {
     Fast,
+    DFast,
     Lazy,
     Opt,
 }
@@ -835,7 +836,10 @@ pub struct Parser<'a> {
     next_insert: usize,
     row_log: u32,
     tags: Vec<u8>,
-    rheads: Vec<u32>,
+    /// Hashes of the next positions to insert, by position mod 32, so
+    /// each is computed once (when its row is prefetched).
+    hcache: [u32; 32],
+    hcache_from: usize,
     pub opt: Option<crate::opt::OptState<'a>>,
 }
 
@@ -845,20 +849,25 @@ impl<'a> Parser<'a> {
         let (strat, hash_bits, mls, depth, lazy) = match p.level {
             1 => (Strategy::Fast, 14, 7, 0, 0),
             2 => (Strategy::Fast, 16, 6, 0, 0),
-            3 => (Strategy::Lazy, 17, 5, 4, 1),
-            4 => (Strategy::Lazy, 18, 5, 8, 1),
-            5 => (Strategy::Lazy, 18, 5, 16, 2),
-            6 => (Strategy::Lazy, 19, 5, 32, 2),
-            7 => (Strategy::Lazy, 19, 5, 48, 2),
-            8 => (Strategy::Lazy, 20, 5, 64, 2),
-            9 => (Strategy::Lazy, 21, 5, 64, 2),
-            10..=12 => (Strategy::Lazy, 22, 5, 64, 2),
+            // double fast: hash_bits is the 8-byte table, depth the log2
+            // size of the mls-byte table
+            3 => (Strategy::DFast, 17, 5, 16, 0),
+            4 => (Strategy::DFast, 18, 5, 18, 0),
+            // lazy levels: hash bits, bytes hashed, candidates, lazy steps
+            5 => (Strategy::Lazy, 18, 5, 4, 0),
+            6 => (Strategy::Lazy, 19, 5, 8, 0),
+            7 => (Strategy::Lazy, 19, 5, 8, 1),
+            8 => (Strategy::Lazy, 20, 5, 8, 1),
+            9 => (Strategy::Lazy, 20, 5, 16, 1),
+            10 => (Strategy::Lazy, 21, 5, 16, 2),
+            11 => (Strategy::Lazy, 22, 5, 32, 2),
+            12 => (Strategy::Lazy, 22, 5, 64, 2),
             _ => (Strategy::Opt, 20, 4, 0, 0),
         };
-        // Levels 3-7 use a row-hash match finder (zstd-style tag rows): each
+        // The lazy levels use a row-hash match finder (zstd-style tag rows): each
         // hash row keeps the last 2^row_log positions plus an 8-bit tag, and
         // a SIMD tag compare skips almost every wrong candidate.
-        let row_log: u32 = match p.level { 3 | 4 => 4, 5 | 6 => 5, 7..=12 => 6, _ => 0 };
+        let row_log: u32 = if strat != Strategy::Lazy { 0 } else { match p.level { 5..=8 => 4, 9 | 10 => 5, 11 | 12 => 6, _ => 0 } };
         let rows = row_log > 0;
         let chain_log = if strat == Strategy::Lazy && !rows { (p.window_log as u32).min(hash_bits + 2) } else { 0 };
         let opt = if strat == Strategy::Opt { Some(crate::opt::OptState::new(d, p)) } else { None };
@@ -871,12 +880,19 @@ impl<'a> Parser<'a> {
             lazy,
             window,
             head: if strat == Strategy::Opt { Vec::new() } else { vec![u32::MAX; 1 << hash_bits] },
-            chain: if strat == Strategy::Lazy && !rows { vec![u32::MAX; 1 << chain_log] } else { Vec::new() },
+            chain: if strat == Strategy::Lazy && !rows {
+                vec![u32::MAX; 1 << chain_log]
+            } else if strat == Strategy::DFast {
+                vec![u32::MAX; 1 << depth]
+            } else {
+                Vec::new()
+            },
             chain_mask: if rows { usize::MAX >> 1 } else { (1 << chain_log) - 1 },
             next_insert: 0,
             row_log,
             tags: if rows { vec![0u8; 1 << hash_bits] } else { Vec::new() },
-            rheads: if rows { vec![0u32; 1 << (hash_bits - row_log)] } else { Vec::new() },
+            hcache: [0; 32],
+            hcache_from: usize::MAX,
             opt,
         }
     }
@@ -891,6 +907,7 @@ impl<'a> Parser<'a> {
     pub fn parse(&mut self, bs: usize, be: usize, reps: &[u32; 3], seqs: &mut Vec<Seq>) {
         match self.strat {
             Strategy::Fast => self.parse_fast(bs, be, reps, seqs),
+            Strategy::DFast => self.parse_dfast(bs, be, reps, seqs),
             Strategy::Lazy => self.parse_lazy(bs, be, reps, seqs),
             Strategy::Opt => self.opt.as_mut().unwrap().parse(bs, be, reps, seqs),
         }
@@ -1041,43 +1058,219 @@ impl<'a> Parser<'a> {
         }
     }
 
-    #[inline(always)]
+    /// Double-fast parse (zstd's dfast): an 8-byte hash table `head` and
+    /// an `mls`-byte table `chain` (2^depth entries), one candidate each.
+    /// A long candidate is tried first; a short one is backed by a long
+    /// check one byte on. Without a match the step grows with the distance
+    /// from the last match.
+    fn parse_dfast(&mut self, bs: usize, be: usize, reps_in: &[u32; 3], seqs: &mut Vec<Seq>) {
+        let d = self.d;
+        // a long match read at ip + 1 needs 8 bytes before be
+        let ilimit = be.saturating_sub(9).min(d.len().saturating_sub(16));
+        if ilimit < bs + 8 {
+            return;
+        }
+        let mut rep0 = reps_in[0] as usize;
+        let mut rep1 = reps_in[1] as usize;
+        let mut anchor = bs;
+        let (hbl, hbs, mls) = (self.hash_bits, self.depth as u32, self.mls);
+        let window = self.window;
+        let (hl, hs) = (&mut self.head[..], &mut self.chain[..]);
+        assert!(ilimit + 16 <= d.len() && hl.len() >= 1usize << hbl && hs.len() >= 1usize << hbs && hbl <= 32 && hbs <= 32);
+        #[inline(always)]
+        unsafe fn r32(d: &[u8], p: usize) -> u32 {
+            debug_assert!(p + 4 <= d.len());
+            // SAFETY: the caller keeps p + 4 <= d.len()
+            unsafe { core::ptr::read_unaligned(d.as_ptr().add(p) as *const u32) }.to_le()
+        }
+        #[inline(always)]
+        unsafe fn r64(d: &[u8], p: usize) -> u64 {
+            debug_assert!(p + 8 <= d.len());
+            // SAFETY: the caller keeps p + 8 <= d.len()
+            unsafe { core::ptr::read_unaligned(d.as_ptr().add(p) as *const u64) }.to_le()
+        }
+        // Every position hashed or compared below is < ilimit + 9 and
+        // reads at most 8 bytes, so stays below d.len() (asserted above);
+        // candidates lie below the position they are compared with.
+        let hlp = |p: usize| hash(unsafe { r64(d, p) }, hbl, 8);
+        let hsp = |p: usize| hash(unsafe { r64(d, p) }, hbs, mls);
+        let ok = |p: usize, c: usize| p.wrapping_sub(c).wrapping_sub(1) < window;
+        // The search follows zstd's pipelined dfast loop: the long-table
+        // slot for the next position is read before the current position
+        // is checked, so the table misses overlap. `step` grows by one
+        // every STEP_INCR bytes without a match.
+        const STEP_INCR: usize = 128;
+        let mut ip = bs + (bs == 0) as usize;
+        'outer: while ip + 1 < ilimit {
+            let mut step = 1usize;
+            let mut next_step = ip + STEP_INCR;
+            let mut ip1 = ip + step;
+            let mut h_l = hlp(ip);
+            // SAFETY: hashes are below the table sizes (asserted above)
+            let mut il = unsafe { *hl.get_unchecked(h_l) } as usize;
+            let (mut ms, mut src, mut l);
+            loop {
+                let h_s = hsp(ip);
+                let is = unsafe { *hs.get_unchecked(h_s) } as usize;
+                let h_l1 = hlp(ip1);
+                let il1 = unsafe { *hl.get_unchecked(h_l1) } as usize;
+                unsafe {
+                    *hl.get_unchecked_mut(h_l) = ip as u32;
+                    *hs.get_unchecked_mut(h_s) = ip as u32;
+                }
+                if rep0 <= ip + 1 && rep0 > 0 && unsafe { r32(d, ip + 1 - rep0) == r32(d, ip + 1) } {
+                    ms = ip + 1;
+                    src = ms - rep0;
+                    l = 4 + count(d, src + 4, ms + 4, be);
+                    break;
+                }
+                if ok(ip, il) && unsafe { r64(d, il) == r64(d, ip) } {
+                    ms = ip;
+                    src = il;
+                    l = 8 + count(d, src + 8, ms + 8, be);
+                    break;
+                }
+                if ok(ip, is) && unsafe { r32(d, is) == r32(d, ip) } {
+                    // a long match at the next position beats the short
+                    // one when present (with step 1 that is ip + 1)
+                    let h3 = if ip1 == ip + 1 { h_l1 } else { hlp(ip + 1) };
+                    let m3 = if ip1 == ip + 1 { il1 } else { (unsafe { *hl.get_unchecked(h3) }) as usize };
+                    unsafe { *hl.get_unchecked_mut(h3) = (ip + 1) as u32 };
+                    if ok(ip + 1, m3) && unsafe { r64(d, m3) == r64(d, ip + 1) } {
+                        ms = ip + 1;
+                        src = m3;
+                        l = 8 + count(d, src + 8, ms + 8, be);
+                    } else {
+                        ms = ip;
+                        src = is;
+                        l = 4 + count(d, src + 4, ms + 4, be);
+                    }
+                    break;
+                }
+                if ip1 >= next_step {
+                    step += 1;
+                    next_step += STEP_INCR;
+                }
+                ip = ip1;
+                ip1 += step;
+                h_l = h_l1;
+                il = il1;
+                if ip1 >= ilimit {
+                    break 'outer;
+                }
+            }
+            // extend backwards (a repeat match is not: its source byte
+            // before differs or the match would have been found at ip)
+            while ms > anchor && src > 0 && d[ms - 1] == d[src - 1] {
+                ms -= 1;
+                src -= 1;
+                l += 1;
+            }
+            let dist = ms - src;
+            if dist != rep0 {
+                rep1 = rep0;
+                rep0 = dist;
+            }
+            let cur = ms;
+            seqs.push(Seq { ll: (ms - anchor) as u32, ml: l as u32, dist: dist as u32 });
+            ip = ms + l;
+            anchor = ip;
+            if ip < ilimit {
+                // fill both tables around the match
+                let p = cur + 2;
+                unsafe {
+                    *hl.get_unchecked_mut(hlp(p)) = p as u32;
+                    *hs.get_unchecked_mut(hsp(p)) = p as u32;
+                    *hl.get_unchecked_mut(hlp(ip - 2)) = (ip - 2) as u32;
+                    *hs.get_unchecked_mut(hsp(ip - 1)) = (ip - 1) as u32;
+                }
+                while ip < ilimit && rep1 <= ip && rep1 > 0 && unsafe { r32(d, ip) == r32(d, ip - rep1) } {
+                    let rl = 4 + count(d, ip + 4 - rep1, ip + 4, be);
+                    core::mem::swap(&mut rep0, &mut rep1);
+                    unsafe {
+                        *hs.get_unchecked_mut(hsp(ip)) = ip as u32;
+                        *hl.get_unchecked_mut(hlp(ip)) = ip as u32;
+                    }
+                    seqs.push(Seq { ll: 0, ml: rl as u32, dist: rep0 as u32 });
+                    ip += rl;
+                    anchor = ip;
+                }
+            }
+        }
+    }
+
+    #[inline(never)]
     fn insert_upto(&mut self, target: usize) {
+        let d = self.d;
+        let lim = d.len().saturating_sub(8);
+        let p = self.next_insert;
+        if self.row_log > 0 {
+            // Inside a long match, insert only its first 96 and last 32
+            // positions (as zstd does): the rest rarely start a better match.
+            if target > p + 384 {
+                self.insert_rows(p, p + 96);
+                self.insert_rows(target - 32, target);
+            } else {
+                self.insert_rows(p, target);
+            }
+        } else {
+            let (hb, mls) = (self.hash_bits, self.mls);
+            let mut p = p;
+            while p < target && p < lim {
+                let h = hash(read64(d, p), hb, mls);
+                self.chain[p & self.chain_mask] = self.head[h];
+                self.head[h] = p as u32;
+                p += 1;
+            }
+            if p > self.next_insert {
+                self.next_insert = p;
+            }
+        }
+    }
+
+    /// Inserts positions `p..target` into the hash rows. Each position's
+    /// hash is computed once, PFD positions ahead, when its row is
+    /// prefetched, and kept in `hcache` until it is inserted.
+    #[inline(always)]
+    fn insert_rows(&mut self, mut p: usize, target: usize) {
+        const PFD: usize = 16;
         let d = self.d;
         let (hb, mls) = (self.hash_bits, self.mls);
         let lim = d.len().saturating_sub(8);
-        let mut p = self.next_insert;
-        if self.row_log > 0 {
-            let rl = self.row_log;
-            let rmask = (1usize << rl) - 1;
-            while p < target && p < lim {
-                #[cfg(target_arch = "x86_64")]
-                if p + 16 < lim {
-                    let hf = hash(read64(d, p + 16), hb + 8, mls) >> (8 + rl);
-                    unsafe {
-                        use core::arch::x86_64::*;
-                        _mm_prefetch(self.head.as_ptr().add(hf << rl) as *const i8, _MM_HINT_T0);
-                        _mm_prefetch(self.tags.as_ptr().add(hf << rl) as *const i8, _MM_HINT_T0);
-                        _mm_prefetch(self.rheads.as_ptr().add(hf) as *const i8, _MM_HINT_T0);
-                    }
-                }
-                let h = hash(read64(d, p), hb + 8, mls);
-                let row = h >> (8 + rl);
-                let w = self.rheads[row] as usize;
-                let slot = (row << rl) | (w & rmask);
-                self.head[slot] = p as u32;
-                self.tags[slot] = h as u8;
-                self.rheads[row] = (w + 1) as u32;
-                p += 1;
+        let rl = self.row_log;
+        let rmask = (1usize << rl) - 1;
+        if self.hcache_from != p {
+            for q in p..(p + PFD).min(lim) {
+                self.hcache[q & 31] = hash(read64(d, q), hb + 8, mls) as u32;
             }
-        } else {
+        }
         while p < target && p < lim {
-            let h = hash(read64(d, p), hb, mls);
-            self.chain[p & self.chain_mask] = self.head[h];
-            self.head[h] = p as u32;
+            if p + PFD < lim {
+                let hf = hash(read64(d, p + PFD), hb + 8, mls);
+                self.hcache[(p + PFD) & 31] = hf as u32;
+                let rf = hf >> (8 + rl);
+                #[cfg(target_arch = "x86_64")]
+                // SAFETY: prefetches never fault
+                unsafe {
+                    use core::arch::x86_64::*;
+                    _mm_prefetch(self.head.as_ptr().add(rf << rl) as *const i8, _MM_HINT_T0);
+                    _mm_prefetch(self.tags.as_ptr().add(rf << rl) as *const i8, _MM_HINT_T0);
+                }
+            }
+            let h = self.hcache[p & 31] as usize;
+            let base = (h >> (8 + rl)) << rl;
+            // tags[base] holds the row's newest slot; slots 1..r are used,
+            // and going up from the newest gives older ones (as in zstd)
+            let mut next = (self.tags[base].wrapping_sub(1) as usize) & rmask;
+            if next == 0 {
+                next = rmask;
+            }
+            self.tags[base] = next as u8;
+            self.head[base + next] = p as u32;
+            self.tags[base + next] = h as u8;
             p += 1;
         }
-        }
+        self.hcache_from = p;
         if p > self.next_insert {
             self.next_insert = p;
         }
@@ -1123,28 +1316,45 @@ impl<'a> Parser<'a> {
         let d = self.d;
         let rl = self.row_log;
         let r = 1usize << rl;
-        let h = hash(read64(d, ip), self.hash_bits + 8, self.mls);
+        let h = if self.hcache_from == ip && ip + 8 < d.len() { self.hcache[ip & 31] as usize } else { hash(read64(d, ip), self.hash_bits + 8, self.mls) };
         let row = h >> (8 + rl);
         let tag = h as u8;
         let base = row << rl;
-        let m = tag_mask(&self.tags[base..base + r], tag);
-        // rotate so the newest slot is the top bit
-        let s = (self.rheads[row] as usize) & (r - 1);
+        let m = tag_mask(&self.tags[base..base + r], tag) & !1;
+        // rotate so the newest slot is bit 0, then go up (older)
+        let s = self.tags[base] as usize;
         let full = if r == 64 { u64::MAX } else { (1u64 << r) - 1 };
         let mut m = if s == 0 { m } else { ((m >> s) | (m << (r - s))) & full };
         let lowest = ip.saturating_sub(self.window);
         let mut best = (0usize, 0usize);
-        let mut n = self.depth;
         assert!(be <= d.len());
-        while m != 0 && n > 0 {
-            let j = 63 - m.leading_zeros() as usize;
-            m &= !(1u64 << j);
-            let slot = base + ((j + s) & (r - 1));
+        // Candidates are gathered first, newest first, and their data
+        // prefetched, so the cache misses on them overlap (as in zstd's
+        // row matcher); then they are compared in order.
+        let mut cands = [0u32; 64];
+        let mut nc = 0usize;
+        while m != 0 && nc < self.depth.min(64) {
+            let j = m.trailing_zeros() as usize;
+            m &= m - 1;
+            let pos = (j + s) & (r - 1);
+            if pos == 0 {
+                continue;
+            }
+            let slot = base + pos;
             let cand = self.head[slot] as usize;
             if cand >= ip || cand < lowest {
                 continue;
             }
-            n -= 1;
+            #[cfg(target_arch = "x86_64")]
+            // SAFETY: a prefetch never faults; cand < ip < d.len()
+            unsafe {
+                core::arch::x86_64::_mm_prefetch(d.as_ptr().add(cand) as *const i8, core::arch::x86_64::_MM_HINT_T0)
+            };
+            cands[nc] = cand as u32;
+            nc += 1;
+        }
+        for &c in &cands[..nc] {
+            let cand = c as usize;
             let bl = best.0;
             // SAFETY: cand < ip and ip + bl < be <= d.len()
             if ip + bl < be && unsafe { *d.get_unchecked(cand + bl) == *d.get_unchecked(ip + bl) } {
