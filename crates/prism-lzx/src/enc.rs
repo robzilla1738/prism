@@ -92,13 +92,6 @@ pub fn compress_with(data: &[u8], p: Params) -> Vec<u8> {
 
 // ---------------------------------------------------------------- entropy
 
-fn hist(syms: impl Iterator<Item = usize>, alpha: usize) -> Vec<u32> {
-    let mut h = vec![0u32; alpha];
-    for s in syms {
-        h[s] += 1;
-    }
-    h
-}
 
 /// Aligned offset bits are sent when they save at least this many
 /// thousandths of the block's bits.
@@ -243,18 +236,21 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     push(p, be, r[0] as usize);
     lits.truncate(nl);
     subs.truncate(nl);
-    let (cl, cs) = (lit_cost(&lits), lit_cost(&subs));
+    let (hl, hs) = (byte_hist(&lits), byte_hist(&subs));
+    let (cl, cs) = (lit_cost(&hl, nl), lit_cost(&hs, nl));
     if cs + cs / 50 < cl {
-        encode_literals(&mut out, &subs, 3, &mut tabs.prev[T_LIT]);
+        encode_literals(&mut out, &subs, &hs, 3, &mut tabs.prev[T_LIT]);
     } else {
-        encode_literals(&mut out, &lits, 2, &mut tabs.prev[T_LIT]);
+        encode_literals(&mut out, &lits, &hl, 2, &mut tabs.prev[T_LIT]);
     }
     write_varint(&mut out, seqs.len() as u64);
     if seqs.is_empty() {
         return Some(out);
     }
-    // codes
+    // codes and every histogram in one pass
+    #[derive(Clone, Copy)]
     struct C {
+        cmd: u8,
         llc: u8,
         mlc: u8,
         ofc: u8,
@@ -266,9 +262,28 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
         ofv: u32,
     }
     let mut codes = Vec::with_capacity(seqs.len());
+    let mut hcmd = vec![0u32; seq::CMD_ALPHA];
+    let mut hll = vec![0u32; seq::LL_ALPHA];
+    let mut hml = vec![0u32; seq::ML_ALPHA];
+    let mut hof = vec![0u32; seq::OF_ALPHA];
+    let mut hal = vec![0u32; 16];
     for s in seqs {
-        let (llc, lle, llv) = seq::ll_code(s.ll);
-        let (mlc, mle, mlv) = seq::ml_code(s.ml);
+        let cmd = seq::cmd_sym(s.ll, s.ml) as u8;
+        hcmd[cmd as usize] += 1;
+        let (llc, lle, llv) = if s.ll >= seq::CMD_ESC {
+            let (c, e, v) = seq::ll_code(s.ll);
+            hll[c as usize] += 1;
+            (c, e, v)
+        } else {
+            (0, 0, 0)
+        };
+        let (mlc, mle, mlv) = if s.ml - MIN_MATCH >= seq::CMD_ESC {
+            let (c, e, v) = seq::ml_code(s.ml);
+            hml[c as usize] += 1;
+            (c, e, v)
+        } else {
+            (0, 0, 0)
+        };
         let d = s.dist;
         let (ofc, ofe, ofv) = if d == reps[0] {
             (0, 0, 0)
@@ -287,18 +302,16 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
             reps[0] = d;
             seq::of_code_dist(d)
         };
-        codes.push(C { llc: llc as u8, mlc: mlc as u8, ofc: ofc as u8, lle: lle as u8, mle: mle as u8, ofe: ofe as u8, llv, mlv, ofv });
+        hof[ofc as usize] += 1;
+        if ofe as u32 >= seq::ALIGN_BITS {
+            hal[(ofv & 15) as usize] += 1;
+        }
+        codes.push(C { cmd, llc: llc as u8, mlc: mlc as u8, ofc: ofc as u8, lle: lle as u8, mle: mle as u8, ofe: ofe as u8, llv, mlv, ofv });
     }
-    let cmds: Vec<u8> = seqs.iter().map(|s| seq::cmd_sym(s.ll, s.ml) as u8).collect();
-    let hcmd = hist(cmds.iter().map(|&c| c as usize), seq::CMD_ALPHA);
-    let hll = hist(seqs.iter().zip(&codes).filter(|(s, _)| s.ll >= seq::CMD_ESC).map(|(_, c)| c.llc as usize), seq::LL_ALPHA);
-    let hml = hist(seqs.iter().zip(&codes).filter(|(s, _)| s.ml - MIN_MATCH >= seq::CMD_ESC).map(|(_, c)| c.mlc as usize), seq::ML_ALPHA);
-    let hof = hist(codes.iter().map(|c| c.ofc as usize), seq::OF_ALPHA);
     let tcmd = write_table(&mut out, &hcmd, &mut tabs.prev[T_CMD], SEQ_MAX_BITS);
     let tll = write_table(&mut out, &hll, &mut tabs.prev[T_LL], SEQ_MAX_BITS);
     let tml = write_table(&mut out, &hml, &mut tabs.prev[T_ML], SEQ_MAX_BITS);
     let tof = write_table(&mut out, &hof, &mut tabs.prev[T_OF], SEQ_MAX_BITS);
-    let mut hal = hist(codes.iter().filter(|c| c.ofe as u32 >= seq::ALIGN_BITS).map(|c| (c.ofv & 15) as usize), 16);
     // the aligned low-bits code costs a second table lookup per offset on
     // decode; use it only when it saves a meaningful amount
     let n_al: u64 = hal.iter().map(|&c| c as u64).sum();
@@ -315,8 +328,8 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     let mut wa = BitWriter::with_capacity(seqs.len() * 2 + 16);
     let mut wb = BitWriter::with_capacity(seqs.len() / 2 + 16);
     let mut wc = BitWriter::with_capacity(seqs.len() * 3 + 16);
-    for ((c, s), &cmd) in codes.iter().zip(seqs).zip(&cmds) {
-        tcmd.put(&mut wa, cmd as usize);
+    for (c, s) in codes.iter().zip(seqs) {
+        tcmd.put(&mut wa, c.cmd as usize);
         if s.ll >= seq::CMD_ESC {
             tll.put(&mut wa, c.llc as usize);
             wa.put(c.llv as u64, c.lle as u32);
@@ -344,12 +357,11 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
 
 /// Estimated Huffman-coded size in bits (Shannon bound from the histogram;
 /// Huffman lands within about 1% of it on literal data).
-fn lit_cost(lits: &[u8]) -> u64 {
-    if lits.len() < 32 {
-        return lits.len() as u64 * 8;
+fn lit_cost(h: &[u32], len: usize) -> u64 {
+    if len < 32 {
+        return len as u64 * 8;
     }
-    let h = byte_hist(lits);
-    let n = lits.len() as f64;
+    let n = len as f64;
     let mut bits = 0f64;
     for &c in h.iter() {
         if c > 0 {
@@ -375,7 +387,7 @@ fn byte_hist(b: &[u8]) -> Vec<u32> {
     (0..256).map(|i| t[0][i] + t[1][i] + t[2][i] + t[3][i]).collect()
 }
 
-fn encode_literals(out: &mut Vec<u8>, lits: &[u8], huff_mode: u8, prev: &mut Option<Vec<u8>>) {
+fn encode_literals(out: &mut Vec<u8>, lits: &[u8], h: &[u32], huff_mode: u8, prev: &mut Option<Vec<u8>>) {
     let n = lits.len();
     let raw = |out: &mut Vec<u8>| {
         out.push(0);
@@ -389,7 +401,6 @@ fn encode_literals(out: &mut Vec<u8>, lits: &[u8], huff_mode: u8, prev: &mut Opt
         }
         return raw(out);
     }
-    let h = byte_hist(lits);
     let used = h.iter().filter(|&&c| c > 0).count();
     if used == 1 && huff_mode == 2 {
         out.push(1);
@@ -397,7 +408,7 @@ fn encode_literals(out: &mut Vec<u8>, lits: &[u8], huff_mode: u8, prev: &mut Opt
         out.push(lits[0]);
         return;
     }
-    let (lens, rep) = choose(&h, prev, huff::MAX_BITS);
+    let (lens, rep) = choose(h, prev, huff::MAX_BITS);
     let bits: u64 = h.iter().zip(&lens).map(|(&c, &l)| c as u64 * l as u64).sum();
     let est = bits / 8 + 20 + if rep { 0 } else { used as u64 / 2 };
     if huff_mode == 2 && est >= n as u64 - n as u64 / 64 {
@@ -726,8 +737,12 @@ impl<'a> Parser<'a> {
         let mut m = if s == 0 { m } else { ((m >> s) | (m << (r - s))) & full };
         let lowest = ip.saturating_sub(self.window);
         let mut best = (0usize, 0usize);
-        let mut n = self.depth;
-        while m != 0 && n > 0 {
+        // Collect the candidates first and prefetch their data, so the
+        // window cache misses overlap instead of following one another.
+        let mut cands = [0u32; 64];
+        let mut nc = 0usize;
+        let depth = self.depth.min(64);
+        while m != 0 && nc < depth {
             let j = 63 - m.leading_zeros() as usize;
             m &= !(1u64 << j);
             let slot = base + ((j + s) & (r - 1));
@@ -735,7 +750,16 @@ impl<'a> Parser<'a> {
             if cand >= ip || cand < lowest {
                 continue;
             }
-            n -= 1;
+            #[cfg(target_arch = "x86_64")]
+            // SAFETY: prefetch of an in-bounds address (cand < ip < d.len())
+            unsafe {
+                core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(d.as_ptr().add(cand) as *const i8)
+            };
+            cands[nc] = cand as u32;
+            nc += 1;
+        }
+        for &cand in &cands[..nc] {
+            let cand = cand as usize;
             let bl = best.0;
             if ip + bl < be && d[cand + bl] == d[ip + bl] {
                 let l = count(d, cand, ip, be);

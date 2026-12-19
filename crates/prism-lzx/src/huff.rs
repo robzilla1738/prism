@@ -315,11 +315,7 @@ pub fn encode_literals_4(out: &mut Vec<u8>, lits: &[u8], lens: &[u8], with_table
     for s in 0..4 {
         let a = (s * q).min(n);
         let b = ((s + 1) * q).min(n);
-        let mut w = BitWriter::with_capacity((b - a) + 16);
-        for &c in &lits[a..b] {
-            table.put(&mut w, c as usize);
-        }
-        streams.push(w.finish());
+        streams.push(encode_stream(&lits[a..b], &table.packed));
     }
     for s in streams.iter().take(3) {
         crate::write_varint(out, s.len() as u64);
@@ -327,6 +323,46 @@ pub fn encode_literals_4(out: &mut Vec<u8>, lits: &[u8], lens: &[u8], with_table
     for s in &streams {
         out.extend_from_slice(s);
     }
+}
+
+/// Codes one literal stream LSB-first. Codes are at most MAX_BITS (11) long,
+/// so four of them (44 bits) fit beside the up-to-7 bits left after a flush;
+/// the buffer is sized for the worst case so no write is bounds-checked.
+fn encode_stream(lits: &[u8], packed: &[u32]) -> Vec<u8> {
+    debug_assert!(packed.len() >= 256);
+    let cap = lits.len() * MAX_BITS as usize / 8 + 16;
+    let mut buf = vec![0u8; cap];
+    let packed: &[u32; 256] = packed[..256].try_into().unwrap();
+    let mut acc = 0u64;
+    let mut n = 0u32;
+    let mut pos = 0usize;
+    let bp = buf.as_mut_ptr();
+    let mut it = lits.chunks_exact(4);
+    for q in &mut it {
+        for &c in q {
+            let e = packed[c as usize];
+            acc |= ((e & 0xffff) as u64) << n;
+            n += e >> 16;
+        }
+        // SAFETY: pos counts whole bytes written, at most lits*11/8, and
+        // cap leaves 16 bytes past that for the 8-byte store
+        unsafe { core::ptr::write_unaligned(bp.add(pos) as *mut u64, acc.to_le()) };
+        let bytes = (n >> 3) as usize;
+        pos += bytes;
+        // n <= 51 so bytes <= 6 and the shift is in range
+        acc >>= bytes * 8;
+        n &= 7;
+    }
+    for &c in it.remainder() {
+        let e = packed[c as usize];
+        acc |= ((e & 0xffff) as u64) << n;
+        n += e >> 16;
+    }
+    // SAFETY: as above, at most 33 more bits pending
+    unsafe { core::ptr::write_unaligned(bp.add(pos) as *mut u64, acc.to_le()) };
+    pos += ((n + 7) >> 3) as usize;
+    buf.truncate(pos);
+    buf
 }
 
 #[inline(always)]
