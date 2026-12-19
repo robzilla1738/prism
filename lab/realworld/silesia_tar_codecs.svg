@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="430" viewBox="0 0 980 430" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Silesia corpus: compression ratio against encode and decode speed for Prism, zstd, Brotli, gzip and xz">
+<rect width="980" height="430" fill="#ffffff"/>
+<text x="56" y="18" font-size="12" fill="#666666">silesia.tar (212 MB), one thread, wall clock incl. IO. Ratio = original / compressed, higher is better. Each line joins one codec's levels.</text>
+<text x="56" y="36" font-size="14" font-weight="600" fill="#191919">Ratio vs encode speed</text>
+<line x1="56" x2="446.0" y1="310.6" y2="310.6" stroke="#e6e6e6" stroke-width="1"/>
+<text x="48" y="314.6" font-size="11" text-anchor="end" fill="#666666">3.0×</text>
+<line x1="56" x2="446.0" y1="226.4" y2="226.4" stroke="#e6e6e6" stroke-width="1"/>
+<text x="48" y="230.4" font-size="11" text-anchor="end" fill="#666666">3.5×</text>
+<line x1="56" x2="446.0" y1="142.2" y2="142.2" stroke="#e6e6e6" stroke-width="1"/>
+<text x="48" y="146.2" font-size="11" text-anchor="end" fill="#666666">4.0×</text>
+<line x1="56" x2="446.0" y1="58.0" y2="58.0" stroke="#e6e6e6" stroke-width="1"/>
+<text x="48" y="62.0" font-size="11" text-anchor="end" fill="#666666">4.5×</text>
+<line x1="65.6" x2="65.6" y1="58" y2="378" stroke="#e6e6e6" stroke-width="1"/>
+<text x="65.6" y="394" font-size="11" text-anchor="middle" fill="#666666">0.3</text>
+<line x1="129.3" x2="129.3" y1="58" y2="378" stroke="#e6e6e6" stroke-width="1"/>
+<text x="129.3" y="394" font-size="11" text-anchor="middle" fill="#666666">1</text>
+<line x1="187.4" x2="187.4" y1="58" y2="378" stroke="#e6e6e6" stroke-width="1"/>
+<text x="187.4" y="394" font-size="11" text-anchor="middle" fill="#666666">3</text>
+<line x1="251.0" x2="251.0" y1="58" y2="378" stroke="#e6e6e6" stroke-width="1"/>
+<text x="251.0" y="394" font-size="11" text-anchor="middle" fill="#666666">10</text>
+<line x1="309.1" x2="309.1" y1="58" y2="378" stroke="#e6e6e6" stroke-width="1"/>
+<text x="309.1" y="394" font-size="11" text-anchor="middle" fill="#666666">30</text>
+<line x1="372.7" x2="372.7" y1="58" y2="378" stroke="#e6e6e6" stroke-width="1"/>
+<text x="372.7" y="394" font-size="11" text-anchor="middle" fill="#666666">100</text>
+<line x1="430.8" x2="430.8" y1="58" y2="378" stroke="#e6e6e6" stroke-width="1"/>
+<text x="430.8" y="394" font-size="11" text-anchor="middle" fill="#666666">300</text>
+<line x1="56" x2="446.0" y1="378" y2="378" stroke="#bdbdbd" stroke-width="1"/>
+<text x="251.0" y="418" font-size="12" text-anchor="middle" fill="#666666">MB/s, log scale (further right is faster)</text>
+<path d="M342.6,346.8 L279.1,259.2 L165.4,212.9 L72.2,166.2" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="342.6" cy="346.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>prism-1-T1: ratio 2.79, 56.5 MB/s</title></circle>
+<circle cx="279.1" cy="259.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>prism-3-T1: ratio 3.31, 17.0 MB/s</title></circle>
+<circle cx="165.4" cy="212.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>prism-6-T1: ratio 3.58, 2.0 MB/s</title></circle>
+<circle cx="72.2" cy="166.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>prism-9-T1: ratio 3.86, 0.3 MB/s</title></circle>
+<text x="80.2" y="159.2" font-size="12" font-weight="600" fill="#191919">Prism</text>
+<path d="M425.2,329.9 L403.5,279.8 L350.4,236.7 L329.4,215.0 L288.7,203.1 L208.0,192.2 L154.3,142.0" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="425.2" cy="329.9" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>zstd-1: ratio 2.89, 269.7 MB/s</title></circle>
+<circle cx="403.5" cy="279.8" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>zstd-3: ratio 3.18, 179.0 MB/s</title></circle>
+<circle cx="350.4" cy="236.7" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>zstd-6: ratio 3.44, 65.6 MB/s</title></circle>
+<circle cx="329.4" cy="215.0" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>zstd-9: ratio 3.57, 44.1 MB/s</title></circle>
+<circle cx="288.7" cy="203.1" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>zstd-12: ratio 3.64, 20.4 MB/s</title></circle>
+<circle cx="208.0" cy="192.2" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>zstd-15: ratio 3.70, 4.4 MB/s</title></circle>
+<circle cx="154.3" cy="142.0" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>zstd-19: ratio 4.00, 1.6 MB/s</title></circle>
+<text x="162.3" y="135.0" font-size="12" font-weight="600" fill="#191919">zstd</text>
+<path d="M412.6,335.4 L308.0,217.5 L183.1,183.4 L81.0,96.3" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="412.6" cy="335.4" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>brotli-1: ratio 2.85, 212.5 MB/s</title></circle>
+<circle cx="308.0" cy="217.5" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>brotli-5: ratio 3.55, 29.4 MB/s</title></circle>
+<circle cx="183.1" cy="183.4" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>brotli-9: ratio 3.76, 2.8 MB/s</title></circle>
+<circle cx="81.0" cy="96.3" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>brotli-11: ratio 4.27, 0.4 MB/s</title></circle>
+<text x="89.0" y="89.3" font-size="12" font-weight="600" fill="#191919">Brotli</text>
+<path d="M348.4,354.6 L292.6,292.6 L247.1,288.2" fill="none" stroke="#f2a600" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="348.4" cy="354.6" r="4.5" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>gzip-1: ratio 2.74, 63.1 MB/s</title></circle>
+<circle cx="292.6" cy="292.6" r="4.5" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>gzip-6: ratio 3.11, 22.0 MB/s</title></circle>
+<circle cx="247.1" cy="288.2" r="4.5" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>gzip-9: ratio 3.13, 9.3 MB/s</title></circle>
+<text x="255.1" y="281.2" font-size="12" font-weight="600" fill="#191919">gzip</text>
+<circle cx="155.8" cy="90.2" r="4.5" fill="#ee7fac" stroke="#ffffff" stroke-width="2"><title>xz-6: ratio 4.31, 1.7 MB/s</title></circle>
+<text x="163.8" y="83.2" font-size="12" font-weight="600" fill="#191919">xz</text>
+<text x="516.0" y="36" font-size="14" font-weight="600" fill="#191919">Ratio vs decode speed</text>
+<line x1="516.0" x2="906.0" y1="310.6" y2="310.6" stroke="#e6e6e6" stroke-width="1"/>
+<text x="508.0" y="314.6" font-size="11" text-anchor="end" fill="#666666">3.0×</text>
+<line x1="516.0" x2="906.0" y1="226.4" y2="226.4" stroke="#e6e6e6" stroke-width="1"/>
+<text x="508.0" y="230.4" font-size="11" text-anchor="end" fill="#666666">3.5×</text>
+<line x1="516.0" x2="906.0" y1="142.2" y2="142.2" stroke="#e6e6e6" stroke-width="1"/>
+<text x="508.0" y="146.2" font-size="11" text-anchor="end" fill="#666666">4.0×</text>
+<line x1="516.0" x2="906.0" y1="58.0" y2="58.0" stroke="#e6e6e6" stroke-width="1"/>
+<text x="508.0" y="62.0" font-size="11" text-anchor="end" fill="#666666">4.5×</text>
+<line x1="543.0" x2="543.0" y1="58" y2="378" stroke="#e6e6e6" stroke-width="1"/>
+<text x="543.0" y="394" font-size="11" text-anchor="middle" fill="#666666">50</text>
+<line x1="627.0" x2="627.0" y1="58" y2="378" stroke="#e6e6e6" stroke-width="1"/>
+<text x="627.0" y="394" font-size="11" text-anchor="middle" fill="#666666">100</text>
+<line x1="711.0" x2="711.0" y1="58" y2="378" stroke="#e6e6e6" stroke-width="1"/>
+<text x="711.0" y="394" font-size="11" text-anchor="middle" fill="#666666">200</text>
+<line x1="822.0" x2="822.0" y1="58" y2="378" stroke="#e6e6e6" stroke-width="1"/>
+<text x="822.0" y="394" font-size="11" text-anchor="middle" fill="#666666">500</text>
+<line x1="906.0" x2="906.0" y1="58" y2="378" stroke="#e6e6e6" stroke-width="1"/>
+<text x="906.0" y="394" font-size="11" text-anchor="middle" fill="#666666">1000</text>
+<line x1="516.0" x2="906.0" y1="378" y2="378" stroke="#bdbdbd" stroke-width="1"/>
+<text x="711.0" y="418" font-size="12" text-anchor="middle" fill="#666666">MB/s, log scale (further right is faster)</text>
+<path d="M685.9,346.8 L678.7,259.2 L683.1,212.9 L684.1,166.2" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="685.9" cy="346.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>prism-1-T1: ratio 2.79, 162.5 MB/s</title></circle>
+<circle cx="678.7" cy="259.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>prism-3-T1: ratio 3.31, 153.3 MB/s</title></circle>
+<circle cx="683.1" cy="212.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>prism-6-T1: ratio 3.58, 158.9 MB/s</title></circle>
+<circle cx="684.1" cy="166.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>prism-9-T1: ratio 3.86, 160.2 MB/s</title></circle>
+<text x="692.1" y="159.2" font-size="12" font-weight="600" fill="#191919">Prism</text>
+<path d="M855.1,329.9 L861.6,279.8 L873.1,236.7 L855.4,215.0 L866.8,203.1 L869.5,192.2 L848.6,142.0" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="855.1" cy="329.9" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>zstd-1: ratio 2.89, 656.8 MB/s</title></circle>
+<circle cx="861.6" cy="279.8" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>zstd-3: ratio 3.18, 693.0 MB/s</title></circle>
+<circle cx="873.1" cy="236.7" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>zstd-6: ratio 3.44, 762.0 MB/s</title></circle>
+<circle cx="855.4" cy="215.0" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>zstd-9: ratio 3.57, 658.5 MB/s</title></circle>
+<circle cx="866.8" cy="203.1" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>zstd-12: ratio 3.64, 723.6 MB/s</title></circle>
+<circle cx="869.5" cy="192.2" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>zstd-15: ratio 3.70, 740.2 MB/s</title></circle>
+<circle cx="848.6" cy="142.0" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>zstd-19: ratio 4.00, 622.9 MB/s</title></circle>
+<text x="856.6" y="135.0" font-size="12" font-weight="600" fill="#191919">zstd</text>
+<path d="M730.1,335.4 L752.7,217.5 L753.5,183.4 L741.1,96.3" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="730.1" cy="335.4" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>brotli-1: ratio 2.85, 234.2 MB/s</title></circle>
+<circle cx="752.7" cy="217.5" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>brotli-5: ratio 3.55, 282.3 MB/s</title></circle>
+<circle cx="753.5" cy="183.4" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>brotli-9: ratio 3.76, 284.1 MB/s</title></circle>
+<circle cx="741.1" cy="96.3" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>brotli-11: ratio 4.27, 256.4 MB/s</title></circle>
+<text x="749.1" y="89.3" font-size="12" font-weight="600" fill="#191919">Brotli</text>
+<path d="M655.3,354.6 L666.5,292.6 L663.8,288.2" fill="none" stroke="#f2a600" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="655.3" cy="354.6" r="4.5" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>gzip-1: ratio 2.74, 126.3 MB/s</title></circle>
+<circle cx="666.5" cy="292.6" r="4.5" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>gzip-6: ratio 3.11, 138.5 MB/s</title></circle>
+<circle cx="663.8" cy="288.2" r="4.5" fill="#f2a600" stroke="#ffffff" stroke-width="2"><title>gzip-9: ratio 3.13, 135.4 MB/s</title></circle>
+<text x="671.8" y="281.2" font-size="12" font-weight="600" fill="#191919">gzip</text>
+<circle cx="554.6" cy="90.2" r="4.5" fill="#ee7fac" stroke="#ffffff" stroke-width="2"><title>xz-6: ratio 4.31, 55.0 MB/s</title></circle>
+<text x="562.6" y="83.2" font-size="12" font-weight="600" fill="#191919">xz</text>
+<circle cx="918" cy="68" r="5" fill="#257de0"/>
+<text x="928" y="72" font-size="12" fill="#191919">Prism</text>
+<circle cx="918" cy="90" r="5" fill="#f47230"/>
+<text x="928" y="94" font-size="12" fill="#191919">zstd</text>
+<circle cx="918" cy="112" r="5" fill="#00b894"/>
+<text x="928" y="116" font-size="12" fill="#191919">Brotli</text>
+<circle cx="918" cy="134" r="5" fill="#f2a600"/>
+<text x="928" y="138" font-size="12" fill="#191919">gzip</text>
+<circle cx="918" cy="156" r="5" fill="#ee7fac"/>
+<text x="928" y="160" font-size="12" fill="#191919">xz</text>
+</svg>

@@ -1,0 +1,12 @@
+sj https://github.com/simdjson/simdjson.git a02c82aaa7fd46ca1498924556c76436d152424a
+bs https://github.com/twbs/bootstrap.git 40a2d24115c7d7acd63794a91d0abf443d4db39d
+three https://github.com/mrdoob/three.js.git 979f509e403189f95bd73405ea404170cbf96a24
+wh https://github.com/whatwg/html.git da2035843288f2058aadf19d7b9bba80e7bc2502
+80f0d4f86b49dec0c1217bfcb88a9caddde991c0004d2cd860b29433691a74d3  ../web/bootstrap.bundle.js
+a7d7603683cab1987b00eba0b4ed9a16c4873ec238b190c7022b39f3743f31b2  ../web/bootstrap.bundle.min.js
+4df5807d5807353e17dda52a7ee6c0acb9aabb1401553b026136a2b3e145b480  ../web/bootstrap.css
+d0120ad0f5c4dbe2d4d9b2728746c47b035116ba0570c6688cd798d9deaa4304  ../web/bootstrap.min.css
+a73e7a883f6ea8de113dff59702975e60119b4b58d451d518a929f31c92e2059  ../web/citm_catalog.json
+129552e47c0f955fe5a1ce338f1865dc0bd211410166ac44d87a81b84d93f552  ../web/three.module.js
+30721e496a8d73cfc50658923c34eb2c0fbe15ee6835005e43ee624d8dedf200  ../web/twitter.json
+3dc8b9b87800466e6f065560a8efe1081aec033bf939b1036d6c42bd00c73aad  ../web/whatwg-html-spec.html
