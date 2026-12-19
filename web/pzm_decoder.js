@@ -1,12 +1,13 @@
-// Clean-Room Reference JavaScript Universal Decoder for Prism (.pzm v1.0)
-// Conforms 100% to SPEC.md: Frozen 20-Opcode Acyclic ISA + All 8 FileFormulas + ChaCha20-Poly1305 AEAD + XOR Parity
-// (Canonical, PeeledDeflate, PeeledPNG+YCoCgR, PeeledZIP/Office, PeeledPDF/Flate, PeeledJPEG/DCT, PeeledJPEG/Spatial, PeeledTAR)
+// Clean-Room Reference JavaScript Universal Decoder for Prism (.pzm formats 1.0-1.2)
+// Follows SPEC.md: the 21-opcode acyclic ISA (0x00-0x13 frozen in 1.0, DctAdaptive 0x14 added in 1.2),
+// all 9 FileFormulas, ChaCha20-Poly1305 AEAD with PBKDF2 (1.0/1.1) or Argon2id (1.2) keys, and XOR parity
+// (Canonical, PeeledDeflate, PeeledPNG+YCoCgR, PeeledZIP/Office, PeeledPDF/Flate, PeeledJPEG/DCT, PeeledJPEG/Spatial, PeeledTAR, Spliced)
 
 const PZM_OPC_NAMES = [
   "Identity", "Rans4x8", "FieldLz", "Transpose", "FloatPlane", "Delta",
   "ZigZag", "XorPrev", "RleZero", "Bitpack", "DictGather", "SplitJoin",
   "StitchMask", "Paeth2D", "YCoCgR", "BcjX86", "BcjArm64", "ReplayDeflate",
-  "ContextRans", "DctSpatial"
+  "ContextRans", "DctSpatial", "DctAdaptive"
 ];
 
 const STREAM_CLASS_NAMES = [
@@ -17,6 +18,8 @@ const STREAM_CLASS_NAMES = [
 const PZM_FLAG_ENCRYPTED = 0x01;
 const PZM_FLAG_PARITY = 0x02;
 const PZM_FLAG_EXT_FS_METADATA = 0x04;
+const PZM_FLAG_KDF_ARGON2ID = 0x08;
+const PZM_KNOWN_FLAGS = 0x0F;
 const PZM_PBKDF2_ITERS = 32768;
 
 const MODE_TYPE_MASK = 0o170000;
@@ -405,7 +408,7 @@ function decodeDagRecipe(buf, state, limits = DEFAULT_LIMITS) {
   for (let i = 0; i < count; i++) {
     if (state.cur >= buf.length) throw pzmError("CORRUPT_ARCHIVE", "Unexpected EOF reading DAG opcode");
     const op = buf[state.cur++];
-    if (op > 0x13) throw pzmError("CORRUPT_ARCHIVE", "Unknown Prism opcode 0x" + op.toString(16));
+    if (op > 0x14) throw pzmError("CORRUPT_ARCHIVE", "Unknown Prism opcode 0x" + op.toString(16) + " (archive is corrupt or needs a newer Prism)");
     const outLen = readVarintU32(buf, state, maxVarint);
     const paramLen = readVarintNum(buf, state, maxVarint);
     if (paramLen > limits.maxRecipeBytes || state.cur - recipeStart + paramLen > limits.maxRecipeBytes) {
@@ -546,6 +549,16 @@ function validateNodeShapeAndDomain(n) {
       const bh = p[2] | (p[3] << 8);
       if (bw * bh * 128 !== n.outLen) {
         throw pzmError("CORRUPT_ARCHIVE", `DctSpatial dimensions ${bw}x${bh} do not match outLen ${n.outLen}`);
+      }
+      break;
+    }
+    case 0x14: { // DctAdaptive (format 1.2)
+      if (pLen !== 132) throw pzmError("CORRUPT_ARCHIVE", `DctAdaptive expects 132 params (got ${pLen})`);
+      if (inLen !== 1) throw pzmError("CORRUPT_ARCHIVE", `DctAdaptive expects 1 input (got ${inLen})`);
+      const bw = p[0] | (p[1] << 8);
+      const bh = p[2] | (p[3] << 8);
+      if (bw === 0 || bh === 0 || bw * bh * 128 !== n.outLen) {
+        throw pzmError("CORRUPT_ARCHIVE", `DctAdaptive dimensions ${bw}x${bh} do not match outLen ${n.outLen}`);
       }
       break;
     }
@@ -2238,6 +2251,14 @@ function executeClusterFrame(frame, limits = DEFAULT_LIMITS) {
         buf = dctSpatialDecode(res(n.inputs[0]), res(n.inputs[1]), res(n.inputs[2]), res(n.inputs[3]), res(n.inputs[4]), bw, bh, n.outLen);
         break;
       }
+      case 0x14: {
+        const bw = n.params[0] | (n.params[1] << 8);
+        const bh = n.params[2] | (n.params[3] << 8);
+        const quant = new Array(64);
+        for (let k = 0; k < 64; k++) quant[k] = n.params[4 + 2 * k] | (n.params[5 + 2 * k] << 8);
+        buf = dctAdaptiveDecode(res(n.inputs[0]), bw, bh, quant, n.outLen);
+        break;
+      }
       default: throw new Error("Unsupported opcode " + n.op);
     }
     outs.push(buf);
@@ -2346,7 +2367,21 @@ function decodeFormula(buf, st, limits = DEFAULT_LIMITS, depth = 0) {
     const suffixOffset = readVarintU32(buf, st, maxVarint), suffixLen = readVarintU32(buf, st, maxVarint), originalLen = readVarintU32(buf, st, maxVarint);
     return { kind: "PeeledTAR", tag: 7, gapBlobChunk, entries, suffixOffset, suffixLen, originalLen };
   }
-  throw pzmError("CORRUPT_ARCHIVE", "Unknown FileFormula tag " + tag);
+  if (tag === 8) {
+    const base = decodeFormula(buf, st, limits, depth + 1);
+    const n = readVarintNum(buf, st, maxVarint);
+    if (n > limits.maxChunkCount) throw pzmError("LIMIT_EXCEEDED", `Spliced insert count ${n} exceeds limit ${limits.maxChunkCount}`);
+    const inserts = [];
+    for (let i = 0; i < n; i++) {
+      const at = readVarintU32(buf, st, maxVarint);
+      const inner = decodeFormula(buf, st, limits, depth + 1);
+      const expectedLen = readVarintU32(buf, st, maxVarint);
+      inserts.push({ at, inner, expectedLen });
+    }
+    const originalLen = readVarintU32(buf, st, maxVarint);
+    return { kind: "Spliced", tag: 8, base, inserts, originalLen };
+  }
+  throw pzmError("CORRUPT_ARCHIVE", "Unknown FileFormula tag " + tag + " (archive is corrupt or needs a newer Prism)");
 }
 
 function collectFormulaChunks(f, out) {
@@ -2371,7 +2406,557 @@ function collectFormulaChunks(f, out) {
   } else if (f.tag === 7) {
     out.push(f.gapBlobChunk);
     for (const e of f.entries) collectFormulaChunks(e.innerFormula, out);
+  } else if (f.tag === 8) {
+    collectFormulaChunks(f.base, out);
+    for (const ins of f.inserts) collectFormulaChunks(ins.inner, out);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Format 1.2 additions: BLAKE2b + Argon2id (RFC 7693 / RFC 9106) for the
+// PZM_FLAG_KDF_ARGON2ID header, and the DctAdaptive (0x14) grid decoder.
+// 64-bit words are kept as (lo, hi) u32 pairs in Uint32Arrays.
+// ---------------------------------------------------------------------------
+
+const B2B_IV32 = new Uint32Array([
+  0xF3BCC908, 0x6A09E667, 0x84CAA73B, 0xBB67AE85, 0xFE94F82B, 0x3C6EF372, 0x5F1D36F1, 0xA54FF53A,
+  0xADE682D1, 0x510E527F, 0x2B3E6C1F, 0x9B05688C, 0xFB41BD6B, 0x1F83D9AB, 0x137E2179, 0x5BE0CD19,
+]);
+const B2B_SIGMA = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+  14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3,
+  11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4,
+  7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8,
+  9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13,
+  2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9,
+  12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11,
+  13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10,
+  6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5,
+  10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0,
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+  14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3,
+];
+
+function b2bAdd(v, a, lo, hi) {
+  const o0 = v[a] + lo;
+  v[a] = o0;
+  v[a + 1] = v[a + 1] + hi + (o0 >= 0x100000000 ? 1 : 0);
+}
+
+function b2bG(v, m, a, b, c, d, ix, iy) {
+  b2bAdd(v, a, v[b], v[b + 1]); b2bAdd(v, a, m[ix], m[ix + 1]);
+  let x0 = v[d] ^ v[a], x1 = v[d + 1] ^ v[a + 1];
+  v[d] = x1; v[d + 1] = x0;
+  b2bAdd(v, c, v[d], v[d + 1]);
+  x0 = v[b] ^ v[c]; x1 = v[b + 1] ^ v[c + 1];
+  v[b] = (x0 >>> 24) ^ (x1 << 8); v[b + 1] = (x1 >>> 24) ^ (x0 << 8);
+  b2bAdd(v, a, v[b], v[b + 1]); b2bAdd(v, a, m[iy], m[iy + 1]);
+  x0 = v[d] ^ v[a]; x1 = v[d + 1] ^ v[a + 1];
+  v[d] = (x0 >>> 16) ^ (x1 << 16); v[d + 1] = (x1 >>> 16) ^ (x0 << 16);
+  b2bAdd(v, c, v[d], v[d + 1]);
+  x0 = v[b] ^ v[c]; x1 = v[b + 1] ^ v[c + 1];
+  v[b] = (x1 >>> 31) ^ (x0 << 1); v[b + 1] = (x0 >>> 31) ^ (x1 << 1);
+}
+
+class Blake2b {
+  constructor(outLen) {
+    if (!(outLen >= 1 && outLen <= 64)) throw new Error("BLAKE2b output length must be 1..64");
+    this.h = new Uint32Array(B2B_IV32);
+    this.h[0] ^= 0x01010000 ^ outLen;
+    this.t = 0;
+    this.buf = new Uint8Array(128);
+    this.bufLen = 0;
+    this.outLen = outLen;
+    this.v = new Uint32Array(32);
+    this.m = new Uint32Array(32);
+  }
+  compress(last) {
+    const v = this.v, m = this.m, h = this.h, b = this.buf;
+    for (let i = 0; i < 32; i++) m[i] = b[4 * i] | (b[4 * i + 1] << 8) | (b[4 * i + 2] << 16) | (b[4 * i + 3] << 24);
+    for (let i = 0; i < 16; i++) { v[i] = h[i]; v[i + 16] = B2B_IV32[i]; }
+    v[24] ^= this.t >>> 0;
+    v[25] ^= Math.floor(this.t / 0x100000000);
+    if (last) { v[28] = ~v[28]; v[29] = ~v[29]; }
+    for (let r = 0; r < 12; r++) {
+      const s = r * 16;
+      const S = B2B_SIGMA;
+      b2bG(v, m, 0, 8, 16, 24, S[s] * 2, S[s + 1] * 2);
+      b2bG(v, m, 2, 10, 18, 26, S[s + 2] * 2, S[s + 3] * 2);
+      b2bG(v, m, 4, 12, 20, 28, S[s + 4] * 2, S[s + 5] * 2);
+      b2bG(v, m, 6, 14, 22, 30, S[s + 6] * 2, S[s + 7] * 2);
+      b2bG(v, m, 0, 10, 20, 30, S[s + 8] * 2, S[s + 9] * 2);
+      b2bG(v, m, 2, 12, 22, 24, S[s + 10] * 2, S[s + 11] * 2);
+      b2bG(v, m, 4, 14, 16, 26, S[s + 12] * 2, S[s + 13] * 2);
+      b2bG(v, m, 6, 8, 18, 28, S[s + 14] * 2, S[s + 15] * 2);
+    }
+    for (let i = 0; i < 16; i++) h[i] ^= v[i] ^ v[i + 16];
+  }
+  update(data) {
+    let off = 0;
+    while (off < data.length) {
+      if (this.bufLen === 128) {
+        this.t += 128;
+        this.compress(false);
+        this.bufLen = 0;
+      }
+      const take = Math.min(128 - this.bufLen, data.length - off);
+      this.buf.set(data.subarray(off, off + take), this.bufLen);
+      this.bufLen += take;
+      off += take;
+    }
+    return this;
+  }
+  digest() {
+    this.t += this.bufLen;
+    this.buf.fill(0, this.bufLen);
+    this.compress(true);
+    const out = new Uint8Array(this.outLen);
+    for (let i = 0; i < this.outLen; i++) out[i] = this.h[i >> 2] >>> (8 * (i & 3));
+    return out;
+  }
+}
+
+function blake2b(data, outLen = 64) { return new Blake2b(outLen).update(data).digest(); }
+
+function u32le(x) { return new Uint8Array([x & 255, (x >>> 8) & 255, (x >>> 16) & 255, (x >>> 24) & 255]); }
+
+// Argon2 variable-length hash H' (RFC 9106 section 3.3).
+function blake2bLong(outLen, parts) {
+  const first = new Blake2b(Math.min(outLen, 64)).update(u32le(outLen));
+  for (const p of parts) first.update(p);
+  if (outLen <= 64) return first.digest();
+  const out = new Uint8Array(outLen);
+  let v = first.digest();
+  out.set(v.subarray(0, 32), 0);
+  let pos = 32;
+  while (outLen - pos > 64) {
+    v = blake2b(v, 64);
+    out.set(v.subarray(0, 32), pos);
+    pos += 32;
+  }
+  out.set(blake2b(v, outLen - pos), pos);
+  return out;
+}
+
+const ARGON2_MAX_M_KIB = 1 << 20;
+const ARGON2_MAX_T_COST = 16;
+const ARGON2_MAX_LANES = 16;
+
+function validateArgon2Params(p) {
+  if (!(p.lanes >= 1 && p.lanes <= ARGON2_MAX_LANES && p.tCost >= 1 && p.tCost <= ARGON2_MAX_T_COST &&
+        p.mKib >= 8 * p.lanes && p.mKib <= ARGON2_MAX_M_KIB)) {
+    throw pzmError("CORRUPT_ARCHIVE", "Argon2id parameters out of range");
+  }
+}
+
+// v[a] = v[a] + v[b] + 2 * lo32(v[a]) * lo32(v[b])  (mod 2^64)
+function argonFBlaMka(v, a, b) {
+  const xl = v[a], yl = v[b];
+  const a0 = xl & 0xffff, a1 = xl >>> 16, b0 = yl & 0xffff, b1 = yl >>> 16;
+  const p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0;
+  const mid = (p00 >>> 16) + (p01 & 0xffff) + (p10 & 0xffff);
+  const plo = (((mid & 0xffff) << 16) | (p00 & 0xffff)) >>> 0;
+  const phi = a1 * b1 + (p01 >>> 16) + (p10 >>> 16) + (mid >>> 16);
+  const lo = xl + yl + plo * 2;
+  const carry = Math.floor(lo / 0x100000000);
+  v[a] = lo;
+  v[a + 1] = v[a + 1] + v[b + 1] + phi * 2 + carry;
+}
+
+function argonGB(v, a, b, c, d) {
+  argonFBlaMka(v, a, b);
+  let x0 = v[d] ^ v[a], x1 = v[d + 1] ^ v[a + 1];
+  v[d] = x1; v[d + 1] = x0;
+  argonFBlaMka(v, c, d);
+  x0 = v[b] ^ v[c]; x1 = v[b + 1] ^ v[c + 1];
+  v[b] = (x0 >>> 24) ^ (x1 << 8); v[b + 1] = (x1 >>> 24) ^ (x0 << 8);
+  argonFBlaMka(v, a, b);
+  x0 = v[d] ^ v[a]; x1 = v[d + 1] ^ v[a + 1];
+  v[d] = (x0 >>> 16) ^ (x1 << 16); v[d + 1] = (x1 >>> 16) ^ (x0 << 16);
+  argonFBlaMka(v, c, d);
+  x0 = v[b] ^ v[c]; x1 = v[b + 1] ^ v[c + 1];
+  v[b] = (x1 >>> 31) ^ (x0 << 1); v[b + 1] = (x0 >>> 31) ^ (x1 << 1);
+}
+
+// P over 16 u64 words given by u64 index; indices are doubled to u32 offsets.
+function argonP(v, i) {
+  argonGB(v, 2 * i[0], 2 * i[4], 2 * i[8], 2 * i[12]);
+  argonGB(v, 2 * i[1], 2 * i[5], 2 * i[9], 2 * i[13]);
+  argonGB(v, 2 * i[2], 2 * i[6], 2 * i[10], 2 * i[14]);
+  argonGB(v, 2 * i[3], 2 * i[7], 2 * i[11], 2 * i[15]);
+  argonGB(v, 2 * i[0], 2 * i[5], 2 * i[10], 2 * i[15]);
+  argonGB(v, 2 * i[1], 2 * i[6], 2 * i[11], 2 * i[12]);
+  argonGB(v, 2 * i[2], 2 * i[7], 2 * i[8], 2 * i[13]);
+  argonGB(v, 2 * i[3], 2 * i[4], 2 * i[9], 2 * i[14]);
+}
+
+const ARGON_ROWS = [], ARGON_COLS = [];
+for (let row = 0; row < 8; row++) {
+  const b = 16 * row;
+  ARGON_ROWS.push(Array.from({ length: 16 }, (_, k) => b + k));
+}
+for (let col = 0; col < 8; col++) {
+  const b = 2 * col;
+  ARGON_COLS.push([b, b + 1, b + 16, b + 17, b + 32, b + 33, b + 48, b + 49, b + 64, b + 65, b + 80, b + 81, b + 96, b + 97, b + 112, b + 113]);
+}
+
+const ARGON_R = new Uint32Array(256), ARGON_TMP = new Uint32Array(256);
+// next = P(prev ^ ref) ^ prev ^ ref (^ next when withXor); next may not alias prev/ref.
+function argonFill(prev, ref, next, withXor) {
+  const r = ARGON_R, tmp = ARGON_TMP;
+  for (let i = 0; i < 256; i++) r[i] = prev[i] ^ ref[i];
+  if (withXor) for (let i = 0; i < 256; i++) tmp[i] = r[i] ^ next[i];
+  else tmp.set(r);
+  for (const ix of ARGON_ROWS) argonP(r, ix);
+  for (const ix of ARGON_COLS) argonP(r, ix);
+  for (let i = 0; i < 256; i++) next[i] = tmp[i] ^ r[i];
+}
+
+// Argon2id v0x13. params = { mKib, tCost, lanes }.
+function argon2id(password, salt, secret, ad, params, outLen) {
+  validateArgon2Params(params);
+  const lanes = params.lanes, tCost = params.tCost;
+  const mPrime = 4 * lanes * Math.floor(params.mKib / (4 * lanes));
+  const laneLen = mPrime / lanes, segLen = laneLen / 4;
+  const h = new Blake2b(64);
+  for (const x of [lanes, outLen, params.mKib, tCost, 0x13, 2]) h.update(u32le(x));
+  for (const part of [password, salt, secret, ad]) { h.update(u32le(part.length)); h.update(part); }
+  const h0 = new Uint8Array(72);
+  h0.set(h.digest(), 0);
+  const mem = new Uint32Array(mPrime * 256);
+  const blk = (i) => mem.subarray(i * 256, i * 256 + 256);
+  for (let l = 0; l < lanes; l++) {
+    for (let j = 0; j < 2; j++) {
+      h0.set(u32le(j), 64); h0.set(u32le(l), 68);
+      const b = blake2bLong(1024, [h0]);
+      const dst = blk(l * laneLen + j);
+      for (let k = 0; k < 256; k++) dst[k] = b[4 * k] | (b[4 * k + 1] << 8) | (b[4 * k + 2] << 16) | (b[4 * k + 3] << 24);
+    }
+  }
+  const zero = new Uint32Array(256), input = new Uint32Array(256), addr = new Uint32Array(256), a2 = new Uint32Array(256);
+  const nextAddresses = () => {
+    input[12] = input[12] + 1;
+    argonFill(zero, input, a2, false);
+    argonFill(zero, a2, addr, false);
+  };
+  for (let pass = 0; pass < tCost; pass++) {
+    for (let slice = 0; slice < 4; slice++) {
+      for (let lane = 0; lane < lanes; lane++) {
+        const independent = pass === 0 && slice < 2;
+        if (independent) {
+          input.fill(0);
+          input[0] = pass; input[2] = lane; input[4] = slice; input[6] = mPrime; input[8] = tCost; input[10] = 2;
+        }
+        let start = 0;
+        if (pass === 0 && slice === 0) {
+          start = 2;
+          if (independent) nextAddresses();
+        }
+        const laneBase = lane * laneLen;
+        for (let i = start; i < segLen; i++) {
+          const col = slice * segLen + i;
+          const cur = laneBase + col;
+          const prev = col === 0 ? laneBase + laneLen - 1 : cur - 1;
+          let j1, j2;
+          if (independent) {
+            if (i % 128 === 0) nextAddresses();
+            j1 = addr[2 * (i % 128)]; j2 = addr[2 * (i % 128) + 1];
+          } else {
+            j1 = mem[prev * 256]; j2 = mem[prev * 256 + 1];
+          }
+          let refLane = j2 % lanes;
+          if (pass === 0 && slice === 0) refLane = lane;
+          const sameLane = refLane === lane;
+          let area;
+          if (pass === 0) {
+            if (slice === 0) area = i - 1;
+            else if (sameLane) area = slice * segLen + i - 1;
+            else area = slice * segLen - (i === 0 ? 1 : 0);
+          } else if (sameLane) area = laneLen - segLen + i - 1;
+          else area = laneLen - segLen - (i === 0 ? 1 : 0);
+          // rel = (j1 * j1) >> 32 computed exactly with 16-bit halves.
+          const a0 = j1 & 0xffff, a1 = j1 >>> 16;
+          const p00 = a0 * a0, p01 = a0 * a1;
+          const mid = (p00 >>> 16) + 2 * (p01 & 0xffff);
+          const relHi = a1 * a1 + 2 * (p01 >>> 16) + Math.floor(mid / 65536);
+          const rel = area - 1 - Math.floor((area * relHi) / 0x100000000);
+          const startPos = pass !== 0 && slice !== 3 ? (slice + 1) * segLen : 0;
+          const abs = (startPos + rel) % laneLen;
+          argonFill(blk(prev), blk(refLane * laneLen + abs), blk(cur), pass !== 0);
+        }
+      }
+    }
+  }
+  const c = new Uint32Array(blk(laneLen - 1));
+  for (let l = 1; l < lanes; l++) {
+    const last = blk(l * laneLen + laneLen - 1);
+    for (let k = 0; k < 256; k++) c[k] ^= last[k];
+  }
+  const cb = new Uint8Array(1024);
+  for (let k = 0; k < 256; k++) { const w = c[k]; cb[4 * k] = w; cb[4 * k + 1] = w >>> 8; cb[4 * k + 2] = w >>> 16; cb[4 * k + 3] = w >>> 24; }
+  return blake2bLong(outLen, [cb]);
+}
+
+// Parse and validate the container header (SPEC.md §2, §6.3).
+function parsePzmHeader(bytes) {
+  if (bytes.length < 8) throw pzmError("CORRUPT_ARCHIVE", "Archive too small");
+  if (bytes[0] !== 0x50 || bytes[1] !== 0x5A || bytes[2] !== 0x4D || bytes[3] !== 0x01) {
+    throw pzmError("CORRUPT_ARCHIVE", "Invalid PZM\x01 header magic");
+  }
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const flags = dv.getUint32(4, true);
+  if ((flags & ~PZM_KNOWN_FLAGS) !== 0) {
+    throw pzmError("UNSUPPORTED_FORMAT", "Unknown archive header flag bits (written by a newer Prism; update Prism to open it)");
+  }
+  const encrypted = (flags & PZM_FLAG_ENCRYPTED) !== 0;
+  if (!encrypted) {
+    if ((flags & PZM_FLAG_KDF_ARGON2ID) !== 0) throw pzmError("CORRUPT_ARCHIVE", "KDF flag set on an unencrypted archive");
+    return { flags, encrypted, salt: null, argon2: null, headerLen: 8 };
+  }
+  if (bytes.length < 24) throw pzmError("CORRUPT_ARCHIVE", "Encrypted archive truncated");
+  const salt = bytes.subarray(8, 24);
+  if ((flags & PZM_FLAG_KDF_ARGON2ID) === 0) return { flags, encrypted, salt, argon2: null, headerLen: 24 };
+  if (bytes.length < 36) throw pzmError("CORRUPT_ARCHIVE", "Encrypted archive truncated");
+  const argon2 = { mKib: dv.getUint32(24, true), tCost: dv.getUint32(28, true), lanes: dv.getUint32(32, true) };
+  validateArgon2Params(argon2);
+  return { flags, encrypted, salt, argon2, headerLen: 36 };
+}
+
+const PZM_KDF_AD = new TextEncoder().encode("PZM1-KDF");
+
+// Synchronous key derivation for either KDF.
+function derivePzmKey(header, passBytes) {
+  if (header.argon2) return argon2id(passBytes, header.salt, new Uint8Array(0), PZM_KDF_AD, header.argon2, 32);
+  return pbkdf2HmacSha256(passBytes, header.salt, PZM_PBKDF2_ITERS);
+}
+
+// --- DctAdaptive (0x14): port of prism-vm/src/dct_adaptive.rs (decoder only) ---
+
+const DCTA_RATE = [1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 7];
+const DCTA_MAX_EXP = 16;
+const DCTA_NZ_BUCKETS = 11, DCTA_MAG_BUCKETS = 8, DCTA_KGROUPS = 10, DCTA_DC_CTX = 6, DCTA_PB = 12;
+const DCTA_NAT2ZZ = [
+  0, 1, 5, 6, 14, 15, 27, 28, 2, 4, 7, 13, 16, 26, 29, 42, 3, 8, 12, 17, 25, 30, 41, 43, 9, 11,
+  18, 24, 31, 40, 44, 53, 10, 19, 23, 32, 39, 45, 52, 54, 20, 22, 33, 38, 46, 51, 55, 60, 21, 34,
+  37, 47, 50, 56, 59, 61, 35, 36, 48, 49, 57, 58, 62, 63,
+];
+const DCTA_ZZ2NAT = new Array(64);
+for (let i = 0; i < 64; i++) DCTA_ZZ2NAT[DCTA_NAT2ZZ[i]] = i;
+const DCTA_A0 = [5793, 8035, 7568, 6811, 5793, 4551, 3135, 1598];
+const DCTA_A1 = [5793, 6811, 3135, -1598, -5793, -8035, -7568, -4551];
+const DCTA_A6 = [5793, -6811, 3135, 1598, -5793, 8035, -7568, 4551];
+const DCTA_A7 = [5793, -8035, 7568, -6811, 5793, -4551, 3135, -1598];
+const DCTA_NB = DCTA_A7.map((v, u) => v + Math.trunc((v - DCTA_A6[u]) / 2));
+const DCTA_CB = DCTA_A0.map((v, u) => v - Math.trunc((DCTA_A1[u] - v) / 2));
+const DCTA_INNER = [];
+for (let k = 1; k < 64; k++) { const nat = DCTA_ZZ2NAT[k]; if (nat >> 3 >= 1 && (nat & 7) >= 1) DCTA_INNER.push(k); }
+const dctaZz = (r, c) => DCTA_NAT2ZZ[r * 8 + c];
+
+function dctaNzBucket(n) { return n <= 4 ? n : n <= 6 ? 5 : n <= 9 ? 6 : n <= 14 ? 7 : n <= 21 ? 8 : n <= 31 ? 9 : 10; }
+function dctaMagBucket(m) { return m === 0 ? 0 : m === 1 ? 1 : m === 2 ? 2 : m <= 4 ? 3 : m <= 8 ? 4 : m <= 16 ? 5 : m <= 40 ? 6 : 7; }
+function dctaPredBucket(p) {
+  return p === 0 ? 0 : p === 1 ? 1 : p === 2 ? 2 : p <= 4 ? 3 : p <= 8 ? 4 : p <= 16 ? 5 : p <= 32 ? 6 : p <= 64 ? 7 : p <= 128 ? 8 : p <= 256 ? 9 : 10;
+}
+function dctaKgroup(k) { return k === 0 ? 0 : k <= 2 ? 1 : k <= 5 ? 2 : k <= 9 ? 3 : k <= 14 ? 4 : k <= 20 ? 5 : k <= 27 ? 6 : k <= 35 ? 7 : k <= 48 ? 8 : 9; }
+function dctaSgn3(v) { return v === 0 ? 0 : v > 0 ? 1 : 2; }
+function dctaDivRound(n, d) {
+  if (d === 0) return 0;
+  const half = Math.trunc(d / 2);
+  return (n >= 0) === (d > 0) ? Math.trunc((n + half) / d) : Math.trunc((n - half) / d);
+}
+
+class DctaBits {
+  constructor(n) { this.p = new Uint16Array(n).fill(32768); this.n = new Uint8Array(n); }
+}
+
+class DctaDecoder {
+  constructor(buf) {
+    this.buf = buf; this.pos = 0; this.range = 0xFFFFFFFF; this.code = 0;
+    for (let i = 0; i < 5; i++) this.code = ((this.code << 8) | this.nextByte()) >>> 0;
+  }
+  nextByte() { const b = this.pos < this.buf.length ? this.buf[this.pos] : 0; this.pos++; return b; }
+  bit(m, i) {
+    const p = m.p[i];
+    const bound = (this.range >>> 16) * p;
+    let bit;
+    if (this.code < bound) { this.range = bound; bit = 0; }
+    else { this.code -= bound; this.range -= bound; bit = 1; }
+    const n = m.n[i];
+    const shift = DCTA_RATE[n];
+    if (n < DCTA_RATE.length - 1) m.n[i] = n + 1;
+    let np = bit === 0 ? p + ((65536 - p) >> shift) : p - (p >> shift);
+    if (np < 64) np = 64; else if (np > 65536 - 64) np = 65536 - 64;
+    m.p[i] = np;
+    while (this.range < 0x1000000) {
+      this.range = (this.range * 256) >>> 0;
+      this.code = ((this.code << 8) | this.nextByte()) >>> 0;
+    }
+    return bit;
+  }
+  overrun() { return Math.max(0, this.pos - this.buf.length); }
+}
+
+class DctaNum {
+  constructor(ctxs) {
+    this.exp = new DctaBits(ctxs * DCTA_MAX_EXP);
+    this.mantHi = new DctaBits(ctxs * DCTA_MAX_EXP);
+    this.mantLo = new DctaBits(DCTA_MAX_EXP * DCTA_MAX_EXP);
+  }
+  mag(d, ctx) {
+    let e = 1;
+    while (e < DCTA_MAX_EXP) {
+      if (d.bit(this.exp, ctx * DCTA_MAX_EXP + e - 1) === 0) break;
+      e++;
+    }
+    if (e === 1) return 1;
+    let v = 1;
+    const top = e - 2;
+    for (let b = top; b >= 0; b--) {
+      const bit = b === top ? d.bit(this.mantHi, ctx * DCTA_MAX_EXP + e - 1) : d.bit(this.mantLo, (e - 1) * DCTA_MAX_EXP + b);
+      v = v * 2 + bit;
+    }
+    return v;
+  }
+}
+
+function dctAdaptiveDecode(coded, bw, bh, quant, expectedLen) {
+  const blocks = bw * bh;
+  if (blocks === 0 || expectedLen !== blocks * 128) throw pzmError("CORRUPT_ARCHIVE", "DctAdaptive expected_len != blocks * 128");
+  if (coded.length === 0 || coded[0] !== 1) throw pzmError("CORRUPT_ARCHIVE", "DctAdaptive unknown stream version");
+  const d = new DctaDecoder(coded.subarray(1));
+  const fail = (msg) => { throw pzmError("CORRUPT_ARCHIVE", msg); };
+  const nzInt = new DctaBits(DCTA_NZ_BUCKETS * 64), nzEdge = new DctaBits(2 * DCTA_NZ_BUCKETS * 9 * 8);
+  const zero = new DctaBits(49 * DCTA_NZ_BUCKETS * DCTA_MAG_BUCKETS * 3), sign = new DctaBits(63 * 9);
+  const ac = new DctaNum(DCTA_KGROUPS * DCTA_MAG_BUCKETS * 4);
+  const ezero = new DctaBits(2 * 7 * 7 * DCTA_PB), esign = new DctaBits(2 * 7 * DCTA_PB * 3);
+  const edge = new DctaNum(2 * 7 * DCTA_PB * 16);
+  const dcZero = new DctaBits(DCTA_DC_CTX), dcSign = new DctaBits(DCTA_DC_CTX * 3), dcNum = new DctaNum(DCTA_DC_CTX);
+  const q = quant.map(x => Math.max(1, x));
+  const grid = new Int16Array(blocks * 64);
+  const nzi = new Uint8Array(blocks), nzt = new Uint8Array(blocks), nzl = new Uint8Array(blocks);
+  const g = (base, r, c) => grid[base + dctaZz(r, c)];
+
+  for (let by = 0; by < bh; by++) {
+    for (let bx = 0; bx < bw; bx++) {
+      const bi = by * bw + bx, base = bi * 64;
+      const hasN = by > 0, hasW = bx > 0;
+      const nb = hasN ? (bi - bw) * 64 : 0, wb = hasW ? (bi - 1) * 64 : 0, nwb = hasN && hasW ? (bi - bw - 1) * 64 : 0;
+
+      const predNz = hasN && hasW ? (nzi[bi - bw] + nzi[bi - 1] + 1) >> 1 : hasN ? nzi[bi - bw] : hasW ? nzi[bi - 1] : 0;
+      const nctx = dctaNzBucket(predNz) * 64;
+      let node = 1;
+      for (let b = 5; b >= 0; b--) node = (node << 1) | d.bit(nzInt, nctx + node);
+      const nz = node - 64;
+      if (nz > 49) fail("DctAdaptive interior count > 49");
+      nzi[bi] = nz;
+
+      let left = nz;
+      for (let idx = 0; idx < 49; idx++) {
+        const k = DCTA_INNER[idx];
+        if (left === 0) break;
+        const a = hasN ? Math.abs(grid[nb + k]) : 0;
+        const b = hasW ? Math.abs(grid[wb + k]) : 0;
+        const dd = hasN && hasW ? Math.abs(grid[nwb + k]) : 0;
+        const pm = hasN && hasW ? Math.floor((2 * a + 2 * b + dd + 2) / 5) : hasN ? a : hasW ? b : 0;
+        const mb = dctaMagBucket(pm);
+        const nat = DCTA_ZZ2NAT[k], r0 = nat >> 3, c0 = nat & 7;
+        let ib = 0;
+        if (c0 >= 2) ib += Math.abs(grid[base + dctaZz(r0, c0 - 1)]);
+        if (r0 >= 2) ib += Math.abs(grid[base + dctaZz(r0 - 1, c0)]);
+        const ibb = Math.min(ib, 2);
+        const nonzero = left === 49 - idx ? 1
+          : d.bit(zero, ((idx * DCTA_NZ_BUCKETS + dctaNzBucket(left)) * DCTA_MAG_BUCKETS + mb) * 3 + ibb);
+        if (nonzero === 0) continue;
+        left--;
+        const ibm = ib === 0 ? 0 : ib <= 2 ? 1 : ib <= 6 ? 2 : 3;
+        const mag = ac.mag(d, (dctaKgroup(k) * DCTA_MAG_BUCKETS + mb) * 4 + ibm);
+        const sn = hasN ? dctaSgn3(grid[nb + k]) : 0;
+        const sw = hasW ? dctaSgn3(grid[wb + k]) : 0;
+        const val = d.bit(sign, (k - 1) * 9 + sn * 3 + sw) === 1 ? -mag : mag;
+        if (val < -32768 || val > 32767) fail("DctAdaptive AC out of range");
+        grid[base + k] = val;
+      }
+      if (left > 0) fail("DctAdaptive interior count overrun");
+
+      for (let e = 0; e < 2; e++) {
+        const avail = e === 0 ? hasN : hasW;
+        const other = e === 0 ? nb : wb;
+        const posZz = (i) => e === 0 ? dctaZz(0, i) : dctaZz(i, 0);
+        const neighCnt = avail ? (e === 0 ? nzt[bi - bw] : nzl[bi - 1]) : 8;
+        const tb = ((e * DCTA_NZ_BUCKETS + dctaNzBucket(nz)) * 9 + neighCnt) * 8;
+        let cn = 1;
+        for (let b = 2; b >= 0; b--) cn = (cn << 1) | d.bit(nzEdge, tb + cn);
+        const cnt = cn - 8;
+        if (e === 0) nzt[bi] = cnt; else nzl[bi] = cnt;
+        let eleft = cnt;
+        for (let i = 1; i < 8; i++) {
+          const k = posZz(i);
+          if (eleft === 0) break;
+          let pred = 0, pb = DCTA_PB - 1;
+          if (avail) {
+            let sum = 0;
+            for (let j = 0; j < 8; j++) {
+              const rn = e === 0 ? j : i, cc = e === 0 ? i : j;
+              const z = dctaZz(rn, cc);
+              sum += g(other, rn, cc) * q[z] * DCTA_NB[j];
+              if (j >= 1) sum -= g(base, rn, cc) * q[z] * DCTA_CB[j];
+            }
+            pred = dctaDivRound(sum, DCTA_CB[0] * q[k]);
+            pb = dctaPredBucket(Math.abs(pred));
+          }
+          const nonzero = eleft === 8 - i ? 1 : d.bit(ezero, ((e * 7 + (i - 1)) * 7 + (eleft - 1)) * DCTA_PB + pb);
+          if (nonzero === 0) continue;
+          eleft--;
+          const ctx = (e * 7 + (i - 1)) * DCTA_PB + pb;
+          const om = avail ? Math.abs(grid[other + k]) : 0;
+          const omb = om === 0 ? 0 : om <= 2 ? 1 : om <= 8 ? 2 : 3;
+          const ia = e === 0 ? dctaZz(1, i) : dctaZz(i, 1);
+          const ip = e === 0 ? dctaZz(0, i - 1) : dctaZz(i - 1, 0);
+          let ib = Math.abs(grid[base + ia]);
+          if (i >= 2) ib += Math.abs(grid[base + ip]);
+          const ibm = ib === 0 ? 0 : ib <= 2 ? 1 : ib <= 8 ? 2 : 3;
+          const mag = edge.mag(d, (ctx * 4 + omb) * 4 + ibm);
+          const val = d.bit(esign, ctx * 3 + dctaSgn3(pred)) === 1 ? -mag : mag;
+          if (val < -32768 || val > 32767) fail("DctAdaptive edge out of range");
+          grid[base + k] = val;
+        }
+        if (eleft > 0) fail("DctAdaptive edge count overrun");
+      }
+
+      const dcFrom = (e) => {
+        const other = e === 0 ? nb : wb;
+        let sum = 0;
+        for (let j = 0; j < 8; j++) {
+          const r = e === 0 ? j : 0, cc = e === 0 ? 0 : j;
+          const z = dctaZz(r, cc);
+          sum += g(other, r, cc) * q[z] * DCTA_NB[j];
+          if (j >= 1) sum -= g(base, r, cc) * q[z] * DCTA_CB[j];
+        }
+        return dctaDivRound(sum, DCTA_CB[0] * q[0]);
+      };
+      let pred, dctx;
+      if (hasN && hasW) {
+        const pn = dcFrom(0), pw = dcFrom(1);
+        const df = Math.abs(pn - pw);
+        dctx = df <= 1 ? 0 : df <= 3 ? 1 : df <= 8 ? 2 : df <= 20 ? 3 : 4;
+        pred = Math.trunc((pn + pw) / 2);
+      } else if (hasN) { pred = dcFrom(0); dctx = 5; }
+      else if (hasW) { pred = dcFrom(1); dctx = 5; }
+      else { pred = 0; dctx = 5; }
+      pred = Math.max(-32768, Math.min(32767, pred));
+      let res = 0;
+      if (d.bit(dcZero, dctx) !== 0) {
+        const mag = dcNum.mag(d, dctx);
+        res = d.bit(dcSign, dctx * 3) === 1 ? -mag : mag;
+      }
+      if (Math.abs(res) > 32768) fail("DctAdaptive DC residual out of range");
+      grid[base] = pred + res; // Int16Array store wraps like `as i16`
+    }
+  }
+  if (d.overrun() > 4) throw pzmError("CORRUPT_ARCHIVE", "DctAdaptive stream truncated");
+  const out = new Uint8Array(expectedLen);
+  for (let i = 0; i < grid.length; i++) { out[2 * i] = grid[i] & 0xff; out[2 * i + 1] = (grid[i] >> 8) & 0xff; }
+  return out;
 }
 
 function normalizeOpenArgs(passphraseOrOptions, options) {
@@ -2404,11 +2989,10 @@ class PzmArchiveReader {
     this.limits = resolveLimits(options && options.limits);
     this.bytes = normalizeArchiveBytes(bytes);
     if (this.bytes.length < 36) throw pzmError("CORRUPT_ARCHIVE", "Archive too small");
-    if (this.bytes[0] !== 0x50 || this.bytes[1] !== 0x5A || this.bytes[2] !== 0x4D || this.bytes[3] !== 0x01) {
-      throw pzmError("CORRUPT_ARCHIVE", "Invalid PZM\x01 header magic");
-    }
+    const header = parsePzmHeader(this.bytes);
     const dv = new DataView(this.bytes.buffer, this.bytes.byteOffset, this.bytes.byteLength);
-    this.flags = dv.getUint32(4, true);
+    this.flags = header.flags;
+    this.kdf = header.argon2 ? "argon2id" : header.encrypted ? "pbkdf2" : null;
     this.encrypted = (this.flags & PZM_FLAG_ENCRYPTED) !== 0;
     this.hasParity = (this.flags & PZM_FLAG_PARITY) !== 0;
     this.hasExtMetadata = (this.flags & PZM_FLAG_EXT_FS_METADATA) !== 0;
@@ -2420,19 +3004,17 @@ class PzmArchiveReader {
       throw pzmError("CORRUPT_ARCHIVE", "options.aeadKey must be exactly 32 bytes");
     }
     if (this.encrypted) {
-      if (this.bytes.length < 52) throw pzmError("CORRUPT_ARCHIVE", "Encrypted archive truncated");
+      if (this.bytes.length < header.headerLen + 28) throw pzmError("CORRUPT_ARCHIVE", "Encrypted archive truncated");
       if (presetKey !== null) {
         this.aeadKey = new Uint8Array(presetKey);
       } else if (isMissingPassphrase(passphrase)) {
         throw authRequiredError();
       } else {
-        const passBytes = passphraseToBytes(passphrase);
-        const salt = this.bytes.subarray(8, 24);
-        this.aeadKey = pbkdf2HmacSha256(passBytes, salt, PZM_PBKDF2_ITERS);
+        this.aeadKey = derivePzmKey(header, passphraseToBytes(passphrase));
       }
     }
 
-    const headerLen = this.encrypted ? 24 : 8;
+    const headerLen = header.headerLen;
     const fstart = this.bytes.length - 28;
     if (this.bytes[fstart + 24] !== 0x4D || this.bytes[fstart + 25] !== 0x5A ||
         this.bytes[fstart + 26] !== 0x50 || this.bytes[fstart + 27] !== 0x01) {
@@ -2497,15 +3079,16 @@ class PzmArchiveReader {
     const { passphrase, options } = normalizeOpenArgs(passphraseOrOptions, rawOptions);
     const limits = resolveLimits(options && options.limits);
     const buf = normalizeArchiveBytes(bytes);
-    if (buf.length >= 8) {
-      const flags = new DataView(buf.buffer, buf.byteOffset, buf.byteLength).getUint32(4, true);
-      if ((flags & PZM_FLAG_ENCRYPTED) !== 0) {
-        if (buf.length < 52) throw pzmError("CORRUPT_ARCHIVE", "Encrypted archive truncated");
+    if (buf.length >= 36) {
+      const header = parsePzmHeader(buf);
+      if (header.encrypted) {
+        if (buf.length < header.headerLen + 28) throw pzmError("CORRUPT_ARCHIVE", "Encrypted archive truncated");
         if (isMissingPassphrase(passphrase)) throw authRequiredError();
         const passBytes = passphraseToBytes(passphrase);
-        const salt = buf.subarray(8, 24);
-        let key = await deriveAeadKeySubtle(passBytes, salt);
-        if (key === null) key = pbkdf2HmacSha256(passBytes, salt, PZM_PBKDF2_ITERS);
+        let key = null;
+        // WebCrypto has no Argon2id, so format-1.2 keys are derived in pure JS.
+        if (!header.argon2) key = await deriveAeadKeySubtle(passBytes, header.salt);
+        if (key === null) key = derivePzmKey(header, passBytes);
         return new PzmArchiveReader(buf, null, { ...(options || {}), limits, aeadKey: key });
       }
     }
@@ -2805,6 +3388,26 @@ class PzmArchiveReader {
       if (pos !== f.originalLen) throw new Error("PeeledTar total length mismatch");
       return out;
     }
+    if (f.tag === 8) {
+      const base = this.evalFormula(f.base, localCache);
+      const out = new Uint8Array(f.originalLen);
+      let pos = 0, prev = 0;
+      for (const ins of f.inserts) {
+        if (ins.at < prev || ins.at > base.length) throw pzmError("CORRUPT_ARCHIVE", "Spliced insert offset out of order or bounds");
+        const head = base.subarray(prev, ins.at);
+        if (pos + head.length > f.originalLen) throw pzmError("CORRUPT_ARCHIVE", "Spliced output exceeds original length");
+        out.set(head, pos); pos += head.length;
+        prev = ins.at;
+        const inner = this.evalFormula(ins.inner, localCache);
+        if (inner.length !== ins.expectedLen) throw pzmError("CORRUPT_ARCHIVE", "Spliced insert length mismatch");
+        if (pos + inner.length > f.originalLen) throw pzmError("CORRUPT_ARCHIVE", "Spliced output exceeds original length");
+        out.set(inner, pos); pos += inner.length;
+      }
+      const tail = base.subarray(prev);
+      if (pos + tail.length !== f.originalLen) throw pzmError("CORRUPT_ARCHIVE", "Spliced total length mismatch");
+      out.set(tail, pos);
+      return out;
+    }
     throw new Error("Unsupported formula");
   }
 
@@ -2912,6 +3515,7 @@ const PZM_DECODER_EXPORTS = {
   PZM_FLAG_ENCRYPTED,
   PZM_FLAG_PARITY,
   PZM_FLAG_EXT_FS_METADATA,
+  PZM_FLAG_KDF_ARGON2ID,
   isSafeRelativePath,
   sha256Hex,
   // Low-level verification helpers, exported for testing/independent audits.
@@ -2922,6 +3526,10 @@ const PZM_DECODER_EXPORTS = {
   // takes (key32, frameId, aadString, sealedBytes) and throws AUTH_FAILED
   // on any tag mismatch instead of returning unauthenticated plaintext.
   pbkdf2HmacSha256,
+  blake2b,
+  argon2id,
+  parsePzmHeader,
+  dctAdaptiveDecode,
   chacha20Block,
   poly1305Mac,
   aeadOpenFrame,

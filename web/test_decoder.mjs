@@ -347,18 +347,39 @@ if (!prismUsable) {
     expectThrow("tamper: flipped index-frame byte rejected", () =>
       new PzmArchiveReader(idxFlip, PASSWORD));
 
+    // 3e2. Format 1.2: new encrypted archives carry the Argon2id flag and
+    // cost parameters (36-byte header). The costs are bound into the key, so
+    // lowering them must fail authentication, and absurd values must be
+    // rejected before any memory is allocated.
+    const encFlags = encParityBytes.readUInt32LE(4);
+    const headerLen = (encFlags & 0x08) !== 0 ? 36 : 24;
+    check("format 1.2: new encrypted archive uses the Argon2id KDF flag", (encFlags & 0x08) !== 0,
+      "flags=0x" + encFlags.toString(16));
+    const tLow = Buffer.from(encParityBytes);
+    tLow.writeUInt32LE(1, 28);
+    expectThrow("tamper: lowered Argon2id time cost rejected (AUTH_FAILED)", () =>
+      new PzmArchiveReader(tLow, PASSWORD), (e) => e.code === "AUTH_FAILED");
+    const mHuge = Buffer.from(encParityBytes);
+    mHuge.writeUInt32LE(0x7FFFFFFF, 24);
+    expectThrow("tamper: oversized Argon2id memory cost rejected before allocating", () =>
+      new PzmArchiveReader(mHuge, PASSWORD), (e) => e.code === "CORRUPT_ARCHIVE");
+    const unknownFlag = Buffer.from(encParityBytes);
+    unknownFlag.writeUInt32LE(encFlags | 0x10, 4);
+    expectThrow("format: unknown header flag bit rejected with an upgrade hint", () =>
+      new PzmArchiveReader(unknownFlag, PASSWORD), (e) => e.code === "UNSUPPORTED_FORMAT");
+
     // 3f. Tamper: flip a ciphertext byte in the first cluster of the
     // NO-parity archive. Rejection is mandatory (CRC or AEAD); garbage out
-    // is a failure. Cluster 0 starts right after the 24-byte header.
+    // is a failure. Cluster 0 starts right after the header.
     const clusterFlip = Buffer.from(encPlainBytes);
-    clusterFlip[24] ^= 0x01;
+    clusterFlip[headerLen] ^= 0x01;
     expectThrow("tamper: flipped cluster byte (no parity) rejected", () =>
       new PzmArchiveReader(clusterFlip, PASSWORD));
 
     // 3g. Tamper: same flip in the PARITY archive must be healed by the XOR
     // parity stripe (over sealed frames) and then pass AEAD + SHA-256.
     const healedFlip = Buffer.from(encParityBytes);
-    healedFlip[24] ^= 0x01;
+    healedFlip[headerLen] ^= 0x01;
     try {
       const healed = new PzmArchiveReader(healedFlip, PASSWORD);
       verifyAllFiles("encrypted+parity (1 flipped cluster byte, healed)", healed);
@@ -373,13 +394,101 @@ if (!prismUsable) {
     check("encrypted+parity: parity record present", magicAt > 24, `magic at offset ${magicAt}`);
     if (magicAt > 24) {
       const doubleFlip = Buffer.from(encParityBytes);
-      doubleFlip[24] ^= 0x01; // cluster 0 ciphertext
+      doubleFlip[headerLen] ^= 0x01; // cluster 0 ciphertext
       doubleFlip[magicAt + 12] ^= 0x01; // first parity-stripe byte
       expectThrow("tamper: flipped cluster+parity bytes rejected", () =>
         new PzmArchiveReader(doubleFlip, PASSWORD));
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// ---------------------------------------------------------------------------
+console.log("");
+console.log("== format 1.2: conformance vectors (docs/conformance-vectors.json) ==");
+{
+  const conf = JSON.parse(readFileSync(path.join(repoRoot, "docs", "conformance-vectors.json"), "utf8"));
+  const hexBytes = (h) => Uint8Array.from(Buffer.from(h, "hex"));
+  const toHex = (b) => Buffer.from(b).toString("hex");
+  const blake = decoderExports.blake2b ? toHex(decoderExports.blake2b(Buffer.from("abc"), 64)) : "";
+  check("BLAKE2b-512(\"abc\") matches RFC 7693 Appendix A", blake.startsWith("ba80a53f981c4d0d6a2797b69f12f6e9"), blake.slice(0, 16) + "…");
+  const v = conf.crypto.argon2id_rfc9106_5_3;
+  const tag = toHex(decoderExports.argon2id(hexBytes(v.password_hex), hexBytes(v.salt_hex), hexBytes(v.secret_hex),
+    hexBytes(v.ad_hex), { mKib: v.m_kib, tCost: v.t_cost, lanes: v.lanes }, 32));
+  check("Argon2id matches RFC 9106 §5.3", tag === v.tag_hex, tag.slice(0, 16) + "…");
+  const k = conf.crypto.pzm_argon2id_archive_key;
+  const key = toHex(decoderExports.argon2id(Buffer.from(k.password_ascii), hexBytes(k.salt_hex), new Uint8Array(0),
+    Buffer.from(k.ad_ascii), { mKib: k.m_kib, tCost: k.t_cost, lanes: k.lanes }, 32));
+  check("Argon2id .pzm archive key vector", key === k.key_hex, key.slice(0, 16) + "…");
+  for (const h of conf.header_v1.valid) {
+    let ok = false, detail = "";
+    try {
+      const parsed = decoderExports.parsePzmHeader(hexBytes(h.hex));
+      ok = parsed.flags === h.flags && parsed.headerLen === h.data_offset;
+      detail = `data offset ${parsed.headerLen}`;
+    } catch (err) { detail = err.message; }
+    check(`header vector ${h.name} parses`, ok, detail);
+  }
+  for (const h of conf.header_v1.invalid) {
+    expectThrow(`header vector ${h.name} rejected`, () => decoderExports.parsePzmHeader(hexBytes(h.hex)));
+  }
+}
+
+console.log("");
+console.log("== format 1.2: DctAdaptive JPEGs and Spliced PDF images (generated at test time) ==");
+if (!prismBin) {
+  console.log("  SKIP  no prism binary (set PRISM_BIN) — format 1.2 archive section not run");
+} else {
+  const tmp12 = mkdtempSync(path.join(tmpdir(), "pzm-test12-"));
+  try {
+    // Inputs: the demo JPEGs (extracted by the JS decoder itself), plus a
+    // one-page PDF that embeds the progressive JPEG as a /DCTDecode image so
+    // the packer peels it into a Spliced formula.
+    const demo = new PzmArchiveReader(readFileSync(path.join(repoRoot, "samples", "demo_showcase.pzm")));
+    const src12 = path.join(tmp12, "src");
+    mkdirSync(src12);
+    let jpeg = null;
+    demo.files.forEach((f, i) => {
+      if (!/\.jpe?g$/i.test(f.path)) return;
+      const { bytes } = demo.extractFile(i);
+      writeFileSync(path.join(src12, path.basename(f.path)), bytes);
+      if (!jpeg || bytes.length > jpeg.length) jpeg = bytes;
+    });
+    const enc = (t) => Buffer.from(t, "latin1");
+    const parts = [enc("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")];
+    const offsets = [];
+    const obj = (n, body) => { offsets[n] = parts.reduce((a, b) => a + b.length, 0); parts.push(enc(`${n} 0 obj\n`), ...body, enc("\nendobj\n")); };
+    obj(1, [enc("<< /Type /Catalog /Pages 2 0 R >>")]);
+    obj(2, [enc("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")]);
+    obj(3, [enc("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>")]);
+    obj(4, [enc(`<< /Type /XObject /Subtype /Image /Width 64 /Height 64 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`), Buffer.from(jpeg), enc("\nendstream")]);
+    const content = "q 200 0 0 200 0 0 cm /Im0 Do Q";
+    obj(5, [enc(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`)]);
+    const xrefAt = parts.reduce((a, b) => a + b.length, 0);
+    let xref = "xref\n0 6\n0000000000 65535 f \n";
+    for (let n = 1; n <= 5; n++) xref += String(offsets[n]).padStart(10, "0") + " 00000 n \n";
+    parts.push(enc(xref + `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`));
+    writeFileSync(path.join(src12, "image.pdf"), Buffer.concat(parts));
+
+    const plain12 = path.join(tmp12, "l9.pzm");
+    const enc12 = path.join(tmp12, "l9-enc.pzm");
+    execFileSync(prismBin, ["pack", src12, plain12, "--level", "9"], { stdio: "ignore" });
+    execFileSync(prismBin, ["pack", src12, enc12, "--level", "9", "--password", PASSWORD, "--parity"], { stdio: "ignore" });
+    const r12 = new PzmArchiveReader(readFileSync(plain12));
+    check("format 1.2: L9 archive uses the DctAdaptive opcode",
+      r12.clusters.some((c) => (c.pipeline || "").includes("DctAdaptive")));
+    const hasSpliced = (f) => f && (f.tag === 8 || (f.entries || []).some((e) => hasSpliced(e.innerFormula)));
+    check("format 1.2: the PDF's JPEG is peeled into a Spliced formula",
+      r12.files.some((f) => f.path.endsWith("image.pdf") && hasSpliced(f.formula)));
+    verifyAllFiles("format 1.2 (L9)", r12);
+    const r12e = new PzmArchiveReader(readFileSync(enc12), PASSWORD);
+    check("format 1.2: encrypted archive derives its key with Argon2id", r12e.kdf === "argon2id", String(r12e.kdf));
+    verifyAllFiles("format 1.2 (L9, Argon2id + parity)", r12e);
+  } catch (err) {
+    check("format 1.2 archive section", false, err.message);
+  } finally {
+    rmSync(tmp12, { recursive: true, force: true });
   }
 }
 

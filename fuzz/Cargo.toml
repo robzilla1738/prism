@@ -1,0 +1,62 @@
+# Coverage-guided fuzz targets for cargo-fuzz (libFuzzer).
+#
+# This crate is outside the workspace so `cargo build` / `cargo test` never
+# need libfuzzer-sys. To run a target (needs a nightly toolchain and
+# `cargo install cargo-fuzz`):
+#
+#     cargo +nightly fuzz run stream_decode -- -max_total_time=600
+#
+# The same decoders are also covered by the dependency-free seeded mutation
+# suite in crates/prism-archive/tests/fuzz_formats.rs, which runs in CI.
+[package]
+name = "prism-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+prism-isa = { path = "../crates/prism-isa" }
+prism-vm = { path = "../crates/prism-vm" }
+prism-peel = { path = "../crates/prism-peel" }
+prism-archive = { path = "../crates/prism-archive" }
+
+[[bin]]
+name = "frame_decode"
+path = "fuzz_targets/frame_decode.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "stream_decode"
+path = "fuzz_targets/stream_decode.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "archive_verify"
+path = "fuzz_targets/archive_verify.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "formula_decode"
+path = "fuzz_targets/formula_decode.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "dct_adaptive_decode"
+path = "fuzz_targets/dct_adaptive_decode.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "peel_inputs"
+path = "fuzz_targets/peel_inputs.rs"
+test = false
+doc = false

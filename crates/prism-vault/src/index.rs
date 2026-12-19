@@ -245,7 +245,11 @@ pub(crate) fn index_file_size(vault_root: &Path) -> u64 {
 pub(crate) fn try_load_index(vault_root: &Path) -> Result<Option<ChunkIndex>> {
     let p = index_path(vault_root);
     match fs::read(&p) {
-        Ok(bytes) => Ok(Some(ChunkIndex::decode(&bytes)?)),
+        Ok(bytes) => {
+            let bytes = crate::stored::unwrap(bytes)
+                .map_err(|e| VaultError::CorruptIndex(format!("compressed index: {e}")))?;
+            Ok(Some(ChunkIndex::decode(&bytes)?))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
     }
@@ -256,7 +260,7 @@ pub(crate) fn save_index(vault_root: &Path, idx: &ChunkIndex) -> Result<()> {
     if let Some(parent) = p.parent() {
         fs::create_dir_all(parent)?;
     }
-    let bytes = idx.encode()?;
+    let bytes = crate::stored::wrap(&idx.encode()?);
     write_atomic(&p, &bytes, "idx")
 }
 
@@ -327,7 +331,12 @@ pub(crate) fn rebuild_index_from_packs(
                 pack_path: fe.path.clone(),
                 raw_len: fe.original_size,
             };
-            if idx.insert_if_absent(fe.sha256, loc) {
+            // `deltas/<target>.<base>` entries reconstruct `target`; the pack's
+            // own entry hash is the hash of the delta blob.
+            let key = crate::delta::parse_delta_path(&fe.path)
+                .map(|(target, _)| target)
+                .unwrap_or(fe.sha256);
+            if idx.insert_if_absent(key, loc) {
                 stats.chunks_indexed += 1;
             } else {
                 stats.duplicate_chunks_skipped += 1;

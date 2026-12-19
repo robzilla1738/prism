@@ -302,4 +302,4 @@ Use this checklist when building or auditing a clean-room `.pzm` decoder against
   memory/CPU (reference crate runs 50,000 seeded mutations with zero panics).
 - [ ] **v2 Readiness (Future Work):** Review `docs/V2-SPEC.md` before implementing any
   v2 envelope, capability negotiation, restart checkpoint, streaming record framing,
-  or `TokenTapeDeflate` (`0x14`) support.
+  or `TokenTapeDeflate` (`0x15`) support.

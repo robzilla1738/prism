@@ -15,8 +15,10 @@ not have a Prism reader.
 Prism is pursuing two goals: competitive general-purpose compression for
 standalone archives, and smaller revision histories through **Prism Vault**.
 The [benchmark report](lab/REPORT.md) includes both size wins and speed/size
-losses on small synthetic workloads. It does not establish a general advantage
-over ZIP, Zstandard, or deduplicating backup tools.
+losses on small synthetic workloads, and the [1.2 results](lab/RESULTS-1.2.md)
+add real-world corpora (Silesia, web assets, JPEGs, PDFs, revision histories).
+Prism wins clearly on containers, JPEGs and revision histories. As a plain
+byte-stream codec it beats gzip but not Zstandard or Brotli.
 
 ## Try it
 
@@ -54,8 +56,8 @@ Prism is licensed under [Apache License 2.0](LICENSE).
 
 | Crate | Attributes | Responsibility |
 | :--- | :--- | :--- |
-| `crates/prism-isa` | `#![no_std]`, `#![forbid(unsafe_code)]` | Frozen 20-opcode DAG model, `<5 µs` acyclic/memory verifier (`128 MiB` cap), RFC 8439 `ChaCha20-Poly1305` AEAD, `PBKDF2-HMAC-SHA256`, LEB128/ZigZag, CRC32, Adler32, SHA-256 |
-| `crates/prism-vm` | `#![no_std]`, `#![forbid(unsafe_code)]` | Universal 20-opcode DAG executor, 4-way unrolled L1-LUT rANS, `ContextRans` (`0x12`), 2D `DctSpatial` (`0x13` MED + Lakhani AC-slope predictor), Optimal DP `FieldLz` (Modes 0/1/2), `FloatPlane`, `YCoCgR`, `Paeth2D`, `BCJ`, `StitchMask`, 11-profile `O(1)`-reset `ReplayDeflate`, and Multi-Scan `SOF0`/`SOF1`/`SOF2` JPEG bit-exact replay |
+| `crates/prism-isa` | `#![no_std]`, `#![forbid(unsafe_code)]` | Frozen 21-opcode DAG model, `<5 µs` acyclic/memory verifier (`128 MiB` cap), RFC 8439 `ChaCha20-Poly1305` AEAD, `Argon2id` (RFC 9106) and legacy `PBKDF2-HMAC-SHA256` passphrase keys, LEB128/ZigZag, CRC32, Adler32, SHA-256 |
+| `crates/prism-vm` | `#![no_std]`, `#![forbid(unsafe_code)]` | Universal 21-opcode DAG executor, 4-way unrolled L1-LUT rANS, `ContextRans` (`0x12`), 2D `DctSpatial` (`0x13` MED + Lakhani AC-slope predictor), `DctAdaptive` (`0x14` range-coded JPEG coefficient model), Optimal DP `FieldLz` (Modes 0/1/2), `FloatPlane`, `YCoCgR`, `Paeth2D`, `BCJ`, `StitchMask`, 11-profile `O(1)`-reset `ReplayDeflate`, and Multi-Scan `SOF0`/`SOF1`/`SOF2` JPEG bit-exact replay |
 | `crates/prism-lift` | `#![forbid(unsafe_code)]` | Zero-schema Skeleton-Value structural lifter with 8-context line-prefix x 16-column delta predictors for JSON/JSONL, CSV, XML/SVG, and 3D `.obj`/STEP geometry |
 | `crates/prism-peel` | `#![forbid(unsafe_code)]` | 11-profile DEFLATE predictor, multi-stream PDF `/FlateDecode` peeler, multi-scan Baseline & Progressive (`SOF0`/`SOF1`/`SOF2`) JPEG peeler, POSIX `.tar` peeler, cross-filter PNG peeler, and `.zip`/`.docx`/`.xlsx` peeler with exact Never-Bloat Cost Guards |
 | `crates/prism-archive` | `#![forbid(unsafe_code)]` | Bounded-RAM `StreamingPackEngine`, multi-core parallel pre-peel & parallel cluster/PDF extraction, `<30 µs` analytical router (`--level 1..3`) + two-stage Optimal DP tournament (`--level 7..9`), AEAD + striped `PZMPAR01` XOR parity self-healing, and seek-based LRU `StreamArchiveReader` |
@@ -91,9 +93,44 @@ Prism is licensed under [Apache License 2.0](LICENSE).
 
 # Serve an archive locally over WebDAV and HTTP
 ./target/release/prism serve ./my_folder.pzm --addr 127.0.0.1:7960 --strict-range
+
+# Single-stream codec, like gzip/zstd (levels 1..9, stdin/stdout with -)
+./target/release/prism compress big.log big.log.pzs -6 -T 4
+./target/release/prism decompress big.log.pzs big.log.out
+tar cf - ./my_folder | ./target/release/prism compress - - -3 > my_folder.tar.pzs
 ```
 
-## What changed in v1.1.0 (this tree)
+## What changed in format 1.2 (branch `headline-improvements`)
+
+Full numbers, losses and reproduction steps: [`lab/RESULTS-1.2.md`](lab/RESULTS-1.2.md).
+Archives that use the new features need a 1.2 reader; 1.1 archives still open.
+
+- **Vault stores edits as deltas.** The peel guard now trial-compresses
+  instead of guessing, changed chunks are stored as deltas against the
+  parent snapshot, and manifests and the index are compressed. A 20-revision
+  Office/PDF history (20.4 MB) takes **2.48 MB**, against 18.9 MB for
+  restic at maximum compression and 4.07 MB for `tar | xz -9e`.
+- **JPEG recompression, 6.3% → 17.9%.** New opcode `DctAdaptive` (`0x14`)
+  on the 28 Lepton test images (`jpegtran -optimize`: 9.5%). Camera photos
+  shrink 21–31%. A few tiny or malformed JPEGs grow slightly or are stored.
+- **JPEGs inside PDFs** are recompressed through the new `Spliced` formula
+  (tag 8): 44 pdf.js test PDFs with photos come out 6.2% smaller.
+- **`prism compress` / `decompress`**: a `.pzs` single-stream codec with
+  levels 1–9, parallel blocks, bounded decode memory and CRC32 checks. On
+  Silesia it beats gzip at every level on size and decode speed (`-3` is
+  smaller and faster than `gzip -9`). **zstd is smaller and faster at every
+  comparable level and decodes about 4× faster; Brotli -11 wins on web
+  files.** See the chart in the results page.
+- **Argon2id passphrase keys** (64 MiB, t=3, p=4) for new encrypted
+  archives; PBKDF2 archives from 1.1 still open.
+- **Trust:** format 1.2 frozen in `SPEC.md` §6, six cargo-fuzz targets plus
+  a seeded mutation suite (100,000 cases per target, clean), and a browser
+  decoder (`web/pzm_decoder.js`) that reads every 1.2 feature. Clear
+  "needs a newer Prism" errors for unknown flags, opcodes and formulas.
+- **Speed:** slice-by-16 CRC32 and 16-byte match copies; lab-suite encodes
+  are up to 41% faster with identical output.
+
+## What changed in v1.1.0
 
 Wire-compatible with v1.0.0 archives (see `SPEC.md` §5); the moonshot status
 ledger is `ROADMAP.md`, the threat model is `SECURITY.md`.
@@ -135,18 +172,18 @@ Run `./lab/bench.sh` or `python3 lab/bench.py` (Python stdlib + installed CLI to
 | Family | Corpus | Raw | Best Prism | Best Competitor | bestΔ% |
 | --- | --- | ---: | ---: | ---: | ---: |
 | `single_file_codec` | `text_prose` | 287,914 | `prism-L9` 94,113 | `xz-6 (cli)` 91,948 | **+2.35% (loss)** |
-| `single_file_codec` | `source_like` | 94,908 | `prism-L9` 3,004 | `tar+xz-6 (stdlib)` 2,768 | **+8.53% (loss)** |
-| `single_file_codec` | `random_binary` | 262,144 | `prism-L1` 262,301 | `gzip-6 (cli)` 262,202 | **+0.04% (tie/loss)** |
-| `single_file_codec` | `repeated_pattern` | 524,288 | `prism-L6` 4,472 | `xz-6 (cli)` 4,656 | −3.95% |
-| `single_file_codec` | `mixed_desktop` | 261,423 | `prism-L3` 99,110 | `tar+xz-6 (stdlib)` 111,592 | −11.19% |
+| `single_file_codec` | `source_like` | 94,908 | `prism-L9` 3,004 | `brotli-6 (cli)` 2,654 | **+13.19% (loss)** |
+| `single_file_codec` | `random_binary` | 262,144 | `prism-L1` 262,301 | `brotli-6 (cli)` 262,149 | **+0.06% (loss)** |
+| `single_file_codec` | `repeated_pattern` | 524,288 | `prism-L6` 4,472 | `zstd-19 (cli)` 4,487 | −0.33% |
+| `single_file_codec` | `mixed_desktop` | 261,423 | `prism-L3` 99,110 | `7z-mx5 (cli)` 110,530 | −10.33% |
 | `container_structured` | `jsonl_telemetry` | 415,157 | `prism-L6` 29,504 | `xz-6 (cli)` 47,096 | −37.35% |
 | `container_structured` | `csv_numeric` | 285,345 | `prism-L6` 11,302 | `tar+xz-6 (stdlib)` 42,440 | −73.37% |
-| `container_structured` | `already_compressed_gz` | 97,880 | `prism-L6` 46,133 | `gzip-6 (cli)` 96,741 | −52.31% |
+| `container_structured` | `already_compressed_gz` | 97,880 | `prism-L6` 46,134 | `zstd-19 (cli)` 96,460 | −52.17% |
 | `container_structured` | `pdf_flate_bundle` | 87,807 | `prism-L9` 17,581 | `xz-6 (cli)` 54,200 | −67.56% |
 | `container_structured` | `zip_container_revisions` | 209,254 | `prism-L6` 48,168 | `tar+xz-6 (stdlib)` 63,712 | −24.40% |
-| `history_retention` | `project_history` | 1,442,580 | `prism-L9` 22,042 | `tar+xz-6 (stdlib)` 26,000 | −15.22% |
+| `history_retention` | `project_history` | 1,442,580 | `prism-L9` 22,042 | `7z-mx5 (cli)` 25,958 | −15.09% |
 
-Weighted geometric mean vs. best detected competitor: `single_file_codec` **0.9745** (`prism-L9`), `container_structured` **0.4813** (`prism-L9`), `history_retention` **0.8478** (`prism-L9`; vs. `separate_zips-6` at 216,505 B). Full throughput, IQR, peak RSS, range-read latency, and honest losses are in `lab/REPORT.md`. See `ROADMAP.md` for the remaining open gates (external `zstd`/`7z`/backup benchmarks, independent crypto/format audit, construction pilot).
+Weighted geometric mean vs. best detected competitor (this run had `zstd`, `brotli`, `7z` and `restic` installed): `single_file_codec` **0.9923** (`prism-L9`), `container_structured` **0.4814** (`prism-L9`), `history_retention` **0.8491** (`prism-L9`). Full throughput, IQR, peak RSS, range-read latency, and honest losses are in `lab/REPORT.md`. Larger real-world comparisons against gzip, Brotli, zstd, xz and restic are in [`lab/RESULTS-1.2.md`](lab/RESULTS-1.2.md). See `ROADMAP.md` for the remaining open gates (independent crypto/format audit, construction pilot).
 
 <details>
 <summary>Historical v1.0.0 numbers (not reproducible; superseded by Prism Lab)</summary>

@@ -31,6 +31,9 @@ both remain active product goals.
 | Mutation robustness | Unmeasured | **914 archive + 50k ISA + 6k lift + 24k peel: 0 panics, 0 silent-wrong** | `tests/adversarial.rs`, `prism-isa`, `lift_roundtrip.rs`, `peel_adversarial.rs` |
 | Cross-decoder agreement | JS untested vs Rust matrix | **12/12 cells, 147/147 checks (Rust↔JS↔WASM)** | `web/test_matrix.mjs`, `web/MATRIX.md` |
 | Vault incremental (1-byte edit, 10 MiB) | Whole-file (10.5 MiB) | **81,072 B delta (0.77%, 1 new / 134 reused)** | `prism-vault` FastCDC + canonical `PVCR\x01` |
+| Vault, 20-revision Office/PDF history (20.4 MB) | n/a | **2.48 MB (1.2)** | restic max 18.9 MB, `tar \| xz -9e` 4.07 MB (`lab/RESULTS-1.2.md` §1) |
+| JPEG recompression, 28 Lepton test images | 6.25% saved (1.1) | **17.89% saved (1.2)** | `DctAdaptive` 0x14; `jpegtran -optimize` 9.54% |
+| Stream codec on Silesia (`prism compress`) | n/a | **-9: 54.9 MB; -3: 64.1 MB at 17 MB/s** | Beats gzip; loses to zstd and Brotli on size and speed (`lab/RESULTS-1.2.md` §3) |
 | Decompression throughput (in-memory VM) | ~12.7 MiB/s reported (wild corpus) | **554 MiB/s prose L9, 1.67–2.06 GiB/s source L6/L9** | Pure safe-Rust VM; wild-corpus container replay still slower |
 
 The checked-in benchmark (`lab/REPORT.md`, commit `6d75008`, 3.78 MiB across
@@ -42,6 +45,11 @@ Prism still trails the best detected encoder on `text_prose` (+2.35%) and
 `source_like` (+8.53%), nearly ties `random_binary`
 (+0.04%), and encodes slower than gzip/Deflate on compressible corpora.
 Publish-the-losses is policy, not a footnote.
+
+The 1.2 rerun of the same suite (now with `zstd`, `brotli`, `7z` and
+`restic` installed) gives **0.9923**, **0.4814** and **0.8491**, with losses
+on `text_prose` (+2.35% vs xz), `source_like` (+13.19% vs brotli -6) and
+`random_binary` (+0.06%). Larger corpora are in `lab/RESULTS-1.2.md`.
 
 ## Phase status
 
@@ -60,6 +68,14 @@ Publish-the-losses is policy, not a footnote.
   compile-time Huffman tables, O(1) length/distance symbol encoding,
   JPEG replay emit batching — all exact-output (pack SHA-256 verified).
 - Peel: predictor/table reuse, early-abort profile probes, parser hardening.
+- 1.2: `.pzs` stream codec (`prism compress`/`decompress`), parallel
+  block encode, bounded decode memory, slice-by-16 CRC32, 16-byte match
+  copies. Measured against gzip/Brotli/zstd/xz on Silesia and web assets
+  (`lab/RESULTS-1.2.md` §3): beats gzip, **loses to zstd at every comparable
+  level (zstd decodes ~4× faster) and to Brotli -11 on web files**.
+- **Open:** level-9 encode is still 0.3 MB/s (60% hash-chain match finding;
+  needs a binary-tree finder); matching zstd needs a table-driven
+  multi-symbol entropy decoder (new frame type) and a separate fast parser.
 - Remaining known cost: predictor-guided DEFLATE/JPEG *replay* during decode
   (see Token Tape below) and pure-JS decode speed. Hardware SIMD remains
   future work; the portable safe-Rust oracle is the reference.
@@ -94,6 +110,11 @@ Publish-the-losses is policy, not a footnote.
   134 reused)**; +37 B insert on 4 MiB → **98.1% chunk reuse**; reframed
   `.docx` → **571 B (0.38% of v1 pack)**; 4-revision 22.27 MiB history:
   whole-file `22.87 MB` → raw CDC `7.51 MB` → canonical CDC **`6.50 MB`**.
+- 1.2: LZ-trial peel guard (1.1 rejected every first-seen PDF/Office
+  file), `PVDL` deltas against the parent snapshot (depth ≤ 8), compressed
+  manifests/index. 20-revision Office/PDF history: **2.48 MB** vs restic
+  max 18.9 MB and `tar | xz -9e` 4.07 MB. On a small 5-revision project a
+  single `prism pack -9` of all revisions is still smaller than the vault.
 - **Open (future):** encryption at rest, multi-writer locking, pack
   compaction, external `JpegDctHint` forwarding for lone JPEG grids,
   remote sync.
@@ -110,8 +131,15 @@ Publish-the-losses is policy, not a footnote.
   `prism-lift`, `prism-peel`, `prism-archive`, `prism-wasm`, and JS decoder.
 - Metadata preservation profiles (mode/mtime/empty dirs/symlinks) behind
   flag `0x04`, default no-overwrite unpack with case/Unicode collision checks.
-- **Open:** independent professional crypto/format audit; PBKDF2/Argon2id
-  agility via the drafted v2 authenticated envelope (`docs/V2-SPEC.md`).
+- 1.2: **Argon2id** passphrase keys (header flag `0x08`, cost stored in
+  the header and bounded before allocation; RFC 7693/9106 vectors and 60
+  random cases against argon2-cffi). PBKDF2 archives still open.
+- 1.2: six cargo-fuzz targets in `fuzz/` plus a seeded mutation suite
+  (`tests/fuzz_formats.rs`, 100,000 cases per target, no panics, hangs or
+  wrong output). **Not yet run under libFuzzer** (needs the nightly
+  toolchain).
+- **Open:** independent professional crypto/format audit; libFuzzer runs;
+  the full v2 authenticated envelope (`docs/V2-SPEC.md`).
 
 ### 06 — Construction-industry pilot — **Open (needs your data)**
 - The decisive experiment remains a blinded, multi-organization project
@@ -129,6 +157,10 @@ Publish-the-losses is policy, not a footnote.
   `prism-ffi` C ABI (`include/prism.h`, C99 smoke test, Python `ctypes`),
   offline `web/extractor.html` + `web/prism_sdk.mjs`, and 3-leg differential
   matrix (`147/147` checks, `web/MATRIX.md`).
+- 1.2: `SPEC.md` §6 freezes `DctAdaptive` (0x14), the `Spliced` formula
+  (tag 8), the Argon2id header and the `.pzs` stream; the JS decoder reads
+  all of it (81 decoder + 130 matrix checks; 28 JPEGs and 44 PDFs restored
+  byte for byte). 1.1 readers cannot open archives that use these features.
 - **Open:** unaffiliated third-party decoder written from the spec alone;
   second writer; formal standards venue.
 
@@ -147,14 +179,14 @@ Publish-the-losses is policy, not a footnote.
 
 ## Explicitly not done (no nerfs, no vapor)
 
-- No PBKDF2 iteration raise in v1 (would break v1.0 archives silently —
-  specified in `docs/V2-SPEC.md`).
+- No PBKDF2 iteration raise in v1 (would break v1.0 archives silently);
+  1.2 adds Argon2id behind a header flag instead.
 - No SIMD/GPU paths (portable safe-Rust oracle first; acceleration must be
   exact-output and separately dispatched).
 - No Vault encryption-at-rest, multi-writer locking, FUSE mounts, cloud sync,
-  external `zstd`/`7z`/backup benchmarks (tools not installed on runner),
   construction pilot results, or “industry standard” claim — until the
-  gates above pass.
+  gates above pass. External `zstd`/`brotli`/`xz`/`7z`/`restic` comparisons
+  now exist (`lab/RESULTS-1.2.md`) and show where Prism loses.
 - The original README wild-corpus benchmark tables are retained in git
   history for the v1.0.0 tag; they were **not reproducible from shipped
   materials** and are superseded by `lab/` numbers.

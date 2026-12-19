@@ -4,6 +4,7 @@
 extern crate alloc;
 
 pub mod archive_reader;
+pub mod dct_adaptive;
 pub mod dct_spatial;
 pub mod deflate_replay;
 pub mod jpeg_replay;
@@ -15,6 +16,7 @@ pub mod transforms;
 use alloc::vec::Vec;
 use prism_isa::{DagNode, DagRecipe, InputRef, IsaError, Opcode};
 
+use crate::dct_adaptive::{dct_adaptive_decode, dct_adaptive_encode};
 use crate::dct_spatial::{dct_spatial_decode, dct_spatial_encode};
 use crate::deflate_replay::replay_deflate_decode;
 use crate::lz::{
@@ -53,7 +55,7 @@ fn resolve_input<'a>(inp: InputRef, payload: &'a [u8], outs: &'a [Vec<u8>]) -> &
     }
 }
 
-/// Universal 20-Opcode Acyclic Dataflow VM (`#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`).
+/// Universal 21-Opcode Acyclic Dataflow VM (`#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`).
 pub fn execute_dag(recipe: &DagRecipe, payload: &[u8]) -> Result<Vec<u8>, IsaError> {
     recipe.verify(payload.len())?;
     let mut outputs: Vec<Vec<u8>> = Vec::with_capacity(recipe.nodes.len());
@@ -290,6 +292,18 @@ pub fn execute_dag(recipe: &DagRecipe, payload: &[u8]) -> Result<Vec<u8>, IsaErr
                     bh,
                     out_len,
                 )?
+            }
+            Opcode::DctAdaptive => {
+                if node.inputs.len() != 1 || node.params.len() != 132 {
+                    return Err(IsaError::CorruptStream("DctAdaptive expects 1 input and 132 param bytes"));
+                }
+                let bw = u16::from_le_bytes([node.params[0], node.params[1]]) as usize;
+                let bh = u16::from_le_bytes([node.params[2], node.params[3]]) as usize;
+                let mut quant = [0u16; 64];
+                for (k, q) in quant.iter_mut().enumerate() {
+                    *q = u16::from_le_bytes([node.params[4 + 2 * k], node.params[5 + 2 * k]]);
+                }
+                dct_adaptive_decode(resolve_input(node.inputs[0], payload, &outputs), bw, bh, &quant, out_len)?
             }
         };
         outputs.push(result);
@@ -625,6 +639,26 @@ impl FrameBuilder {
             params,
             alloc::vec![s0, s1, s2, s3, n4],
         ))
+    }
+
+    /// `DctAdaptive` (`0x14`) node over one component grid band. Returns
+    /// `None` if the grid cannot be coded (bad size).
+    pub fn add_dct_adaptive_subgraph(
+        &mut self,
+        grid_le: &[u8],
+        blocks_w: u16,
+        blocks_h: u16,
+        quant: &[u16; 64],
+    ) -> Option<InputRef> {
+        let coded = dct_adaptive_encode(grid_le, blocks_w as usize, blocks_h as usize, quant)?;
+        let s0 = self.add_raw_slice(&coded);
+        let mut params = alloc::vec![0u8; 132];
+        params[0..2].copy_from_slice(&blocks_w.to_le_bytes());
+        params[2..4].copy_from_slice(&blocks_h.to_le_bytes());
+        for (k, q) in quant.iter().enumerate() {
+            params[4 + 2 * k..6 + 2 * k].copy_from_slice(&q.to_le_bytes());
+        }
+        Some(self.add_node(Opcode::DctAdaptive, grid_le.len(), params, alloc::vec![s0]))
     }
 
     pub fn finish(self) -> Vec<u8> {

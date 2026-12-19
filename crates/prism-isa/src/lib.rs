@@ -3,6 +3,7 @@
 
 extern crate alloc;
 
+pub mod argon2;
 pub mod crypto;
 
 use alloc::string::String;
@@ -25,8 +26,16 @@ pub const PZM_FLAG_PARITY: u32 = 0x0000_0002;
 /// (directories `0o040000`, symlinks `0o120000`, full mode bits, and `mtime`) in `FileEntry`.
 pub const PZM_FLAG_EXT_FS_METADATA: u32 = 0x0000_0004;
 /// Bitmask of all defined header flag bits in `.pzm` v1.0 / v1.1.
+/// Format 1.2: the passphrase key is derived with Argon2id instead of
+/// PBKDF2-HMAC-SHA256. Only valid together with [`PZM_FLAG_ENCRYPTED`]; the
+/// 16-byte salt is followed by `m_kib:u32le t_cost:u32le lanes:u32le`.
+pub const PZM_FLAG_KDF_ARGON2ID: u32 = 0x0000_0008;
 pub const PZM_KNOWN_FLAGS: u32 =
-    PZM_FLAG_ENCRYPTED | PZM_FLAG_PARITY | PZM_FLAG_EXT_FS_METADATA;
+    PZM_FLAG_ENCRYPTED | PZM_FLAG_PARITY | PZM_FLAG_EXT_FS_METADATA | PZM_FLAG_KDF_ARGON2ID;
+/// Argon2id cost written into new encrypted archives: 64 MiB, 3 passes,
+/// 4 lanes (RFC 9106 section 4, second recommended option).
+pub const PZM_ARGON2_DEFAULT: argon2::Argon2Params =
+    argon2::Argon2Params { m_kib: 64 * 1024, t_cost: 3, lanes: 4 };
 /// Default PBKDF2-HMAC-SHA256 iteration count for `--password` key derivation.
 pub const PZM_PBKDF2_ITERS: u32 = 32_768;
 /// Reserved AEAD frame id for the Directory Index frame (`0xFFFF_FFFF`).
@@ -58,17 +67,22 @@ pub fn validate_cluster_frame_id(frame_id: u32) -> Result<u32, IsaError> {
 #[inline]
 pub fn validate_flags(flags: u32) -> Result<u32, IsaError> {
     if (flags & !PZM_KNOWN_FLAGS) != 0 {
-        return Err(IsaError::CorruptStream("unknown archive header flag bits"));
+        return Err(IsaError::CorruptStream(
+            "unknown archive header flag bits (written by a newer Prism; update Prism to open it)",
+        ));
     }
     Ok(flags)
 }
 
-/// Parsed `.pzm` v1 container header (`8` bytes plaintext, `24` bytes encrypted).
+/// Parsed `.pzm` v1 container header (`8` bytes plaintext, `24` bytes encrypted
+/// with PBKDF2, `36` bytes encrypted with Argon2id).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeaderV1 {
     pub flags: u32,
     pub salt: Option<[u8; 16]>,
-    /// Byte offset immediately following the header (and salt, if encrypted): `8` or `24`.
+    /// Argon2id cost when [`PZM_FLAG_KDF_ARGON2ID`] is set.
+    pub argon2: Option<argon2::Argon2Params>,
+    /// Byte offset immediately following the header: `8`, `24` or `36`.
     pub data_offset: usize,
 }
 
@@ -87,13 +101,44 @@ impl HeaderV1 {
     pub fn has_ext_fs_metadata(&self) -> bool {
         (self.flags & PZM_FLAG_EXT_FS_METADATA) != 0
     }
+
+    /// Derive the archive's ChaCha20-Poly1305 key from `passphrase`, using
+    /// Argon2id when the header says so and PBKDF2-HMAC-SHA256 otherwise.
+    /// Returns `Ok(None)` for unencrypted archives.
+    pub fn derive_key(&self, passphrase: &[u8]) -> Result<Option<[u8; 32]>, IsaError> {
+        let Some(salt) = self.salt else { return Ok(None) };
+        let mut key = [0u8; 32];
+        if let Some(p) = self.argon2 {
+            argon2::argon2id(passphrase, &salt, &[], b"PZM1-KDF", p, &mut key)?;
+        } else {
+            key = crypto::pbkdf2_hmac_sha256(passphrase, &salt, PZM_PBKDF2_ITERS);
+        }
+        Ok(Some(key))
+    }
+}
+
+/// Serialize a container header (inverse of [`parse_header_v1`]).
+pub fn write_header_v1(flags: u32, salt: Option<&[u8; 16]>, argon2: Option<argon2::Argon2Params>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(36);
+    out.extend_from_slice(&PZM_MAGIC_HEAD);
+    out.extend_from_slice(&flags.to_le_bytes());
+    if let Some(s) = salt {
+        out.extend_from_slice(s);
+        if let Some(p) = argon2 {
+            out.extend_from_slice(&p.m_kib.to_le_bytes());
+            out.extend_from_slice(&p.t_cost.to_le_bytes());
+            out.extend_from_slice(&p.lanes.to_le_bytes());
+        }
+    }
+    out
 }
 
 /// Parse and strictly validate a `.pzm` v1 container header.
 ///
 /// Rejects truncated headers, invalid magic bytes, and unknown flag bits outside
 /// [`PZM_KNOWN_FLAGS`]. When [`PZM_FLAG_ENCRYPTED`] is set, requires all 24 bytes
-/// (`magic[4] || flags[4] || salt[16]`).
+/// (`magic[4] || flags[4] || salt[16]`), and 36 with [`PZM_FLAG_KDF_ARGON2ID`]
+/// (`|| m_kib[4] || t_cost[4] || lanes[4]`, bounds-checked).
 pub fn parse_header_v1(bytes: &[u8]) -> Result<HeaderV1, IsaError> {
     if bytes.len() < 8 {
         return Err(IsaError::UnexpectedEof);
@@ -103,24 +148,27 @@ pub fn parse_header_v1(bytes: &[u8]) -> Result<HeaderV1, IsaError> {
     }
     let flags = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
     validate_flags(flags)?;
-    if (flags & PZM_FLAG_ENCRYPTED) != 0 {
-        if bytes.len() < 24 {
-            return Err(IsaError::UnexpectedEof);
+    if (flags & PZM_FLAG_ENCRYPTED) == 0 {
+        if (flags & PZM_FLAG_KDF_ARGON2ID) != 0 {
+            return Err(IsaError::CorruptStream("KDF flag set on an unencrypted archive"));
         }
-        let mut salt = [0u8; 16];
-        salt.copy_from_slice(&bytes[8..24]);
-        Ok(HeaderV1 {
-            flags,
-            salt: Some(salt),
-            data_offset: 24,
-        })
-    } else {
-        Ok(HeaderV1 {
-            flags,
-            salt: None,
-            data_offset: 8,
-        })
+        return Ok(HeaderV1 { flags, salt: None, argon2: None, data_offset: 8 });
     }
+    if bytes.len() < 24 {
+        return Err(IsaError::UnexpectedEof);
+    }
+    let mut salt = [0u8; 16];
+    salt.copy_from_slice(&bytes[8..24]);
+    if (flags & PZM_FLAG_KDF_ARGON2ID) == 0 {
+        return Ok(HeaderV1 { flags, salt: Some(salt), argon2: None, data_offset: 24 });
+    }
+    if bytes.len() < 36 {
+        return Err(IsaError::UnexpectedEof);
+    }
+    let rd = |o: usize| u32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]);
+    let p = argon2::Argon2Params { m_kib: rd(24), t_cost: rd(28), lanes: rd(32) };
+    p.validate()?;
+    Ok(HeaderV1 { flags, salt: Some(salt), argon2: Some(p), data_offset: 36 })
 }
 
 /// Hard memory cap (128 MiB) enforced by the zero-trust DAG verifier per cluster decode.
@@ -184,7 +232,7 @@ impl Default for DecodeLimits {
     }
 }
 
-/// Frozen 20-Opcode Acyclic Vector Dataflow Instruction Set (`0x00..=0x13`) for Prism v1.0.
+/// Acyclic Vector Dataflow Instruction Set: the frozen v1.0 opcodes `0x00..=0x13` plus `0x14` (`DctAdaptive`, added in format 1.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Opcode {
@@ -228,6 +276,8 @@ pub enum Opcode {
     ContextRans = 0x12,
     /// `0x13`: 2D Spatial-DCT (`8x8` quantized `i16` block grid) Lakhani/MED neighbor predictor & context inverse (`params = [blocks_w: u16_le, blocks_h: u16_le]`, `5` inputs).
     DctSpatial = 0x13,
+    /// `0x14`: Adaptive binary arithmetic DCT grid decoder with block-edge prediction (`params = [blocks_w: u16_le, blocks_h: u16_le, quant: 64 x u16_le zigzag]`, `1` input).
+    DctAdaptive = 0x14,
 }
 
 impl Opcode {
@@ -253,6 +303,7 @@ impl Opcode {
             0x11 => Some(Self::ReplayDeflate),
             0x12 => Some(Self::ContextRans),
             0x13 => Some(Self::DctSpatial),
+            0x14 => Some(Self::DctAdaptive),
             _ => None,
         }
     }
@@ -279,6 +330,7 @@ impl Opcode {
             Self::ReplayDeflate => "ReplayDeflate",
             Self::ContextRans => "ContextRans",
             Self::DctSpatial => "DctSpatial",
+            Self::DctAdaptive => "DctAdaptive",
         }
     }
 }
@@ -330,7 +382,11 @@ impl fmt::Display for IsaError {
         match self {
             Self::UnexpectedEof => write!(f, "unexpected end of buffer"),
             Self::InvalidMagic => write!(f, "invalid .pzm magic bytes"),
-            Self::UnknownOpcode(op) => write!(f, "unknown Prism ISA opcode 0x{:02X}", op),
+            Self::UnknownOpcode(op) => write!(
+                f,
+                "unknown Prism ISA opcode 0x{:02X} (archive is corrupt or needs a newer Prism)",
+                op
+            ),
             Self::EmptyDag => write!(f, "DAG recipe contains zero nodes"),
             Self::TooManyNodes(n) => write!(f, "DAG node count {} exceeds cap {}", n, MAX_DAG_NODES),
             Self::TooManyInputs(n) => write!(f, "node input count {} exceeds cap {}", n, MAX_NODE_INPUTS),
@@ -522,6 +578,22 @@ impl DagRecipe {
                         }
                     }
                 }
+                Opcode::DctAdaptive => {
+                    if node.params.len() != 132 {
+                        Some("DctAdaptive expects 132 param bytes")
+                    } else {
+                        let bw = u16::from_le_bytes([node.params[0], node.params[1]]) as u64;
+                        let bh = u16::from_le_bytes([node.params[2], node.params[3]]) as u64;
+                        if bw == 0 || bh == 0 {
+                            Some("DctAdaptive dimensions must be >= 1")
+                        } else {
+                            match bw.checked_mul(bh).and_then(|b| b.checked_mul(128)) {
+                                Some(eb) if eb == node.out_len as u64 => None,
+                                _ => Some("DctAdaptive out_len != blocks_w * blocks_h * 128"),
+                            }
+                        }
+                    }
+                }
                 Opcode::FieldLz => {
                     let mode = node.params.first().copied().unwrap_or(0);
                     match mode {
@@ -559,7 +631,7 @@ impl DagRecipe {
                 Opcode::Identity | Opcode::Rans4x8 | Opcode::Transpose | Opcode::FloatPlane
                 | Opcode::Delta | Opcode::ZigZag | Opcode::XorPrev | Opcode::RleZero
                 | Opcode::Bitpack | Opcode::YCoCgR | Opcode::BcjX86 | Opcode::BcjArm64
-                | Opcode::ContextRans => node.inputs.len() == 1,
+                | Opcode::ContextRans | Opcode::DctAdaptive => node.inputs.len() == 1,
                 Opcode::DictGather | Opcode::Paeth2D | Opcode::ReplayDeflate => {
                     node.inputs.len() == 2
                 }
@@ -870,9 +942,48 @@ pub fn crc32_ieee(data: &[u8]) -> u32 {
     crc32_update(0, data)
 }
 
+/// Slice-by-16 tables: `CRC32_SLICE[k][b]` is the CRC of byte `b` followed by
+/// `k` zero bytes. Same polynomial and results as the bytewise table.
+const CRC32_SLICE: [[u32; 256]; 16] = {
+    let mut t = [[0u32; 256]; 16];
+    t[0] = CRC32_TABLE;
+    let mut k = 1;
+    while k < 16 {
+        let mut i = 0;
+        while i < 256 {
+            let prev = t[k - 1][i];
+            t[k][i] = (prev >> 8) ^ CRC32_TABLE[(prev & 0xFF) as usize];
+            i += 1;
+        }
+        k += 1;
+    }
+    t
+};
+
 pub fn crc32_update(init: u32, data: &[u8]) -> u32 {
     let mut crc = !init;
-    for &b in data {
+    let mut chunks = data.chunks_exact(16);
+    for c in &mut chunks {
+        let a = crc ^ u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+        let t = &CRC32_SLICE;
+        crc = t[15][(a & 0xFF) as usize]
+            ^ t[14][((a >> 8) & 0xFF) as usize]
+            ^ t[13][((a >> 16) & 0xFF) as usize]
+            ^ t[12][(a >> 24) as usize]
+            ^ t[11][c[4] as usize]
+            ^ t[10][c[5] as usize]
+            ^ t[9][c[6] as usize]
+            ^ t[8][c[7] as usize]
+            ^ t[7][c[8] as usize]
+            ^ t[6][c[9] as usize]
+            ^ t[5][c[10] as usize]
+            ^ t[4][c[11] as usize]
+            ^ t[3][c[12] as usize]
+            ^ t[2][c[13] as usize]
+            ^ t[1][c[14] as usize]
+            ^ t[0][c[15] as usize];
+    }
+    for &b in chunks.remainder() {
         let idx = ((crc ^ (b as u32)) & 0xFF) as usize;
         crc = (crc >> 8) ^ CRC32_TABLE[idx];
     }
@@ -1264,7 +1375,7 @@ mod tests {
             Ok(PZM_FLAG_EXT_FS_METADATA)
         );
         assert_eq!(validate_flags(PZM_KNOWN_FLAGS), Ok(PZM_KNOWN_FLAGS));
-        for bad_bit in [0x0000_0008u32, 0x0000_0010, 0x8000_0000, 0xFFFF_FFF8] {
+        for bad_bit in [0x0000_0010u32, 0x0000_0020, 0x8000_0000, 0xFFFF_FFF0] {
             assert!(matches!(
                 validate_flags(bad_bit),
                 Err(IsaError::CorruptStream(_))
@@ -1289,6 +1400,7 @@ mod tests {
             Ok(HeaderV1 {
                 flags: 0,
                 salt: None,
+                argon2: None,
                 data_offset: 8,
             })
         );
@@ -1313,10 +1425,26 @@ mod tests {
         assert!(h.is_encrypted());
         assert_eq!(h.salt, Some([0xAAu8; 16]));
         assert_eq!(h.data_offset, 24);
+        assert_eq!(h.argon2, None);
+        // KDF flag without encryption is rejected.
+        let mut bad = vec![];
+        bad.extend_from_slice(&PZM_MAGIC_HEAD);
+        bad.extend_from_slice(&PZM_FLAG_KDF_ARGON2ID.to_le_bytes());
+        assert!(matches!(parse_header_v1(&bad), Err(IsaError::CorruptStream(_))));
+        // Argon2id header round-trips; truncated params and absurd cost are rejected.
+        let a = write_header_v1(PZM_FLAG_ENCRYPTED | PZM_FLAG_KDF_ARGON2ID, Some(&[7u8; 16]), Some(PZM_ARGON2_DEFAULT));
+        assert_eq!(a.len(), 36);
+        let h = parse_header_v1(&a).unwrap();
+        assert_eq!((h.argon2, h.data_offset, h.salt), (Some(PZM_ARGON2_DEFAULT), 36, Some([7u8; 16])));
+        assert_eq!(parse_header_v1(&a[..35]), Err(IsaError::UnexpectedEof));
+        let mut huge = a.clone();
+        huge[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(matches!(parse_header_v1(&huge), Err(IsaError::CorruptStream(_))));
+        assert_eq!(write_header_v1(PZM_FLAG_ENCRYPTED, Some(&[0xAA; 16]), None), enc);
         // Unknown flags rejected.
         let mut bad = vec![];
         bad.extend_from_slice(&PZM_MAGIC_HEAD);
-        bad.extend_from_slice(&0x0000_0008u32.to_le_bytes());
+        bad.extend_from_slice(&0x0000_0010u32.to_le_bytes());
         assert!(matches!(
             parse_header_v1(&bad),
             Err(IsaError::CorruptStream(_))
@@ -1555,8 +1683,8 @@ mod tests {
         let mut out = String::new();
         out.push_str("{\n");
         out.push_str("  \"schema\": \"prism-conformance-vectors/1\",\n");
-        out.push_str("  \"format_version\": \"1.1.0\",\n");
-        out.push_str("  \"isa_opcodes\": 20,\n");
+        out.push_str("  \"format_version\": \"1.2.0\",\n");
+        out.push_str("  \"isa_opcodes\": 21,\n");
 
         // 1. Varint & ZigZag
         out.push_str("  \"varint\": {\n");
@@ -1618,7 +1746,8 @@ mod tests {
             ("parity", [PZM_MAGIC_HEAD.as_slice(), &PZM_FLAG_PARITY.to_le_bytes()].concat(), PZM_FLAG_PARITY, 8, None),
             ("ext_fs", [PZM_MAGIC_HEAD.as_slice(), &PZM_FLAG_EXT_FS_METADATA.to_le_bytes()].concat(), PZM_FLAG_EXT_FS_METADATA, 8, None),
             ("encrypted", [PZM_MAGIC_HEAD.as_slice(), &PZM_FLAG_ENCRYPTED.to_le_bytes(), enc_salt.as_slice()].concat(), PZM_FLAG_ENCRYPTED, 24, Some(&enc_salt)),
-            ("all_flags", [PZM_MAGIC_HEAD.as_slice(), &PZM_KNOWN_FLAGS.to_le_bytes(), enc_salt.as_slice()].concat(), PZM_KNOWN_FLAGS, 24, Some(&enc_salt)),
+            ("encrypted_argon2id", write_header_v1(PZM_FLAG_ENCRYPTED | PZM_FLAG_KDF_ARGON2ID, Some(&enc_salt), Some(PZM_ARGON2_DEFAULT)), PZM_FLAG_ENCRYPTED | PZM_FLAG_KDF_ARGON2ID, 36, Some(&enc_salt)),
+            ("all_flags", write_header_v1(PZM_KNOWN_FLAGS, Some(&enc_salt), Some(PZM_ARGON2_DEFAULT)), PZM_KNOWN_FLAGS, 36, Some(&enc_salt)),
         ];
         out.push_str("    \"valid\": [\n");
         for (i, (name, raw, flags, data_off, salt)) in hdr_valid.iter().enumerate() {
@@ -1645,7 +1774,10 @@ mod tests {
             ("truncated_7b", vec![0x50, 0x5a, 0x4d, 0x01, 0x00, 0x00, 0x00]),
             ("bad_magic_v2", [b"PZM\x02".as_slice(), &0u32.to_le_bytes()].concat()),
             ("encrypted_truncated_23b", [PZM_MAGIC_HEAD.as_slice(), &PZM_FLAG_ENCRYPTED.to_le_bytes(), &enc_salt[..15]].concat()),
-            ("unknown_flag_0x08", [PZM_MAGIC_HEAD.as_slice(), &0x0000_0008u32.to_le_bytes()].concat()),
+            ("argon2id_without_encryption", [PZM_MAGIC_HEAD.as_slice(), &PZM_FLAG_KDF_ARGON2ID.to_le_bytes()].concat()),
+            ("argon2id_truncated_35b", write_header_v1(PZM_FLAG_ENCRYPTED | PZM_FLAG_KDF_ARGON2ID, Some(&enc_salt), Some(PZM_ARGON2_DEFAULT))[..35].to_vec()),
+            ("argon2id_memory_too_large", write_header_v1(PZM_FLAG_ENCRYPTED | PZM_FLAG_KDF_ARGON2ID, Some(&enc_salt), Some(argon2::Argon2Params { m_kib: argon2::Argon2Params::MAX_M_KIB + 1, t_cost: 3, lanes: 4 }))),
+            ("unknown_flag_0x10", [PZM_MAGIC_HEAD.as_slice(), &0x0000_0010u32.to_le_bytes()].concat()),
             ("unknown_flag_msb", [PZM_MAGIC_HEAD.as_slice(), &0x8000_0000u32.to_le_bytes()].concat()),
         ];
         out.push_str("    \"invalid\": [\n");
@@ -1733,6 +1865,24 @@ mod tests {
             hex_encode(&p_tag)
         ));
 
+        let mut rfc_tag = [0u8; 32];
+        argon2::argon2id(&[1u8; 32], &[2u8; 16], &[3u8; 8], &[4u8; 12], argon2::Argon2Params { m_kib: 32, t_cost: 3, lanes: 4 }, &mut rfc_tag).unwrap();
+        let kdf_hdr = parse_header_v1(&write_header_v1(PZM_FLAG_ENCRYPTED | PZM_FLAG_KDF_ARGON2ID, Some(&enc_salt), Some(argon2::Argon2Params { m_kib: 64, t_cost: 1, lanes: 1 }))).unwrap();
+        let kdf_key = kdf_hdr.derive_key(b"password").unwrap().unwrap();
+        out.push_str(&format!(
+            "    \"argon2id_rfc9106_5_3\": {{\n      \"password_hex\": \"{}\",\n      \"salt_hex\": \"{}\",\n      \"secret_hex\": \"{}\",\n      \"ad_hex\": \"{}\",\n      \"m_kib\": 32,\n      \"t_cost\": 3,\n      \"lanes\": 4,\n      \"tag_hex\": \"{}\"\n    }},\n",
+            hex_encode(&[1u8; 32]),
+            hex_encode(&[2u8; 16]),
+            hex_encode(&[3u8; 8]),
+            hex_encode(&[4u8; 12]),
+            hex_encode(&rfc_tag)
+        ));
+        out.push_str(&format!(
+            "    \"pzm_argon2id_archive_key\": {{\n      \"password_ascii\": \"password\",\n      \"salt_hex\": \"{}\",\n      \"ad_ascii\": \"PZM1-KDF\",\n      \"m_kib\": 64,\n      \"t_cost\": 1,\n      \"lanes\": 1,\n      \"key_hex\": \"{}\"\n    }},\n",
+            hex_encode(&enc_salt),
+            hex_encode(&kdf_key)
+        ));
+
         let a_key: [u8; 32] = hex_decode("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f").try_into().unwrap();
         let a_nonce: [u8; 12] = hex_decode("070000004041424344454647").try_into().unwrap();
         let a_aad = hex_decode("50515253c0c1c2c3c4c5c6c7");
@@ -1798,7 +1948,7 @@ mod tests {
         ));
         out.push_str("  },\n");
 
-        // 5. DAG recipe encodings (valid minimal recipes for all 20 opcodes + invalid cases)
+        // 5. DAG recipe encodings (valid minimal recipes for all 21 opcodes + invalid cases)
         out.push_str("  \"dag_recipes\": {\n");
         let r_raw = InputRef::RawSlice { offset: 0, len: 4 };
         let valid_recipes: Vec<(&str, DagRecipe, usize)> = vec![
@@ -1824,6 +1974,7 @@ mod tests {
             ("replay_deflate", DagRecipe { nodes: vec![node(Opcode::ReplayDeflate, vec![], vec![r_raw, r_raw])] }, 4),
             ("context_rans_hi4", DagRecipe { nodes: vec![node(Opcode::ContextRans, vec![0], vec![r_raw])] }, 4),
             ("dct_spatial_1x1", DagRecipe { nodes: vec![DagNode { op: Opcode::DctSpatial, out_len: 128, params: vec![1, 0, 1, 0], inputs: vec![r_raw; 5] }] }, 4),
+            ("dct_adaptive_1x1_q1", DagRecipe { nodes: vec![DagNode { op: Opcode::DctAdaptive, out_len: 128, params: { let mut p = vec![1, 0, 1, 0]; for _ in 0..64 { p.extend_from_slice(&[1, 0]); } p }, inputs: vec![r_raw] }] }, 4),
         ];
         out.push_str("    \"valid\": [\n");
         for (i, (name, rec, payload_len)) in valid_recipes.iter().enumerate() {
@@ -1864,7 +2015,7 @@ mod tests {
         write_varint(4, &mut inv_param_overflow);
         write_varint(u64::MAX, &mut inv_param_overflow);
 
-        let inv_bad_opcode = vec![1u8, 0x14u8];
+        let inv_bad_opcode = vec![1u8, 0x15u8];
 
         let mut inv_cycle = Vec::new();
         DagRecipe {
@@ -1910,6 +2061,12 @@ mod tests {
         }
         .encode(&mut inv_bad_param_domain_dct);
 
+        let mut inv_bad_param_len_dct_adaptive = Vec::new();
+        DagRecipe {
+            nodes: vec![DagNode { op: Opcode::DctAdaptive, out_len: 128, params: vec![1, 0, 1, 0], inputs: vec![r_raw] }],
+        }
+        .encode(&mut inv_bad_param_len_dct_adaptive);
+
         let mut inv_bad_param_domain_fieldlz = Vec::new();
         DagRecipe {
             nodes: vec![node(Opcode::FieldLz, vec![2, 3], vec![r_raw; 5])],
@@ -1918,7 +2075,7 @@ mod tests {
 
         let invalid_recipes: Vec<(&str, &str, Vec<u8>, usize)> = vec![
             ("empty_dag", "decode", vec![0x00], 4),
-            ("unknown_opcode_0x14", "decode", inv_bad_opcode, 4),
+            ("unknown_opcode_0x15", "decode", inv_bad_opcode, 4),
             ("too_many_nodes", "decode", inv_too_many_nodes, 4),
             ("too_many_inputs", "decode", inv_too_many_inputs, 4),
             ("param_len_u64_max", "decode", inv_param_overflow, 4),
@@ -1928,6 +2085,7 @@ mod tests {
             ("bad_param_domain_bitpack_3", "verify", inv_bad_param_domain_bitpack, 4),
             ("bad_param_domain_float_2", "verify", inv_bad_param_domain_float, 4),
             ("bad_param_domain_dct_zero_w", "verify", inv_bad_param_domain_dct, 4),
+            ("bad_param_len_dct_adaptive", "verify", inv_bad_param_len_dct_adaptive, 4),
             ("bad_param_domain_fieldlz_ctx3", "verify", inv_bad_param_domain_fieldlz, 4),
         ];
         out.push_str("    \"invalid\": [\n");

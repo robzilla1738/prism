@@ -231,7 +231,13 @@ fn corrupt_chunk_and_corrupt_manifest_v2_are_hard_errors() {
     // Tamper with a C chunk line in v2 manifest -> InvalidManifest.
     let mpath = vdir.join("manifests").join(format!("{}.manifest", v2.as_str()));
     let good_m = fs::read(&mpath).unwrap();
-    let mut bad_m = good_m.clone();
+    // Stored compressed; tamper with the plain text form (also accepted).
+    let plain_m = if good_m.starts_with(b"PVZ\x01") {
+        prism_vm::execute_cluster_frame(&good_m[12..]).unwrap()
+    } else {
+        good_m.clone()
+    };
+    let mut bad_m = plain_m.clone();
     let pos = bad_m.windows(3).position(|w| w == b"\nC ").unwrap() + 3;
     bad_m[pos] = if bad_m[pos] == b'0' { b'1' } else { b'0' };
     fs::write(&mpath, &bad_m).unwrap();

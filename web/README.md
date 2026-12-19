@@ -1,7 +1,10 @@
 # Prism Web Decoder, SDK & Offline Extractor
 
 Zero-dependency JavaScript tooling and standalone WebAssembly decoder notes for
-Prism `.pzm` v1.0 archives (with flag `0x04` extended filesystem metadata).
+Prism `.pzm` archives in formats 1.0 to 1.2 (with flag `0x04` extended
+filesystem metadata, the 1.2 `DctAdaptive` opcode `0x14`, the `Spliced`
+formula used for JPEGs inside PDFs, and Argon2id passphrase keys behind header
+flag `0x08`).
 
 ## Files
 
@@ -64,7 +67,8 @@ Browser (load `pzm_decoder.js` before importing `prism_sdk.mjs`):
 Backward-compatible APIs:
 
 - `await PzmArchiveReader.open(source, { password, limits })` (also accepts legacy `(source, passphrase)`).
-- `new PzmArchiveReader(source, passphraseOrOptions, options)` — synchronous open (pure-JS PBKDF2 if encrypted).
+- `new PzmArchiveReader(source, passphraseOrOptions, options)` — synchronous open (pure-JS PBKDF2 for 1.0/1.1 archives, pure-JS Argon2id for 1.2 archives).
+- `reader.kdf` — `"argon2id"`, `"pbkdf2"` or `null` (unencrypted).
 - `reader.hasExtMetadata` — `true` when header flag `0x04` (`PZM_FLAG_EXT_FS_METADATA`) is set.
 - `reader.files` — `[{ index, path, kind, mode, mtime, symlinkTarget, safePath, size, sha256, formula, formulaLabel, touchedClusters, blastBytes }]`.
 - `reader.getFileIndex(path)` — O(1) lookup map (`-1` if absent).
@@ -90,6 +94,7 @@ Open `web/extractor.html` via any local static server (e.g. `python3 -m http.ser
 - `DagRecipe` verification checks `maxNodes`, `maxInputs`, `maxRecipeBytes`, `maxClusterOutBytes`, per-opcode param lengths, arities, and value domains before executing a frame.
 - `extractor.html` enforces a restrictive CSP (`connect-src 'none'`), avoids `innerHTML`, and never renders untrusted HTML or SVG as active DOM.
 - Prefer `PzmArchiveReader.open()` / `openArchive()` (WebCrypto PBKDF2) in interactive contexts; synchronous pure-JS PBKDF2 blocks the event loop.
+- WebCrypto has no Argon2id, so format 1.2 archives derive their key in pure JS on every path. At the default cost (64 MiB, 3 passes, 4 lanes) that takes about 2.5 s in Node 22 on the benchmark machine, against about 0.2 s in the Rust reader, and needs 64 MiB of memory. Run it in a worker in interactive pages.
 
 ## Tests
 

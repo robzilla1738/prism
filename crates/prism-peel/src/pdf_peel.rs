@@ -230,3 +230,85 @@ mod tests {
         assert_eq!(peeled.segments[0].peeled.plaintext, payload);
     }
 }
+
+/// Byte ranges `[start, end)` of embedded JPEG images in a PDF: stream payloads
+/// whose dictionary names `/DCTDecode` as the only filter and whose bytes run
+/// from an `FF D8 FF` start to the last `FF D9` before `endstream`. The ranges
+/// are returned in order and never overlap. Peeling them is left to the caller,
+/// which must still verify each one with the JPEG peeler.
+pub fn find_pdf_jpeg_streams(pdf: &[u8]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    if find_subslice(&pdf[..pdf.len().min(1024)], b"%PDF-", 0).is_none() {
+        return out;
+    }
+    let mut search_cur = 0usize;
+    while let Some(st_kw) = find_subslice(pdf, b"stream", search_cur) {
+        search_cur = st_kw + 6;
+        if st_kw >= 3 && &pdf[st_kw - 3..st_kw] == b"end" {
+            continue;
+        }
+        let after_kw = st_kw + 6;
+        let data_start = if pdf.get(after_kw) == Some(&b'\n') {
+            after_kw + 1
+        } else if pdf.get(after_kw) == Some(&b'\r') && pdf.get(after_kw + 1) == Some(&b'\n') {
+            after_kw + 2
+        } else {
+            continue;
+        };
+        if pdf.len() < data_start + 4 || pdf[data_start..data_start + 3] != [0xFF, 0xD8, 0xFF] {
+            continue;
+        }
+        // The stream dictionary sits between the previous `obj` and `stream`.
+        let dict_from = st_kw.saturating_sub(4096);
+        let dict = &pdf[dict_from..st_kw];
+        let dict = match dict.windows(3).rposition(|w| w == b"obj") {
+            Some(p) => &dict[p..],
+            None => dict,
+        };
+        if find_subslice(dict, b"/DCTDecode", 0).is_none()
+            || find_subslice(dict, b"/FlateDecode", 0).is_some()
+            || find_subslice(dict, b"/Decode", 0).map_or(false, |p| {
+                // `/DecodeParms` is fine; a second filter in an array is not.
+                !dict[p..].starts_with(b"/DecodeParms")
+            })
+        {
+            continue;
+        }
+        let Some(end_kw) = find_subslice(pdf, b"endstream", data_start) else {
+            break;
+        };
+        let body = &pdf[data_start..end_kw];
+        let Some(eoi) = body.windows(2).rposition(|w| w == [0xFF, 0xD9]) else {
+            search_cur = end_kw + 9;
+            continue;
+        };
+        // Only whitespace may follow the image before `endstream`.
+        if !body[eoi + 2..].iter().all(|b| matches!(b, b'\r' | b'\n' | b' ' | b'\t' | 0)) {
+            search_cur = end_kw + 9;
+            continue;
+        }
+        out.push((data_start, data_start + eoi + 2));
+        search_cur = end_kw + 9;
+    }
+    out
+}
+
+#[cfg(test)]
+mod jpeg_stream_tests {
+    use super::find_pdf_jpeg_streams;
+
+    #[test]
+    fn finds_only_plain_dct_streams() {
+        let mut pdf = b"%PDF-1.4\n1 0 obj\n<< /Type /XObject /Subtype /Image /Filter /DCTDecode /Length 8 >>\nstream\n".to_vec();
+        let s1 = pdf.len();
+        pdf.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 0xFF, 0xD9]);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n2 0 obj\n<< /Filter [/FlateDecode /DCTDecode] /Length 8 >>\nstream\n");
+        pdf.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 0xFF, 0xD9]);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n3 0 obj\n<< /Filter /DCTDecode /DecodeParms << /ColorTransform 1 >> >>\nstream\r\n");
+        let s3 = pdf.len();
+        pdf.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xDB, 9, 0xFF, 0xD9, 0xFF, 0xD9]);
+        pdf.extend_from_slice(b"\r\nendstream\nendobj\n%%EOF\n");
+        assert_eq!(find_pdf_jpeg_streams(&pdf), vec![(s1, s1 + 8), (s3, s3 + 9)]);
+        assert!(find_pdf_jpeg_streams(b"not a pdf stream\n\xFF\xD8\xFF").is_empty());
+    }
+}

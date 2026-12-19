@@ -14,7 +14,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use prism_archive::{verify_archive_bytes, StreamArchiveReader};
-use prism_vault::{SnapshotId, Vault};
+use prism_vault::{SnapshotId, Vault, VaultConfig};
+
+/// This demo checks the whole-chunk pack layout, so delta storage is off.
+fn whole_chunk_vault(dir: &Path) -> Vault {
+    Vault::init_with_config(dir, VaultConfig { enable_delta: false, ..VaultConfig::default() }).unwrap()
+}
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -137,7 +142,7 @@ fn demo_incremental_snapshot_restore_and_export() {
     assert_eq!(v1_tree.len(), 20);
     let v1_raw: u64 = v1_tree.values().map(|v| v.len() as u64).sum();
 
-    let vault = Vault::init(&vault_dir).unwrap();
+    let vault = whole_chunk_vault(&vault_dir);
     assert!(vault.head().unwrap().is_none());
     assert!(vault.list().unwrap().is_empty());
 
