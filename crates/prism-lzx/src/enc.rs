@@ -317,6 +317,32 @@ fn hash(v: u64, bits: u32, mls: u32) -> usize {
     (v.wrapping_mul(0x9E37_79B1_85EB_CA87) >> (64 - bits)) as usize
 }
 
+/// Bit i set where `tags[i] == tag` (tags.len() is 16, 32 or 64).
+#[inline(always)]
+fn tag_mask(tags: &[u8], tag: u8) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use core::arch::x86_64::*;
+        let t = _mm_set1_epi8(tag as i8);
+        let mut m = 0u64;
+        let mut i = 0;
+        while i < tags.len() {
+            let v = _mm_loadu_si128(tags.as_ptr().add(i) as *const __m128i);
+            m |= ((_mm_movemask_epi8(_mm_cmpeq_epi8(v, t)) as u32 as u64) & 0xffff) << i;
+            i += 16;
+        }
+        m
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let mut m = 0u64;
+        for (i, &x) in tags.iter().enumerate() {
+            m |= ((x == tag) as u64) << i;
+        }
+        m
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Strategy {
     Fast,
@@ -336,6 +362,9 @@ pub struct Parser<'a> {
     chain: Vec<u32>,
     chain_mask: usize,
     next_insert: usize,
+    row_log: u32,
+    tags: Vec<u8>,
+    rheads: Vec<u32>,
     pub opt: Option<crate::opt::OptState<'a>>,
 }
 
@@ -354,7 +383,12 @@ impl<'a> Parser<'a> {
             9 => (Strategy::Lazy, 20, 4, 128, 2),
             _ => (Strategy::Opt, 20, 4, 0, 0),
         };
-        let chain_log = if strat == Strategy::Lazy { (p.window_log as u32).min(hash_bits + 2) } else { 0 };
+        // Levels 3-7 use a row-hash match finder (zstd-style tag rows): each
+        // hash row keeps the last 2^row_log positions plus an 8-bit tag, and
+        // a SIMD tag compare skips almost every wrong candidate.
+        let row_log: u32 = match p.level { 3 | 4 => 4, 5 | 6 => 5, 7 => 6, _ => 0 };
+        let rows = row_log > 0;
+        let chain_log = if strat == Strategy::Lazy && !rows { (p.window_log as u32).min(hash_bits + 2) } else { 0 };
         let opt = if strat == Strategy::Opt { Some(crate::opt::OptState::new(d, p)) } else { None };
         Parser {
             d,
@@ -365,9 +399,12 @@ impl<'a> Parser<'a> {
             lazy,
             window,
             head: if strat == Strategy::Opt { Vec::new() } else { vec![u32::MAX; 1 << hash_bits] },
-            chain: if strat == Strategy::Lazy { vec![u32::MAX; 1 << chain_log] } else { Vec::new() },
-            chain_mask: (1 << chain_log) - 1,
+            chain: if strat == Strategy::Lazy && !rows { vec![u32::MAX; 1 << chain_log] } else { Vec::new() },
+            chain_mask: if rows { usize::MAX >> 1 } else { (1 << chain_log) - 1 },
             next_insert: 0,
+            row_log,
+            tags: if rows { vec![0u8; 1 << hash_bits] } else { Vec::new() },
+            rheads: if rows { vec![0u32; 1 << (hash_bits - row_log)] } else { Vec::new() },
             opt,
         }
     }
@@ -450,11 +487,36 @@ impl<'a> Parser<'a> {
         let (hb, mls) = (self.hash_bits, self.mls);
         let lim = d.len().saturating_sub(8);
         let mut p = self.next_insert;
+        if self.row_log > 0 {
+            let rl = self.row_log;
+            let rmask = (1usize << rl) - 1;
+            while p < target && p < lim {
+                #[cfg(target_arch = "x86_64")]
+                if p + 16 < lim {
+                    let hf = hash(read64(d, p + 16), hb + 8, mls) >> (8 + rl);
+                    unsafe {
+                        use core::arch::x86_64::*;
+                        _mm_prefetch(self.head.as_ptr().add(hf << rl) as *const i8, _MM_HINT_T0);
+                        _mm_prefetch(self.tags.as_ptr().add(hf << rl) as *const i8, _MM_HINT_T0);
+                        _mm_prefetch(self.rheads.as_ptr().add(hf) as *const i8, _MM_HINT_T0);
+                    }
+                }
+                let h = hash(read64(d, p), hb + 8, mls);
+                let row = h >> (8 + rl);
+                let w = self.rheads[row] as usize;
+                let slot = (row << rl) | (w & rmask);
+                self.head[slot] = p as u32;
+                self.tags[slot] = h as u8;
+                self.rheads[row] = (w + 1) as u32;
+                p += 1;
+            }
+        } else {
         while p < target && p < lim {
             let h = hash(read64(d, p), hb, mls);
             self.chain[p & self.chain_mask] = self.head[h];
             self.head[h] = p as u32;
             p += 1;
+        }
         }
         if p > self.next_insert {
             self.next_insert = p;
@@ -464,6 +526,9 @@ impl<'a> Parser<'a> {
     /// Best match at `ip` from the hash chain: (len, dist), len 0 if none.
     #[inline(always)]
     fn find(&mut self, ip: usize, be: usize) -> (usize, usize) {
+        if self.row_log > 0 {
+            return self.find_row(ip, be);
+        }
         self.insert_upto(ip);
         let d = self.d;
         let h = hash(read64(d, ip), self.hash_bits, self.mls);
@@ -484,6 +549,51 @@ impl<'a> Parser<'a> {
                 }
             }
             cand = self.chain[cand & self.chain_mask] as usize;
+        }
+        if best.0 < self.mls.min(4) as usize {
+            (0, 0)
+        } else {
+            best
+        }
+    }
+
+    #[inline(always)]
+    fn find_row(&mut self, ip: usize, be: usize) -> (usize, usize) {
+        self.insert_upto(ip);
+        let d = self.d;
+        let rl = self.row_log;
+        let r = 1usize << rl;
+        let h = hash(read64(d, ip), self.hash_bits + 8, self.mls);
+        let row = h >> (8 + rl);
+        let tag = h as u8;
+        let base = row << rl;
+        let m = tag_mask(&self.tags[base..base + r], tag);
+        // rotate so the newest slot is the top bit
+        let s = (self.rheads[row] as usize) & (r - 1);
+        let full = if r == 64 { u64::MAX } else { (1u64 << r) - 1 };
+        let mut m = if s == 0 { m } else { ((m >> s) | (m << (r - s))) & full };
+        let lowest = ip.saturating_sub(self.window);
+        let mut best = (0usize, 0usize);
+        let mut n = self.depth;
+        while m != 0 && n > 0 {
+            let j = 63 - m.leading_zeros() as usize;
+            m &= !(1u64 << j);
+            let slot = base + ((j + s) & (r - 1));
+            let cand = self.head[slot] as usize;
+            if cand >= ip || cand < lowest {
+                continue;
+            }
+            n -= 1;
+            let bl = best.0;
+            if ip + bl < be && d[cand + bl] == d[ip + bl] {
+                let l = count(d, cand, ip, be);
+                if l > bl {
+                    best = (l, ip - cand);
+                    if ip + l >= be {
+                        break;
+                    }
+                }
+            }
         }
         if best.0 < self.mls.min(4) as usize {
             (0, 0)
