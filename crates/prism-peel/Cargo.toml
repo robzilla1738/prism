@@ -1,0 +1,10 @@
+[package]
+name = "prism-peel"
+version = "1.1.0"
+edition = "2021"
+description = "Bit-exact container peeler and RFC 1951 DEFLATE/zlib/gzip/PNG/ZIP/Office reconstructor for Prism (.pzm)"
+license.workspace = true
+
+[dependencies]
+prism-isa = { path = "../prism-isa" }
+prism-vm = { path = "../prism-vm" }

@@ -1,0 +1,1104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; connect-src 'none';">
+  <title>Prism Archive Extractor</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --surface-alt: #f3f4f6;
+      --text: #111827;
+      --muted: #5b6472;
+      --border: #d8dde4;
+      --border-strong: #9aa3b2;
+      --accent: #1f2937;
+      --accent-text: #ffffff;
+      --ok-bg: #eef7f1;
+      --ok-fg: #14532d;
+      --ok-border: #b7dcc3;
+      --warn-bg: #fbf6ea;
+      --warn-fg: #78350f;
+      --warn-border: #e5d09b;
+      --err-bg: #fdf0f0;
+      --err-fg: #7f1d1d;
+      --err-border: #e6b8b8;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1115;
+        --surface: #161920;
+        --surface-alt: #1e222b;
+        --text: #eceff4;
+        --muted: #98a2b3;
+        --border: #2a303c;
+        --border-strong: #465063;
+        --accent: #e5e7eb;
+        --accent-text: #111827;
+        --ok-bg: #12231a;
+        --ok-fg: #86efac;
+        --ok-border: #22543d;
+        --warn-bg: #241d11;
+        --warn-fg: #fcd34d;
+        --warn-border: #6b4e16;
+        --err-bg: #261414;
+        --err-fg: #fca5a5;
+        --err-border: #6e2626;
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    .shell {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px 16px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 20px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .offline-tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 3px 8px;
+      border-radius: 3px;
+      background: var(--surface);
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 280px;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 780px) {
+      .controls { grid-template-columns: 1fr; }
+    }
+    .dropzone {
+      border: 1px dashed var(--border-strong);
+      background: var(--surface);
+      padding: 20px;
+      border-radius: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      cursor: pointer;
+      transition: border-color 0.12s ease, background-color 0.12s ease;
+    }
+    .dropzone:hover, .dropzone.dragover {
+      border-color: var(--accent);
+      background: var(--surface-alt);
+    }
+    .dropzone-title {
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .dropzone-hint {
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .pass-card {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 4px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 8px;
+    }
+    label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    .row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    input[type="text"], input[type="password"], input[type="search"], select {
+      width: 100%;
+      min-width: 0;
+      height: 34px;
+      padding: 0 10px;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+    }
+    input:focus, select:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    button {
+      height: 34px;
+      padding: 0 12px;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button:hover:not(:disabled) {
+      border-color: var(--border-strong);
+      background: var(--surface-alt);
+    }
+    button.primary {
+      background: var(--accent);
+      color: var(--accent-text);
+      border-color: var(--accent);
+    }
+    button.primary:hover:not(:disabled) {
+      opacity: 0.9;
+      background: var(--accent);
+    }
+    button.sm {
+      height: 26px;
+      padding: 0 8px;
+      font-size: 11px;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .banner {
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 12px 14px;
+      margin-bottom: 16px;
+      font-size: 13px;
+      display: none;
+    }
+    .banner.show { display: block; }
+    .banner.error {
+      background: var(--err-bg);
+      color: var(--err-fg);
+      border-color: var(--err-border);
+    }
+    .banner.ok {
+      background: var(--ok-bg);
+      color: var(--ok-fg);
+      border-color: var(--ok-border);
+    }
+    .banner.warn {
+      background: var(--warn-bg);
+      color: var(--warn-fg);
+      border-color: var(--warn-border);
+    }
+    .banner-head {
+      font-weight: 600;
+      margin-bottom: 2px;
+    }
+    .banner-detail {
+      font-family: var(--mono);
+      font-size: 12px;
+      word-break: break-word;
+    }
+    .summary {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 4px;
+      padding: 16px;
+      margin-bottom: 18px;
+      display: none;
+    }
+    .summary.show { display: block; }
+    .summary-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .archive-name {
+      font-family: var(--mono);
+      font-size: 14px;
+      font-weight: 600;
+      word-break: break-all;
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .badge {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 3px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+    }
+    .badge.ok {
+      background: var(--ok-bg);
+      color: var(--ok-fg);
+      border-color: var(--ok-border);
+    }
+    .badge.warn {
+      background: var(--warn-bg);
+      color: var(--warn-fg);
+      border-color: var(--warn-border);
+    }
+    .badge.err {
+      background: var(--err-bg);
+      color: var(--err-fg);
+      border-color: var(--err-border);
+    }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 12px;
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+    }
+    .stat-label {
+      font-size: 11px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .stat-value {
+      font-family: var(--mono);
+      font-size: 14px;
+      font-weight: 600;
+      margin-top: 2px;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .toolbar .grow {
+      flex: 1 1 220px;
+    }
+    .toolbar select {
+      width: auto;
+      min-width: 120px;
+    }
+    .progress-wrap {
+      display: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 4px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+    }
+    .progress-wrap.show { display: block; }
+    .progress-bar {
+      height: 6px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.08s linear;
+    }
+    .table-wrap {
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--surface);
+      overflow-x: auto;
+      display: none;
+    }
+    .table-wrap.show { display: block; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: none; }
+    th {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      background: var(--surface-alt);
+      white-space: nowrap;
+    }
+    td.mono { font-family: var(--mono); font-size: 12px; }
+    td.num { text-align: right; white-space: nowrap; font-family: var(--mono); font-size: 12px; }
+    .path-cell {
+      font-family: var(--mono);
+      font-size: 12px;
+      word-break: break-all;
+      max-width: 360px;
+    }
+    .symlink-target {
+      color: var(--muted);
+      font-size: 11px;
+      margin-top: 2px;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 4px;
+      align-items: center;
+    }
+    .row-status {
+      margin-left: 4px;
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+    .empty-row {
+      text-align: center;
+      color: var(--muted);
+      padding: 28px 16px;
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 20;
+    }
+    .modal-backdrop.show { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 820px;
+      max-height: 85vh;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-alt);
+    }
+    .modal-title {
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 600;
+      word-break: break-all;
+    }
+    .modal-body {
+      padding: 16px;
+      overflow: auto;
+      flex: 1 1 auto;
+    }
+    .preview-note {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+    pre.preview-text {
+      margin: 0;
+      padding: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      border-radius: 3px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-x: auto;
+    }
+    img.preview-img {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div>
+        <h1>Prism Archive Extractor</h1>
+        <p class="subtitle">Local, zero-upload browser inspector and SHA-256 verifier for <code>.pzm</code> archives.</p>
+      </div>
+      <span class="offline-tag">OFFLINE / ZERO NETWORK</span>
+    </header>
+
+    <section class="controls">
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Select or drop a .pzm archive">
+        <input type="file" id="fileInput" accept=".pzm,application/octet-stream" hidden>
+        <div class="dropzone-title" id="dropTitle">Drop a .pzm archive here, or click to select</div>
+        <div class="dropzone-hint">Decoded locally via pure JavaScript in this browser tab. Nothing leaves your device.</div>
+      </div>
+
+      <div class="pass-card">
+        <label for="passInput">Passphrase (optional, for encrypted archives)</label>
+        <div class="row">
+          <input type="password" id="passInput" autocomplete="off" spellcheck="false" placeholder="Required only if flag 0x01 set">
+          <button type="button" id="togglePassBtn">Show</button>
+        </div>
+        <button type="button" id="reopenBtn" disabled>Open / Retry</button>
+      </div>
+    </section>
+
+    <div class="banner" id="banner" role="status" aria-live="polite">
+      <div class="banner-head" id="bannerHead"></div>
+      <div class="banner-detail" id="bannerDetail"></div>
+    </div>
+
+    <section class="summary" id="summary">
+      <div class="summary-top">
+        <div class="archive-name" id="archiveName"></div>
+        <div class="badges" id="archiveBadges"></div>
+      </div>
+      <div class="stats-grid" id="statsGrid"></div>
+    </section>
+
+    <div class="toolbar" id="toolbar" style="display:none;">
+      <input class="grow" type="search" id="searchInput" placeholder="Filter by path...">
+      <select id="kindFilter" aria-label="Filter by entry kind">
+        <option value="all">All kinds</option>
+        <option value="file">Files</option>
+        <option value="dir">Directories</option>
+        <option value="symlink">Symlinks</option>
+      </select>
+      <button type="button" class="primary" id="verifyAllBtn">Verify All</button>
+      <button type="button" id="cancelVerifyBtn" disabled>Cancel</button>
+    </div>
+
+    <div class="progress-wrap" id="progressWrap">
+      <div class="row" style="justify-content: space-between;">
+        <span id="progressLabel" class="mono">Verifying...</span>
+        <span id="progressCount" class="mono">0 / 0</span>
+      </div>
+      <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+    </div>
+
+    <div class="table-wrap" id="tableWrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Path</th>
+            <th>Kind</th>
+            <th>Mode</th>
+            <th style="text-align:right;">Raw Size</th>
+            <th>Formula</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="fileRows"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="previewModal" role="dialog" aria-modal="true" aria-labelledby="previewTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title" id="previewTitle">Preview</div>
+        <button type="button" class="sm" id="closePreviewBtn">Close</button>
+      </div>
+      <div class="modal-body" id="previewBody"></div>
+    </div>
+  </div>
+
+  <script src="./pzm_decoder.js"></script>
+  <script type="module">
+    import {
+      openArchive,
+      listEntries,
+      extractFile,
+      verifyAllFiles,
+    } from "./prism_sdk.mjs";
+
+    const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
+    const TEXT_EXTS = new Set([
+      "txt", "md", "json", "jsonl", "csv", "tsv", "log", "xml", "svg",
+      "html", "htm", "css", "js", "mjs", "cjs", "ts", "rs", "py", "sh",
+      "toml", "yaml", "yml", "ini", "cfg", "obj", "c", "h", "cpp", "go",
+    ]);
+    const IMAGE_MIMES = new Map([
+      ["png", "image/png"],
+      ["jpg", "image/jpeg"],
+      ["jpeg", "image/jpeg"],
+      ["gif", "image/gif"],
+      ["webp", "image/webp"],
+    ]);
+
+    const el = (id) => document.getElementById(id);
+    const dropzone = el("dropzone");
+    const fileInput = el("fileInput");
+    const dropTitle = el("dropTitle");
+    const passInput = el("passInput");
+    const togglePassBtn = el("togglePassBtn");
+    const reopenBtn = el("reopenBtn");
+    const banner = el("banner");
+    const bannerHead = el("bannerHead");
+    const bannerDetail = el("bannerDetail");
+    const summary = el("summary");
+    const archiveName = el("archiveName");
+    const archiveBadges = el("archiveBadges");
+    const statsGrid = el("statsGrid");
+    const toolbar = el("toolbar");
+    const searchInput = el("searchInput");
+    const kindFilter = el("kindFilter");
+    const verifyAllBtn = el("verifyAllBtn");
+    const cancelVerifyBtn = el("cancelVerifyBtn");
+    const progressWrap = el("progressWrap");
+    const progressLabel = el("progressLabel");
+    const progressCount = el("progressCount");
+    const progressFill = el("progressFill");
+    const tableWrap = el("tableWrap");
+    const fileRows = el("fileRows");
+    const previewModal = el("previewModal");
+    const previewTitle = el("previewTitle");
+    const previewBody = el("previewBody");
+    const closePreviewBtn = el("closePreviewBtn");
+
+    let currentBytes = null;
+    let currentFileName = "";
+    let currentArchive = null;
+    let currentEntries = [];
+    let verifyAbort = null;
+    let activePreviewUrl = null;
+    const rowStatuses = new Map();
+
+    function showBanner(kind, head, detail) {
+      banner.className = `banner show ${kind}`;
+      bannerHead.textContent = head;
+      bannerDetail.textContent = detail;
+    }
+
+    function clearBanner() {
+      banner.className = "banner";
+      bannerHead.textContent = "";
+      bannerDetail.textContent = "";
+    }
+
+    function formatBytes(n) {
+      if (!Number.isFinite(n) || n < 0) return "0 B";
+      if (n < 1024) return `${n} B`;
+      const units = ["KiB", "MiB", "GiB"];
+      let v = n;
+      let u = -1;
+      while (v >= 1024 && u < units.length - 1) {
+        v /= 1024;
+        u++;
+      }
+      return `${v.toFixed(v >= 100 ? 0 : 1)} ${units[u]} (${n.toLocaleString()} B)`;
+    }
+
+    function formatMode(mode) {
+      const perms = mode & 0o7777;
+      const octal = `0${perms.toString(8).padStart(3, "0")}`;
+      const bits = [
+        (mode & 0o400) ? "r" : "-", (mode & 0o200) ? "w" : "-", (mode & 0o100) ? "x" : "-",
+        (mode & 0o040) ? "r" : "-", (mode & 0o020) ? "w" : "-", (mode & 0o010) ? "x" : "-",
+        (mode & 0o004) ? "r" : "-", (mode & 0o002) ? "w" : "-", (mode & 0o001) ? "x" : "-",
+      ].join("");
+      return `${bits} (${octal})`;
+    }
+
+    function extOf(pathStr) {
+      const base = pathStr.split("/").pop() || "";
+      const dot = base.lastIndexOf(".");
+      return dot >= 0 ? base.slice(dot + 1).toLowerCase() : "";
+    }
+
+    function safeDownloadName(entryPath) {
+      const cleaned = entryPath.replace(/\/+$/, "").split("/").pop() || "extracted.bin";
+      return cleaned.replace(/[\0\\/:*?"<>|]/g, "_");
+    }
+
+    function addBadge(parent, label, cls = "") {
+      const span = document.createElement("span");
+      span.className = cls ? `badge ${cls}` : "badge";
+      span.textContent = label;
+      parent.appendChild(span);
+    }
+
+    function addStat(label, value) {
+      const box = document.createElement("div");
+      const l = document.createElement("div");
+      l.className = "stat-label";
+      l.textContent = label;
+      const v = document.createElement("div");
+      v.className = "stat-value";
+      v.textContent = value;
+      box.appendChild(l);
+      box.appendChild(v);
+      statsGrid.appendChild(box);
+    }
+
+    function describeError(err) {
+      const code = err && err.code ? err.code : "ERROR";
+      if (code === "BAD_PASSPHRASE") {
+        const hint = err.reason === "AUTH_REQUIRED"
+          ? "This archive is encrypted. Enter its passphrase and click Open / Retry."
+          : "Authentication failed — wrong passphrase or tampered ciphertext.";
+        return { head: "Passphrase Required / Rejected (BAD_PASSPHRASE)", detail: hint };
+      }
+      if (code === "LIMIT_EXCEEDED") {
+        return { head: "Resource Limit Exceeded (LIMIT_EXCEEDED)", detail: err.message };
+      }
+      if (code === "UNSAFE_PATH") {
+        return { head: "Unsafe Entry Path (UNSAFE_PATH)", detail: err.message };
+      }
+      if (code === "RANGE_UNSUPPORTED") {
+        return { head: "Range Unsupported (RANGE_UNSUPPORTED)", detail: err.message };
+      }
+      if (code === "ABORTED") {
+        return { head: "Operation Cancelled (ABORTED)", detail: err.message };
+      }
+      return { head: `Archive Error (${code})`, detail: err && err.message ? err.message : String(err) };
+    }
+
+    function readFileBytes(file) {
+      if (typeof file.arrayBuffer === "function") return file.arrayBuffer();
+      return new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(fr.result);
+        fr.onerror = () => reject(fr.error || new Error("FileReader failed"));
+        fr.readAsArrayBuffer(file);
+      });
+    }
+
+    function renderSummary(arch) {
+      archiveName.textContent = currentFileName || "archive.pzm";
+      archiveBadges.replaceChildren();
+      addBadge(archiveBadges, `PZM v${arch.version}`);
+      addBadge(archiveBadges, `flags 0x${arch.flags.toString(16).padStart(2, "0")}`);
+      if (arch.encrypted) addBadge(archiveBadges, "Encrypted", "warn");
+      if (arch.hasParity) addBadge(archiveBadges, "XOR Parity", "ok");
+      if (arch.hasExtMetadata) addBadge(archiveBadges, "Ext Metadata (0x04)");
+      if (arch.healedClusters.length > 0) {
+        addBadge(archiveBadges, `Healed ${arch.healedClusters.length} cluster(s)`, "warn");
+      }
+
+      statsGrid.replaceChildren();
+      const ratio = arch.originalBytes > 0 && arch.archiveBytes > 0
+        ? `${(arch.originalBytes / arch.archiveBytes).toFixed(2)}x`
+        : "n/a";
+      const pct = arch.originalBytes > 0
+        ? `${((arch.archiveBytes * 100) / arch.originalBytes).toFixed(1)}%`
+        : "n/a";
+      addStat("Files", String(arch.fileCount));
+      addStat("Clusters", String(arch.clusterCount));
+      addStat("Raw Total", formatBytes(arch.originalBytes));
+      addStat("Packed Size", formatBytes(arch.archiveBytes));
+      addStat("Ratio", `${ratio} (${pct})`);
+      summary.classList.add("show");
+    }
+
+    function previewEntry(entry) {
+      if (!currentArchive) return;
+      if (activePreviewUrl) {
+        URL.revokeObjectURL(activePreviewUrl);
+        activePreviewUrl = null;
+      }
+      previewBody.replaceChildren();
+      previewTitle.textContent = entry.path;
+
+      if (entry.size > MAX_PREVIEW_BYTES) {
+        const note = document.createElement("p");
+        note.className = "preview-note";
+        note.textContent = `Entry is ${formatBytes(entry.size)}, exceeding the ${formatBytes(MAX_PREVIEW_BYTES)} preview cap. Use Download instead.`;
+        previewBody.appendChild(note);
+        previewModal.classList.add("show");
+        return;
+      }
+
+      try {
+        const { bytes } = extractFile(currentArchive, entry.index);
+        const ext = extOf(entry.path);
+        const imageMime = IMAGE_MIMES.get(ext);
+
+        if (imageMime && entry.kind === "file") {
+          const blob = new Blob([bytes], { type: imageMime });
+          activePreviewUrl = URL.createObjectURL(blob);
+          const note = document.createElement("p");
+          note.className = "preview-note";
+          note.textContent = `Raster image preview (${imageMime}, ${bytes.length.toLocaleString()} B, SHA-256 verified).`;
+          const img = document.createElement("img");
+          img.className = "preview-img";
+          img.alt = entry.path;
+          img.src = activePreviewUrl;
+          previewBody.appendChild(note);
+          previewBody.appendChild(img);
+        } else if (TEXT_EXTS.has(ext) || entry.kind === "symlink") {
+          // Never render HTML or SVG as active DOM; always display safely as text.
+          const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+          const note = document.createElement("p");
+          note.className = "preview-note";
+          note.textContent = ext === "svg" || ext === "html" || ext === "htm"
+            ? `Safe plain-text source preview (active markup disabled, ${bytes.length.toLocaleString()} B, SHA-256 verified).`
+            : `UTF-8 text preview (${bytes.length.toLocaleString()} B, SHA-256 verified).`;
+          const pre = document.createElement("pre");
+          pre.className = "preview-text";
+          pre.textContent = text;
+          previewBody.appendChild(note);
+          previewBody.appendChild(pre);
+        } else {
+          const head = bytes.subarray(0, Math.min(256, bytes.length));
+          const hex = Array.from(head).map((b) => b.toString(16).padStart(2, "0")).join(" ");
+          const note = document.createElement("p");
+          note.className = "preview-note";
+          note.textContent = `Binary entry (${bytes.length.toLocaleString()} B, SHA-256 verified). Showing first ${head.length} bytes in hex:`;
+          const pre = document.createElement("pre");
+          pre.className = "preview-text";
+          pre.textContent = hex || "(empty)";
+          previewBody.appendChild(note);
+          previewBody.appendChild(pre);
+        }
+        previewModal.classList.add("show");
+      } catch (err) {
+        const info = describeError(err);
+        showBanner("error", info.head, info.detail);
+      }
+    }
+
+    function downloadEntry(entry) {
+      if (!currentArchive) return;
+      if (!entry.safePath) {
+        showBanner("error", "Unsafe Entry Path (UNSAFE_PATH)", `Refused download of unsafe path: ${entry.path}`);
+        return;
+      }
+      try {
+        const { bytes } = extractFile(currentArchive, entry.index, { rejectUnsafePath: true });
+        const blob = new Blob([bytes], { type: "application/octet-stream" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = safeDownloadName(entry.path);
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        const info = describeError(err);
+        showBanner("error", info.head, info.detail);
+      }
+    }
+
+    function verifySingleEntry(entry, statusEl) {
+      if (!currentArchive) return;
+      try {
+        const res = extractFile(currentArchive, entry.index);
+        rowStatuses.set(entry.index, { ok: res.verified, text: res.verified ? "OK" : "FAIL" });
+        statusEl.textContent = res.verified ? "OK" : "FAIL";
+        statusEl.style.color = res.verified ? "var(--ok-fg)" : "var(--err-fg)";
+      } catch (err) {
+        const info = describeError(err);
+        rowStatuses.set(entry.index, { ok: false, text: "FAIL" });
+        statusEl.textContent = "FAIL";
+        statusEl.style.color = "var(--err-fg)";
+        showBanner("error", info.head, `${entry.path}: ${info.detail}`);
+      }
+    }
+
+    function renderTable() {
+      const q = searchInput.value.trim().toLowerCase();
+      const kindVal = kindFilter.value;
+      const filtered = currentEntries.filter((e) => {
+        if (kindVal !== "all" && e.kind !== kindVal) return false;
+        if (q && !e.path.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      fileRows.replaceChildren();
+      if (filtered.length === 0) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 6;
+        td.className = "empty-row";
+        td.textContent = currentEntries.length === 0 ? "Archive contains no entries." : "No entries match the current filter.";
+        tr.appendChild(td);
+        fileRows.appendChild(tr);
+        return;
+      }
+
+      for (const entry of filtered) {
+        const tr = document.createElement("tr");
+
+        const tdPath = document.createElement("td");
+        tdPath.className = "path-cell";
+        tdPath.textContent = entry.path;
+        if (!entry.safePath) {
+          const warn = document.createElement("span");
+          warn.className = "badge err";
+          warn.style.marginLeft = "6px";
+          warn.textContent = "UNSAFE PATH";
+          tdPath.appendChild(warn);
+        }
+        if (entry.kind === "symlink" && entry.symlinkTarget !== null) {
+          const sub = document.createElement("div");
+          sub.className = "symlink-target";
+          sub.textContent = `-> ${entry.symlinkTarget}`;
+          tdPath.appendChild(sub);
+        }
+
+        const tdKind = document.createElement("td");
+        tdKind.className = "mono";
+        tdKind.textContent = entry.kind;
+
+        const tdMode = document.createElement("td");
+        tdMode.className = "mono";
+        tdMode.textContent = formatMode(entry.mode);
+
+        const tdSize = document.createElement("td");
+        tdSize.className = "num";
+        tdSize.textContent = entry.size.toLocaleString();
+
+        const tdFormula = document.createElement("td");
+        tdFormula.className = "mono";
+        tdFormula.textContent = entry.formula;
+
+        const tdActions = document.createElement("td");
+        const act = document.createElement("div");
+        act.className = "actions";
+
+        const dlBtn = document.createElement("button");
+        dlBtn.type = "button";
+        dlBtn.className = "sm";
+        dlBtn.textContent = "Download";
+        dlBtn.disabled = entry.kind !== "file" || !entry.safePath;
+        dlBtn.addEventListener("click", () => downloadEntry(entry));
+
+        const pvBtn = document.createElement("button");
+        pvBtn.type = "button";
+        pvBtn.className = "sm";
+        pvBtn.textContent = "Preview";
+        pvBtn.disabled = entry.kind === "dir";
+        pvBtn.addEventListener("click", () => previewEntry(entry));
+
+        const vfBtn = document.createElement("button");
+        vfBtn.type = "button";
+        vfBtn.className = "sm";
+        vfBtn.textContent = "Verify";
+        const stSpan = document.createElement("span");
+        stSpan.className = "row-status";
+        const prev = rowStatuses.get(entry.index);
+        if (prev) {
+          stSpan.textContent = prev.text;
+          stSpan.style.color = prev.ok ? "var(--ok-fg)" : "var(--err-fg)";
+        }
+        vfBtn.addEventListener("click", () => verifySingleEntry(entry, stSpan));
+
+        act.appendChild(dlBtn);
+        act.appendChild(pvBtn);
+        act.appendChild(vfBtn);
+        act.appendChild(stSpan);
+        tdActions.appendChild(act);
+
+        tr.appendChild(tdPath);
+        tr.appendChild(tdKind);
+        tr.appendChild(tdMode);
+        tr.appendChild(tdSize);
+        tr.appendChild(tdFormula);
+        tr.appendChild(tdActions);
+        fileRows.appendChild(tr);
+      }
+    }
+
+    async function loadLoadedBytes() {
+      if (!currentBytes) return;
+      clearBanner();
+      rowStatuses.clear();
+      currentArchive = null;
+      currentEntries = [];
+      summary.classList.remove("show");
+      toolbar.style.display = "none";
+      tableWrap.classList.remove("show");
+      progressWrap.classList.remove("show");
+
+      try {
+        const password = passInput.value || null;
+        const arch = await openArchive(currentBytes, { password });
+        currentArchive = arch;
+        currentEntries = listEntries(arch);
+        renderSummary(arch);
+        renderTable();
+        toolbar.style.display = "flex";
+        tableWrap.classList.add("show");
+        const unsafeCount = currentEntries.filter((e) => !e.safePath).length;
+        if (unsafeCount > 0) {
+          showBanner("warn", "Unsafe Paths Detected", `${unsafeCount} entry/entries contain unsafe path segments and have downloads disabled.`);
+        }
+      } catch (err) {
+        const info = describeError(err);
+        showBanner("error", info.head, info.detail);
+      }
+    }
+
+    async function handleFile(file) {
+      if (!file) return;
+      currentFileName = file.name;
+      dropTitle.textContent = `Loaded: ${file.name} (${formatBytes(file.size)})`;
+      reopenBtn.disabled = false;
+      try {
+        const ab = await readFileBytes(file);
+        currentBytes = new Uint8Array(ab);
+        await loadLoadedBytes();
+      } catch (err) {
+        const info = describeError(err);
+        showBanner("error", info.head, info.detail);
+      }
+    }
+
+    function runVerifyAll() {
+      if (!currentArchive) return;
+      if (verifyAbort) verifyAbort.abort();
+      verifyAbort = new AbortController();
+      verifyAllBtn.disabled = true;
+      cancelVerifyBtn.disabled = false;
+      progressWrap.classList.add("show");
+      progressFill.style.width = "0%";
+      progressCount.textContent = `0 / ${currentEntries.length}`;
+      progressLabel.textContent = "Verifying SHA-256 digests...";
+
+      setTimeout(() => {
+        try {
+          const report = verifyAllFiles(currentArchive, {
+            signal: verifyAbort.signal,
+            onProgress: ({ done, total, entry, ok }) => {
+              rowStatuses.set(entry.index, { ok, text: ok ? "OK" : "FAIL" });
+              progressCount.textContent = `${done} / ${total}`;
+              progressFill.style.width = `${total > 0 ? Math.round((done * 100) / total) : 100}%`;
+              progressLabel.textContent = entry.path;
+            },
+          });
+          renderTable();
+          if (report.ok) {
+            showBanner(
+              "ok",
+              "All Entries Verified",
+              `${report.passed}/${report.total} entries passed SHA-256 verification (${formatBytes(report.totalBytes)}).`
+            );
+          } else {
+            const firstErr = report.results.find((r) => !r.ok);
+            showBanner(
+              "error",
+              "Verification Failed",
+              `${report.failed}/${report.total} entries failed. First failure: ${firstErr ? `${firstErr.path}: ${firstErr.error?.message || "mismatch"}` : "unknown"}`
+            );
+          }
+        } catch (err) {
+          const info = describeError(err);
+          showBanner(err && err.code === "ABORTED" ? "warn" : "error", info.head, info.detail);
+        } finally {
+          verifyAllBtn.disabled = false;
+          cancelVerifyBtn.disabled = true;
+          verifyAbort = null;
+        }
+      }, 0);
+    }
+
+    function closePreview() {
+      previewModal.classList.remove("show");
+      if (activePreviewUrl) {
+        URL.revokeObjectURL(activePreviewUrl);
+        activePreviewUrl = null;
+      }
+      previewBody.replaceChildren();
+    }
+
+    dropzone.addEventListener("click", () => fileInput.click());
+    dropzone.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        fileInput.click();
+      }
+    });
+    fileInput.addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f) handleFile(f);
+    });
+    dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) handleFile(f);
+    });
+    togglePassBtn.addEventListener("click", () => {
+      const show = passInput.type === "password";
+      passInput.type = show ? "text" : "password";
+      togglePassBtn.textContent = show ? "Hide" : "Show";
+    });
+    reopenBtn.addEventListener("click", () => loadLoadedBytes());
+    passInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && currentBytes) loadLoadedBytes();
+    });
+    searchInput.addEventListener("input", () => renderTable());
+    kindFilter.addEventListener("change", () => renderTable());
+    verifyAllBtn.addEventListener("click", () => runVerifyAll());
+    cancelVerifyBtn.addEventListener("click", () => {
+      if (verifyAbort) verifyAbort.abort("Cancelled by user");
+    });
+    closePreviewBtn.addEventListener("click", closePreview);
+    previewModal.addEventListener("click", (e) => {
+      if (e.target === previewModal) closePreview();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && previewModal.classList.contains("show")) closePreview();
+    });
+  </script>
+</body>
+</html>

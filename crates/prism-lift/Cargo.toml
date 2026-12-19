@@ -1,0 +1,10 @@
+[package]
+name = "prism-lift"
+version = "1.1.0"
+edition = "2021"
+description = "Zero-schema lossless Skeleton-Value structural lifter for JSON, CSV, XML/SVG, and 3D CAD geometry"
+license.workspace = true
+
+[dependencies]
+prism-isa = { path = "../prism-isa" }
+prism-vm = { path = "../prism-vm" }

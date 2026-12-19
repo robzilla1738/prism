@@ -1,0 +1,12 @@
+[package]
+name = "prism-archive"
+version = "1.1.0"
+edition = "2021"
+description = "Post-Peel Canonical FastCDC deduplicator, 64-bit SimHash 2 MiB Homology Router, and .pzm archiver"
+license.workspace = true
+
+[dependencies]
+prism-isa = { path = "../prism-isa" }
+prism-vm = { path = "../prism-vm" }
+prism-lift = { path = "../prism-lift" }
+prism-peel = { path = "../prism-peel" }

@@ -1,0 +1,12 @@
+[package]
+name = "prism-vault"
+version = "1.1.0"
+edition = "2021"
+description = "Persistent immutable snapshot store over Prism .pzm packs with content-defined canonical chunk-level deduplication"
+license.workspace = true
+
+[dependencies]
+prism-archive = { path = "../prism-archive" }
+prism-isa = { path = "../prism-isa" }
+prism-peel = { path = "../prism-peel" }
+prism-vm = { path = "../prism-vm" }

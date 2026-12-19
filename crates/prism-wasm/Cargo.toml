@@ -1,0 +1,13 @@
+[package]
+name = "prism-wasm"
+version = "1.1.0"
+edition = "2021"
+description = "Tiny standalone WebAssembly universal decoder & inspector for Prism (.pzm) archives"
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+prism-isa = { path = "../prism-isa" }
+prism-vm = { path = "../prism-vm" }

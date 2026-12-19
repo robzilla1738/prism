@@ -1,0 +1,15 @@
+[package]
+name = "prism-ffi"
+version = "1.1.0"
+edition = "2021"
+description = "Stable minimal C ABI (libprism_ffi), C99/C++ header, and Python ctypes wrapper for Prism (.pzm)"
+license.workspace = true
+
+[lib]
+name = "prism_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+prism-isa = { path = "../prism-isa" }
+prism-vm = { path = "../prism-vm" }
+prism-archive = { path = "../prism-archive" }
