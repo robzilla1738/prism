@@ -209,20 +209,10 @@ pub fn canonical_codes(lens: &[u8]) -> Vec<u16> {
         if l > 0 {
             let c = next[l as usize];
             next[l as usize] += 1;
-            codes[s] = reverse(c, l as u32) as u16;
+            codes[s] = (c as u16).reverse_bits() >> (16 - l as u32);
         }
     }
     codes
-}
-
-#[inline]
-fn reverse(mut c: u32, n: u32) -> u32 {
-    let mut r = 0;
-    for _ in 0..n {
-        r = (r << 1) | (c & 1);
-        c >>= 1;
-    }
-    r
 }
 
 /// Writes code lengths for an alphabet of `alpha` symbols.
@@ -300,37 +290,82 @@ pub struct DecTable {
 
 impl DecTable {
     pub fn new(lens: &[u8]) -> Result<DecTable, Error> {
-        let max = *lens.iter().max().unwrap_or(&0) as u32;
-        if max == 0 {
-            return Err(Error::Corrupt("empty huffman table"));
+        let max = check_lengths(lens)?;
+        let mut lut = vec![0u16; 1 << max];
+        fill_table(lens, max, &mut lut, |s, l| s as u16 | (l as u16) << 8);
+        Ok(DecTable { lut, bits: max })
+    }
+}
+
+/// Checks that `lens` (each at most MAX_BITS) is a complete prefix code or a
+/// single symbol, and returns its longest length: 0 for a single symbol,
+/// which is coded with zero bits.
+pub fn check_lengths(lens: &[u8]) -> Result<u32, Error> {
+    let mut cnt = [0u32; MAX_BITS as usize + 1];
+    for &l in lens {
+        if l as u32 > MAX_BITS {
+            return Err(Error::Corrupt("huffman length"));
         }
-        // Kraft check: must be complete (or a single symbol of length 1).
-        let used = lens.iter().filter(|&&l| l > 0).count();
-        let kraft: u64 = lens.iter().filter(|&&l| l > 0).map(|&l| 1u64 << (max - l as u32)).sum();
-        let bits = max;
-        if used == 1 {
-            // single symbol: zero-length code
-            let s = lens.iter().position(|&l| l > 0).unwrap();
-            return Ok(DecTable { lut: vec![s as u16; 1], bits: 0 });
+        cnt[l as usize] += 1;
+    }
+    let used = lens.len() as u32 - cnt[0];
+    if used == 0 {
+        return Err(Error::Corrupt("empty huffman table"));
+    }
+    if used == 1 {
+        return Ok(0);
+    }
+    let mut kraft = 0u64;
+    let mut max = 0;
+    for l in 1..=MAX_BITS as usize {
+        kraft += (cnt[l] as u64) << (MAX_BITS as usize - l);
+        if cnt[l] > 0 {
+            max = l as u32;
         }
-        if kraft != 1u64 << max {
-            return Err(Error::Corrupt("huffman not complete"));
+    }
+    if kraft != 1u64 << MAX_BITS {
+        return Err(Error::Corrupt("huffman not complete"));
+    }
+    Ok(max)
+}
+
+/// Fills `dst` with the LSB-first decode table of `lens`, as checked by
+/// `check_lengths` (which gave `max`): entry i holds `f(sym, len)` for the
+/// symbol whose code is the low `len` bits of i. `dst.len()` must be a power
+/// of two of at least `1 << max`; a larger table repeats. A single-symbol
+/// code fills every entry with `f(sym, 0)`.
+pub fn fill_table<T: Copy>(lens: &[u8], max: u32, dst: &mut [T], f: impl Fn(usize, u8) -> T) {
+    debug_assert!(dst.len().is_power_of_two() && dst.len() >= 1 << max);
+    if max == 0 {
+        if let Some(s) = lens.iter().position(|&l| l > 0) {
+            dst.fill(f(s, 0));
         }
-        let codes = canonical_codes(lens);
-        let mut lut = vec![0u16; 1 << bits];
-        for (s, &l) in lens.iter().enumerate() {
-            if l == 0 {
-                continue;
-            }
-            let c = codes[s] as usize;
-            let step = 1usize << l;
-            let mut j = c;
-            while j < lut.len() {
-                lut[j] = (s as u16) | ((l as u16) << 8);
-                j += step;
-            }
+        return;
+    }
+    let mut cnt = [0u32; MAX_BITS as usize + 1];
+    for &l in lens {
+        cnt[l as usize] += 1;
+    }
+    let mut next = [0u32; MAX_BITS as usize + 1];
+    let mut code = 0u32;
+    for l in 1..=MAX_BITS as usize {
+        code = (code + cnt[l - 1] * (l > 1) as u32) << 1;
+        next[l] = code;
+    }
+    for (s, &l) in lens.iter().enumerate() {
+        if l == 0 {
+            continue;
         }
-        Ok(DecTable { lut, bits })
+        let c = next[l as usize];
+        next[l as usize] += 1;
+        let v = f(s, l);
+        let step = 1usize << l;
+        let mut j = ((c as u16).reverse_bits() >> (16 - l as u32)) as usize;
+        while j < dst.len() {
+            // SAFETY: j < dst.len()
+            unsafe { *dst.get_unchecked_mut(j) = v };
+            j += step;
+        }
     }
 }
 

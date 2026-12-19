@@ -136,36 +136,49 @@ struct Fused {
     len: u8,
 }
 
-/// Folds the code's base value and extra-bit count into the Huffman LUT.
-/// For offsets, codes below OF_REPS become rep markers (eb = 0xff, base = index).
-fn fuse(t: &DecTable, bases: &[(u32, u8)], add: u32, is_of: bool, max_eb: u8) -> Vec<Fused> {
-    t.lut
-        .iter()
-        .map(|&e| {
-            let sym = (e & 0xff) as usize;
-            let len = (e >> 8) as u8;
-            if is_of && sym < seq::OF_REPS as usize {
-                Fused { base: sym as u32, eb: 0xff, len }
-            } else {
-                let (b, eb) = bases[sym];
-                if eb > max_eb {
-                    // cannot occur in a valid stream; fails the bounds check
-                    Fused { base: u32::MAX, eb: 0, len }
-                } else {
-                    Fused { base: b.saturating_add(add), eb, len }
-                }
-            }
-        })
-        .collect()
+/// A block's code for one alphabet: checked code lengths and the longest.
+struct Code {
+    lens: Vec<u8>,
+    max: u32,
 }
 
-fn read_table(body: &[u8], pos: &mut usize, alpha: usize) -> Result<Option<DecTable>, Error> {
+impl Code {
+    fn single(s: usize) -> Code {
+        let mut lens = vec![0u8; s + 1];
+        lens[s] = 1;
+        Code { lens, max: 0 }
+    }
+}
+
+/// Folds a symbol's base value and extra-bit count into its table entry.
+#[inline(always)]
+fn fused(sym: usize, len: u8, bases: &[(u32, u8)], add: u32, is_of: bool, max_eb: u8) -> Fused {
+    if is_of && sym < seq::OF_REPS as usize {
+        return Fused { base: sym as u32, eb: 0xff, len };
+    }
+    match bases.get(sym) {
+        // cannot occur in a valid stream; fails the bounds check
+        Some(&(_, eb)) if eb > max_eb => Fused { base: u32::MAX, eb: 0, len },
+        Some(&(b, eb)) => Fused { base: b.saturating_add(add), eb, len },
+        None => Fused { base: u32::MAX, eb: 0, len },
+    }
+}
+
+/// An ll or ml escape table, sized to its code.
+fn esc_table(c: &Code, bases: &[(u32, u8)], add: u32) -> (Vec<Fused>, u32) {
+    let mut v = vec![Fused { base: 0, eb: 0, len: 0 }; 1 << c.max];
+    huff::fill_table(&c.lens, c.max, &mut v, |s, l| fused(s, l, bases, add, false, 16));
+    (v, c.max)
+}
+
+fn read_table(body: &[u8], pos: &mut usize, alpha: usize) -> Result<Option<Code>, Error> {
     let mode = *body.get(*pos).ok_or(Error::Corrupt("table mode"))?;
     *pos += 1;
     match mode {
         0 => {
             let lens = huff::read_lengths(body, pos, alpha)?;
-            DecTable::new(&lens).map(Some)
+            let max = huff::check_lengths(&lens)?;
+            Ok(Some(Code { lens, max }))
         }
         1 => {
             let s = *body.get(*pos).ok_or(Error::Corrupt("table"))? as usize;
@@ -173,9 +186,9 @@ fn read_table(body: &[u8], pos: &mut usize, alpha: usize) -> Result<Option<DecTa
             if s >= alpha {
                 return Err(Error::Corrupt("table symbol"));
             }
-            Ok(Some(DecTable { lut: vec![s as u16], bits: 0 }))
+            Ok(Some(Code::single(s)))
         }
-        2 => Ok(Some(DecTable { lut: vec![0], bits: 0 })),
+        2 => Ok(Some(Code::single(0))),
         3 => Ok(None),
         _ => Err(Error::Corrupt("table mode")),
     }
@@ -241,16 +254,6 @@ struct SeqTab {
     of: [Fused; TN],
     /// symbol | code length << 8
     al: [u16; TN],
-}
-
-/// Repeats the first `n` entries (a power of two) to fill the table.
-fn replicate<T: Copy>(t: &mut [T], n: usize) {
-    let mut have = n.max(1);
-    while have < t.len() {
-        let m = have.min(t.len() - have);
-        t.copy_within(..m, have);
-        have += m;
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -641,43 +644,41 @@ unsafe fn decode_block_impl<const BMI: bool>(body: &[u8], out: *mut u8, op0: usi
         // tables: cmd, offset and align are expanded to a fixed 2^11 entries
         // in one arena, so the hot loop indexes them with a constant mask off
         // one base pointer; the rarely used ll/ml escape tables stay as is.
-        if let Some(t) = read_table(body, &mut pos, seq::CMD_ALPHA)? {
-            let n = t.lut.len();
-            for (j, &e) in t.lut.iter().enumerate() {
-                let sym = (e & 0xff) as u32;
-                st.tab.cmd[j] = (sym >> 4) | ((sym & 15) << 8) | (((e >> 8) as u32) << 16);
-            }
-            replicate(&mut st.tab.cmd, n);
+        if let Some(c) = read_table(body, &mut pos, seq::CMD_ALPHA)? {
+            huff::fill_table(&c.lens, c.max, &mut st.tab.cmd[..], |sym, len| {
+                (sym as u32 >> 4) | ((sym as u32 & 15) << 8) | ((len as u32) << 16)
+            });
             st.has_cmd = true;
         }
         if !st.has_cmd {
             return Err(Error::Corrupt("repeated table missing"));
         }
-        if let Some(t) = read_table(body, &mut pos, seq::LL_ALPHA)? {
-            st.c_ll = Some((fuse(&t, &st.ll_base, 0, false, 16), t.bits));
+        if let Some(c) = read_table(body, &mut pos, seq::LL_ALPHA)? {
+            st.c_ll = Some(esc_table(&c, &st.ll_base, 0));
         }
         let (fll, ll_bits) = st.c_ll.as_ref().ok_or(Error::Corrupt("repeated table missing"))?;
-        if let Some(t) = read_table(body, &mut pos, seq::ML_ALPHA)? {
-            st.c_ml = Some((fuse(&t, &st.ml_base, MIN_MATCH, false, 16), t.bits));
+        if let Some(c) = read_table(body, &mut pos, seq::ML_ALPHA)? {
+            st.c_ml = Some(esc_table(&c, &st.ml_base, MIN_MATCH));
         }
         let (fml, ml_bits) = st.c_ml.as_ref().ok_or(Error::Corrupt("repeated table missing"))?;
-        if let Some(t) = read_table(body, &mut pos, seq::OF_ALPHA)? {
-            // prefetch pipeline only pays when many matches reach far back
-            let far = t.lut.iter().filter(|&&e| {
-                let c = (e & 0xff) as usize;
-                c >= seq::OF_REPS as usize && st.of_base[c].0 >= LONG_OFF
-            }).count();
-            let f = fuse(&t, &st.of_base, 0, true, 28);
-            st.tab.of[..f.len()].copy_from_slice(&f);
-            replicate(&mut st.tab.of, f.len());
-            st.of_pf = Some(far * 256 >= t.lut.len() * long_share());
+        if let Some(c) = read_table(body, &mut pos, seq::OF_ALPHA)? {
+            // prefetch pipeline only pays when many matches reach far back:
+            // weigh each far code by its share of the table
+            let mut far = 0usize;
+            for (s, &l) in c.lens.iter().enumerate() {
+                if l > 0 && s >= seq::OF_REPS as usize && st.of_base.get(s).is_some_and(|b| b.0 >= LONG_OFF) {
+                    far += 1 << (c.max - (l as u32).min(c.max));
+                }
+            }
+            let ob = &st.of_base;
+            huff::fill_table(&c.lens, c.max, &mut st.tab.of[..], |sym, len| fused(sym, len, ob, 0, true, 28));
+            st.of_pf = Some(far * 256 >= (1usize << c.max) * long_share());
         }
         let pf = st.of_pf.ok_or(Error::Corrupt("repeated table missing"))?;
         // an empty align table means offsets carry their low bits raw
         let tal_empty = body.get(pos) == Some(&2);
-        if let Some(t) = read_table(body, &mut pos, 16)? {
-            st.tab.al[..t.lut.len()].copy_from_slice(&t.lut);
-            replicate(&mut st.tab.al, t.lut.len());
+        if let Some(c) = read_table(body, &mut pos, 16)? {
+            huff::fill_table(&c.lens, c.max, &mut st.tab.al[..], |sym, len| sym as u16 | (len as u16) << 8);
             st.al = Some(!tal_empty);
         }
         let al = st.al.ok_or(Error::Corrupt("repeated table missing"))?;
