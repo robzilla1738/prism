@@ -342,12 +342,14 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     }
     let use_al = hal.iter().any(|&c| c > 0);
     let tal = write_table(&mut out, &hal, &mut tabs.prev[T_AL], SEQ_MAX_BITS);
-    // Each stream gets at most 11 + 11 + 17 (A), 11 + 17 (B) or
-    // 11 + 26 + 11 (C) bits per sequence, so after a flush (< 8 bits left)
-    // one sequence always fits and every stream flushes once per sequence
-    // without a branch on the bit count.
+    // Each stream gets at most 11 + 11 + 17 (A), 11 + 17 + 11 (B) or
+    // 11 + 26 (C) bits per sequence, so after a flush (< 8 bits left) one
+    // sequence always fits and every stream flushes once per sequence
+    // without a branch on the bit count. The aligned low offset bits go to
+    // B, not C, so the decoder's two offset table reads do not wait on
+    // each other.
     let mut wa = BitWriter::with_capacity(seqs.len() * 2 + 16);
-    let mut wb = BitWriter::with_capacity(seqs.len() / 2 + 16);
+    let mut wb = BitWriter::with_capacity(seqs.len() * 2 + 16);
     let mut wc = BitWriter::with_capacity(seqs.len() * 3 + 16);
     for (c, s) in codes.iter().zip(seqs) {
         tcmd.add(&mut wa, c.cmd as usize);
@@ -359,15 +361,15 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
         if s.ml - MIN_MATCH >= seq::CMD_ESC {
             tml.add(&mut wb, c.mlc as usize);
             wb.add(c.mlv as u64, c.mle as u32);
-            wb.flush();
         }
         tof.add(&mut wc, c.ofc as usize);
         if use_al && c.ofe as u32 >= seq::ALIGN_BITS {
             wc.add((c.ofv >> 4) as u64, c.ofe as u32 - 4);
-            tal.add(&mut wc, (c.ofv & 15) as usize);
+            tal.add(&mut wb, (c.ofv & 15) as usize);
         } else {
             wc.add(c.ofv as u64, c.ofe as u32);
         }
+        wb.flush();
         wc.flush();
     }
     let (a, b, c) = (wa.finish(), wb.finish(), wc.finish());

@@ -255,7 +255,6 @@ fn replicate<T: Copy>(t: &mut [T], n: usize) {
 
 #[derive(Clone, Copy)]
 struct Bits {
-    acc: u64,
     n: u32,
     p: *const u8,
 }
@@ -271,25 +270,24 @@ struct SeqRun {
     window: usize,
     nseq: usize,
     a: Bits,
+    b: Bits,
     c: Bits,
     a_lim: *const u8,
+    b_lim: *const u8,
     c_lim: *const u8,
     reps: [u32; 3],
 }
 
-/// What the rare escape paths need: the ll and ml escape tables and the
-/// ml stream (B), kept out of the hot loop's registers.
+/// What the rare escape paths need: the ll and ml escape tables, kept out
+/// of the hot loop's registers.
 struct Esc {
     fll: *const Fused,
     llm: u64,
     fml: *const Fused,
     mlm: u64,
-    b: Bits,
-    b_lim: *const u8,
 }
 
 /// A length no block can hold, so the bounds check rejects the sequence.
-const BAD_LEN: usize = 1 << 40;
 
 /// Reads an escaped literal length from the peeked bits `x` of stream A;
 /// returns (bits used, length).
@@ -302,26 +300,15 @@ fn ll_escape(x: u64, x_: &Esc) -> (u64, usize) {
     (el.len as u64 + k as u64, el.base as usize + v as usize)
 }
 
-/// Reads an escaped match length from stream B.
-#[cold]
-#[inline(never)]
-unsafe fn ml_escape(x: &mut Esc) -> usize {
-    let b = &mut x.b;
-    if b.p > x.b_lim {
-        return BAD_LEN;
-    }
-    let v = core::ptr::read_unaligned(b.p as *const u64).to_le();
-    b.acc |= v << b.n;
-    b.p = b.p.add(((63 - b.n) >> 3) as usize);
-    b.n |= 56;
-    let em = *x.fml.add((b.acc & x.mlm) as usize);
-    b.acc >>= em.len;
-    b.n -= em.len as u32;
+/// Reads an escaped match length from the peeked bits `x` of stream B;
+/// returns (bits used, length).
+#[inline(always)]
+fn ml_escape(x: u64, x_: &Esc) -> (u64, usize) {
+    // SAFETY: the table holds mlm + 1 entries
+    let em = unsafe { *x_.fml.add((x & x_.mlm) as usize) };
     let k = em.eb as u32;
-    let v = b.acc & ((1u64 << k) - 1);
-    b.acc >>= k;
-    b.n -= k;
-    em.base as usize + v as usize
+    let v = (x >> em.len) & ((1u64 << k) - 1);
+    (em.len as u64 + k as u64, em.base as usize + v as usize)
 }
 
 /// Picks the sequence loop built for this block's literal mode, prefetch
@@ -382,14 +369,15 @@ unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqR
     let end = outp.add(r.block_end);
     let window = r.window;
     let nseq = r.nseq;
-    // Streams A and C are each held as one number, the address of the next
+    // Streams A, B and C are each held as one number, the address of the next
     // unread bit (byte address * 8 + bit), so a sequence reads each stream
     // with one load and the loop carries one register per stream.
-    debug_assert!(r.a.n == 0 && r.c.n == 0);
-    let (pa, pc) = (r.a.p, r.c.p);
+    debug_assert!(r.a.n == 0 && r.b.n == 0 && r.c.n == 0);
+    let (pa, pb, pc) = (r.a.p, r.b.p, r.c.p);
     let mut ab = (pa as u64) << 3;
+    let mut bb = (pb as u64) << 3;
     let mut cb = (pc as u64) << 3;
-    let (a_lim, c_lim) = ((r.a_lim as u64) << 3, (r.c_lim as u64) << 3);
+    let (a_lim, b_lim, c_lim) = ((r.a_lim as u64) << 3, (r.b_lim as u64) << 3, (r.c_lim as u64) << 3);
     let (mut rp0, mut rp1, mut rp2) = (r.reps[0], r.reps[1], r.reps[2]);
     // write and literal cursors
     let mut d = outp.add(r.op);
@@ -403,11 +391,11 @@ unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqR
     // Decodes one sequence whose output starts at `$dd`.
     macro_rules! decode_seq {
         ($dd:ident) => {{
-            if (ab > a_lim) | (cb > c_lim) {
+            if (ab > a_lim) | (bb > b_lim) | (cb > c_lim) {
                 return Err(Error::Corrupt("sequence stream overrun"));
             }
-            // at least 57 bits each; a sequence takes at most 38 from A
-            // and 50 from C
+            // at least 57 bits each; a sequence takes at most 39 bits from
+            // any stream
             let xa = peek!(pa, ab);
             let xc = peek!(pc, cb);
             let e = *cmdp.add((xa & TM) as usize);
@@ -423,8 +411,13 @@ unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqR
                 ll = v;
             }
             let mut ml = cm as usize + MIN_MATCH as usize;
+            // stream B: the ml escape, then (with AL) the aligned low bits
+            let xb = if AL || cm == seq::CMD_ESC { peek!(pb, bb) } else { 0 };
+            let mut ub = 0u64;
             if cm == seq::CMD_ESC {
-                ml = ml_escape(esc);
+                let (used, v) = ml_escape(xb, esc);
+                ub = used;
+                ml = v;
             }
             let xc = xc >> eo.len;
             cb += eo.len as u64;
@@ -443,8 +436,9 @@ unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqR
                 let v = if AL && eo.eb as u32 >= seq::ALIGN_BITS {
                     let k = (eo.eb - 4) as u32;
                     let hi = (xc & ((1u64 << k) - 1)) as usize;
-                    let e = *alp.add(((xc >> k) & TM) as usize);
-                    cb += (k + (e >> 8) as u32) as u64;
+                    cb += k as u64;
+                    let e = *alp.add(((xb >> ub) & TM) as usize);
+                    ub += (e >> 8) as u64;
                     (hi << 4) | (e & 15) as usize
                 } else {
                     let k = eo.eb as u32;
@@ -456,6 +450,7 @@ unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqR
                 rp1 = rp0;
                 rp0 = off as u32;
             }
+            bb += ub;
             // the match must fit the block and start inside both the output
             // and the window (off >= 1 always holds)
             let ms = $dd as usize + ll;
@@ -558,8 +553,9 @@ unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqR
     r.reps = [rp0, rp1, rp2];
     // leave each stream as a pointer and the bits of its byte already used
     // (n holds minus that count, which the caller's overrun check expects)
-    r.a = Bits { acc: 0, n: (ab & 7) as u32, p: pa.with_addr((ab >> 3) as usize) };
-    r.c = Bits { acc: 0, n: (cb & 7) as u32, p: pc.with_addr((cb >> 3) as usize) };
+    r.a = Bits { n: (ab & 7) as u32, p: pa.with_addr((ab >> 3) as usize) };
+    r.b = Bits { n: (bb & 7) as u32, p: pb.with_addr((bb >> 3) as usize) };
+    r.c = Bits { n: (cb & 7) as u32, p: pc.with_addr((cb >> 3) as usize) };
     Ok(())
 }
 
@@ -710,8 +706,6 @@ unsafe fn decode_block_impl<const BMI: bool>(body: &[u8], out: *mut u8, op0: usi
                 llm: (1u64 << ll_bits) - 1,
                 fml: fml.as_ptr(),
                 mlm: (1u64 << ml_bits) - 1,
-                b: Bits { acc: 0, n: 0, p: sb },
-                b_lim: sb.add(lb + 8),
             },
             litp: st.lits.as_ptr(),
             outp: out,
@@ -720,20 +714,18 @@ unsafe fn decode_block_impl<const BMI: bool>(body: &[u8], out: *mut u8, op0: usi
             block_end,
             window,
             nseq,
-            a: Bits { acc: 0, n: 0, p: sa },
-            c: Bits { acc: 0, n: 0, p: sc },
+            a: Bits { n: 0, p: sa },
+            b: Bits { n: 0, p: sb },
+            c: Bits { n: 0, p: sc },
             a_lim: sa.add(la + 8),
+            b_lim: sb.add(lb + 8),
             c_lim: sc.add(lc + 8),
             reps: st.reps,
         };
         run_dispatch::<BMI>(&mut r, sub, pf, al)?;
-        // bits used: B holds n unread bits in its accumulator; A and C stop
-        // n bits into the byte at p
-        let used = |b: &Bits, start: *const u8, ahead: bool| {
-            let bits = (b.p.offset_from(start) as u64) * 8;
-            if ahead { bits + b.n as u64 } else { bits - b.n as u64 }
-        };
-        if r.lp > n_lit || used(&r.a, sa, true) > la as u64 * 8 || used(&r.esc.b, sb, false) > lb as u64 * 8 || used(&r.c, sc, true) > lc as u64 * 8 {
+        // bits used: each stream stops n bits into the byte at p
+        let used = |b: &Bits, start: *const u8| (b.p.offset_from(start) as u64) * 8 + b.n as u64;
+        if r.lp > n_lit || used(&r.a, sa) > la as u64 * 8 || used(&r.b, sb) > lb as u64 * 8 || used(&r.c, sc) > lc as u64 * 8 {
             return Err(Error::Corrupt("sequence stream overrun"));
         }
         op = r.op;
