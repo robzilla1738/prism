@@ -890,9 +890,48 @@ pub fn crc32_ieee(data: &[u8]) -> u32 {
     crc32_update(0, data)
 }
 
+/// Slice-by-16 tables: `CRC32_SLICE[k][b]` is the CRC of byte `b` followed by
+/// `k` zero bytes. Same polynomial and results as the bytewise table.
+const CRC32_SLICE: [[u32; 256]; 16] = {
+    let mut t = [[0u32; 256]; 16];
+    t[0] = CRC32_TABLE;
+    let mut k = 1;
+    while k < 16 {
+        let mut i = 0;
+        while i < 256 {
+            let prev = t[k - 1][i];
+            t[k][i] = (prev >> 8) ^ CRC32_TABLE[(prev & 0xFF) as usize];
+            i += 1;
+        }
+        k += 1;
+    }
+    t
+};
+
 pub fn crc32_update(init: u32, data: &[u8]) -> u32 {
     let mut crc = !init;
-    for &b in data {
+    let mut chunks = data.chunks_exact(16);
+    for c in &mut chunks {
+        let a = crc ^ u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+        let t = &CRC32_SLICE;
+        crc = t[15][(a & 0xFF) as usize]
+            ^ t[14][((a >> 8) & 0xFF) as usize]
+            ^ t[13][((a >> 16) & 0xFF) as usize]
+            ^ t[12][(a >> 24) as usize]
+            ^ t[11][c[4] as usize]
+            ^ t[10][c[5] as usize]
+            ^ t[9][c[6] as usize]
+            ^ t[8][c[7] as usize]
+            ^ t[7][c[8] as usize]
+            ^ t[6][c[9] as usize]
+            ^ t[5][c[10] as usize]
+            ^ t[4][c[11] as usize]
+            ^ t[3][c[12] as usize]
+            ^ t[2][c[13] as usize]
+            ^ t[1][c[14] as usize]
+            ^ t[0][c[15] as usize];
+    }
+    for &b in chunks.remainder() {
         let idx = ((crc ^ (b as u32)) & 0xFF) as usize;
         crc = (crc >> 8) ^ CRC32_TABLE[idx];
     }

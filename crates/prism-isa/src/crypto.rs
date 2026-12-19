@@ -536,6 +536,26 @@ mod tests {
         assert_eq!(crate::crc32_ieee(b"Wikipedia"), 0xadaa_c02e);
         let chained = crate::crc32_update(crate::crc32_ieee(b"1234"), b"56789");
         assert_eq!(chained, 0xcbf4_3926);
+        // The slice-by-16 path must agree with a plain bytewise CRC at every
+        // length and split point.
+        let data: alloc::vec::Vec<u8> = (0..300u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        let bytewise = |init: u32, d: &[u8]| {
+            let mut crc = !init;
+            for &b in d {
+                crc ^= b as u32;
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 { 0xEDB8_8320 ^ (crc >> 1) } else { crc >> 1 };
+                }
+            }
+            !crc
+        };
+        for len in 0..data.len() {
+            assert_eq!(crate::crc32_ieee(&data[..len]), bytewise(0, &data[..len]));
+        }
+        for split in [0usize, 1, 15, 16, 17, 100, 299] {
+            let a = crate::crc32_ieee(&data[..split]);
+            assert_eq!(crate::crc32_update(a, &data[split..]), bytewise(0, &data));
+        }
         assert_eq!(crate::adler32(b""), 1);
         assert_eq!(crate::adler32(b"123456789"), 0x091e_01de);
         assert_eq!(crate::adler32(b"Wikipedia"), 0x11e6_0398);

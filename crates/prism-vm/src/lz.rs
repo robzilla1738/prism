@@ -1390,11 +1390,9 @@ pub fn field_lz_decode_v2(
             if lit_end > literals.len() || out_end > expected_len {
                 return Err(IsaError::CorruptStream("FieldLZ v2 literal overrun"));
             }
-            if lit_len == 1 {
-                out[out_pos] = literals[lit_cur];
-            } else if lit_len == 2 {
-                out[out_pos] = literals[lit_cur];
-                out[out_pos + 1] = literals[lit_cur + 1];
+            if lit_len <= 16 && lit_cur + 16 <= literals.len() && out_pos + 16 <= expected_len {
+                // Fixed-size copy; bytes past `out_end` are rewritten later.
+                out[out_pos..out_pos + 16].copy_from_slice(&literals[lit_cur..lit_cur + 16]);
             } else {
                 out[out_pos..out_end].copy_from_slice(&literals[lit_cur..lit_end]);
             }
@@ -1464,7 +1462,7 @@ pub fn field_lz_decode_v2(
             return Err(IsaError::CorruptStream("FieldLZ v2 invalid match distance or overrun"));
         }
 
-        copy_match_bytes(&mut out, out_pos, dist, ml);
+        copy_match_fast(&mut out, out_pos, dist, ml);
         out_pos = out_end;
     }
 
@@ -1472,6 +1470,26 @@ pub fn field_lz_decode_v2(
         return Err(IsaError::CorruptStream("FieldLZ v2 decoded length mismatch"));
     }
     Ok(out)
+}
+
+/// Like [`copy_match_bytes`], but copies far matches in fixed 16-byte steps
+/// when there is room, which avoids a `memmove` call per short match. Bytes
+/// written past `out_pos + ml` are overwritten by later output, and the
+/// decoder checks that every byte of `out` is produced exactly once.
+#[inline(always)]
+fn copy_match_fast(out: &mut [u8], out_pos: usize, dist: usize, ml: usize) {
+    let padded = (ml + 15) & !15;
+    if dist >= 16 && out_pos + padded <= out.len() {
+        let mut i = 0;
+        while i < ml {
+            let dst = out_pos + i;
+            let (head, tail) = out.split_at_mut(dst);
+            tail[..16].copy_from_slice(&head[dst - dist..dst - dist + 16]);
+            i += 16;
+        }
+    } else {
+        copy_match_bytes(out, out_pos, dist, ml);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1973,7 +1991,7 @@ pub fn field_lz_decode_v2_truectx(
             return Err(IsaError::CorruptStream("FieldLZ v2 invalid match distance or overrun"));
         }
 
-        copy_match_bytes(&mut out, out_pos, dist, ml);
+        copy_match_fast(&mut out, out_pos, dist, ml);
         out_pos = out_end;
     }
 

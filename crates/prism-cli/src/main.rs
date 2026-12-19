@@ -2,6 +2,7 @@
 
 mod compare;
 mod serve;
+mod stream_cmd;
 mod vault_cmd;
 
 use std::env;
@@ -25,7 +26,7 @@ pub(crate) const EXIT_USAGE_ERROR: i32 = 2;
 
 fn print_usage() {
     eprintln!(
-        "Prism (.pzm) v{} — Zero-Wasm 20-Opcode Structural Dataflow & Post-Peel Canonical Archiver\n\
+        "Prism (.pzm) v{} — Zero-Wasm 21-Opcode Structural Dataflow & Post-Peel Canonical Archiver\n\
          Usage:\n\
          \x20 prism --version\n\
          \x20 prism pack <input_path> <output.pzm> [--profile fast|balanced|dense|seekable | --level 1..9] [--password-env VAR | --password <pass>] [--parity] [--verify]\n\
@@ -36,6 +37,8 @@ fn print_usage() {
          \x20 prism serve <archive.pzm> [--addr 127.0.0.1:7960] [--once N] [--strict-range] [--password-env VAR | --password <pass>]\n\
          \x20 prism export <archive.pzm> <output.tar|output.zip> [--format tar|zip] [--password-env VAR | --password <pass>]\n\
          \x20 prism compare <input_path> [--profile <p> | --profiles p1,p2,...] [--json] [--redact-paths]\n\
+         \x20 prism compress [<input>|-] [<output.pzs>|-] [-1..-9 | --level N] [--threads N] [--block-log 16..26] [-c] [-f]\n\
+         \x20 prism decompress [<input.pzs>|-] [<output>|-] [-c] [-f]\n\
          \x20 prism vault init <vault_dir> [--chunk-kb <avg>]\n\
          \x20 prism vault snapshot <vault_dir> <input_dir> [--label <label>] [--json]\n\
          \x20 prism vault list <vault_dir> [--json]\n\
@@ -330,6 +333,8 @@ fn main() {
         "--help" | "-h" | "help" => {
             print_usage();
         }
+        "compress" => stream_cmd::cmd_compress(&args[1..]),
+        "decompress" | "d" => stream_cmd::cmd_decompress(&args[1..]),
         "pack" => {
             if args.len() < 3 {
                 usage_error("pack requires <input_path> <output.pzm>");

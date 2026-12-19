@@ -39,6 +39,7 @@ pub const STREAM_LRU_CLUSTERS: usize = 16;
 pub mod export;
 pub mod limits;
 pub mod live;
+pub mod stream;
 pub use export::{
     export_archive_to_path, export_archive_to_tar, export_archive_to_zip, ExportFormat,
     ExportStats,
