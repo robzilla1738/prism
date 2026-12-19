@@ -1,0 +1,8 @@
+[package]
+name = "prism-lzx"
+version = "0.1.0"
+edition = "2021"
+description = "Prism LZX: a fast-decoding LZ + Huffman stream codec (experimental)"
+license.workspace = true
+
+[dependencies]

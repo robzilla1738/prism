@@ -1,0 +1,18 @@
+[package]
+name = "codec-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+prism-lzx = { path = "../../crates/prism-lzx" }
+zstd = "0.13"
+brotli = "8"
+
+[profile.release]
+debug = 1
+opt-level = 3
+lto = true
+codegen-units = 1
