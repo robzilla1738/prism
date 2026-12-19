@@ -1,7 +1,7 @@
 //! Encoder: match finders, parsers and the block entropy coder.
 
 use crate::huff::{self, EncTable};
-use crate::seq::{self, MIN_MATCH};
+use crate::seq;
 use crate::{write_varint, BLOCK_MAX, MAGIC};
 
 #[derive(Debug, Clone, Copy)]

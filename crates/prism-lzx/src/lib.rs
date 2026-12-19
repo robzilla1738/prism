@@ -64,5 +64,5 @@ pub fn read_varint(data: &[u8], pos: &mut usize) -> Result<u64, Error> {
     }
 }
 
-pub use dec::decompress;
+pub use dec::{decompress, decompress_into};
 pub use enc::{compress, compress_with, parse_blocks, Params, Seq};

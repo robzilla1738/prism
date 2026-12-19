@@ -15,6 +15,16 @@ fn long_share() -> usize {
 
 /// Decodes a whole frame held in memory.
 pub fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut out = Vec::new();
+    decompress_into(data, &mut out)?;
+    Ok(out)
+}
+
+/// Decodes a whole frame held in memory into `out`, replacing its contents
+/// and reusing its capacity, so a caller decoding many frames can avoid a
+/// fresh allocation for each. On error `out` is left empty.
+pub fn decompress_into(data: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+    out.clear();
     if data.len() < 6 || data[..4] != MAGIC {
         return Err(Error::Corrupt("bad magic"));
     }
@@ -36,7 +46,10 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
     // The output is written through raw pointers and never read before it
     // is written (every match source lies below the write position), so it
     // need not be zeroed; its length is set once all of it is written.
-    let mut out: Vec<u8> = Vec::with_capacity(total + SLACK);
+    if out.capacity() < total + SLACK {
+        *out = Vec::with_capacity(total + SLACK);
+        hint_huge_pages(out.as_mut_ptr(), total + SLACK);
+    }
     let outp = out.as_mut_ptr();
     let mut op = 0usize;
     let window = 1usize << wlog;
@@ -89,10 +102,9 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
                 if body_end > data.len() {
                     return Err(Error::Corrupt("block size"));
                 }
-                let body = &data[pos..body_end];
                 // SAFETY: outp has room for total + SLACK bytes and every byte
                 // below op has been written
-                let n = unsafe { decode_block(body, outp, op, total, window, &mut st) }?;
+                let n = unsafe { decode_block(data, pos, body_end, outp, op, total, window, &mut st) }?;
                 op += n;
                 pos = body_end;
             }
@@ -107,7 +119,7 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
     }
     // SAFETY: bytes 0..total have all been written (op == total)
     unsafe { out.set_len(total) };
-    Ok(out)
+    Ok(())
 }
 
 struct State {
@@ -584,15 +596,15 @@ unsafe fn copy16(dst: *mut u8, src: *const u8) {
 
 /// # Safety
 /// `out` must have room for `total + SLACK` bytes, with `out[..op0]` written.
-unsafe fn decode_block(body: &[u8], out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
+unsafe fn decode_block(data: &[u8], start: usize, end: usize, out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
     #[cfg(target_arch = "x86_64")]
     {
         if std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("bmi1") && std::is_x86_feature_detected!("lzcnt") {
             // SAFETY: the CPU supports the features enabled on this variant
-            return unsafe { decode_block_bmi2(body, out, op0, total, window, st) };
+            return unsafe { decode_block_bmi2(data, start, end, out, op0, total, window, st) };
         }
     }
-    unsafe { decode_block_base(body, out, op0, total, window, st) }
+    unsafe { decode_block_base(data, start, end, out, op0, total, window, st) }
 }
 
 /// Same code compiled with BMI1/BMI2, whose shift and bit-extract
@@ -600,17 +612,18 @@ unsafe fn decode_block(body: &[u8], out: *mut u8, op0: usize, total: usize, wind
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "bmi1,bmi2,lzcnt")]
 #[inline(never)]
-unsafe fn decode_block_bmi2(body: &[u8], out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
-    decode_block_impl::<true>(body, out, op0, total, window, st)
+unsafe fn decode_block_bmi2(data: &[u8], start: usize, end: usize, out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
+    decode_block_impl::<true>(data, start, end, out, op0, total, window, st)
 }
 
 #[inline(never)]
-unsafe fn decode_block_base(body: &[u8], out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
-    decode_block_impl::<false>(body, out, op0, total, window, st)
+unsafe fn decode_block_base(data: &[u8], start: usize, end: usize, out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
+    decode_block_impl::<false>(data, start, end, out, op0, total, window, st)
 }
 
 #[inline(always)]
-unsafe fn decode_block_impl<const BMI: bool>(body: &[u8], out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
+unsafe fn decode_block_impl<const BMI: bool>(data: &[u8], start: usize, end: usize, out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
+    let body = &data[start..end];
     let mut pos = 0usize;
     let raw_size = read_varint(body, &mut pos)? as usize;
     if raw_size == 0 || raw_size > BLOCK_MAX || op0 + raw_size > total {
@@ -712,15 +725,23 @@ unsafe fn decode_block_impl<const BMI: bool>(body: &[u8], out: *mut u8, op0: usi
             return Err(Error::Corrupt("seq streams"));
         }
         let lc = rest - la - lb;
-        st.sbuf.clear();
-        st.sbuf.extend_from_slice(&body[pos..pos + la]);
-        st.sbuf.resize(la + PAD, 0);
-        st.sbuf.extend_from_slice(&body[pos + la..pos + la + lb]);
-        st.sbuf.resize(la + lb + 2 * PAD, 0);
-        st.sbuf.extend_from_slice(&body[pos + la + lb..]);
-        st.sbuf.resize(la + lb + lc + 3 * PAD, 0);
-        let sp = st.sbuf.as_ptr();
-        let (sa, sb, sc) = (sp, sp.add(la + PAD), sp.add(la + lb + 2 * PAD));
+        let (sa, sb, sc) = if data.len() - end >= PAD {
+            // read the streams where they are: each is followed by at least
+            // PAD bytes of the same input (the next stream, block or frame
+            // data), and bits read past a stream's end are never used
+            let sp = data.as_ptr().add(start + pos);
+            (sp, sp.add(la), sp.add(la + lb))
+        } else {
+            st.sbuf.clear();
+            st.sbuf.extend_from_slice(&body[pos..pos + la]);
+            st.sbuf.resize(la + PAD, 0);
+            st.sbuf.extend_from_slice(&body[pos + la..pos + la + lb]);
+            st.sbuf.resize(la + lb + 2 * PAD, 0);
+            st.sbuf.extend_from_slice(&body[pos + la + lb..]);
+            st.sbuf.resize(la + lb + lc + 3 * PAD, 0);
+            let sp = st.sbuf.as_ptr();
+            (sp, sp.add(la + PAD), sp.add(la + lb + 2 * PAD))
+        };
         let mut r = SeqRun {
             tab: &*st.tab,
             esc: Esc {
@@ -766,4 +787,44 @@ unsafe fn decode_block_impl<const BMI: bool>(body: &[u8], out: *mut u8, op0: usi
     }
     let _ = total;
     Ok(raw_size)
+}
+
+/// Asks Linux to back a large output buffer with 2 MiB pages where the
+/// system allows it (transparent huge pages in "madvise" mode, the default
+/// on many distributions). A fresh buffer is otherwise filled one 4 KiB
+/// page fault at a time, which costs a large share of the decode time for
+/// big outputs. Only a hint: any error is ignored and nothing else changes.
+#[inline]
+fn hint_huge_pages(p: *mut u8, len: usize) {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        const MIN: usize = 8 << 20;
+        const HUGE: usize = 2 << 20;
+        if len < MIN {
+            return;
+        }
+        let start = (p as usize + HUGE - 1) & !(HUGE - 1);
+        let end = (p as usize + len) & !(HUGE - 1);
+        if end <= start {
+            return;
+        }
+        const SYS_MADVISE: usize = 28;
+        const MADV_HUGEPAGE: usize = 14;
+        // SAFETY: madvise only changes how the kernel backs these pages,
+        // which lie inside the buffer we own; it reads or writes no memory
+        unsafe {
+            core::arch::asm!(
+                "syscall",
+                inlateout("rax") SYS_MADVISE => _,
+                in("rdi") start,
+                in("rsi") end - start,
+                in("rdx") MADV_HUGEPAGE,
+                lateout("rcx") _,
+                lateout("r11") _,
+                options(nostack),
+            );
+        }
+    }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let _ = (p, len);
 }
