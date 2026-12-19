@@ -377,7 +377,7 @@ fn prevalidate_formula(
                 return Err(WasmErr::limit("PeeledTar original_len exceeds limit"));
             }
         }
-        _ => return Err(WasmErr::generic("unknown FileFormula tag")),
+        _ => return Err(WasmErr::generic("unknown FileFormula tag (archive is corrupt or needs a newer Prism)")),
     }
     Ok(())
 }

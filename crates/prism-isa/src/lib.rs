@@ -67,7 +67,9 @@ pub fn validate_cluster_frame_id(frame_id: u32) -> Result<u32, IsaError> {
 #[inline]
 pub fn validate_flags(flags: u32) -> Result<u32, IsaError> {
     if (flags & !PZM_KNOWN_FLAGS) != 0 {
-        return Err(IsaError::CorruptStream("unknown archive header flag bits"));
+        return Err(IsaError::CorruptStream(
+            "unknown archive header flag bits (written by a newer Prism; update Prism to open it)",
+        ));
     }
     Ok(flags)
 }
@@ -380,7 +382,11 @@ impl fmt::Display for IsaError {
         match self {
             Self::UnexpectedEof => write!(f, "unexpected end of buffer"),
             Self::InvalidMagic => write!(f, "invalid .pzm magic bytes"),
-            Self::UnknownOpcode(op) => write!(f, "unknown Prism ISA opcode 0x{:02X}", op),
+            Self::UnknownOpcode(op) => write!(
+                f,
+                "unknown Prism ISA opcode 0x{:02X} (archive is corrupt or needs a newer Prism)",
+                op
+            ),
             Self::EmptyDag => write!(f, "DAG recipe contains zero nodes"),
             Self::TooManyNodes(n) => write!(f, "DAG node count {} exceeds cap {}", n, MAX_DAG_NODES),
             Self::TooManyInputs(n) => write!(f, "node input count {} exceeds cap {}", n, MAX_NODE_INPUTS),

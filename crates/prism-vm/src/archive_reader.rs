@@ -573,7 +573,9 @@ impl FileFormula {
                     original_len,
                 })
             }
-            _ => Err(IsaError::CorruptStream("unknown FileFormula tag")),
+            _ => Err(IsaError::CorruptStream(
+                "unknown FileFormula tag (archive is corrupt or needs a newer Prism)",
+            )),
         }
     }
 
