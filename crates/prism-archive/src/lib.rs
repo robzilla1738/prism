@@ -13,14 +13,14 @@ use prism_isa::{
 };
 use prism_lift::{encode_lifted_frame, looks_liftable};
 use prism_peel::{
-    jpeg_component_quant_tables, peel_gzip_verified, peel_jpeg_v2_verified, peel_pdf_verified, peel_png_verified,
+    find_pdf_jpeg_streams, jpeg_component_quant_tables, peel_gzip_verified, peel_jpeg_v2_verified, peel_pdf_verified, peel_png_verified,
     peel_tar_verified, peel_zip_verified, peel_zlib_verified, PeeledJpegV2Data, PeeledPdfContainer,
     PeeledPngData, PeeledStream, PeeledTarContainer, PeeledZipContainer,
 };
 use prism_vm::archive_reader::{
     eval_formula_with_scratch, ArchiveIndex, ChunkDescriptor, ClusterDescriptor, ClusterSource,
-    FileEntry, FileFormula, MemoryArchiveReader, SegmentedStreamBinding, TarEntryBinding,
-    ZipEntryBinding, PZM_PARITY_MAGIC,
+    FileEntry, FileFormula, MemoryArchiveReader, SegmentedStreamBinding, SpliceInsert,
+    TarEntryBinding, ZipEntryBinding, PZM_PARITY_MAGIC,
 };
 use prism_vm::deflate_replay::{replay_deflate_decode_with_scratch, ReferenceLzPredictor};
 use prism_vm::rans::estimate_rans_bytes;
@@ -868,6 +868,45 @@ enum PrePeeledKind {
     Tar(PeeledTarContainer),
     Gzip(PeeledStream),
     Zlib(PeeledStream),
+    /// A PDF with embedded `/DCTDecode` JPEG images: each image is peeled on
+    /// its own, and the rest of the PDF (`base`, the file with the image bytes
+    /// cut out) is peeled as a PDF. Stored as [`FileFormula::Spliced`].
+    PdfImages {
+        base: Vec<u8>,
+        base_peeled: Box<PrePeeledKind>,
+        /// `(start, len, peeled)` of each image in the original file.
+        images: Vec<(usize, usize, PeeledJpegV2Data)>,
+    },
+}
+
+/// Embedded JPEGs smaller than this stay inside the PDF's own bytes.
+const PDF_IMAGE_MIN_BYTES: usize = 4096;
+
+fn try_peel_pdf_images(bytes: &[u8]) -> Option<PrePeeledKind> {
+    let mut images = Vec::new();
+    for (s, e) in find_pdf_jpeg_streams(bytes) {
+        if e - s < PDF_IMAGE_MIN_BYTES {
+            continue;
+        }
+        if let Some(jpg) = peel_jpeg_v2_verified(&bytes[s..e]) {
+            images.push((s, e - s, jpg));
+        }
+    }
+    if images.is_empty() {
+        return None;
+    }
+    let mut base = Vec::with_capacity(bytes.len() - images.iter().map(|i| i.1).sum::<usize>());
+    let mut prev = 0usize;
+    for (s, l, _) in &images {
+        base.extend_from_slice(&bytes[prev..*s]);
+        prev = s + l;
+    }
+    base.extend_from_slice(&bytes[prev..]);
+    let base_peeled = match peel_pdf_verified(&base) {
+        Some(pdf) => PrePeeledKind::Pdf(pdf),
+        None => PrePeeledKind::Raw,
+    };
+    Some(PrePeeledKind::PdfImages { base, base_peeled: Box::new(base_peeled), images })
 }
 
 fn try_peel_top_level(bytes: &[u8], hint_ext: &str) -> PrePeeledKind {
@@ -892,6 +931,9 @@ fn try_peel_top_level(bytes: &[u8], hint_ext: &str) -> PrePeeledKind {
     if matches!(hint_ext, "pdf" | "ai")
         || (bytes.len() >= 16 && bytes[..bytes.len().min(512)].windows(5).any(|w| w == b"%PDF-"))
     {
+        if let Some(with_images) = try_peel_pdf_images(bytes) {
+            return with_images;
+        }
         if let Some(pdf) = peel_pdf_verified(bytes) {
             return PrePeeledKind::Pdf(pdf);
         }
@@ -1752,6 +1794,26 @@ impl<W: Write> StreamingPackEngine<W> {
                         original_len: raw_bytes.len() as u32,
                     });
                 }
+            }
+            PrePeeledKind::PdfImages { base, base_peeled, images } => {
+                let base_formula = self.ingest_pre_peeled(&base, "pdf", *base_peeled, depth + 1)?;
+                let mut inserts = Vec::with_capacity(images.len());
+                let mut removed = 0usize;
+                for (start, len, jpg) in images {
+                    let img = &raw_bytes[start..start + len];
+                    let inner = self.ingest_pre_peeled(img, "jpg", PrePeeledKind::JpegV2(jpg), depth + 1)?;
+                    inserts.push(SpliceInsert {
+                        at: (start - removed) as u32,
+                        inner: Box::new(inner),
+                        expected_len: len as u32,
+                    });
+                    removed += len;
+                }
+                return Ok(FileFormula::Spliced {
+                    base: Box::new(base_formula),
+                    inserts,
+                    original_len: raw_bytes.len() as u32,
+                });
             }
             PrePeeledKind::Tar(tar) => {
                 let mut parts: Vec<(&[u8], StreamClass)> =

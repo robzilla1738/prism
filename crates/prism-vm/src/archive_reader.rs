@@ -146,6 +146,25 @@ pub enum FileFormula {
         suffix_len: u32,
         original_len: u32,
     },
+    /// `0x08` (format 1.2): the output of `base` with the outputs of other
+    /// formulas inserted at given offsets. Used for PDFs whose embedded
+    /// `/DCTDecode` JPEG images are peeled on their own while the rest of the
+    /// PDF keeps its `/FlateDecode` peeling.
+    Spliced {
+        base: BoxFormula,
+        inserts: Vec<SpliceInsert>,
+        original_len: u32,
+    },
+}
+
+/// One insertion for [`FileFormula::Spliced`]: `inner` is evaluated and placed
+/// at byte `at` of the base output (offsets are in base coordinates and must
+/// not decrease).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpliceInsert {
+    pub at: u32,
+    pub inner: BoxFormula,
+    pub expected_len: u32,
 }
 
 pub type BoxFormula = Box<FileFormula>;
@@ -310,6 +329,21 @@ impl FileFormula {
                 }
                 write_varint(*suffix_offset as u64, out);
                 write_varint(*suffix_len as u64, out);
+                write_varint(*original_len as u64, out);
+            }
+            Self::Spliced {
+                base,
+                inserts,
+                original_len,
+            } => {
+                out.push(8);
+                base.encode(out);
+                write_varint(inserts.len() as u64, out);
+                for ins in inserts {
+                    write_varint(ins.at as u64, out);
+                    ins.inner.encode(out);
+                    write_varint(ins.expected_len as u64, out);
+                }
                 write_varint(*original_len as u64, out);
             }
         }
@@ -522,6 +556,23 @@ impl FileFormula {
                     original_len,
                 })
             }
+            8 => {
+                let base = Box::new(Self::decode_with_depth(buf, cur, depth + 1)?);
+                let n = checked_count(buf, cur, 3)?;
+                let mut inserts = Vec::with_capacity(n.min(65536));
+                for _ in 0..n {
+                    let at = read_varint_u32(buf, cur)?;
+                    let inner = Box::new(Self::decode_with_depth(buf, cur, depth + 1)?);
+                    let expected_len = read_varint_u32(buf, cur)?;
+                    inserts.push(SpliceInsert { at, inner, expected_len });
+                }
+                let original_len = read_varint_u32(buf, cur)?;
+                Ok(Self::Spliced {
+                    base,
+                    inserts,
+                    original_len,
+                })
+            }
             _ => Err(IsaError::CorruptStream("unknown FileFormula tag")),
         }
     }
@@ -600,6 +651,12 @@ impl FileFormula {
                     e.inner_formula.referenced_chunks(out);
                 }
             }
+            Self::Spliced { base, inserts, .. } => {
+                base.referenced_chunks(out);
+                for ins in inserts {
+                    ins.inner.referenced_chunks(out);
+                }
+            }
         }
     }
 
@@ -613,6 +670,7 @@ impl FileFormula {
             Self::PeeledJpeg { .. } => "PeeledJPEG/DCT",
             Self::PeeledJpegV2 { .. } => "PeeledJPEG/Spatial",
             Self::PeeledTar { .. } => "PeeledTAR",
+            Self::Spliced { .. } => "Spliced",
         }
     }
 }
@@ -996,6 +1054,36 @@ fn eval_formula_depth<S: ClusterSource>(
             }
             Ok(out)
         }
+        FileFormula::Spliced {
+            base,
+            inserts,
+            original_len,
+        } => {
+            let base_out = eval_formula_depth(index, base, source, pred, depth + 1)?;
+            let mut out = Vec::with_capacity((*original_len as usize).min(MAX_PREALLOC_BYTES));
+            let mut prev = 0usize;
+            for ins in inserts {
+                let at = ins.at as usize;
+                if at < prev || at > base_out.len() {
+                    return Err(IsaError::CorruptStream("Spliced insert offset out of order or bounds"));
+                }
+                out.extend_from_slice(&base_out[prev..at]);
+                prev = at;
+                let inner = eval_formula_depth(index, &ins.inner, source, pred, depth + 1)?;
+                if inner.len() != ins.expected_len as usize {
+                    return Err(IsaError::CorruptStream("Spliced insert length mismatch"));
+                }
+                if out.len() + inner.len() > *original_len as usize {
+                    return Err(IsaError::CorruptStream("Spliced output exceeds original length"));
+                }
+                out.extend_from_slice(&inner);
+            }
+            out.extend_from_slice(&base_out[prev..]);
+            if out.len() != *original_len as usize {
+                return Err(IsaError::CorruptStream("Spliced total length mismatch"));
+            }
+            Ok(out)
+        }
     }
 }
 
@@ -1355,6 +1443,71 @@ mod tests {
                 suffix_len: 0,
                 original_len: 0,
             };
+        }
+        let mut enc = Vec::new();
+        nested.encode(&mut enc);
+        let mut cur = 0usize;
+        assert!(FileFormula::decode(&enc, &mut cur).is_err());
+        assert!(eval_formula_with(&index, &nested, &mut src).is_err());
+    }
+
+    #[test]
+    fn spliced_formula_roundtrips_and_rejects_forgeries() {
+        let index = ArchiveIndex {
+            clusters: vec![ClusterDescriptor {
+                file_offset: 0,
+                compressed_len: 0,
+                uncompressed_len: 0,
+                stream_class: 0,
+                crc32: 0,
+            }],
+            chunks: vec![ChunkDescriptor { cluster_id: 0, offset_in_cluster: 0, len: 0 }],
+            files: Vec::new(),
+        };
+        let mut src = DummySource(Vec::new());
+        let empty = || Box::new(FileFormula::DirectChunks(vec![0]));
+        let spliced = |at: u32, expected_len: u32, original_len: u32| FileFormula::Spliced {
+            base: empty(),
+            inserts: vec![SpliceInsert { at, inner: empty(), expected_len }],
+            original_len,
+        };
+
+        let ok = spliced(0, 0, 0);
+        let mut enc = Vec::new();
+        ok.encode(&mut enc);
+        let mut cur = 0usize;
+        assert_eq!(FileFormula::decode(&enc, &mut cur).unwrap(), ok);
+        assert_eq!(cur, enc.len());
+        assert_eq!(eval_formula_with(&index, &ok, &mut src).unwrap(), Vec::<u8>::new());
+        let mut refs = Vec::new();
+        ok.referenced_chunks(&mut refs);
+        assert_eq!(refs, vec![0, 0]);
+
+        // Offset past the base, wrong inner length, forged total length.
+        for bad in [spliced(5, 0, 0), spliced(0, 3, 3), spliced(0, 0, u32::MAX)] {
+            assert!(eval_formula_with(&index, &bad, &mut src).is_err());
+        }
+        // Two inserts at the same offset are allowed (offsets only must not decrease).
+        let backwards = FileFormula::Spliced {
+            base: empty(),
+            inserts: vec![
+                SpliceInsert { at: 0, inner: empty(), expected_len: 0 },
+                SpliceInsert { at: 0, inner: empty(), expected_len: 0 },
+            ],
+            original_len: 0,
+        };
+        assert!(eval_formula_with(&index, &backwards, &mut src).is_ok());
+
+        // Truncated encodings fail cleanly at every cut.
+        for cut in 0..enc.len() {
+            let mut cur = 0usize;
+            assert!(FileFormula::decode(&enc[..cut], &mut cur).is_err());
+        }
+
+        // Deep nesting through `base` is rejected like any other formula.
+        let mut nested = FileFormula::DirectChunks(vec![0]);
+        for _ in 0..=MAX_FORMULA_DEPTH + 2 {
+            nested = FileFormula::Spliced { base: Box::new(nested), inserts: Vec::new(), original_len: 0 };
         }
         let mut enc = Vec::new();
         nested.encode(&mut enc);

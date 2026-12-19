@@ -219,3 +219,54 @@ fn jpeg_named_file_above_streaming_threshold_packs_and_roundtrips() {
     assert!(std::fs::read(out.join("big.jpg")).unwrap() == bytes);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn pdf_with_images(images: &[Vec<u8>]) -> Vec<u8> {
+    let mut pdf = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
+    for (i, img) in images.iter().enumerate() {
+        pdf.extend_from_slice(
+            format!(
+                "{} 0 obj\n<< /Type /XObject /Subtype /Image /Width 640 /Height 480 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n",
+                i + 1,
+                img.len()
+            )
+            .as_bytes(),
+        );
+        pdf.extend_from_slice(img);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    }
+    for k in 0..200 {
+        pdf.extend_from_slice(format!("% filler line {k} for the page tree and fonts\n").as_bytes());
+    }
+    pdf.extend_from_slice(b"trailer\n<< /Root 1 0 R >>\n%%EOF\n");
+    pdf
+}
+
+#[test]
+fn jpeg_images_inside_pdf_are_peeled_and_spliced_back_exactly() {
+    use prism_vm::archive_reader::FileFormula;
+    let pdf = pdf_with_images(&[make_baseline_jpeg(640, 480, 21), make_baseline_jpeg(800, 600, 22)]);
+    let (pzm, stats) = pack_files_to_vec_with_options(
+        &[InputMemFile { path: "doc.pdf".into(), bytes: pdf.clone(), mode: 0o644, mtime: 0 }],
+        &opts(),
+    )
+    .unwrap();
+    assert_eq!(stats.jpegs_peeled, 2);
+    let r = MemoryArchiveReader::open(&pzm).unwrap();
+    match &r.index.files[0].formula {
+        FileFormula::Spliced { inserts, .. } => assert_eq!(inserts.len(), 2),
+        other => panic!("expected a spliced PDF, got {}", other.label()),
+    }
+    assert_eq!(r.extract_file(0).unwrap(), pdf);
+    assert!(pzm.len() * 100 < pdf.len() * 85, "{} -> {}", pdf.len(), pzm.len());
+
+    // A PDF whose only image is too small to bother with keeps the old path.
+    let small = pdf_with_images(&[make_baseline_jpeg(16, 16, 23)]);
+    let (pzm, _) = pack_files_to_vec_with_options(
+        &[InputMemFile { path: "s.pdf".into(), bytes: small.clone(), mode: 0o644, mtime: 0 }],
+        &opts(),
+    )
+    .unwrap();
+    let r = MemoryArchiveReader::open(&pzm).unwrap();
+    assert!(!matches!(r.index.files[0].formula, FileFormula::Spliced { .. }));
+    assert_eq!(r.extract_file(0).unwrap(), small);
+}

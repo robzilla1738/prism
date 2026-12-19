@@ -18,7 +18,7 @@ pub use jpeg_peel::{
     jpeg_component_quant_tables, peel_jpeg_v2_verified, peel_jpeg_verified, JpegDctHint, JpegGridComponent, PeeledJpegData,
     PeeledJpegV2Data,
 };
-pub use pdf_peel::{peel_pdf_verified, PeeledPdfContainer, PeeledPdfSegment};
+pub use pdf_peel::{find_pdf_jpeg_streams, peel_pdf_verified, PeeledPdfContainer, PeeledPdfSegment};
 pub use tar_peel::{peel_tar_verified, PeeledTarContainer, PeeledTarEntry};
 
 /// Default safety ceiling for unbounded raw DEFLATE / zlib / gzip peeling.

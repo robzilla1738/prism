@@ -61,7 +61,7 @@ Each cluster frame consists of `[DagRecipe][FramePayload]`. Every `DagNode` enco
 2. **Chunk Table:** `(cluster_id, offset_in_cluster, byte_len)`
 3. **File Table:** `(utf8_path, original_size, unix_mode, mtime, sha256[32], FileFormula)`
 
-Supported `FileFormula` variants (`0x00..=0x07`):
+Supported `FileFormula` variants (`0x00..=0x08`; `0x08` added in format 1.2):
 - `0x00 DirectChunks(Vec<ChunkId>)`: Concatenates canonical chunks directly (`Canonical`).
 - `0x01 PeeledDeflate { canonical_chunks, recipe_chunk, original_len }`: Reconstructs single-stream raw DEFLATE, `zlib`, or `gzip` bitstreams.
 - `0x02 PeeledPng { bpp, stride_bytes, ycocg, filter_chunk, pixel_chunks, recipe_chunk, original_len }`: Reverses modular `YCoCgR`, re-applies original per-row PNG scanline filters, and replays exact `IDAT` chunk boundaries and CRC32s.
@@ -70,6 +70,7 @@ Supported `FileFormula` variants (`0x00..=0x07`):
 - `0x05 PeeledJpeg { stream_chunks, recipe_chunk, original_len }`: Legacy v0.2 10-band Baseline (`SOF0`) JPEG formula retained for backward compatibility.
 - `0x06 PeeledJpegV2 { comp_grid_chunks, recipe_chunk, original_len }`: Reconstructs any 8-bit Baseline (`SOF0`), Extended (`SOF1`), or Multi-Scan Progressive (`SOF2`) JPEG bit-for-bit from canonical 2D `i16` quantized DCT grids (`Opcode::DctSpatial`) plus `magic = 6` multi-scan Huffman/stuffing/restart/EOB-override recipe.
 - `0x07 PeeledTar { gap_blob_chunk, entries, suffix_offset, suffix_len, original_len }`: Reconstructs POSIX `ustar` / GNU `.tar` archives whose inner files were recursively peeled and globally deduplicated.
+- `0x08 Spliced { base, inserts: [(at, inner, expected_len)], original_len }`: Evaluates `base`, then inserts the output of each `inner` formula at byte `at` of the base output (offsets in base coordinates, non-decreasing; each inner output must be exactly `expected_len` bytes, and the result exactly `original_len`). Used for PDFs whose embedded `/DCTDecode` JPEG images are peeled as JPEGs while the rest of the PDF keeps its `/FlateDecode` peeling. Readers built before format 1.2 reject it as an unknown formula tag.
 
 ## 5. v1.1.0 Errata & Extensions (wire-compatible)
 
