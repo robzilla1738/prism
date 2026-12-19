@@ -78,7 +78,7 @@ pub const LL_CLASS: [(u32, u32); 15] =
 
 /// Literal-length class of `ll` (15 for an escape).
 #[inline(always)]
-pub fn ll_class(ll: u32) -> u32 {
+pub const fn ll_class(ll: u32) -> u32 {
     if ll < 12 {
         ll
     } else if ll < 16 {
@@ -103,7 +103,7 @@ pub const ML_CLASS: [(u32, u32); 15] =
 
 /// Match-length class of `ml` (15 for an escape).
 #[inline(always)]
-pub fn ml_class(ml: u32) -> u32 {
+pub const fn ml_class(ml: u32) -> u32 {
     if ml < 15 {
         ml - MIN_MATCH
     } else if ml < 17 {

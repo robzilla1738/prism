@@ -72,21 +72,19 @@ pub fn build_lengths(freq: &[u32], max_len: u32) -> Vec<u8> {
 fn build_lengths_impl(freq: &[u32], max_len: u32, force_pm: bool) -> Vec<u8> {
     let n = freq.len();
     let mut lens = vec![0u8; n];
-    let mut leaves: Vec<(u64, usize)> = freq
-        .iter()
-        .enumerate()
-        .filter(|(_, &f)| f > 0)
-        .map(|(i, &f)| (f as u64, i))
-        .collect();
-    if leaves.is_empty() {
+    // sorted by (frequency, symbol) as one packed key, which sorts faster
+    // than pairs
+    let mut keys: Vec<u64> = freq.iter().enumerate().filter(|(_, &f)| f > 0).map(|(i, &f)| (f as u64) << 32 | i as u64).collect();
+    if keys.is_empty() {
         return lens;
     }
-    if leaves.len() == 1 {
-        lens[leaves[0].1] = 1;
+    if keys.len() == 1 {
+        lens[keys[0] as u32 as usize] = 1;
         return lens;
     }
-    assert!(leaves.len() <= (1usize << max_len));
-    leaves.sort_unstable();
+    assert!(keys.len() <= (1usize << max_len));
+    keys.sort_unstable();
+    let leaves: Vec<(u64, usize)> = keys.iter().map(|&k| (k >> 32, k as u32 as usize)).collect();
     // plain Huffman (Moffat-Katajainen, in place), then a fast length
     // limit when a code is too long
     if !force_pm {
@@ -453,6 +451,7 @@ impl EncTable {
 /// Encodes a byte buffer as 4 Huffman streams: the table (if asked), then
 /// the sizes of the first three streams, then the four streams. `buf` is
 /// scratch space reused between calls.
+#[inline(always)]
 pub fn encode_literals_4(out: &mut Vec<u8>, lits: &[u8], lens: &[u8], with_table: bool, buf: &mut Vec<u8>) {
     let table = EncTable::from_lengths(lens.to_vec());
     if with_table {
@@ -471,28 +470,15 @@ pub fn encode_literals_4(out: &mut Vec<u8>, lits: &[u8], lens: &[u8], with_table
     let mut acc = [0u64; 4];
     let mut nb = [0u32; 4];
     let mut pos: [usize; 4] = [0, cap, 2 * cap, 3 * cap];
-    // The four streams are coded side by side, four symbols at a time, so
+    // The four streams are coded side by side, five symbols at a time, so
     // their bit accumulators form independent dependency chains. Codes are
-    // at most 11 bits, so four (44) fit beside the < 8 bits left by a flush.
-    let common = r.iter().map(|x| x.len()).min().unwrap() & !3;
-    let mut k = 0;
-    while k < common {
-        for s in 0..4 {
-            for j in 0..4 {
-                let e = packed[r[s][k + j] as usize];
-                acc[s] |= ((e & 0xffff) as u64) << nb[s];
-                nb[s] += e >> 16;
-            }
-            // SAFETY: stream s has written at most (k + 4) * 11 / 8 bytes
-            // of its cap-byte region, which leaves room for this store
-            unsafe { core::ptr::write_unaligned(bp.add(pos[s]) as *mut u64, acc[s].to_le()) };
-            let bytes = (nb[s] >> 3) as usize;
-            pos[s] += bytes;
-            acc[s] >>= bytes * 8;
-            nb[s] &= 7;
-        }
-        k += 4;
-    }
+    // at most 11 bits, so five (55) fit beside the < 8 bits left by a flush.
+    let common = r.iter().map(|x| x.len()).min().unwrap() / 5 * 5;
+    // SAFETY: each stream writes at most (common/5 rounds) * 8 bytes of
+    // stores, each at most 7 bytes past its last full byte, inside its
+    // cap-byte region; the reads are below `common` in every stream
+    unsafe { enc4_fast(packed, [r[0].as_ptr(), r[1].as_ptr(), r[2].as_ptr(), r[3].as_ptr()], common, bp, &mut pos, &mut acc, &mut nb) };
+    let k = common;
     for s in 0..4 {
         for c4 in r[s][k..].chunks(4) {
             for &c in c4 {
@@ -518,6 +504,55 @@ pub fn encode_literals_4(out: &mut Vec<u8>, lits: &[u8], lens: &[u8], with_table
     for s in 0..4 {
         out.extend_from_slice(&buf[s * cap..pos[s]]);
     }
+}
+
+/// Hot loop of `encode_literals_4`: `n` symbols (a multiple of 5) from each
+/// of the four streams, five per stream between flushes.
+///
+/// SAFETY: each `src[s]` must have `n` readable bytes and each stream's
+/// region at `bp + pos[s]` room for n * 11 / 8 + 8 bytes.
+#[inline(always)]
+unsafe fn enc4_fast(packed: &[u32; 256], src: [*const u8; 4], n: usize, bp: *mut u8, pos: &mut [usize; 4], acc: &mut [u64; 4], nb: &mut [u32; 4]) {
+    let (mut a0, mut a1, mut a2, mut a3) = (acc[0], acc[1], acc[2], acc[3]);
+    let (mut n0, mut n1, mut n2, mut n3) = (nb[0] as u64, nb[1] as u64, nb[2] as u64, nb[3] as u64);
+    let (mut p0, mut p1, mut p2, mut p3) = (bp.add(pos[0]), bp.add(pos[1]), bp.add(pos[2]), bp.add(pos[3]));
+    let (s0, s1, s2, s3) = (src[0], src[1], src[2], src[3]);
+    macro_rules! put {
+        ($a:ident, $n:ident, $s:ident, $k:expr) => {{
+            let e = *packed.get_unchecked(*$s.add($k) as usize);
+            $a |= ((e & 0xffff) as u64) << $n;
+            $n += (e >> 16) as u64;
+        }};
+    }
+    macro_rules! flush {
+        ($a:ident, $n:ident, $p:ident) => {{
+            core::ptr::write_unaligned($p as *mut u64, $a.to_le());
+            let bytes = $n >> 3;
+            $p = $p.add(bytes as usize);
+            $a >>= bytes * 8;
+            $n &= 7;
+        }};
+    }
+    let mut k = 0;
+    while k < n {
+        for j in 0..5 {
+            put!(a0, n0, s0, k + j);
+            put!(a1, n1, s1, k + j);
+            put!(a2, n2, s2, k + j);
+            put!(a3, n3, s3, k + j);
+        }
+        flush!(a0, n0, p0);
+        flush!(a1, n1, p1);
+        flush!(a2, n2, p2);
+        flush!(a3, n3, p3);
+        k += 5;
+    }
+    *acc = [a0, a1, a2, a3];
+    *nb = [n0 as u32, n1 as u32, n2 as u32, n3 as u32];
+    pos[0] = p0.offset_from(bp) as usize;
+    pos[1] = p1.offset_from(bp) as usize;
+    pos[2] = p2.offset_from(bp) as usize;
+    pos[3] = p3.offset_from(bp) as usize;
 }
 
 /// Symbols each stream decodes per 64-bit read in the fast loop (5 x 11 bits

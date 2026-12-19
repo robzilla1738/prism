@@ -184,6 +184,8 @@ fn write_table(out: &mut Vec<u8>, h: &[u32], prev: &mut Option<Vec<u8>>, maxb: u
 pub struct Scratch {
     lits: Vec<u8>,
     subs: Vec<u8>,
+    /// sampled literal runs
+    samp: Vec<u8>,
     /// coded literal streams
     lbuf: Vec<u8>,
     /// coded sequence streams A, B and C
@@ -193,24 +195,80 @@ pub struct Scratch {
 
 impl Default for Scratch {
     fn default() -> Self {
-        Scratch { lits: vec![0u8; BLOCK_MAX + 16], subs: vec![0u8; BLOCK_MAX + 16], lbuf: Vec::new(), sbuf: Vec::new(), codes: Vec::new() }
+        Scratch { lits: vec![0u8; BLOCK_MAX + 32], subs: vec![0u8; BLOCK_MAX + 32], samp: vec![0u8; BLOCK_MAX + 32], lbuf: Vec::new(), sbuf: Vec::new(), codes: Vec::new() }
     }
 }
 
-/// One sequence's symbols and extra bits, computed once for the histograms
-/// and then written.
+/// (class, extra bits, base) for every literal length below the escape.
+const LL_TAB: [(u8, u8, u8); seq::LL_ESC_MIN as usize] = {
+    let mut t = [(0u8, 0u8, 0u8); seq::LL_ESC_MIN as usize];
+    let mut i = 0;
+    while i < seq::LL_ESC_MIN as usize {
+        let c = seq::ll_class(i as u32) as usize;
+        t[i] = (c as u8, seq::LL_CLASS[c].1 as u8, seq::LL_CLASS[c].0 as u8);
+        i += 1;
+    }
+    t
+};
+
+/// (class, extra bits, base) for every match length below the escape
+/// (entries under MIN_MATCH are unused).
+const ML_TAB: [(u8, u8, u8); seq::ML_ESC_MIN as usize] = {
+    let mut t = [(0u8, 0u8, 0u8); seq::ML_ESC_MIN as usize];
+    let mut i = seq::MIN_MATCH as usize;
+    while i < seq::ML_ESC_MIN as usize {
+        let c = seq::ml_class(i as u32) as usize;
+        t[i] = (c as u8, seq::ML_CLASS[c].1 as u8, seq::ML_CLASS[c].0 as u8);
+        i += 1;
+    }
+    t
+};
+
+/// One sequence's symbols, computed once for the histograms and then
+/// written: its symbols (command, ll and ml escape codes, offset code)
+/// and extra-bit counts (ll, ml, offset), one byte each from the low end
+/// of `w`, then the three extra-bit values.
 #[derive(Clone, Copy, Default)]
 struct Codes {
-    cmd: u8,
-    llc: u8,
-    mlc: u8,
-    ofc: u8,
-    lle: u8,
-    mle: u8,
-    ofe: u8,
+    w: u64,
     llv: u32,
     mlv: u32,
     ofv: u32,
+}
+
+impl Codes {
+    #[inline(always)]
+    fn byte(&self, i: u32) -> u32 {
+        (self.w >> (8 * i)) as u8 as u32
+    }
+    #[inline(always)]
+    fn cmd(&self) -> u32 {
+        self.byte(0)
+    }
+    #[inline(always)]
+    fn llc(&self) -> u32 {
+        self.byte(1)
+    }
+    #[inline(always)]
+    fn mlc(&self) -> u32 {
+        self.byte(2)
+    }
+    #[inline(always)]
+    fn ofc(&self) -> u32 {
+        self.byte(3)
+    }
+    #[inline(always)]
+    fn lle(&self) -> u32 {
+        self.byte(4)
+    }
+    #[inline(always)]
+    fn mle(&self) -> u32 {
+        self.byte(5)
+    }
+    #[inline(always)]
+    fn ofe(&self) -> u32 {
+        self.byte(6)
+    }
 }
 
 /// LSB-first bit writer into a region the caller sized for the worst case,
@@ -254,23 +312,63 @@ impl RawBits {
 }
 
 pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut [u32; 3], tabs: &mut Tabs, scratch: &mut Scratch) -> Option<Vec<u8>> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("bmi1") && std::is_x86_feature_detected!("lzcnt") {
+            // SAFETY: the CPU supports the features enabled on this variant
+            return unsafe { encode_block_bmi2(data, bs, be, seqs, reps, tabs, scratch) };
+        }
+    }
+    encode_block_impl(data, bs, be, seqs, reps, tabs, scratch)
+}
+
+/// Same code compiled with BMI1/BMI2, whose variable shifts are one
+/// instruction; the bit writers shift on every code.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "bmi1,bmi2,lzcnt")]
+#[inline(never)]
+unsafe fn encode_block_bmi2(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut [u32; 3], tabs: &mut Tabs, scratch: &mut Scratch) -> Option<Vec<u8>> {
+    encode_block_impl(data, bs, be, seqs, reps, tabs, scratch)
+}
+
+#[inline(always)]
+fn encode_block_impl(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut [u32; 3], tabs: &mut Tabs, scratch: &mut Scratch) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity((be - bs) / 2 + 64);
     write_varint(&mut out, (be - bs) as u64);
     // literals and sub-literals (byte minus the byte at rep0), gathered with
     // 16-byte wild copies into buffers that have 16 bytes of slack
-    if scratch.lits.len() < be - bs + 16 {
-        scratch.lits.resize(be - bs + 16, 0);
-        scratch.subs.resize(be - bs + 16, 0);
+    if scratch.lits.len() < be - bs + 32 {
+        scratch.lits.resize(be - bs + 32, 0);
+        scratch.subs.resize(be - bs + 32, 0);
     }
     let (lits, subs) = (&mut scratch.lits[..], &mut scratch.subs[..]);
     let mut nl = 0usize;
     let mut p = bs;
     let mut r = *reps;
+    /// Appends literals data[a..b] to `lits` and, with SUB, their
+    /// differences from the bytes r0 back to `subs`.
     #[inline(always)]
-    fn push(data: &[u8], lits: &mut [u8], subs: &mut [u8], nl: &mut usize, a: usize, b: usize, r0: usize) {
+    fn push<const SUB: bool>(data: &[u8], lits: &mut [u8], subs: &mut [u8], nl: &mut usize, a: usize, b: usize, r0: usize) {
         let nl0 = *nl;
         let len = b - a;
-        if a >= r0 && b + 16 <= data.len() && nl0 + len + 16 <= lits.len().min(subs.len()) {
+        if !SUB && b + 32 <= data.len() && nl0 + len + 32 <= lits.len() {
+            // Literals alone: 32 bytes copied whatever the length, so the
+            // usual run of up to 32 takes no data-dependent branch.
+            // SAFETY: reads end at most at a + len + 32 = b + 32 <=
+            // data.len(); writes end at most at nl0 + len + 32 <= lits.len()
+            unsafe {
+                let (dp, lp) = (data.as_ptr().add(a), lits.as_mut_ptr().add(nl0));
+                core::ptr::write_unaligned(lp as *mut [u8; 32], core::ptr::read_unaligned(dp as *const [u8; 32]));
+                let mut k = 32;
+                while k < len {
+                    core::ptr::write_unaligned(lp.add(k) as *mut [u8; 16], core::ptr::read_unaligned(dp.add(k) as *const [u8; 16]));
+                    k += 16;
+                }
+            }
+            *nl += len;
+            return;
+        }
+        if (!SUB || a >= r0) && b + 16 <= data.len() && nl0 + len + 16 <= lits.len().min(subs.len()) {
             // SAFETY: reads stay below data.len() (b + 16 bound) and at or
             // above 0 (a >= r0); writes stay below nl0 + len + 16 <= buffer len
             unsafe {
@@ -279,43 +377,78 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
                 let mut k = 0;
                 while k < len {
                     let x = core::ptr::read_unaligned(dp.add(a + k) as *const [u8; 16]);
-                    let m = core::ptr::read_unaligned(dp.add(a + k - r0) as *const [u8; 16]);
-                    let mut o = [0u8; 16];
-                    for i in 0..16 {
-                        o[i] = x[i].wrapping_sub(m[i]);
-                    }
                     core::ptr::write_unaligned(lp.add(k) as *mut [u8; 16], x);
-                    core::ptr::write_unaligned(sp.add(k) as *mut [u8; 16], o);
+                    if SUB {
+                        let m = core::ptr::read_unaligned(dp.add(a + k - r0) as *const [u8; 16]);
+                        let mut o = [0u8; 16];
+                        for i in 0..16 {
+                            o[i] = x[i].wrapping_sub(m[i]);
+                        }
+                        core::ptr::write_unaligned(sp.add(k) as *mut [u8; 16], o);
+                    }
                     k += 16;
                 }
             }
         } else {
             for q in a..b {
-                let m = if q >= r0 { data[q - r0] } else { 0 };
                 lits[nl0 + q - a] = data[q];
-                subs[nl0 + q - a] = data[q].wrapping_sub(m);
+                if SUB {
+                    let m = if q >= r0 { data[q - r0] } else { 0 };
+                    subs[nl0 + q - a] = data[q].wrapping_sub(m);
+                }
             }
         }
         *nl += len;
     }
-    for s in seqs {
-        push(data, lits, subs, &mut nl, p, p + s.ll as usize, r[0] as usize);
-        p += (s.ll + s.ml) as usize;
-        let d = s.dist;
-        if d == r[0] {
-        } else if d == r[1] {
-            r = [d, r[0], r[2]];
-        } else if d == r[2] {
-            r = [d, r[0], r[1]];
-        } else {
-            r = [d, r[0], r[1]];
-        }
+    #[inline(always)]
+    fn next_reps(r: [u32; 3], d: u32) -> [u32; 3] {
+        // selects, not branches (reps stay distinct; see the codes pass)
+        let (e0, e1) = (d == r[0], d == r[1]);
+        [d, if e0 { r[1] } else { r[0] }, if e0 | e1 { r[2] } else { r[1] }]
     }
-    push(data, lits, subs, &mut nl, p, be, r[0] as usize);
+    // Literals alone first. Whether sub-literals (byte minus the byte at
+    // rep0) code smaller is judged on a sample of the runs, both forms
+    // counted on the same bytes; only then are they built in full.
+    let step = if seqs.len() < 256 { 1 } else { 16 };
+    // sampled runs are copied twice more: as literals to `samp` and as
+    // sub-literals to `subs`, both from offset 0
+    if scratch.samp.len() < be - bs + 32 {
+        scratch.samp.resize(be - bs + 32, 0);
+    }
+    let samp = &mut scratch.samp[..];
+    let mut ns = 0usize;
+    for (i, s) in seqs.iter().enumerate() {
+        let (a, b) = (p, p + s.ll as usize);
+        if i & (step - 1) == 0 {
+            let mut n2 = ns;
+            push::<true>(data, samp, subs, &mut n2, a, b, r[0] as usize);
+            ns = n2;
+        }
+        push::<false>(data, lits, subs, &mut nl, a, b, r[0] as usize);
+        p += (s.ll + s.ml) as usize;
+        r = next_reps(r, s.dist);
+    }
+    push::<false>(data, lits, subs, &mut nl, p, be, r[0] as usize);
+    let (hl_s, hs_s) = (byte_hist(&samp[..ns]), byte_hist(&subs[..ns]));
+    let hl = byte_hist(&lits[..nl]);
+    let mut use_sub = false;
+    let mut hs = Vec::new();
+    if lit_cost(&hs_s, ns) + lit_cost(&hs_s, ns) / 50 < lit_cost(&hl_s, ns) {
+        // the sample favours sub-literals: build them and decide on the
+        // whole block
+        let (mut nl2, mut p2, mut r2) = (0usize, bs, *reps);
+        for s in seqs {
+            push::<true>(data, lits, subs, &mut nl2, p2, p2 + s.ll as usize, r2[0] as usize);
+            p2 += (s.ll + s.ml) as usize;
+            r2 = next_reps(r2, s.dist);
+        }
+        push::<true>(data, lits, subs, &mut nl2, p2, be, r2[0] as usize);
+        hs = byte_hist(&subs[..nl]);
+        let (cl, cs) = (lit_cost(&hl, nl), lit_cost(&hs, nl));
+        use_sub = cs + cs / 50 < cl;
+    }
     let (lits, subs) = (&lits[..nl], &subs[..nl]);
-    let (hl, hs) = (byte_hist(lits), byte_hist(subs));
-    let (cl, cs) = (lit_cost(&hl, nl), lit_cost(&hs, nl));
-    if cs + cs / 50 < cl {
+    if use_sub {
         encode_literals(&mut out, subs, &hs, 3, &mut tabs.prev[T_LIT], &mut scratch.lbuf);
     } else {
         encode_literals(&mut out, lits, &hl, 2, &mut tabs.prev[T_LIT], &mut scratch.lbuf);
@@ -328,55 +461,10 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     let codes = &mut scratch.codes;
     codes.clear();
     codes.reserve(seqs.len());
-    let mut hcmd = [0u32; seq::CMD_ALPHA];
-    let mut hll = [0u32; seq::LL_ALPHA];
-    let mut hml = [0u32; seq::ML_ALPHA];
-    let mut hof = [0u32; seq::OF_ALPHA];
-    let mut hal = [0u32; 16];
-    for s in seqs {
-        let cmd = seq::cmd_sym(s.ll, s.ml) as u8;
-        hcmd[cmd as usize] += 1;
-        // an escape's ll code and extra bits, or the class's raw bits
-        let (llc, lle, llv) = if s.ll >= seq::LL_ESC_MIN {
-            let (c, e, v) = seq::ll_code(s.ll);
-            hll[c as usize] += 1;
-            (c, e, v)
-        } else {
-            let (b, e) = seq::LL_CLASS[seq::ll_class(s.ll) as usize];
-            (0, e, s.ll - b)
-        };
-        let (mlc, mle, mlv) = if s.ml >= seq::ML_ESC_MIN {
-            let (c, e, v) = seq::ml_code(s.ml);
-            hml[c as usize] += 1;
-            (c, e, v)
-        } else {
-            let (b, e) = seq::ML_CLASS[seq::ml_class(s.ml) as usize];
-            (0, e, s.ml - b)
-        };
-        let d = s.dist;
-        let (ofc, ofe, ofv) = if d == reps[0] {
-            (0, 0, 0)
-        } else if d == reps[1] {
-            reps[1] = reps[0];
-            reps[0] = d;
-            (1, 0, 0)
-        } else if d == reps[2] {
-            reps[2] = reps[1];
-            reps[1] = reps[0];
-            reps[0] = d;
-            (2, 0, 0)
-        } else {
-            reps[2] = reps[1];
-            reps[1] = reps[0];
-            reps[0] = d;
-            seq::of_code_dist(d)
-        };
-        hof[ofc as usize] += 1;
-        if ofe as u32 >= seq::ALIGN_BITS {
-            hal[(ofv & 15) as usize] += 1;
-        }
-        codes.push(Codes { cmd, llc: llc as u8, mlc: mlc as u8, ofc: ofc as u8, lle: lle as u8, mle: mle as u8, ofe: ofe as u8, llv, mlv, ofv });
-    }
+    let mut hist = Hists::default();
+    // SAFETY: this build runs only where encode_block found BMI2 and LZCNT
+    unsafe { codes_pass(seqs, reps, codes, &mut hist) };
+    let Hists { cmd: hcmd, ll: hll, ml: hml, of: hof, al: mut hal } = hist;
     let tcmd = write_table(&mut out, &hcmd, &mut tabs.prev[T_CMD], SEQ_MAX_BITS);
     let tll = write_table(&mut out, &hll, &mut tabs.prev[T_LL], SEQ_MAX_BITS);
     let tml = write_table(&mut out, &hml, &mut tabs.prev[T_ML], SEQ_MAX_BITS);
@@ -407,49 +495,17 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     if scratch.sbuf.len() < 3 * cap {
         scratch.sbuf.resize(3 * cap, 0);
     }
-    let base = scratch.sbuf.as_mut_ptr();
-    // SAFETY: the three regions [0, cap), [cap, 2cap), [2cap, 3cap) lie
-    // inside sbuf, and each flush below stores 8 bytes at a position at most
-    // 6 bytes per sequence written so far, so it stays inside its region
-    let (mut wa, mut wb, mut wc) = unsafe {
-        (RawBits { p: base, pos: 0, acc: 0, n: 0 }, RawBits { p: base.add(cap), pos: 0, acc: 0, n: 0 }, RawBits { p: base.add(2 * cap), pos: 0, acc: 0, n: 0 })
-    };
-    let (pcmd, pll, pml, pof, pal) = (&tcmd.packed[..], &tll.packed[..], &tml.packed[..], &tof.packed[..], &tal.packed[..]);
-    for (c, s) in codes.iter().zip(seqs) {
-        // stream A: command, the ll and ml classes' raw bits, then an ll
-        // escape; an ml escape goes to stream B
-        wa.code(pcmd[c.cmd as usize]);
-        let (lesc, mesc) = (s.ll >= seq::LL_ESC_MIN, s.ml >= seq::ML_ESC_MIN);
-        if !lesc {
-            wa.add(c.llv as u64, c.lle as u32);
-        }
-        if !mesc {
-            wa.add(c.mlv as u64, c.mle as u32);
-        }
-        if lesc {
-            wa.code(pll[c.llc as usize]);
-            wa.add(c.llv as u64, c.lle as u32);
-        }
-        if mesc {
-            wb.code(pml[c.mlc as usize]);
-            wb.add(c.mlv as u64, c.mle as u32);
-        }
-        wc.code(pof[c.ofc as usize]);
-        if use_al && c.ofe as u32 >= seq::ALIGN_BITS {
-            wc.add((c.ofv >> 4) as u64, c.ofe as u32 - 4);
-            wb.code(pal[(c.ofv & 15) as usize]);
-        } else {
-            wc.add(c.ofv as u64, c.ofe as u32);
-        }
-        // SAFETY: see above
-        unsafe {
-            wa.flush();
-            wb.flush();
-            wc.flush();
-        }
-    }
-    // SAFETY: see above
-    let (la, lb, lc) = unsafe { (wa.finish(), wb.finish(), wc.finish()) };
+    // every code table in one array, so the write loop reaches them all
+    // from one base register
+    let mut pk = [0u32; PK_LEN];
+    pk[PK_CMD..PK_CMD + seq::CMD_ALPHA].copy_from_slice(&tcmd.packed[..seq::CMD_ALPHA]);
+    pk[PK_LL..PK_LL + seq::LL_ALPHA].copy_from_slice(&tll.packed[..seq::LL_ALPHA]);
+    pk[PK_ML..PK_ML + seq::ML_ALPHA].copy_from_slice(&tml.packed[..seq::ML_ALPHA]);
+    pk[PK_OF..PK_OF + seq::OF_ALPHA].copy_from_slice(&tof.packed[..seq::OF_ALPHA]);
+    pk[PK_AL..PK_AL + 16].copy_from_slice(&tal.packed[..16]);
+    // SAFETY: sbuf holds 3 * cap bytes, as write_seqs needs; this build
+    // runs only where encode_block found BMI2 and LZCNT
+    let (la, lb, lc) = unsafe { write_seqs(codes, &pk, use_al, scratch.sbuf.as_mut_ptr(), cap) };
     let sb = &scratch.sbuf;
     let (a, b, c) = (&sb[..la], &sb[cap..cap + lb], &sb[2 * cap..2 * cap + lc]);
     write_varint(&mut out, a.len() as u64);
@@ -460,23 +516,180 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     Some(out)
 }
 
+const PK_CMD: usize = 0;
+const PK_LL: usize = PK_CMD + seq::CMD_ALPHA;
+const PK_ML: usize = PK_LL + seq::LL_ALPHA;
+const PK_OF: usize = PK_ML + seq::ML_ALPHA;
+const PK_AL: usize = PK_OF + seq::OF_ALPHA;
+const PK_LEN: usize = PK_AL + 16;
+
+/// Writes the sequence streams A, B and C to `base`, `base + cap` and
+/// `base + 2 cap` and returns their lengths. Kept out of line so its loop
+/// gets the registers to itself.
+///
+/// SAFETY: `base` must point to 3 * cap writable bytes, with cap at least
+/// 6 bytes per sequence plus 16.
+#[target_feature(enable = "bmi1,bmi2,lzcnt")]
+#[inline(never)]
+unsafe fn write_seqs(codes: &[Codes], pk: &[u32; PK_LEN], use_al: bool, base: *mut u8, cap: usize) -> (usize, usize, usize) {
+    // Each stream gets at most 11 + 5 + 11 + 15 (A: command, ml class
+    // bits, ll escape), 11 + 17 + 11 (B) or 11 + 30 (C) bits per sequence,
+    // so after a flush (< 8 bits left) one sequence always fits and every
+    // stream flushes once per sequence without a branch on the bit count:
+    // 6 bytes each plus one 8-byte store of slack.
+    debug_assert!(cap >= codes.len() * 6 + 16);
+    // SAFETY: each region lies inside the 3 * cap bytes
+    let (mut wa, mut wb, mut wc) = unsafe {
+        (RawBits { p: base, pos: 0, acc: 0, n: 0 }, RawBits { p: base.add(cap), pos: 0, acc: 0, n: 0 }, RawBits { p: base.add(2 * cap), pos: 0, acc: 0, n: 0 })
+    };
+    for c in codes {
+        // stream A: command, the ll and ml classes' raw bits, then an ll
+        // escape; an ml escape goes to stream B
+        let cmd = c.cmd();
+        wa.code(pk[PK_CMD + cmd as usize]);
+        let (lesc, mesc) = (cmd >> 4 == seq::CMD_ESC, cmd & 15 == seq::CMD_ESC);
+        if !lesc {
+            wa.add(c.llv as u64, c.lle());
+        }
+        if !mesc {
+            wa.add(c.mlv as u64, c.mle());
+        }
+        if lesc {
+            wa.code(pk[PK_LL + c.llc() as usize]);
+            wa.add(c.llv as u64, c.lle());
+        }
+        if mesc {
+            wb.code(pk[PK_ML + c.mlc() as usize]);
+            wb.add(c.mlv as u64, c.mle());
+        }
+        wc.code(pk[PK_OF + c.ofc() as usize]);
+        // aligned low bits go to B as a code; selects, not a branch
+        let al = use_al & (c.ofe() >= seq::ALIGN_BITS);
+        let sh = if al { 4 } else { 0 };
+        wc.add((c.ofv >> sh) as u64, c.ofe() - sh);
+        wb.code(if al { pk[PK_AL + (c.ofv & 15) as usize] } else { 0 });
+        // SAFETY: see above
+        unsafe {
+            wa.flush();
+            wb.flush();
+            wc.flush();
+        }
+    }
+    // SAFETY: see above
+    unsafe { (wa.finish(), wb.finish(), wc.finish()) }
+}
+
+/// The sequence histograms, in one struct so the codes pass reaches all
+/// of them from one base register.
+struct Hists {
+    cmd: [u32; seq::CMD_ALPHA],
+    ll: [u32; seq::LL_ALPHA],
+    ml: [u32; seq::ML_ALPHA],
+    of: [u32; seq::OF_ALPHA],
+    al: [u32; 16],
+}
+
+impl Default for Hists {
+    fn default() -> Self {
+        Hists { cmd: [0; seq::CMD_ALPHA], ll: [0; seq::LL_ALPHA], ml: [0; seq::ML_ALPHA], of: [0; seq::OF_ALPHA], al: [0; 16] }
+    }
+}
+
+/// Symbols, raw bits and histograms of a block's sequences, and the repeat
+/// offsets after it. Kept out of line so its loop gets the registers to
+/// itself.
+#[target_feature(enable = "bmi1,bmi2,lzcnt")]
+#[inline(never)]
+unsafe fn codes_pass(
+    seqs: &[Seq],
+    reps: &mut [u32; 3],
+    codes: &mut Vec<Codes>,
+    h: &mut Hists,
+) {
+    codes.clear();
+    codes.reserve(seqs.len());
+    let cp = codes.as_mut_ptr();
+    let mut n = 0usize;
+    let (mut r0, mut r1, mut r2) = (reps[0], reps[1], reps[2]);
+    for s in seqs {
+        let (ll, ml) = (s.ll, s.ml);
+        // classes from small tables; escapes are rare and predictable
+        let (lcl, llc, lle, llv) = if ll < seq::LL_ESC_MIN {
+            let (c, e, b) = LL_TAB[ll as usize];
+            (c as u32, 0u32, e as u32, ll - b as u32)
+        } else {
+            let (c, e, v) = seq::ll_code(ll);
+            h.ll[c as usize] += 1;
+            (seq::CMD_ESC, c, e, v)
+        };
+        let (mcl, mlc, mle, mlv) = if ml < seq::ML_ESC_MIN {
+            let (c, e, b) = ML_TAB[ml as usize];
+            (c as u32, 0u32, e as u32, ml - b as u32)
+        } else {
+            let (c, e, v) = seq::ml_code(ml);
+            h.ml[c as usize] += 1;
+            (seq::CMD_ESC, c, e, v)
+        };
+        let cmd = (lcl * 16 + mcl) as u8;
+        h.cmd[cmd as usize] += 1;
+        // reps stay distinct, so at most one matches; written with selects
+        // rather than branches, which miss often on real data
+        let d = s.dist;
+        let (e0, e1, e2) = (d == r0, d == r1, d == r2);
+        let rep = e0 | e1 | e2;
+        let (c, e, v) = seq::of_code_dist(d);
+        let ofc = if rep { e1 as u32 + 2 * e2 as u32 } else { c };
+        let ofe = if rep { 0 } else { e };
+        let ofv = if rep { 0 } else { v };
+        let n1 = if e0 { r1 } else { r0 };
+        let n2 = if e0 | e1 { r2 } else { r1 };
+        r0 = d;
+        r1 = n1;
+        r2 = n2;
+        h.of[ofc as usize] += 1;
+        h.al[(ofv & 15) as usize] += (ofe >= seq::ALIGN_BITS) as u32;
+        let w = cmd as u64 | (llc as u64) << 8 | (mlc as u64) << 16 | (ofc as u64) << 24 | (lle as u64) << 32 | (mle as u64) << 40 | (ofe as u64) << 48;
+        // SAFETY: n < seqs.len() <= the capacity reserved above
+        unsafe { cp.add(n).write(Codes { w, llv, mlv, ofv }) };
+        n += 1;
+    }
+    // SAFETY: the first n entries were written above
+    unsafe { codes.set_len(n) };
+    *reps = [r0, r1, r2];
+}
+
 /// Estimated Huffman-coded size in bits (Shannon bound from the histogram;
 /// Huffman lands within about 1% of it on literal data).
 fn lit_cost(h: &[u32], len: usize) -> u64 {
     if len < 32 {
         return len as u64 * 8;
     }
-    let n = len as f64;
-    let mut bits = 0f64;
+    // n*log2(n) - sum c*log2(c), with a fast log2 (error under 0.0002 bit,
+    // far below the margins the callers compare with)
+    let mut s = 0f32;
     for &c in h.iter() {
-        if c > 0 {
-            bits += c as f64 * (n / c as f64).log2();
-        }
+        s += c as f32 * fast_log2(c);
     }
-    bits as u64
+    let n = len as u32;
+    (n as f32 * fast_log2(n) - s).max(0.0) as u64
+}
+
+/// log2(x) for x >= 1, from the float's exponent plus a cubic on the
+/// mantissa; log2(0) is treated as 0 (callers multiply by the count).
+#[inline(always)]
+fn fast_log2(x: u32) -> f32 {
+    if x == 0 {
+        return 0.0;
+    }
+    let b = (x as f32).to_bits();
+    let e = ((b >> 23) as i32 - 127) as f32;
+    let m = f32::from_bits((b & 0x007f_ffff) | 0x3f80_0000) - 1.0;
+    // least-squares fit of log2(1+m) on [0,1), max error 0.0002
+    e + m * (1.4385476 + m * (-0.6780875 + m * (0.3236423 - m * 0.0842923)))
 }
 
 /// Byte histogram with four interleaved tables to avoid store stalls.
+#[inline(always)]
 fn byte_hist(b: &[u8]) -> Vec<u32> {
     let mut t = [[0u32; 256]; 4];
     let mut c = b.chunks_exact(4);
@@ -492,6 +705,7 @@ fn byte_hist(b: &[u8]) -> Vec<u32> {
     (0..256).map(|i| t[0][i] + t[1][i] + t[2][i] + t[3][i]).collect()
 }
 
+#[inline(always)]
 fn encode_literals(out: &mut Vec<u8>, lits: &[u8], h: &[u32], huff_mode: u8, prev: &mut Option<Vec<u8>>, buf: &mut Vec<u8>) {
     let n = lits.len();
     let raw = |out: &mut Vec<u8>| {
