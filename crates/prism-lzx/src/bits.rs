@@ -24,6 +24,21 @@ impl BitWriter {
         }
     }
 
+    /// Appends `nb` low bits of `v` without flushing. The caller calls
+    /// `flush` before more than 56 bits are pending.
+    #[inline(always)]
+    pub fn add(&mut self, v: u64, nb: u32) {
+        debug_assert!(self.n + nb <= 56);
+        self.acc |= v << self.n;
+        self.n += nb;
+    }
+
+    /// Writes out every whole pending byte.
+    #[inline(always)]
+    pub fn flush(&mut self) {
+        self.flush32();
+    }
+
     #[inline(always)]
     fn flush32(&mut self) {
         if self.pos + 8 > self.buf.len() {

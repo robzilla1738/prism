@@ -8,7 +8,68 @@ pub const MAX_BITS: u32 = 11;
 
 /// Optimal length-limited code lengths (package-merge). Symbols with zero
 /// frequency get length 0. With exactly one used symbol it gets length 1.
+/// Limits Huffman lengths (given for leaves sorted by ascending weight `w`,
+/// so `a` is non-increasing) to `m` bits and keeps the code complete: clamp,
+/// then repeatedly lengthen the code that buys back Kraft space most
+/// cheaply (weight per unit of space), then shorten the most frequent codes
+/// into any room left over.
+fn limit_lengths(a: &mut [u64], w: &[u64], m: u32) {
+    let target = 1i64 << m;
+    let mut k = 0i64;
+    for l in a.iter_mut() {
+        if *l > m as u64 {
+            *l = m as u64;
+        }
+        k += 1i64 << (m as u64 - *l);
+    }
+    while k > target {
+        let excess = k - target;
+        // first (least frequent) index of each length run
+        let mut first = [usize::MAX; 32];
+        for (i, &l) in a.iter().enumerate().rev() {
+            first[l as usize] = i;
+        }
+        let mut best: Option<(usize, u128, i64)> = None;
+        for l in 1..m as usize {
+            let i = first[l];
+            if i == usize::MAX {
+                continue;
+            }
+            let r = 1i64 << (m as usize - l - 1);
+            // prefer moves that do not overshoot; among them the cheapest
+            // weight per unit of space recovered
+            let over = (r > excess) as u128;
+            let key = (over << 100) | ((w[i] as u128) << 40) / r as u128;
+            if best.map_or(true, |(_, bk, _)| key < bk) {
+                best = Some((i, key, r));
+            }
+        }
+        let (i, _, r) = best.expect("a length below the limit exists");
+        a[i] += 1;
+        k -= r;
+    }
+    for l in a.iter_mut().rev() {
+        while *l > 1 && k + (1i64 << (m as u64 - *l)) <= target {
+            k += 1i64 << (m as u64 - *l);
+            *l -= 1;
+        }
+        if k == target {
+            break;
+        }
+    }
+}
+
+/// Package-merge reference, kept for tests.
+#[cfg(test)]
+pub fn build_lengths_pm(freq: &[u32], max_len: u32) -> Vec<u8> {
+    build_lengths_impl(freq, max_len, true)
+}
+
 pub fn build_lengths(freq: &[u32], max_len: u32) -> Vec<u8> {
+    build_lengths_impl(freq, max_len, false)
+}
+
+fn build_lengths_impl(freq: &[u32], max_len: u32, force_pm: bool) -> Vec<u8> {
     let n = freq.len();
     let mut lens = vec![0u8; n];
     let mut leaves: Vec<(u64, usize)> = freq
@@ -26,9 +87,9 @@ pub fn build_lengths(freq: &[u32], max_len: u32) -> Vec<u8> {
     }
     assert!(leaves.len() <= (1usize << max_len));
     leaves.sort_unstable();
-    // plain Huffman first (Moffat-Katajainen, in place); it is optimal
-    // whenever no length exceeds the limit, which is the common case
-    {
+    // plain Huffman (Moffat-Katajainen, in place), then a fast length
+    // limit when a code is too long
+    if !force_pm {
         let n = leaves.len();
         let mut a: Vec<u64> = leaves.iter().map(|&(w, _)| w).collect();
         let (mut s, mut r) = (0usize, 0usize);
@@ -70,12 +131,14 @@ pub fn build_lengths(freq: &[u32], max_len: u32) -> Vec<u8> {
             depth += 1;
             used = 0;
         }
-        if a.iter().all(|&l| l <= max_len as u64) {
-            for (i, &(_, sym)) in leaves.iter().enumerate() {
-                lens[sym] = a[i] as u8;
-            }
-            return lens;
+        if !a.iter().all(|&l| l <= max_len as u64) {
+            let w: Vec<u64> = leaves.iter().map(|&(w, _)| w).collect();
+            limit_lengths(&mut a, &w, max_len);
         }
+        for (i, &(_, sym)) in leaves.iter().enumerate() {
+            lens[sym] = a[i] as u8;
+        }
+        return lens;
     }
     // nodes: leaf (sym) or package (two children)
     #[derive(Clone, Copy)]
@@ -294,6 +357,12 @@ impl EncTable {
         }
         let packed = codes.iter().zip(&lens).map(|(&c, &l)| c as u32 | (l as u32) << 16).collect();
         EncTable { codes, lens, packed }
+    }
+    /// Adds the code for `sym` without flushing (see `BitWriter::add`).
+    #[inline(always)]
+    pub fn add(&self, w: &mut BitWriter, sym: usize) {
+        let e = self.packed[sym];
+        w.add((e & 0xffff) as u64, e >> 16);
     }
     #[inline(always)]
     pub fn put(&self, w: &mut BitWriter, sym: usize) {
@@ -521,7 +590,9 @@ mod tests {
                 assert_eq!(k, 1u64 << max, "incomplete code");
                 // reference: package-merge only
                 let r = package_merge_ref(&f, lim);
-                assert_eq!(cost(&f, &l), cost(&f, &r));
+                assert_eq!(cost(&f, &build_lengths_pm(&f, lim)), cost(&f, &r));
+                // the fast limit stays within 1% of optimal
+                assert!(cost(&f, &l) * 100 <= cost(&f, &r) * 101, "case {case}");
             }
         }
     }

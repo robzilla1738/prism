@@ -50,6 +50,7 @@ pub fn compress_with(data: &[u8], p: Params) -> Vec<u8> {
     let mut parser = crate::enc::Parser::new(data, p);
     let mut reps: [u32; 3] = [1, 4, 8];
     let mut tabs = Tabs::default();
+    let mut scratch = Scratch::default();
     if data.is_empty() {
         write_varint(&mut out, 4); // empty raw last block
         return out;
@@ -72,7 +73,7 @@ pub fn compress_with(data: &[u8], p: Params) -> Vec<u8> {
         parser.parse(bs, be, &reps, &mut seqs);
         let saved = reps;
         let saved_tabs = tabs.clone();
-        let body = encode_block(data, bs, be, &seqs, &mut reps, &mut tabs);
+        let body = encode_block(data, bs, be, &seqs, &mut reps, &mut tabs, &mut scratch);
         match body {
             Some(b) if b.len() < block.len() => {
                 write_varint(&mut out, ((b.len() as u64) << 3) | ((last as u64) << 2) | 2);
@@ -180,24 +181,41 @@ fn write_table(out: &mut Vec<u8>, h: &[u32], prev: &mut Option<Vec<u8>>, maxb: u
 
 /// Encodes one block's literals and sequences. `reps` is updated to the
 /// decoder's state after the block.
-pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut [u32; 3], tabs: &mut Tabs) -> Option<Vec<u8>> {
+/// Literal buffers reused from block to block (allocated and zeroed once).
+pub struct Scratch {
+    lits: Vec<u8>,
+    subs: Vec<u8>,
+}
+
+impl Default for Scratch {
+    fn default() -> Self {
+        Scratch { lits: vec![0u8; BLOCK_MAX + 16], subs: vec![0u8; BLOCK_MAX + 16] }
+    }
+}
+
+pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut [u32; 3], tabs: &mut Tabs, scratch: &mut Scratch) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity((be - bs) / 2 + 64);
     write_varint(&mut out, (be - bs) as u64);
     // literals and sub-literals (byte minus the byte at rep0), gathered with
     // 16-byte wild copies into buffers that have 16 bytes of slack
-    let mut lits = vec![0u8; be - bs + 16];
-    let mut subs = vec![0u8; be - bs + 16];
+    if scratch.lits.len() < be - bs + 16 {
+        scratch.lits.resize(be - bs + 16, 0);
+        scratch.subs.resize(be - bs + 16, 0);
+    }
+    let (lits, subs) = (&mut scratch.lits[..], &mut scratch.subs[..]);
     let mut nl = 0usize;
     let mut p = bs;
     let mut r = *reps;
-    let mut push = |a: usize, b: usize, r0: usize| {
+    #[inline(always)]
+    fn push(data: &[u8], lits: &mut [u8], subs: &mut [u8], nl: &mut usize, a: usize, b: usize, r0: usize) {
+        let nl0 = *nl;
         let len = b - a;
-        if a >= r0 && b + 16 <= data.len() {
+        if a >= r0 && b + 16 <= data.len() && nl0 + len + 16 <= lits.len().min(subs.len()) {
             // SAFETY: reads stay below data.len() (b + 16 bound) and at or
-            // above 0 (a >= r0); writes stay below nl + len + 16 <= buffer len
+            // above 0 (a >= r0); writes stay below nl0 + len + 16 <= buffer len
             unsafe {
                 let dp = data.as_ptr();
-                let (lp, sp) = (lits.as_mut_ptr().add(nl), subs.as_mut_ptr().add(nl));
+                let (lp, sp) = (lits.as_mut_ptr().add(nl0), subs.as_mut_ptr().add(nl0));
                 let mut k = 0;
                 while k < len {
                     let x = core::ptr::read_unaligned(dp.add(a + k) as *const [u8; 16]);
@@ -214,14 +232,14 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
         } else {
             for q in a..b {
                 let m = if q >= r0 { data[q - r0] } else { 0 };
-                lits[nl + q - a] = data[q];
-                subs[nl + q - a] = data[q].wrapping_sub(m);
+                lits[nl0 + q - a] = data[q];
+                subs[nl0 + q - a] = data[q].wrapping_sub(m);
             }
         }
-        nl += len;
-    };
+        *nl += len;
+    }
     for s in seqs {
-        push(p, p + s.ll as usize, r[0] as usize);
+        push(data, lits, subs, &mut nl, p, p + s.ll as usize, r[0] as usize);
         p += (s.ll + s.ml) as usize;
         let d = s.dist;
         if d == r[0] {
@@ -233,15 +251,14 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
             r = [d, r[0], r[1]];
         }
     }
-    push(p, be, r[0] as usize);
-    lits.truncate(nl);
-    subs.truncate(nl);
-    let (hl, hs) = (byte_hist(&lits), byte_hist(&subs));
+    push(data, lits, subs, &mut nl, p, be, r[0] as usize);
+    let (lits, subs) = (&lits[..nl], &subs[..nl]);
+    let (hl, hs) = (byte_hist(lits), byte_hist(subs));
     let (cl, cs) = (lit_cost(&hl, nl), lit_cost(&hs, nl));
     if cs + cs / 50 < cl {
-        encode_literals(&mut out, &subs, &hs, 3, &mut tabs.prev[T_LIT]);
+        encode_literals(&mut out, subs, &hs, 3, &mut tabs.prev[T_LIT]);
     } else {
-        encode_literals(&mut out, &lits, &hl, 2, &mut tabs.prev[T_LIT]);
+        encode_literals(&mut out, lits, &hl, 2, &mut tabs.prev[T_LIT]);
     }
     write_varint(&mut out, seqs.len() as u64);
     if seqs.is_empty() {
@@ -325,26 +342,33 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     }
     let use_al = hal.iter().any(|&c| c > 0);
     let tal = write_table(&mut out, &hal, &mut tabs.prev[T_AL], SEQ_MAX_BITS);
+    // Each stream gets at most 11 + 11 + 17 (A), 11 + 17 (B) or
+    // 11 + 26 + 11 (C) bits per sequence, so after a flush (< 8 bits left)
+    // one sequence always fits and every stream flushes once per sequence
+    // without a branch on the bit count.
     let mut wa = BitWriter::with_capacity(seqs.len() * 2 + 16);
     let mut wb = BitWriter::with_capacity(seqs.len() / 2 + 16);
     let mut wc = BitWriter::with_capacity(seqs.len() * 3 + 16);
     for (c, s) in codes.iter().zip(seqs) {
-        tcmd.put(&mut wa, c.cmd as usize);
+        tcmd.add(&mut wa, c.cmd as usize);
         if s.ll >= seq::CMD_ESC {
-            tll.put(&mut wa, c.llc as usize);
-            wa.put(c.llv as u64, c.lle as u32);
+            tll.add(&mut wa, c.llc as usize);
+            wa.add(c.llv as u64, c.lle as u32);
         }
+        wa.flush();
         if s.ml - MIN_MATCH >= seq::CMD_ESC {
-            tml.put(&mut wb, c.mlc as usize);
-            wb.put(c.mlv as u64, c.mle as u32);
+            tml.add(&mut wb, c.mlc as usize);
+            wb.add(c.mlv as u64, c.mle as u32);
+            wb.flush();
         }
-        tof.put(&mut wc, c.ofc as usize);
+        tof.add(&mut wc, c.ofc as usize);
         if use_al && c.ofe as u32 >= seq::ALIGN_BITS {
-            wc.put((c.ofv >> 4) as u64, c.ofe as u32 - 4);
-            tal.put(&mut wc, (c.ofv & 15) as usize);
+            wc.add((c.ofv >> 4) as u64, c.ofe as u32 - 4);
+            tal.add(&mut wc, (c.ofv & 15) as usize);
         } else {
-            wc.put(c.ofv as u64, c.ofe as u32);
+            wc.add(c.ofv as u64, c.ofe as u32);
         }
+        wc.flush();
     }
     let (a, b, c) = (wa.finish(), wb.finish(), wc.finish());
     write_varint(&mut out, a.len() as u64);
@@ -873,13 +897,14 @@ pub fn parse_blocks(data: &[u8], level: i32) -> Vec<(usize, usize, Vec<Seq>)> {
     let mut parser = Parser::new(data, p);
     let mut reps: [u32; 3] = [1, 4, 8];
     let mut tabs = Tabs::default();
+    let mut scratch = Scratch::default();
     let mut out = Vec::new();
     let mut bs = 0;
     while bs < data.len() {
         let be = (bs + BLOCK_MAX).min(data.len());
         let mut seqs = Vec::new();
         parser.parse(bs, be, &reps, &mut seqs);
-        let _ = encode_block(data, bs, be, &seqs, &mut reps, &mut tabs);
+        let _ = encode_block(data, bs, be, &seqs, &mut reps, &mut tabs, &mut scratch);
         out.push((bs, be, seqs));
         bs = be;
     }
