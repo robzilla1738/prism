@@ -1,0 +1,600 @@
+//! Encoder: match finders, parsers and the block entropy coder.
+
+use crate::bits::BitWriter;
+use crate::huff::{self, EncTable};
+use crate::seq::{self, MIN_MATCH};
+use crate::{write_varint, BLOCK_MAX, MAGIC};
+
+#[derive(Debug, Clone, Copy)]
+pub struct Params {
+    pub level: i32,
+    pub window_log: u8,
+}
+
+impl Params {
+    pub fn for_level(level: i32, input_len: usize) -> Params {
+        let level = level.clamp(1, 22);
+        let mut wlog: u8 = match level {
+            1..=2 => 19,
+            3..=5 => 21,
+            6..=12 => 22,
+            13..=17 => 23,
+            18..=19 => 24,
+            _ => 27,
+        };
+        // no point in a window larger than the input
+        let need = (usize::BITS - input_len.max(1 << 10).saturating_sub(1).leading_zeros()) as u8;
+        wlog = wlog.min(need.max(crate::MIN_WINDOW_LOG));
+        Params { level, window_log: wlog }
+    }
+}
+
+/// One LZ sequence: `ll` literals, then a match of `ml` bytes at distance `dist`.
+#[derive(Clone, Copy, Debug)]
+pub struct Seq {
+    pub ll: u32,
+    pub ml: u32,
+    pub dist: u32,
+}
+
+pub fn compress(data: &[u8], level: i32) -> Vec<u8> {
+    compress_with(data, Params::for_level(level, data.len()))
+}
+
+pub fn compress_with(data: &[u8], p: Params) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() / 2 + 64);
+    out.extend_from_slice(&MAGIC);
+    out.push(p.window_log);
+    out.push(0);
+    write_varint(&mut out, data.len() as u64);
+    let mut parser = crate::enc::Parser::new(data, p);
+    let mut reps: [u32; 3] = [1, 4, 8];
+    if data.is_empty() {
+        write_varint(&mut out, 4); // empty raw last block
+        return out;
+    }
+    let mut bs = 0usize;
+    let mut seqs: Vec<Seq> = Vec::new();
+    while bs < data.len() {
+        let be = (bs + BLOCK_MAX).min(data.len());
+        let last = be == data.len();
+        let block = &data[bs..be];
+        // RLE block?
+        if block.iter().all(|&b| b == block[0]) {
+            write_varint(&mut out, ((block.len() as u64) << 3) | ((last as u64) << 2) | 1);
+            out.push(block[0]);
+            parser.skip(bs, be);
+            bs = be;
+            continue;
+        }
+        seqs.clear();
+        parser.parse(bs, be, &reps, &mut seqs);
+        let saved = reps;
+        let body = encode_block(data, bs, be, &seqs, &mut reps);
+        match body {
+            Some(b) if b.len() < block.len() => {
+                write_varint(&mut out, ((b.len() as u64) << 3) | ((last as u64) << 2) | 2);
+                out.extend_from_slice(&b);
+            }
+            _ => {
+                reps = saved;
+                write_varint(&mut out, ((block.len() as u64) << 3) | ((last as u64) << 2));
+                out.extend_from_slice(block);
+            }
+        }
+        bs = be;
+    }
+    out
+}
+
+// ---------------------------------------------------------------- entropy
+
+fn hist(syms: impl Iterator<Item = usize>, alpha: usize) -> Vec<u32> {
+    let mut h = vec![0u32; alpha];
+    for s in syms {
+        h[s] += 1;
+    }
+    h
+}
+
+fn write_table(out: &mut Vec<u8>, h: &[u32]) -> EncTable {
+    let used: Vec<usize> = (0..h.len()).filter(|&i| h[i] > 0).collect();
+    if used.is_empty() {
+        out.push(2);
+        return EncTable::from_lengths(vec![0u8; h.len()]);
+    }
+    if used.len() == 1 {
+        out.push(1);
+        out.push(used[0] as u8);
+        let mut lens = vec![0u8; h.len()];
+        lens[used[0]] = 1;
+        EncTable::from_lengths(lens)
+    } else {
+        out.push(0);
+        let lens = huff::build_lengths(h, huff::MAX_BITS);
+        huff::write_lengths(out, &lens);
+        EncTable::from_lengths(lens)
+    }
+}
+
+/// Encodes one block's literals and sequences. `reps` is updated to the
+/// decoder's state after the block.
+pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut [u32; 3]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity((be - bs) / 2 + 64);
+    write_varint(&mut out, (be - bs) as u64);
+    // gather literals, and sub-literals (byte minus the byte at rep0)
+    let mut lits = Vec::with_capacity(be - bs);
+    let mut subs = Vec::with_capacity(be - bs);
+    let mut p = bs;
+    let mut r = *reps;
+    let push = |lits: &mut Vec<u8>, subs: &mut Vec<u8>, a: usize, b: usize, r0: usize| {
+        for q in a..b {
+            let m = if q >= r0 { data[q - r0] } else { 0 };
+            lits.push(data[q]);
+            subs.push(data[q].wrapping_sub(m));
+        }
+    };
+    for s in seqs {
+        push(&mut lits, &mut subs, p, p + s.ll as usize, r[0] as usize);
+        p += (s.ll + s.ml) as usize;
+        let d = s.dist;
+        if d == r[0] {
+        } else if d == r[1] {
+            r = [d, r[0], r[2]];
+        } else if d == r[2] {
+            r = [d, r[0], r[1]];
+        } else {
+            r = [d, r[0], r[1]];
+        }
+    }
+    push(&mut lits, &mut subs, p, be, r[0] as usize);
+    let (cl, cs) = (lit_cost(&lits), lit_cost(&subs));
+    if cs + cs / 50 < cl {
+        encode_literals(&mut out, &subs, 3);
+    } else {
+        encode_literals(&mut out, &lits, 2);
+    }
+    write_varint(&mut out, seqs.len() as u64);
+    if seqs.is_empty() {
+        return Some(out);
+    }
+    // codes
+    struct C {
+        llc: u8,
+        mlc: u8,
+        ofc: u8,
+        lle: u8,
+        mle: u8,
+        ofe: u8,
+        llv: u32,
+        mlv: u32,
+        ofv: u32,
+    }
+    let mut codes = Vec::with_capacity(seqs.len());
+    for s in seqs {
+        let (llc, lle, llv) = seq::ll_code(s.ll);
+        let (mlc, mle, mlv) = seq::ml_code(s.ml);
+        let d = s.dist;
+        let (ofc, ofe, ofv) = if d == reps[0] {
+            (0, 0, 0)
+        } else if d == reps[1] {
+            reps[1] = reps[0];
+            reps[0] = d;
+            (1, 0, 0)
+        } else if d == reps[2] {
+            reps[2] = reps[1];
+            reps[1] = reps[0];
+            reps[0] = d;
+            (2, 0, 0)
+        } else {
+            reps[2] = reps[1];
+            reps[1] = reps[0];
+            reps[0] = d;
+            seq::of_code_dist(d)
+        };
+        codes.push(C { llc: llc as u8, mlc: mlc as u8, ofc: ofc as u8, lle: lle as u8, mle: mle as u8, ofe: ofe as u8, llv, mlv, ofv });
+    }
+    let cmds: Vec<u8> = seqs.iter().map(|s| seq::cmd_sym(s.ll, s.ml) as u8).collect();
+    let hcmd = hist(cmds.iter().map(|&c| c as usize), seq::CMD_ALPHA);
+    let hll = hist(seqs.iter().zip(&codes).filter(|(s, _)| s.ll >= seq::CMD_ESC).map(|(_, c)| c.llc as usize), seq::LL_ALPHA);
+    let hml = hist(seqs.iter().zip(&codes).filter(|(s, _)| s.ml - MIN_MATCH >= seq::CMD_ESC).map(|(_, c)| c.mlc as usize), seq::ML_ALPHA);
+    let hof = hist(codes.iter().map(|c| c.ofc as usize), seq::OF_ALPHA);
+    let tcmd = write_table(&mut out, &hcmd);
+    let tll = write_table(&mut out, &hll);
+    let tml = write_table(&mut out, &hml);
+    let tof = write_table(&mut out, &hof);
+    let hal = hist(codes.iter().filter(|c| c.ofe as u32 >= seq::ALIGN_BITS).map(|c| (c.ofv & 15) as usize), 16);
+    let tal = write_table(&mut out, &hal);
+    let mut wa = BitWriter::with_capacity(seqs.len() * 2 + 16);
+    let mut wb = BitWriter::with_capacity(seqs.len() / 2 + 16);
+    let mut wc = BitWriter::with_capacity(seqs.len() * 3 + 16);
+    for ((c, s), &cmd) in codes.iter().zip(seqs).zip(&cmds) {
+        tcmd.put(&mut wa, cmd as usize);
+        if s.ll >= seq::CMD_ESC {
+            tll.put(&mut wa, c.llc as usize);
+            wa.put(c.llv as u64, c.lle as u32);
+        }
+        if s.ml - MIN_MATCH >= seq::CMD_ESC {
+            tml.put(&mut wb, c.mlc as usize);
+            wb.put(c.mlv as u64, c.mle as u32);
+        }
+        tof.put(&mut wc, c.ofc as usize);
+        if c.ofe as u32 >= seq::ALIGN_BITS {
+            wc.put((c.ofv >> 4) as u64, c.ofe as u32 - 4);
+            tal.put(&mut wc, (c.ofv & 15) as usize);
+        } else {
+            wc.put(c.ofv as u64, c.ofe as u32);
+        }
+    }
+    let (a, b, c) = (wa.finish(), wb.finish(), wc.finish());
+    write_varint(&mut out, a.len() as u64);
+    write_varint(&mut out, b.len() as u64);
+    out.extend_from_slice(&a);
+    out.extend_from_slice(&b);
+    out.extend_from_slice(&c);
+    Some(out)
+}
+
+fn lit_cost(lits: &[u8]) -> u64 {
+    if lits.len() < 32 {
+        return lits.len() as u64 * 8;
+    }
+    let h = hist(lits.iter().map(|&b| b as usize), 256);
+    let lens = huff::build_lengths(&h, huff::MAX_BITS);
+    h.iter().zip(&lens).map(|(&c, &l)| c as u64 * l as u64).sum()
+}
+
+fn encode_literals(out: &mut Vec<u8>, lits: &[u8], huff_mode: u8) {
+    let n = lits.len();
+    let raw = |out: &mut Vec<u8>| {
+        out.push(0);
+        write_varint(out, n as u64);
+        out.extend_from_slice(lits);
+    };
+    if n < 32 {
+        if huff_mode == 3 {
+            // sub-literals must be Huffman coded (mode 3); tiny runs never choose it
+            unreachable!();
+        }
+        return raw(out);
+    }
+    let h = hist(lits.iter().map(|&b| b as usize), 256);
+    let used = h.iter().filter(|&&c| c > 0).count();
+    if used == 1 && huff_mode == 2 {
+        out.push(1);
+        write_varint(out, n as u64);
+        out.push(lits[0]);
+        return;
+    }
+    let lens = huff::build_lengths(&h, huff::MAX_BITS);
+    let bits: u64 = h.iter().zip(&lens).map(|(&c, &l)| c as u64 * l as u64).sum();
+    let est = bits / 8 + 20 + used as u64 / 2;
+    if huff_mode == 2 && est >= n as u64 - n as u64 / 64 {
+        return raw(out);
+    }
+    let mut sec = Vec::with_capacity(bits as usize / 8 + 300);
+    huff::encode_literals_4(&mut sec, lits, &lens);
+    out.push(huff_mode);
+    write_varint(out, n as u64);
+    write_varint(out, sec.len() as u64);
+    out.extend_from_slice(&sec);
+}
+
+// ---------------------------------------------------------------- parsing
+
+#[inline(always)]
+fn read32(d: &[u8], p: usize) -> u32 {
+    u32::from_le_bytes([d[p], d[p + 1], d[p + 2], d[p + 3]])
+}
+#[inline(always)]
+fn read64(d: &[u8], p: usize) -> u64 {
+    let mut b = [0u8; 8];
+    b.copy_from_slice(&d[p..p + 8]);
+    u64::from_le_bytes(b)
+}
+
+/// Length of the common prefix of `d[a..]` and `d[b..]`, `b > a`, capped at `limit - b`.
+#[inline(always)]
+pub fn count(d: &[u8], a: usize, b: usize, limit: usize) -> usize {
+    let mut n = 0;
+    let max = limit.saturating_sub(b);
+    while n + 8 <= max {
+        let x = read64(d, a + n) ^ read64(d, b + n);
+        if x != 0 {
+            return n + (x.trailing_zeros() / 8) as usize;
+        }
+        n += 8;
+    }
+    while n < max && d[a + n] == d[b + n] {
+        n += 1;
+    }
+    n
+}
+
+#[inline(always)]
+fn hash(v: u64, bits: u32, mls: u32) -> usize {
+    let v = if mls >= 8 { v } else { v << (64 - 8 * mls) };
+    (v.wrapping_mul(0x9E37_79B1_85EB_CA87) >> (64 - bits)) as usize
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Strategy {
+    Fast,
+    Lazy,
+    Opt,
+}
+
+pub struct Parser<'a> {
+    d: &'a [u8],
+    strat: Strategy,
+    hash_bits: u32,
+    mls: u32,
+    depth: usize,
+    lazy: u32,
+    window: usize,
+    head: Vec<u32>,
+    chain: Vec<u32>,
+    chain_mask: usize,
+    next_insert: usize,
+    pub opt: Option<crate::opt::OptState<'a>>,
+}
+
+impl<'a> Parser<'a> {
+    pub fn new(d: &'a [u8], p: Params) -> Parser<'a> {
+        let window = (1usize << p.window_log) - 64;
+        let (strat, hash_bits, mls, depth, lazy) = match p.level {
+            1 => (Strategy::Fast, 16, 6, 0, 0),
+            2 => (Strategy::Fast, 17, 5, 0, 0),
+            3 => (Strategy::Lazy, 17, 5, 4, 1),
+            4 => (Strategy::Lazy, 18, 5, 8, 1),
+            5 => (Strategy::Lazy, 18, 5, 16, 2),
+            6 => (Strategy::Lazy, 19, 5, 32, 2),
+            7 => (Strategy::Lazy, 19, 4, 48, 2),
+            8 => (Strategy::Lazy, 20, 4, 64, 2),
+            9 => (Strategy::Lazy, 20, 4, 128, 2),
+            _ => (Strategy::Opt, 20, 4, 0, 0),
+        };
+        let chain_log = if strat == Strategy::Lazy { (p.window_log as u32).min(hash_bits + 2) } else { 0 };
+        let opt = if strat == Strategy::Opt { Some(crate::opt::OptState::new(d, p)) } else { None };
+        Parser {
+            d,
+            strat,
+            hash_bits,
+            mls,
+            depth,
+            lazy,
+            window,
+            head: if strat == Strategy::Opt { Vec::new() } else { vec![u32::MAX; 1 << hash_bits] },
+            chain: if strat == Strategy::Lazy { vec![u32::MAX; 1 << chain_log] } else { Vec::new() },
+            chain_mask: (1 << chain_log) - 1,
+            next_insert: 0,
+            opt,
+        }
+    }
+
+    pub fn skip(&mut self, _bs: usize, be: usize) {
+        if let Some(o) = self.opt.as_mut() {
+            o.skip_to(be);
+        }
+        self.next_insert = self.next_insert.max(be.saturating_sub(8));
+    }
+
+    pub fn parse(&mut self, bs: usize, be: usize, reps: &[u32; 3], seqs: &mut Vec<Seq>) {
+        match self.strat {
+            Strategy::Fast => self.parse_fast(bs, be, reps, seqs),
+            Strategy::Lazy => self.parse_lazy(bs, be, reps, seqs),
+            Strategy::Opt => self.opt.as_mut().unwrap().parse(bs, be, reps, seqs),
+        }
+    }
+
+    fn parse_fast(&mut self, bs: usize, be: usize, reps_in: &[u32; 3], seqs: &mut Vec<Seq>) {
+        let d = self.d;
+        let ilimit = be.saturating_sub(4).min(d.len().saturating_sub(8));
+        if ilimit < bs + 8 {
+            return;
+        }
+        let mut rep0 = reps_in[0] as usize;
+        let mut rep1 = reps_in[1] as usize;
+        let mut anchor = bs;
+        let mut ip = bs + (bs == 0) as usize;
+        let (hb, mls) = (self.hash_bits, self.mls);
+        while ip < ilimit {
+            let step = 1 + ((ip - anchor) >> 7);
+            let h = hash(read64(d, ip), hb, mls);
+            let cand = self.head[h] as usize;
+            self.head[h] = ip as u32;
+            // rep check at ip+1
+            if ip + 1 < ilimit && rep0 <= ip + 1 && read32(d, ip + 1) == read32(d, ip + 1 - rep0) {
+                let mstart = ip + 1;
+                let ml = 4 + count(d, mstart + 4 - rep0, mstart + 4, be);
+                seqs.push(Seq { ll: (mstart - anchor) as u32, ml: ml as u32, dist: rep0 as u32 });
+                ip = mstart + ml;
+                anchor = ip;
+            } else if cand != u32::MAX as usize && ip - cand <= self.window && read32(d, cand) == read32(d, ip) {
+                let mut mstart = ip;
+                let mut src = cand;
+                let mut ml = 4 + count(d, cand + 4, ip + 4, be);
+                while mstart > anchor && src > 0 && d[mstart - 1] == d[src - 1] {
+                    mstart -= 1;
+                    src -= 1;
+                    ml += 1;
+                }
+                let dist = mstart - src;
+                rep1 = rep0;
+                rep0 = dist;
+                seqs.push(Seq { ll: (mstart - anchor) as u32, ml: ml as u32, dist: dist as u32 });
+                ip = mstart + ml;
+                anchor = ip;
+            } else {
+                ip += step;
+                continue;
+            }
+            // fill a couple of hash entries inside the match, check rep1 swap
+            if ip < ilimit {
+                let p2 = ip - 2;
+                self.head[hash(read64(d, p2), hb, mls)] = p2 as u32;
+                while ip < ilimit && rep1 <= ip && read32(d, ip) == read32(d, ip - rep1) {
+                    let ml = 4 + count(d, ip + 4 - rep1, ip + 4, be);
+                    core::mem::swap(&mut rep0, &mut rep1);
+                    seqs.push(Seq { ll: 0, ml: ml as u32, dist: rep0 as u32 });
+                    ip += ml;
+                    anchor = ip;
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn insert_upto(&mut self, target: usize) {
+        let d = self.d;
+        let (hb, mls) = (self.hash_bits, self.mls);
+        let lim = d.len().saturating_sub(8);
+        let mut p = self.next_insert;
+        while p < target && p < lim {
+            let h = hash(read64(d, p), hb, mls);
+            self.chain[p & self.chain_mask] = self.head[h];
+            self.head[h] = p as u32;
+            p += 1;
+        }
+        if p > self.next_insert {
+            self.next_insert = p;
+        }
+    }
+
+    /// Best match at `ip` from the hash chain: (len, dist), len 0 if none.
+    #[inline(always)]
+    fn find(&mut self, ip: usize, be: usize) -> (usize, usize) {
+        self.insert_upto(ip);
+        let d = self.d;
+        let h = hash(read64(d, ip), self.hash_bits, self.mls);
+        let mut cand = self.head[h] as usize;
+        let mut best = (0usize, 0usize);
+        let lowest = ip.saturating_sub(self.window.min(self.chain_mask));
+        let mut n = self.depth;
+        while cand != u32::MAX as usize && cand >= lowest && cand < ip && n > 0 {
+            n -= 1;
+            let bl = best.0;
+            if ip + bl < be && d[cand + bl] == d[ip + bl] {
+                let l = count(d, cand, ip, be);
+                if l > bl {
+                    best = (l, ip - cand);
+                    if ip + l >= be {
+                        break;
+                    }
+                }
+            }
+            cand = self.chain[cand & self.chain_mask] as usize;
+        }
+        if best.0 < self.mls.min(4) as usize {
+            (0, 0)
+        } else {
+            best
+        }
+    }
+
+    fn parse_lazy(&mut self, bs: usize, be: usize, reps_in: &[u32; 3], seqs: &mut Vec<Seq>) {
+        let d = self.d;
+        let ilimit = be.saturating_sub(4).min(d.len().saturating_sub(8));
+        if ilimit < bs + 8 {
+            return;
+        }
+        let mut rep0 = reps_in[0] as usize;
+        let mut rep1 = reps_in[1] as usize;
+        let mut anchor = bs;
+        let mut ip = bs + (bs == 0) as usize;
+        #[inline(always)]
+        fn gain(ml: usize, dist: usize) -> isize {
+            (ml as isize) * 4 - (usize::BITS - dist.leading_zeros()) as isize
+        }
+        while ip < ilimit {
+            // rep0 at ip+1
+            let mut best_ml = 0usize;
+            let mut best_dist = 0usize;
+            let mut start = ip;
+            if rep0 <= ip + 1 && read32(d, ip + 1) == read32(d, ip + 1 - rep0) {
+                best_ml = 4 + count(d, ip + 1 + 4 - rep0, ip + 1 + 4, be);
+                best_dist = rep0;
+                start = ip + 1;
+            }
+            let (ml, dist) = self.find(ip, be);
+            if ml > best_ml || (start != ip && ml == best_ml && ml > 0 && gain(ml, dist) > gain(best_ml, 1) + 1) {
+                if best_ml == 0 || gain(ml, dist) > gain(best_ml, 1) + 4 {
+                    best_ml = ml;
+                    best_dist = dist;
+                    start = ip;
+                }
+            }
+            if best_ml < 4 {
+                ip += 1 + ((ip - anchor) >> 8);
+                continue;
+            }
+            // lazy evaluation
+            let mut depth = 0;
+            while depth < self.lazy && start + 1 < ilimit {
+                let p = start + 1;
+                let mut improved = false;
+                let cur_gain = gain(best_ml, if best_dist == rep0 { 1 } else { best_dist }) + 4;
+                if rep0 <= p && read32(d, p) == read32(d, p - rep0) {
+                    let l = 4 + count(d, p + 4 - rep0, p + 4, be);
+                    if gain(l, 1) > cur_gain {
+                        best_ml = l;
+                        best_dist = rep0;
+                        start = p;
+                        improved = true;
+                    }
+                }
+                let (l, dd) = self.find(p, be);
+                if l >= 4 && gain(l, dd) > gain(best_ml, if best_dist == rep0 { 1 } else { best_dist }) + 4 + (!improved) as isize * 0 {
+                    best_ml = l;
+                    best_dist = dd;
+                    start = p;
+                    improved = true;
+                }
+                if !improved {
+                    break;
+                }
+                depth += 1;
+            }
+            // catch up
+            if best_dist != rep0 || start != ip + 1 {
+                while start > anchor && start > best_dist && d[start - 1] == d[start - 1 - best_dist] {
+                    start -= 1;
+                    best_ml += 1;
+                }
+            }
+            seqs.push(Seq { ll: (start - anchor) as u32, ml: best_ml as u32, dist: best_dist as u32 });
+            if best_dist != rep0 {
+                rep1 = rep0;
+                rep0 = best_dist;
+            }
+            ip = start + best_ml;
+            anchor = ip;
+            while ip < ilimit && rep1 <= ip && read32(d, ip) == read32(d, ip - rep1) {
+                let ml = 4 + count(d, ip + 4 - rep1, ip + 4, be);
+                core::mem::swap(&mut rep0, &mut rep1);
+                seqs.push(Seq { ll: 0, ml: ml as u32, dist: rep0 as u32 });
+                ip += ml;
+                anchor = ip;
+            }
+        }
+    }
+}
+
+/// Parses `data` at `level` and returns each block's (start, end, sequences).
+/// For analysis tools; the result is what `compress` would entropy-code.
+pub fn parse_blocks(data: &[u8], level: i32) -> Vec<(usize, usize, Vec<Seq>)> {
+    let p = Params::for_level(level, data.len());
+    let mut parser = Parser::new(data, p);
+    let mut reps: [u32; 3] = [1, 4, 8];
+    let mut out = Vec::new();
+    let mut bs = 0;
+    while bs < data.len() {
+        let be = (bs + BLOCK_MAX).min(data.len());
+        let mut seqs = Vec::new();
+        parser.parse(bs, be, &reps, &mut seqs);
+        let _ = encode_block(data, bs, be, &seqs, &mut reps);
+        out.push((bs, be, seqs));
+        bs = be;
+    }
+    out
+}

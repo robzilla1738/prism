@@ -44,6 +44,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism-lzx"
+version = "0.1.0"
+
+[[package]]
 name = "prism-peel"
 version = "1.1.0"
 dependencies = [

@@ -1,0 +1,348 @@
+//! Length-limited canonical Huffman codes, table serialization, and
+//! table-driven decoding (single and 4-way interleaved streams).
+
+use crate::bits::{BitReader, BitWriter};
+use crate::Error;
+
+pub const MAX_BITS: u32 = 11;
+
+/// Optimal length-limited code lengths (package-merge). Symbols with zero
+/// frequency get length 0. With exactly one used symbol it gets length 1.
+pub fn build_lengths(freq: &[u32], max_len: u32) -> Vec<u8> {
+    let n = freq.len();
+    let mut lens = vec![0u8; n];
+    let mut leaves: Vec<(u64, usize)> = freq
+        .iter()
+        .enumerate()
+        .filter(|(_, &f)| f > 0)
+        .map(|(i, &f)| (f as u64, i))
+        .collect();
+    if leaves.is_empty() {
+        return lens;
+    }
+    if leaves.len() == 1 {
+        lens[leaves[0].1] = 1;
+        return lens;
+    }
+    assert!(leaves.len() <= (1usize << max_len));
+    leaves.sort_unstable();
+    // nodes: leaf (sym) or package (two children)
+    #[derive(Clone, Copy)]
+    enum Node {
+        Leaf(usize),
+        Pack(u32, u32),
+    }
+    let mut nodes: Vec<Node> = leaves.iter().map(|&(_, s)| Node::Leaf(s)).collect();
+    let leaf_items: Vec<(u64, u32)> = leaves.iter().enumerate().map(|(i, &(w, _))| (w, i as u32)).collect();
+    let mut cur = leaf_items.clone();
+    for _ in 1..max_len {
+        let mut packs = Vec::with_capacity(cur.len() / 2);
+        let mut i = 0;
+        while i + 1 < cur.len() {
+            let id = nodes.len() as u32;
+            nodes.push(Node::Pack(cur[i].1, cur[i + 1].1));
+            packs.push((cur[i].0 + cur[i + 1].0, id));
+            i += 2;
+        }
+        // merge leaf_items and packs
+        let mut merged = Vec::with_capacity(leaf_items.len() + packs.len());
+        let (mut a, mut b) = (0, 0);
+        while a < leaf_items.len() || b < packs.len() {
+            if b >= packs.len() || (a < leaf_items.len() && leaf_items[a].0 <= packs[b].0) {
+                merged.push(leaf_items[a]);
+                a += 1;
+            } else {
+                merged.push(packs[b]);
+                b += 1;
+            }
+        }
+        cur = merged;
+    }
+    let take = 2 * leaves.len() - 2;
+    let mut stack: Vec<u32> = Vec::new();
+    for item in cur.iter().take(take) {
+        stack.push(item.1);
+        while let Some(id) = stack.pop() {
+            match nodes[id as usize] {
+                Node::Leaf(s) => lens[s] += 1,
+                Node::Pack(l, r) => {
+                    stack.push(l);
+                    stack.push(r);
+                }
+            }
+        }
+    }
+    lens
+}
+
+/// Canonical codes, bit-reversed for LSB-first output.
+pub fn canonical_codes(lens: &[u8]) -> Vec<u16> {
+    let max = *lens.iter().max().unwrap_or(&0) as usize;
+    let mut bl_count = vec![0u32; max + 1];
+    for &l in lens {
+        if l > 0 {
+            bl_count[l as usize] += 1;
+        }
+    }
+    let mut next = vec![0u32; max + 2];
+    let mut code = 0u32;
+    for bits in 1..=max {
+        code = (code + bl_count[bits - 1]) << 1;
+        next[bits] = code;
+    }
+    let mut codes = vec![0u16; lens.len()];
+    for (s, &l) in lens.iter().enumerate() {
+        if l > 0 {
+            let c = next[l as usize];
+            next[l as usize] += 1;
+            codes[s] = reverse(c, l as u32) as u16;
+        }
+    }
+    codes
+}
+
+#[inline]
+fn reverse(mut c: u32, n: u32) -> u32 {
+    let mut r = 0;
+    for _ in 0..n {
+        r = (r << 1) | (c & 1);
+        c >>= 1;
+    }
+    r
+}
+
+/// Writes code lengths for an alphabet of `alpha` symbols.
+/// Format: count of symbols up to the last nonzero length (byte, or 0 + 2 bytes for
+/// > 255), then lengths as nibbles with a zero-run escape (nibble 15 + count nibble).
+pub fn write_lengths(out: &mut Vec<u8>, lens: &[u8]) {
+    let last = lens.iter().rposition(|&l| l > 0).map(|p| p + 1).unwrap_or(0);
+    crate::write_varint(out, last as u64);
+    let mut nibs: Vec<u8> = Vec::with_capacity(last);
+    let mut i = 0;
+    while i < last {
+        if lens[i] == 0 {
+            let mut run = 1;
+            while i + run < last && lens[i + run] == 0 && run < 17 {
+                run += 1;
+            }
+            if run >= 2 {
+                nibs.push(15);
+                nibs.push((run - 2) as u8);
+                i += run;
+                continue;
+            }
+        }
+        nibs.push(lens[i]);
+        i += 1;
+    }
+    for pair in nibs.chunks(2) {
+        let lo = pair[0];
+        let hi = if pair.len() > 1 { pair[1] } else { 0 };
+        out.push(lo | (hi << 4));
+    }
+}
+
+pub fn read_lengths(data: &[u8], pos: &mut usize, alpha: usize) -> Result<Vec<u8>, Error> {
+    let last = crate::read_varint(data, pos)? as usize;
+    if last > alpha {
+        return Err(Error::Corrupt("huffman alphabet"));
+    }
+    let mut lens = vec![0u8; alpha];
+    let mut i = 0;
+    let mut nib_idx = 0usize;
+    let start = *pos;
+    let get_nib = |k: usize| -> Result<u8, Error> {
+        let b = *data.get(start + k / 2).ok_or(Error::Corrupt("huffman lengths"))?;
+        Ok(if k & 1 == 0 { b & 15 } else { b >> 4 })
+    };
+    while i < last {
+        let v = get_nib(nib_idx)?;
+        nib_idx += 1;
+        if v == 15 {
+            let run = get_nib(nib_idx)? as usize + 2;
+            nib_idx += 1;
+            if i + run > last {
+                return Err(Error::Corrupt("huffman zero run"));
+            }
+            i += run;
+        } else {
+            if v as u32 > MAX_BITS {
+                return Err(Error::Corrupt("huffman length"));
+            }
+            lens[i] = v;
+            i += 1;
+        }
+    }
+    *pos = start + (nib_idx + 1) / 2;
+    Ok(lens)
+}
+
+/// Decode table: entry = symbol | (length << 8)... stored as u16 with sym in low 8 bits
+/// for alphabets up to 256.
+pub struct DecTable {
+    pub lut: Vec<u16>,
+    pub bits: u32,
+}
+
+impl DecTable {
+    pub fn new(lens: &[u8]) -> Result<DecTable, Error> {
+        let max = *lens.iter().max().unwrap_or(&0) as u32;
+        if max == 0 {
+            return Err(Error::Corrupt("empty huffman table"));
+        }
+        // Kraft check: must be complete (or a single symbol of length 1).
+        let used = lens.iter().filter(|&&l| l > 0).count();
+        let kraft: u64 = lens.iter().filter(|&&l| l > 0).map(|&l| 1u64 << (max - l as u32)).sum();
+        let bits = max;
+        if used == 1 {
+            // single symbol: zero-length code
+            let s = lens.iter().position(|&l| l > 0).unwrap();
+            return Ok(DecTable { lut: vec![s as u16; 1], bits: 0 });
+        }
+        if kraft != 1u64 << max {
+            return Err(Error::Corrupt("huffman not complete"));
+        }
+        let codes = canonical_codes(lens);
+        let mut lut = vec![0u16; 1 << bits];
+        for (s, &l) in lens.iter().enumerate() {
+            if l == 0 {
+                continue;
+            }
+            let c = codes[s] as usize;
+            let step = 1usize << l;
+            let mut j = c;
+            while j < lut.len() {
+                lut[j] = (s as u16) | ((l as u16) << 8);
+                j += step;
+            }
+        }
+        Ok(DecTable { lut, bits })
+    }
+}
+
+/// Encoder-side table.
+pub struct EncTable {
+    pub codes: Vec<u16>,
+    pub lens: Vec<u8>,
+}
+
+impl EncTable {
+    pub fn from_lengths(lens: Vec<u8>) -> EncTable {
+        let used = lens.iter().filter(|&&l| l > 0).count();
+        let mut codes = canonical_codes(&lens);
+        let mut lens = lens;
+        if used == 1 {
+            // single symbol: emitted with zero bits
+            for (i, l) in lens.iter_mut().enumerate() {
+                if *l > 0 {
+                    *l = 0;
+                    codes[i] = 0;
+                }
+            }
+        }
+        EncTable { codes, lens }
+    }
+    #[inline(always)]
+    pub fn put(&self, w: &mut BitWriter, sym: usize) {
+        w.put(self.codes[sym] as u64, self.lens[sym] as u32);
+    }
+}
+
+/// Encodes a byte buffer as 4 interleaved Huffman streams. Writes the table,
+/// then three stream sizes, then the streams. Returns None if not worth it.
+pub fn encode_literals_4(out: &mut Vec<u8>, lits: &[u8], lens: &[u8]) {
+    let table = EncTable::from_lengths(lens.to_vec());
+    write_lengths(out, lens);
+    let n = lits.len();
+    let q = (n + 3) / 4;
+    let mut streams = Vec::with_capacity(4);
+    for s in 0..4 {
+        let a = (s * q).min(n);
+        let b = ((s + 1) * q).min(n);
+        let mut w = BitWriter::with_capacity((b - a) + 16);
+        for &c in &lits[a..b] {
+            table.put(&mut w, c as usize);
+        }
+        streams.push(w.finish());
+    }
+    for s in streams.iter().take(3) {
+        crate::write_varint(out, s.len() as u64);
+    }
+    for s in &streams {
+        out.extend_from_slice(s);
+    }
+}
+
+pub fn decode_literals_4(data: &[u8], pos: &mut usize, n: usize, out: &mut [u8]) -> Result<(), Error> {
+    let lens = read_lengths(data, pos, 256)?;
+    let t = DecTable::new(&lens)?;
+    let mut sizes = [0usize; 4];
+    for s in sizes.iter_mut().take(3) {
+        *s = crate::read_varint(data, pos)? as usize;
+    }
+    let total3: usize = sizes[0].checked_add(sizes[1]).and_then(|v| v.checked_add(sizes[2])).ok_or(Error::Corrupt("lit sizes"))?;
+    let rest = data.len().checked_sub(*pos).ok_or(Error::Corrupt("lit sizes"))?;
+    if total3 > rest {
+        return Err(Error::Corrupt("lit sizes"));
+    }
+    // the fourth stream takes what the caller says the section holds; we
+    // cannot know the section end here, so the caller passes `data` cut to it.
+    sizes[3] = rest - total3;
+    let mut starts = [0usize; 4];
+    let mut p = *pos;
+    for s in 0..4 {
+        starts[s] = p;
+        p += sizes[s];
+    }
+    *pos = p;
+    let q = (n + 3) / 4;
+    let bounds: [(usize, usize); 4] = core::array::from_fn(|s| ((s * q).min(n), ((s + 1) * q).min(n)));
+    if t.bits == 0 {
+        out[..n].fill(t.lut[0] as u8);
+        return Ok(());
+    }
+    let mut r: [BitReader; 4] = core::array::from_fn(|s| BitReader::new(&data[starts[s]..starts[s] + sizes[s]]));
+    let lut = &t.lut[..];
+    let mask = (1u64 << t.bits) - 1;
+    let per = (56 / t.bits) as usize;
+    let len3 = bounds[3].1 - bounds[3].0;
+    let mut i = 0usize; // index within each stream
+    let (o0, o1, o2, o3) = (bounds[0].0, bounds[1].0, bounds[2].0, bounds[3].0);
+    macro_rules! dec {
+        ($r:expr, $o:expr) => {{
+            let e = lut[($r.acc & mask) as usize];
+            out[$o] = e as u8;
+            let l = (e >> 8) as u32;
+            $r.acc >>= l;
+            $r.n -= l;
+        }};
+    }
+    if per >= 4 {
+        while i + 4 <= len3 {
+            r[0].refill();
+            r[1].refill();
+            r[2].refill();
+            r[3].refill();
+            for k in 0..4 {
+                dec!(r[0], o0 + i + k);
+                dec!(r[1], o1 + i + k);
+                dec!(r[2], o2 + i + k);
+                dec!(r[3], o3 + i + k);
+            }
+            i += 4;
+        }
+    }
+    for s in 0..4 {
+        let (a, b) = bounds[s];
+        let mut j = a + i;
+        while j < b {
+            r[s].refill();
+            dec!(r[s], j);
+            j += 1;
+        }
+        if !r[s].in_bounds() {
+            return Err(Error::Corrupt("literal stream overrun"));
+        }
+    }
+    Ok(())
+}
