@@ -33,7 +33,11 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
         return Err(Error::TooLarge);
     }
     let total = total as usize;
-    let mut out = vec![0u8; total + SLACK];
+    // The output is written through raw pointers and never read before it
+    // is written (every match source lies below the write position), so it
+    // need not be zeroed; its length is set once all of it is written.
+    let mut out: Vec<u8> = Vec::with_capacity(total + SLACK);
+    let outp = out.as_mut_ptr();
     let mut op = 0usize;
     let window = 1usize << wlog;
     let mut st = State {
@@ -65,7 +69,8 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
                 if size > BLOCK_MAX || body_end > data.len() || op + size > total {
                     return Err(Error::Corrupt("raw block"));
                 }
-                out[op..op + size].copy_from_slice(&data[pos..body_end]);
+                // SAFETY: op + size <= total <= capacity; the source is in bounds
+                unsafe { core::ptr::copy_nonoverlapping(data.as_ptr().add(pos), outp.add(op), size) };
                 op += size;
                 pos = body_end;
             }
@@ -74,7 +79,8 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
                     return Err(Error::Corrupt("rle block"));
                 }
                 let b = data[pos];
-                out[op..op + size].fill(b);
+                // SAFETY: op + size <= total <= capacity
+                unsafe { core::ptr::write_bytes(outp.add(op), b, size) };
                 op += size;
                 pos += 1;
             }
@@ -83,7 +89,9 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
                     return Err(Error::Corrupt("block size"));
                 }
                 let body = &data[pos..body_end];
-                let n = decode_block(body, &mut out, op, total, window, &mut st)?;
+                // SAFETY: outp has room for total + SLACK bytes and every byte
+                // below op has been written
+                let n = unsafe { decode_block(body, outp, op, total, window, &mut st) }?;
                 op += n;
                 pos = body_end;
             }
@@ -96,7 +104,8 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
     if op != total || pos != data.len() {
         return Err(Error::Corrupt("length mismatch"));
     }
-    out.truncate(total);
+    // SAFETY: bytes 0..total have all been written (op == total)
+    unsafe { out.set_len(total) };
     Ok(out)
 }
 
@@ -216,7 +225,9 @@ unsafe fn copy16(dst: *mut u8, src: *const u8) {
     core::ptr::copy_nonoverlapping(src, dst, 16);
 }
 
-fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
+/// # Safety
+/// `out` must have room for `total + SLACK` bytes, with `out[..op0]` written.
+unsafe fn decode_block(body: &[u8], out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
     #[cfg(target_arch = "x86_64")]
     {
         if std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("bmi1") {
@@ -224,7 +235,7 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
             return unsafe { decode_block_bmi2(body, out, op0, total, window, st) };
         }
     }
-    decode_block_base(body, out, op0, total, window, st)
+    unsafe { decode_block_base(body, out, op0, total, window, st) }
 }
 
 /// Same code compiled with BMI1/BMI2, whose shift and bit-extract
@@ -232,17 +243,17 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "bmi1,bmi2")]
 #[inline(never)]
-unsafe fn decode_block_bmi2(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
+unsafe fn decode_block_bmi2(body: &[u8], out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
     decode_block_impl(body, out, op0, total, window, st)
 }
 
 #[inline(never)]
-fn decode_block_base(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
+unsafe fn decode_block_base(body: &[u8], out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
     decode_block_impl(body, out, op0, total, window, st)
 }
 
 #[inline(always)]
-fn decode_block_impl(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
+unsafe fn decode_block_impl(body: &[u8], out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
     let mut pos = 0usize;
     let raw_size = read_varint(body, &mut pos)? as usize;
     if raw_size == 0 || raw_size > BLOCK_MAX || op0 + raw_size > total {
@@ -340,7 +351,7 @@ fn decode_block_impl(body: &[u8], out: &mut [u8], op0: usize, total: usize, wind
         let (ea, eb_, ec) = (la, la + PAD + lb, la + lb + 2 * PAD + lc);
         let (llm, mlm, ofm) = ((1u64 << ll_bits) - 1, (1u64 << ml_bits) - 1, (1u64 << of_bits) - 1);
         let mut reps = st.reps;
-        let outp = out.as_mut_ptr();
+        let outp = out;
         let litp = st.lits.as_ptr();
         let (mut aa, mut an, mut ap): (u64, u32, usize) = (0, 0, 0);
         let (mut ba, mut bn, mut bpp): (u64, u32, usize) = (0, 0, la + PAD);
@@ -548,9 +559,10 @@ fn decode_block_impl(body: &[u8], out: &mut [u8], op0: usize, total: usize, wind
         return Err(Error::Corrupt("block length"));
     }
     if sub {
-        unsafe { sub_lits(out.as_mut_ptr(), op, st.lits.as_ptr().add(lp), rest, st.reps[0] as usize) };
+        unsafe { sub_lits(out, op, st.lits.as_ptr().add(lp), rest, st.reps[0] as usize) };
     } else {
-        out[op..op + rest].copy_from_slice(&st.lits[lp..lp + rest]);
+        // SAFETY: op + rest == block_end <= total; lits holds n_lit >= lp + rest
+        unsafe { core::ptr::copy_nonoverlapping(st.lits.as_ptr().add(lp), out.add(op), rest) };
     }
     let _ = total;
     Ok(raw_size)
