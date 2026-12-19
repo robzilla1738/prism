@@ -1398,7 +1398,10 @@ impl Vault {
             if try_peel {
                 let raw_bytes = read_verified_file(src_dir, f)?;
                 let is_known = |d: &[u8; 32]| chunk_index.contains_key(d) || pending.contains(d);
-                if let Some(peeled) = try_peel_and_chunk(&raw_bytes, &f.ext, self.config.cdc, &is_known) {
+                let delta_for = |b: &[u8]| choose_delta(&bases, b).map(|(_, blob)| blob);
+                if let Some(peeled) =
+                    try_peel_and_chunk(&raw_bytes, &f.ext, self.config.cdc, &is_known, &delta_for)
+                {
                     let recipe_len = peeled.recipe_bytes.len() as u64;
                     let recipe_sha = peeled.recipe_sha256;
                     let (rep_pack_id_opt, rep_pack_path) = intern_chunk(

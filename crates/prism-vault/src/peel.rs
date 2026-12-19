@@ -177,7 +177,7 @@ fn trial_cost(parts: &[&[u8]]) -> u64 {
         for p in parts {
             buf.extend_from_slice(p);
         }
-        return (prism_vm::encode_basic_frame(&buf, 8).len() as u64).min(total as u64 + 16);
+        return (prism_vm::encode_basic_frame(&buf, 32).len() as u64).min(total as u64 + 16);
     }
     let windows = TRIAL_FULL_LIMIT / TRIAL_WINDOW;
     let stride = total / windows;
@@ -194,7 +194,7 @@ fn trial_cost(parts: &[&[u8]]) -> u64 {
         concat_pos = p_end;
     }
     let sampled = buf.len().max(1) as u64;
-    let est = prism_vm::encode_basic_frame(&buf, 8).len() as u64;
+    let est = prism_vm::encode_basic_frame(&buf, 32).len() as u64;
     (est.saturating_mul(total as u64) / sampled).min(total as u64 + 16)
 }
 
@@ -206,6 +206,7 @@ pub(crate) fn try_peel_and_chunk(
     ext: &str,
     cfg: CdcConfig,
     is_known_chunk: &impl Fn(&[u8; 32]) -> bool,
+    delta_for: &impl Fn(&[u8]) -> Option<Vec<u8>>,
 ) -> Option<PeeledPlan> {
     if raw.is_empty() || raw.len() > u32::MAX as usize {
         return None;
@@ -240,16 +241,28 @@ pub(crate) fn try_peel_and_chunk(
     // the Dec 2026 history benchmark).
     let has_reused_payload = plan.payload_hashes.iter().any(|h| is_known_chunk(h));
 
+    // New chunks that will be stored as deltas against the parent revision
+    // are costed as their delta blobs.
     let mut seen_peel = std::collections::HashSet::new();
+    let mut deltas: Vec<Vec<u8>> = Vec::new();
     let mut peel_new: Vec<&[u8]> = Vec::new();
+    let mut whole: Vec<&[u8]> = Vec::new();
     for (d, b) in &plan.chunks {
         if !is_known_chunk(d) && seen_peel.insert(*d) {
-            peel_new.push(b);
+            match delta_for(b) {
+                Some(blob) => deltas.push(blob),
+                None => whole.push(b),
+            }
         }
     }
     if !is_known_chunk(&recipe_sha256) && seen_peel.insert(recipe_sha256) {
-        peel_new.push(&recipe_bytes);
+        match delta_for(&recipe_bytes) {
+            Some(blob) => deltas.push(blob),
+            None => whole.push(&recipe_bytes),
+        }
     }
+    peel_new.extend(whole);
+    peel_new.extend(deltas.iter().map(|v| v.as_slice()));
     let peel_new_est = trial_cost(&peel_new);
 
     let raw_ranges = fastcdc_ranges(raw, cfg);
@@ -262,7 +275,13 @@ pub(crate) fn try_peel_and_chunk(
             raw_new.push(slice);
         }
     }
-    let raw_new_est = trial_cost(&raw_new);
+    let raw_deltas: Vec<Option<Vec<u8>>> = raw_new.iter().map(|b| delta_for(b)).collect();
+    let raw_parts: Vec<&[u8]> = raw_new
+        .iter()
+        .zip(&raw_deltas)
+        .map(|(b, d)| d.as_deref().unwrap_or(b))
+        .collect();
+    let raw_new_est = trial_cost(&raw_parts);
 
     let pays = if has_reused_payload {
         // Cross-revision or intra-snapshot reuse of canonical payload chunks:

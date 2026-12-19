@@ -628,14 +628,20 @@ fn multi_revision_benchmark_whole_file_vs_raw_cdc_vs_canonical() {
             max_chunk: 16 * 1024 * 1024,
         },
         enable_peeling: false,
+        enable_delta: false,
         ..VaultConfig::default()
     };
     let raw_cdc_cfg = VaultConfig {
         cdc: CdcConfig::default(),
         enable_peeling: false,
+        enable_delta: false,
         ..VaultConfig::default()
     };
-    let canon_cfg = VaultConfig::default();
+    let canon_cfg = VaultConfig {
+        enable_delta: false,
+        ..VaultConfig::default()
+    };
+    let delta_cfg = VaultConfig::default();
 
     let run = |name: &str, cfg: VaultConfig| {
         let src = tmp.path().join(format!("src-{name}"));
@@ -655,6 +661,7 @@ fn multi_revision_benchmark_whole_file_vs_raw_cdc_vs_canonical() {
     let st_whole = run("whole-mvp", whole_cfg);
     let st_raw = run("raw-cdc", raw_cdc_cfg);
     let st_canon = run("canonical-cdc", canon_cfg);
+    let st_delta = run("canonical-delta", delta_cfg);
 
     eprintln!(
         "\n=== MULTI-REVISION BENCHMARK (4 revisions, {:.2} MiB total logical) ===",
@@ -668,6 +675,7 @@ fn multi_revision_benchmark_whole_file_vs_raw_cdc_vs_canonical() {
         ("whole-file MVP", &st_whole),
         ("raw FastCDC", &st_raw),
         ("canonical FastCDC", &st_canon),
+        ("canonical + delta", &st_delta),
     ] {
         eprintln!(
             "| {name} | {} | {} | {} | {} | {:.1}% | {} | {} | {} |",
@@ -693,5 +701,11 @@ fn multi_revision_benchmark_whole_file_vs_raw_cdc_vs_canonical() {
         "canonical FastCDC ({}) must beat raw FastCDC ({}) on container edits",
         st_canon.physical_bytes,
         st_raw.physical_bytes
+    );
+    assert!(
+        st_delta.physical_bytes <= st_canon.physical_bytes,
+        "delta storage ({}) must not lose to canonical FastCDC ({})",
+        st_delta.physical_bytes,
+        st_canon.physical_bytes
     );
 }
