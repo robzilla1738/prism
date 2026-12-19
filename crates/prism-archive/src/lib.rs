@@ -6,10 +6,11 @@ use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use prism_isa::crypto::{aead_open_frame, aead_seal_frame, pbkdf2_hmac_sha256};
+use prism_isa::crypto::{aead_open_frame, aead_seal_frame};
 use prism_isa::{
-    crc32_ieee, hex_sha256, sha256, DagRecipe, IsaError, Opcode, Sha256, PZM_FLAG_ENCRYPTED,
-    PZM_FLAG_PARITY, PZM_MAGIC_HEAD, PZM_MAGIC_TAIL, PZM_PBKDF2_ITERS,
+    crc32_ieee, hex_sha256, parse_header_v1, sha256, write_header_v1, DagRecipe, IsaError, Opcode,
+    Sha256, PZM_ARGON2_DEFAULT, PZM_FLAG_ENCRYPTED, PZM_FLAG_KDF_ARGON2ID, PZM_FLAG_PARITY,
+    PZM_MAGIC_TAIL,
 };
 use prism_lift::{encode_lifted_frame, looks_liftable};
 use prism_peel::{
@@ -1159,21 +1160,23 @@ impl<W: Write> StreamingPackEngine<W> {
             flags |= PZM_FLAG_EXT_FS_METADATA;
         }
 
-        writer.write_all(&PZM_MAGIC_HEAD)?;
-        writer.write_all(&flags.to_le_bytes())?;
-        let mut written_offset = 8u64;
-
-        let aead_key = if let Some(ref pass) = opts.passphrase {
-            // Random per-archive salt (stored in header, readers unaffected). The previous
-            // deterministic seed (`input path + file count`) reused salt+key for the same
-            // passphrase+path, i.e. ChaCha20 keystream reuse across archives. Fail closed.
+        // Random per-archive salt. The previous deterministic seed (`input path + file
+        // count`) reused salt+key for the same passphrase+path, i.e. ChaCha20 keystream
+        // reuse across archives. Fail closed. New encrypted archives derive the key with
+        // Argon2id (format 1.2); readers still accept PBKDF2 archives.
+        let (header, aead_key) = if let Some(ref pass) = opts.passphrase {
+            flags |= PZM_FLAG_KDF_ARGON2ID;
             let salt = generate_random_salt()?;
-            writer.write_all(&salt)?;
-            written_offset += 16;
-            Some(pbkdf2_hmac_sha256(pass.as_bytes(), &salt, PZM_PBKDF2_ITERS))
+            let header = write_header_v1(flags, Some(&salt), Some(PZM_ARGON2_DEFAULT));
+            let key = parse_header_v1(&header)
+                .and_then(|h| h.derive_key(pass.as_bytes()))
+                .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+            (header, key)
         } else {
-            None
+            (write_header_v1(flags, None, None), None)
         };
+        writer.write_all(&header)?;
+        let written_offset = header.len() as u64;
 
         Ok(Self {
             writer,
@@ -2286,22 +2289,21 @@ impl StreamArchiveReader {
             return Err("archive too small".into());
         }
 
-        let mut head = [0u8; 8];
-        file.read_exact(&mut head).map_err(|e| e.to_string())?;
-        if head[..4] != PZM_MAGIC_HEAD {
-            return Err("invalid PZM\\x01 header magic".into());
-        }
-        let flags = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
-        let mut disk_read: u64 = 8;
+        let mut head = [0u8; 36];
+        let head_len = (archive_len as usize).min(36);
+        file.read_exact(&mut head[..head_len]).map_err(|e| e.to_string())?;
+        let header = parse_header_v1(&head[..head_len]).map_err(|e| match e {
+            IsaError::InvalidMagic => "invalid PZM\\x01 header magic".to_string(),
+            other => format!("archive header: {other:?}"),
+        })?;
+        let flags = header.flags;
+        let mut disk_read: u64 = header.data_offset as u64;
 
-        let aead_key = if (flags & PZM_FLAG_ENCRYPTED) != 0 {
+        let aead_key = if header.is_encrypted() {
             let pass = passphrase.ok_or_else(|| {
                 "archive is encrypted with ChaCha20-Poly1305 (--password required)".to_string()
             })?;
-            let mut salt = [0u8; 16];
-            file.read_exact(&mut salt).map_err(|e| e.to_string())?;
-            disk_read += 16;
-            Some(pbkdf2_hmac_sha256(pass, &salt, PZM_PBKDF2_ITERS))
+            header.derive_key(pass).map_err(|e| format!("archive key derivation: {e:?}"))?
         } else {
             None
         };

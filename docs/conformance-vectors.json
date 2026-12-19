@@ -40,13 +40,17 @@
       { "name": "parity", "hex": "505a4d0102000000", "flags": 2, "data_offset": 8, "salt_hex": null },
       { "name": "ext_fs", "hex": "505a4d0104000000", "flags": 4, "data_offset": 8, "salt_hex": null },
       { "name": "encrypted", "hex": "505a4d01010000000102030405060708090a0b0c0d0e0f10", "flags": 1, "data_offset": 24, "salt_hex": "0102030405060708090a0b0c0d0e0f10" },
-      { "name": "all_flags", "hex": "505a4d01070000000102030405060708090a0b0c0d0e0f10", "flags": 7, "data_offset": 24, "salt_hex": "0102030405060708090a0b0c0d0e0f10" }
+      { "name": "encrypted_argon2id", "hex": "505a4d01090000000102030405060708090a0b0c0d0e0f10000001000300000004000000", "flags": 9, "data_offset": 36, "salt_hex": "0102030405060708090a0b0c0d0e0f10" },
+      { "name": "all_flags", "hex": "505a4d010f0000000102030405060708090a0b0c0d0e0f10000001000300000004000000", "flags": 15, "data_offset": 36, "salt_hex": "0102030405060708090a0b0c0d0e0f10" }
     ],
     "invalid": [
       { "name": "truncated_7b", "hex": "505a4d01000000" },
       { "name": "bad_magic_v2", "hex": "505a4d0200000000" },
       { "name": "encrypted_truncated_23b", "hex": "505a4d01010000000102030405060708090a0b0c0d0e0f" },
-      { "name": "unknown_flag_0x08", "hex": "505a4d0108000000" },
+      { "name": "argon2id_without_encryption", "hex": "505a4d0108000000" },
+      { "name": "argon2id_truncated_35b", "hex": "505a4d01090000000102030405060708090a0b0c0d0e0f100000010003000000040000" },
+      { "name": "argon2id_memory_too_large", "hex": "505a4d01090000000102030405060708090a0b0c0d0e0f10010010000300000004000000" },
+      { "name": "unknown_flag_0x10", "hex": "505a4d0110000000" },
       { "name": "unknown_flag_msb", "hex": "505a4d0100000080" }
     ]
   },
@@ -78,6 +82,25 @@
       "key_hex": "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b",
       "msg_hex": "43727970746f6772617068696320466f72756d2052657365617263682047726f7570",
       "tag_hex": "a8061dc1305136c6c22b8baf0c0127a9"
+    },
+    "argon2id_rfc9106_5_3": {
+      "password_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+      "salt_hex": "02020202020202020202020202020202",
+      "secret_hex": "0303030303030303",
+      "ad_hex": "040404040404040404040404",
+      "m_kib": 32,
+      "t_cost": 3,
+      "lanes": 4,
+      "tag_hex": "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659"
+    },
+    "pzm_argon2id_archive_key": {
+      "password_ascii": "password",
+      "salt_hex": "0102030405060708090a0b0c0d0e0f10",
+      "ad_ascii": "PZM1-KDF",
+      "m_kib": 64,
+      "t_cost": 1,
+      "lanes": 1,
+      "key_hex": "198aa518fcf4cd6fdb906f1b77d7c53d69b138c2bb50f94fd9f7c7bda3b41b30"
     },
     "aead_rfc8439_a5_1": {
       "key_hex": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",

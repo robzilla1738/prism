@@ -3,6 +3,7 @@
 
 extern crate alloc;
 
+pub mod argon2;
 pub mod crypto;
 
 use alloc::string::String;
@@ -25,8 +26,16 @@ pub const PZM_FLAG_PARITY: u32 = 0x0000_0002;
 /// (directories `0o040000`, symlinks `0o120000`, full mode bits, and `mtime`) in `FileEntry`.
 pub const PZM_FLAG_EXT_FS_METADATA: u32 = 0x0000_0004;
 /// Bitmask of all defined header flag bits in `.pzm` v1.0 / v1.1.
+/// Format 1.2: the passphrase key is derived with Argon2id instead of
+/// PBKDF2-HMAC-SHA256. Only valid together with [`PZM_FLAG_ENCRYPTED`]; the
+/// 16-byte salt is followed by `m_kib:u32le t_cost:u32le lanes:u32le`.
+pub const PZM_FLAG_KDF_ARGON2ID: u32 = 0x0000_0008;
 pub const PZM_KNOWN_FLAGS: u32 =
-    PZM_FLAG_ENCRYPTED | PZM_FLAG_PARITY | PZM_FLAG_EXT_FS_METADATA;
+    PZM_FLAG_ENCRYPTED | PZM_FLAG_PARITY | PZM_FLAG_EXT_FS_METADATA | PZM_FLAG_KDF_ARGON2ID;
+/// Argon2id cost written into new encrypted archives: 64 MiB, 3 passes,
+/// 4 lanes (RFC 9106 section 4, second recommended option).
+pub const PZM_ARGON2_DEFAULT: argon2::Argon2Params =
+    argon2::Argon2Params { m_kib: 64 * 1024, t_cost: 3, lanes: 4 };
 /// Default PBKDF2-HMAC-SHA256 iteration count for `--password` key derivation.
 pub const PZM_PBKDF2_ITERS: u32 = 32_768;
 /// Reserved AEAD frame id for the Directory Index frame (`0xFFFF_FFFF`).
@@ -63,12 +72,15 @@ pub fn validate_flags(flags: u32) -> Result<u32, IsaError> {
     Ok(flags)
 }
 
-/// Parsed `.pzm` v1 container header (`8` bytes plaintext, `24` bytes encrypted).
+/// Parsed `.pzm` v1 container header (`8` bytes plaintext, `24` bytes encrypted
+/// with PBKDF2, `36` bytes encrypted with Argon2id).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeaderV1 {
     pub flags: u32,
     pub salt: Option<[u8; 16]>,
-    /// Byte offset immediately following the header (and salt, if encrypted): `8` or `24`.
+    /// Argon2id cost when [`PZM_FLAG_KDF_ARGON2ID`] is set.
+    pub argon2: Option<argon2::Argon2Params>,
+    /// Byte offset immediately following the header: `8`, `24` or `36`.
     pub data_offset: usize,
 }
 
@@ -87,13 +99,44 @@ impl HeaderV1 {
     pub fn has_ext_fs_metadata(&self) -> bool {
         (self.flags & PZM_FLAG_EXT_FS_METADATA) != 0
     }
+
+    /// Derive the archive's ChaCha20-Poly1305 key from `passphrase`, using
+    /// Argon2id when the header says so and PBKDF2-HMAC-SHA256 otherwise.
+    /// Returns `Ok(None)` for unencrypted archives.
+    pub fn derive_key(&self, passphrase: &[u8]) -> Result<Option<[u8; 32]>, IsaError> {
+        let Some(salt) = self.salt else { return Ok(None) };
+        let mut key = [0u8; 32];
+        if let Some(p) = self.argon2 {
+            argon2::argon2id(passphrase, &salt, &[], b"PZM1-KDF", p, &mut key)?;
+        } else {
+            key = crypto::pbkdf2_hmac_sha256(passphrase, &salt, PZM_PBKDF2_ITERS);
+        }
+        Ok(Some(key))
+    }
+}
+
+/// Serialize a container header (inverse of [`parse_header_v1`]).
+pub fn write_header_v1(flags: u32, salt: Option<&[u8; 16]>, argon2: Option<argon2::Argon2Params>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(36);
+    out.extend_from_slice(&PZM_MAGIC_HEAD);
+    out.extend_from_slice(&flags.to_le_bytes());
+    if let Some(s) = salt {
+        out.extend_from_slice(s);
+        if let Some(p) = argon2 {
+            out.extend_from_slice(&p.m_kib.to_le_bytes());
+            out.extend_from_slice(&p.t_cost.to_le_bytes());
+            out.extend_from_slice(&p.lanes.to_le_bytes());
+        }
+    }
+    out
 }
 
 /// Parse and strictly validate a `.pzm` v1 container header.
 ///
 /// Rejects truncated headers, invalid magic bytes, and unknown flag bits outside
 /// [`PZM_KNOWN_FLAGS`]. When [`PZM_FLAG_ENCRYPTED`] is set, requires all 24 bytes
-/// (`magic[4] || flags[4] || salt[16]`).
+/// (`magic[4] || flags[4] || salt[16]`), and 36 with [`PZM_FLAG_KDF_ARGON2ID`]
+/// (`|| m_kib[4] || t_cost[4] || lanes[4]`, bounds-checked).
 pub fn parse_header_v1(bytes: &[u8]) -> Result<HeaderV1, IsaError> {
     if bytes.len() < 8 {
         return Err(IsaError::UnexpectedEof);
@@ -103,24 +146,27 @@ pub fn parse_header_v1(bytes: &[u8]) -> Result<HeaderV1, IsaError> {
     }
     let flags = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
     validate_flags(flags)?;
-    if (flags & PZM_FLAG_ENCRYPTED) != 0 {
-        if bytes.len() < 24 {
-            return Err(IsaError::UnexpectedEof);
+    if (flags & PZM_FLAG_ENCRYPTED) == 0 {
+        if (flags & PZM_FLAG_KDF_ARGON2ID) != 0 {
+            return Err(IsaError::CorruptStream("KDF flag set on an unencrypted archive"));
         }
-        let mut salt = [0u8; 16];
-        salt.copy_from_slice(&bytes[8..24]);
-        Ok(HeaderV1 {
-            flags,
-            salt: Some(salt),
-            data_offset: 24,
-        })
-    } else {
-        Ok(HeaderV1 {
-            flags,
-            salt: None,
-            data_offset: 8,
-        })
+        return Ok(HeaderV1 { flags, salt: None, argon2: None, data_offset: 8 });
     }
+    if bytes.len() < 24 {
+        return Err(IsaError::UnexpectedEof);
+    }
+    let mut salt = [0u8; 16];
+    salt.copy_from_slice(&bytes[8..24]);
+    if (flags & PZM_FLAG_KDF_ARGON2ID) == 0 {
+        return Ok(HeaderV1 { flags, salt: Some(salt), argon2: None, data_offset: 24 });
+    }
+    if bytes.len() < 36 {
+        return Err(IsaError::UnexpectedEof);
+    }
+    let rd = |o: usize| u32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]);
+    let p = argon2::Argon2Params { m_kib: rd(24), t_cost: rd(28), lanes: rd(32) };
+    p.validate()?;
+    Ok(HeaderV1 { flags, salt: Some(salt), argon2: Some(p), data_offset: 36 })
 }
 
 /// Hard memory cap (128 MiB) enforced by the zero-trust DAG verifier per cluster decode.
@@ -1323,7 +1369,7 @@ mod tests {
             Ok(PZM_FLAG_EXT_FS_METADATA)
         );
         assert_eq!(validate_flags(PZM_KNOWN_FLAGS), Ok(PZM_KNOWN_FLAGS));
-        for bad_bit in [0x0000_0008u32, 0x0000_0010, 0x8000_0000, 0xFFFF_FFF8] {
+        for bad_bit in [0x0000_0010u32, 0x0000_0020, 0x8000_0000, 0xFFFF_FFF0] {
             assert!(matches!(
                 validate_flags(bad_bit),
                 Err(IsaError::CorruptStream(_))
@@ -1348,6 +1394,7 @@ mod tests {
             Ok(HeaderV1 {
                 flags: 0,
                 salt: None,
+                argon2: None,
                 data_offset: 8,
             })
         );
@@ -1372,10 +1419,26 @@ mod tests {
         assert!(h.is_encrypted());
         assert_eq!(h.salt, Some([0xAAu8; 16]));
         assert_eq!(h.data_offset, 24);
+        assert_eq!(h.argon2, None);
+        // KDF flag without encryption is rejected.
+        let mut bad = vec![];
+        bad.extend_from_slice(&PZM_MAGIC_HEAD);
+        bad.extend_from_slice(&PZM_FLAG_KDF_ARGON2ID.to_le_bytes());
+        assert!(matches!(parse_header_v1(&bad), Err(IsaError::CorruptStream(_))));
+        // Argon2id header round-trips; truncated params and absurd cost are rejected.
+        let a = write_header_v1(PZM_FLAG_ENCRYPTED | PZM_FLAG_KDF_ARGON2ID, Some(&[7u8; 16]), Some(PZM_ARGON2_DEFAULT));
+        assert_eq!(a.len(), 36);
+        let h = parse_header_v1(&a).unwrap();
+        assert_eq!((h.argon2, h.data_offset, h.salt), (Some(PZM_ARGON2_DEFAULT), 36, Some([7u8; 16])));
+        assert_eq!(parse_header_v1(&a[..35]), Err(IsaError::UnexpectedEof));
+        let mut huge = a.clone();
+        huge[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(matches!(parse_header_v1(&huge), Err(IsaError::CorruptStream(_))));
+        assert_eq!(write_header_v1(PZM_FLAG_ENCRYPTED, Some(&[0xAA; 16]), None), enc);
         // Unknown flags rejected.
         let mut bad = vec![];
         bad.extend_from_slice(&PZM_MAGIC_HEAD);
-        bad.extend_from_slice(&0x0000_0008u32.to_le_bytes());
+        bad.extend_from_slice(&0x0000_0010u32.to_le_bytes());
         assert!(matches!(
             parse_header_v1(&bad),
             Err(IsaError::CorruptStream(_))
@@ -1677,7 +1740,8 @@ mod tests {
             ("parity", [PZM_MAGIC_HEAD.as_slice(), &PZM_FLAG_PARITY.to_le_bytes()].concat(), PZM_FLAG_PARITY, 8, None),
             ("ext_fs", [PZM_MAGIC_HEAD.as_slice(), &PZM_FLAG_EXT_FS_METADATA.to_le_bytes()].concat(), PZM_FLAG_EXT_FS_METADATA, 8, None),
             ("encrypted", [PZM_MAGIC_HEAD.as_slice(), &PZM_FLAG_ENCRYPTED.to_le_bytes(), enc_salt.as_slice()].concat(), PZM_FLAG_ENCRYPTED, 24, Some(&enc_salt)),
-            ("all_flags", [PZM_MAGIC_HEAD.as_slice(), &PZM_KNOWN_FLAGS.to_le_bytes(), enc_salt.as_slice()].concat(), PZM_KNOWN_FLAGS, 24, Some(&enc_salt)),
+            ("encrypted_argon2id", write_header_v1(PZM_FLAG_ENCRYPTED | PZM_FLAG_KDF_ARGON2ID, Some(&enc_salt), Some(PZM_ARGON2_DEFAULT)), PZM_FLAG_ENCRYPTED | PZM_FLAG_KDF_ARGON2ID, 36, Some(&enc_salt)),
+            ("all_flags", write_header_v1(PZM_KNOWN_FLAGS, Some(&enc_salt), Some(PZM_ARGON2_DEFAULT)), PZM_KNOWN_FLAGS, 36, Some(&enc_salt)),
         ];
         out.push_str("    \"valid\": [\n");
         for (i, (name, raw, flags, data_off, salt)) in hdr_valid.iter().enumerate() {
@@ -1704,7 +1768,10 @@ mod tests {
             ("truncated_7b", vec![0x50, 0x5a, 0x4d, 0x01, 0x00, 0x00, 0x00]),
             ("bad_magic_v2", [b"PZM\x02".as_slice(), &0u32.to_le_bytes()].concat()),
             ("encrypted_truncated_23b", [PZM_MAGIC_HEAD.as_slice(), &PZM_FLAG_ENCRYPTED.to_le_bytes(), &enc_salt[..15]].concat()),
-            ("unknown_flag_0x08", [PZM_MAGIC_HEAD.as_slice(), &0x0000_0008u32.to_le_bytes()].concat()),
+            ("argon2id_without_encryption", [PZM_MAGIC_HEAD.as_slice(), &PZM_FLAG_KDF_ARGON2ID.to_le_bytes()].concat()),
+            ("argon2id_truncated_35b", write_header_v1(PZM_FLAG_ENCRYPTED | PZM_FLAG_KDF_ARGON2ID, Some(&enc_salt), Some(PZM_ARGON2_DEFAULT))[..35].to_vec()),
+            ("argon2id_memory_too_large", write_header_v1(PZM_FLAG_ENCRYPTED | PZM_FLAG_KDF_ARGON2ID, Some(&enc_salt), Some(argon2::Argon2Params { m_kib: argon2::Argon2Params::MAX_M_KIB + 1, t_cost: 3, lanes: 4 }))),
+            ("unknown_flag_0x10", [PZM_MAGIC_HEAD.as_slice(), &0x0000_0010u32.to_le_bytes()].concat()),
             ("unknown_flag_msb", [PZM_MAGIC_HEAD.as_slice(), &0x8000_0000u32.to_le_bytes()].concat()),
         ];
         out.push_str("    \"invalid\": [\n");
@@ -1790,6 +1857,24 @@ mod tests {
             hex_encode(&p_key),
             hex_encode(p_msg),
             hex_encode(&p_tag)
+        ));
+
+        let mut rfc_tag = [0u8; 32];
+        argon2::argon2id(&[1u8; 32], &[2u8; 16], &[3u8; 8], &[4u8; 12], argon2::Argon2Params { m_kib: 32, t_cost: 3, lanes: 4 }, &mut rfc_tag).unwrap();
+        let kdf_hdr = parse_header_v1(&write_header_v1(PZM_FLAG_ENCRYPTED | PZM_FLAG_KDF_ARGON2ID, Some(&enc_salt), Some(argon2::Argon2Params { m_kib: 64, t_cost: 1, lanes: 1 }))).unwrap();
+        let kdf_key = kdf_hdr.derive_key(b"password").unwrap().unwrap();
+        out.push_str(&format!(
+            "    \"argon2id_rfc9106_5_3\": {{\n      \"password_hex\": \"{}\",\n      \"salt_hex\": \"{}\",\n      \"secret_hex\": \"{}\",\n      \"ad_hex\": \"{}\",\n      \"m_kib\": 32,\n      \"t_cost\": 3,\n      \"lanes\": 4,\n      \"tag_hex\": \"{}\"\n    }},\n",
+            hex_encode(&[1u8; 32]),
+            hex_encode(&[2u8; 16]),
+            hex_encode(&[3u8; 8]),
+            hex_encode(&[4u8; 12]),
+            hex_encode(&rfc_tag)
+        ));
+        out.push_str(&format!(
+            "    \"pzm_argon2id_archive_key\": {{\n      \"password_ascii\": \"password\",\n      \"salt_hex\": \"{}\",\n      \"ad_ascii\": \"PZM1-KDF\",\n      \"m_kib\": 64,\n      \"t_cost\": 1,\n      \"lanes\": 1,\n      \"key_hex\": \"{}\"\n    }},\n",
+            hex_encode(&enc_salt),
+            hex_encode(&kdf_key)
         ));
 
         let a_key: [u8; 32] = hex_decode("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f").try_into().unwrap();

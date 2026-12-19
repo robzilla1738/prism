@@ -22,11 +22,10 @@ use prism_archive::{
     build_path_index, pack_path_with_profile, FileRangeRead, PackOptions, PackProfile,
     ResourceLimits, StreamArchiveReader, StreamClass, INDEX_FRAME_ID, STREAM_LRU_CLUSTERS,
 };
-use prism_isa::crypto::{aead_open_frame, pbkdf2_hmac_sha256};
+use prism_isa::crypto::aead_open_frame;
 use prism_isa::{
     crc32_ieee, hex_sha256, parse_header_v1, sha256, DagRecipe, IsaError, PZM_AAD_CLUSTER,
     PZM_AAD_INDEX, PZM_FLAG_ENCRYPTED, PZM_FLAG_PARITY, PZM_MAGIC_TAIL, PZM_PARITY_MAGIC,
-    PZM_PBKDF2_ITERS,
 };
 use prism_vm::archive_reader::{
     eval_formula_with_scratch, ArchiveIndex, ClusterSource, FileFormula,
@@ -531,10 +530,7 @@ impl MemoryArchiveState {
                     "archive is encrypted with ChaCha20-Poly1305 (passphrase required)",
                 )
             })?;
-            let salt = header
-                .salt
-                .ok_or_else(|| FfiError::corrupt("encrypted header missing salt"))?;
-            Some(pbkdf2_hmac_sha256(pass, &salt, PZM_PBKDF2_ITERS))
+            header.derive_key(pass).map_err(FfiError::from_isa)?
         } else {
             None
         };

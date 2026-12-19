@@ -77,7 +77,7 @@ Every seekable `.pzm` v2 archive begins with a canonical, self-delimiting header
 | `0` | `0x0001` | Mandatory | `FEAT_ENCRYPTED`: Versioned Authenticated Envelope present (TLV `0x0001`) |
 | `1` | `0x0002` | Mandatory | `FEAT_PARITY`: Striped XOR parity recovery section present |
 | `2` | `0x0004` | Mandatory | `FEAT_EXT_METADATA`: v2 extended metadata table (hard links, sparse extents, ns timestamps, xattr/ACL declarations) |
-| `3` | `0x0008` | Mandatory | `FEAT_TOKEN_TAPE`: Cluster DAGs may contain `Opcode::TokenTapeDeflate` (`0x14`, Live profile) |
+| `3` | `0x0008` | Mandatory | `FEAT_TOKEN_TAPE`: Cluster DAGs may contain `Opcode::TokenTapeDeflate` (`0x15`, Live profile) |
 | `4` | `0x0010` | Mandatory | `FEAT_CHECKPOINTS`: Seekable restart checkpoint table present |
 | `5` | `0x0020` | Mandatory | `FEAT_STREAMING`: Non-seekable `PZM2S` record framing (mutually exclusive with top-level seekable footer until stream finalization) |
 | `0` | `0x0001` | Optional | `OPT_PROVENANCE`: Non-semantic encoder name/version TLV |
@@ -234,10 +234,10 @@ or `AbortedStream`) and MUST NOT report extraction success.
 
 ---
 
-## 6. Reserved Live-Profile Opcode: `TokenTapeDeflate` (`0x14`)
+## 6. Reserved Live-Profile Opcode: `TokenTapeDeflate` (`0x15`)
 
 Per `docs/TOKEN-TAPE.md`, `Opcode::TokenTapeDeflate` is reserved strictly as
-opcode **`0x14`** — **never** as a `ReplayDeflate` (`0x11`) profile id
+opcode **`0x15`** — **never** as a `ReplayDeflate` (`0x11`) profile id
 (because v1 readers clamp unknown `ReplayDeflate` profile ids to profile 10 and
 would silently emit wrong bytes).
 
@@ -373,7 +373,7 @@ Before `.pzm` v2 leaves draft status:
    suite covering header TLVs, unknown mandatory/optional feature bits,
    Argon2id + PBKDF2 envelopes, HKDF key derivation, header-bound AAD splicing
    rejections, checkpoint partial reads, `FEAT_STREAMING` framing,
-   `TokenTapeDeflate` (`0x14`), and metadata security rejections.
+   `TokenTapeDeflate` (`0x15`), and metadata security rejections.
 2. Achieve byte-identical cross-implementation roundtrips between the Rust
    reference implementation and at least one independent decoder.
 3. Complete an independent third-party cryptographic and parser security audit.

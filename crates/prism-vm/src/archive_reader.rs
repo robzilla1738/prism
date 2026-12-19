@@ -4,10 +4,10 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use prism_isa::crypto::{aead_open_frame, pbkdf2_hmac_sha256};
+use prism_isa::crypto::aead_open_frame;
 use prism_isa::{
-    crc32_ieee, read_varint, sha256, write_varint, DagRecipe, IsaError, PZM_FLAG_ENCRYPTED,
-    PZM_FLAG_PARITY, PZM_MAGIC_HEAD, PZM_MAGIC_TAIL, PZM_PBKDF2_ITERS,
+    crc32_ieee, parse_header_v1, read_varint, sha256, write_varint, DagRecipe, IsaError,
+    PZM_FLAG_PARITY, PZM_MAGIC_TAIL,
 };
 
 use crate::deflate_replay::{replay_deflate_decode_with_scratch, ReferenceLzPredictor};
@@ -1121,18 +1121,14 @@ impl<'a> MemoryArchiveReader<'a> {
         if archive.len() < 36 {
             return Err(IsaError::UnexpectedEof);
         }
-        if archive[..4] != PZM_MAGIC_HEAD {
-            return Err(IsaError::InvalidMagic);
-        }
-        let flags = u32::from_le_bytes([archive[4], archive[5], archive[6], archive[7]]);
-        let aead_key = if (flags & PZM_FLAG_ENCRYPTED) != 0 {
-            if archive.len() < 52 {
+        let header = parse_header_v1(archive)?;
+        let flags = header.flags;
+        let aead_key = if header.is_encrypted() {
+            if archive.len() < header.data_offset + 28 {
                 return Err(IsaError::UnexpectedEof);
             }
             let pass = passphrase.ok_or(IsaError::AuthRequired)?;
-            let mut salt = [0u8; 16];
-            salt.copy_from_slice(&archive[8..24]);
-            Some(pbkdf2_hmac_sha256(pass, &salt, PZM_PBKDF2_ITERS))
+            header.derive_key(pass)?
         } else {
             None
         };

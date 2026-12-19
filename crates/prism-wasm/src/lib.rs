@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use prism_isa::{
     crc32_ieee, hex_sha256, read_varint, sha256, DagRecipe, IsaError, MAX_CLUSTER_WORKING_SET,
-    PZM_FLAG_ENCRYPTED, PZM_FLAG_PARITY, PZM_MAGIC_HEAD, PZM_MAGIC_TAIL,
+    PZM_FLAG_ENCRYPTED, PZM_FLAG_PARITY, PZM_MAGIC_TAIL,
 };
 use prism_vm::archive_reader::{FileFormula, MemoryArchiveReader};
 use prism_vm::execute_cluster_frame;
@@ -392,12 +392,9 @@ fn open_reader_checked(archive: &[u8]) -> Result<MemoryArchiveReader<'_>, WasmEr
     if archive.len() < 36 {
         return Err(WasmErr::from_isa(IsaError::UnexpectedEof));
     }
-    if archive[..4] != PZM_MAGIC_HEAD {
-        return Err(WasmErr::from_isa(IsaError::InvalidMagic));
-    }
-    let flags = u32::from_le_bytes([archive[4], archive[5], archive[6], archive[7]]);
-    if (flags & PZM_FLAG_ENCRYPTED) != 0 {
-        if archive.len() < 52 {
+    let header = prism_isa::parse_header_v1(archive).map_err(WasmErr::from_isa)?;
+    if header.is_encrypted() {
+        if archive.len() < header.data_offset + 28 {
             return Err(WasmErr::from_isa(IsaError::UnexpectedEof));
         }
         return Err(WasmErr::from_isa(IsaError::AuthRequired));

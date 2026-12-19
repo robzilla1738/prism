@@ -8,7 +8,7 @@ a future decision.
 ## Recommendation (up front)
 
 **Adopt only as a new Live/streaming opcode (`TokenTapeDeflate`, proposed
-`0x14`); reject as a replacement for predictive replay in the archival
+`0x15`); reject as a replacement for predictive replay in the archival
 profile.** The tape decoder is 10–35× faster and needs no LZ search state,
 but on real streams where a predictor profile reproduces the original
 encoder's tokens, the v1 residual recipe is up to ~60× smaller than an
@@ -86,9 +86,10 @@ tape would land much closer to the original DEFLATE size — but the v1
 recipe would still usually win, because it never stores the ~97% of
 tokens the predictor already knows.
 
-## Proposed byte layout (v2 candidate, opcode `0x14`)
+## Proposed byte layout (v2 candidate, opcode `0x15`)
 
-Next free opcode after `DctSpatial = 0x13` is `0x14`. Working name:
+Format 1.2 assigned `0x14` to `DctAdaptive`, so the next free opcode is
+`0x15`. Working name:
 `TokenTapeDeflate`. Inputs mirror `ReplayDeflate`'s needs:
 
 - `inputs[0]` = tape stream (possibly itself the output of a rANS node)
@@ -184,7 +185,7 @@ for a zero-trust format.
 By contrast, unknown **opcodes** hard-reject: `DagRecipe` decoding maps
 the opcode byte through `Opcode::from_u8` and returns
 `IsaError::UnknownOpcode` on no match, before any execution. A tape
-opcode (`0x14`) is therefore safe to deploy ahead of reader support:
+opcode (`0x15`) is therefore safe to deploy ahead of reader support:
 old binaries refuse the archive loudly instead of mis-decoding it.
 Rule: **never allocate profile ids ≥ 11; tape is opcode-level.**
 
