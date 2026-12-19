@@ -46,23 +46,104 @@ pub fn compress_with(data: &[u8], p: Params) -> Vec<u8> {
     out.push(p.window_log);
     out.push(0);
     write_varint(&mut out, data.len() as u64);
-    let mut parser = crate::enc::Parser::new(data, p);
-    let mut reps: [u32; 3] = [1, 4, 8];
-    let mut tabs = Tabs::default();
-    let mut scratch = Scratch::default();
     if data.is_empty() {
         write_varint(&mut out, 4); // empty raw last block
         return out;
     }
+    encode_body(data, p, 0, &mut out);
+    out
+}
+
+/// Bytes sent raw at the end of every segment but the last (at least the
+/// decoder's SLACK, so its wild copies stay inside the segment).
+const SEG_TAIL: usize = 64;
+
+/// Compresses `data` at `level` as a segmented frame on up to `threads`
+/// threads, with a segment size picked for the level (see `seg_log_for`).
+/// Inputs of one segment or less give the same frame as `compress`.
+pub fn compress_mt(data: &[u8], level: i32, threads: usize) -> Vec<u8> {
+    let p = Params::for_level(level, data.len());
+    compress_segmented(data, p, seg_log_for(p), threads)
+}
+
+/// Segment size for `compress_mt`: large enough that cutting matches at
+/// segment starts costs little, small enough to give the threads work.
+pub fn seg_log_for(p: Params) -> u32 {
+    (p.window_log as u32 + 2).clamp(crate::SEG_LOG_MIN, 24)
+}
+
+/// Compresses `data` as a segmented frame with segments of `1 << seg_log`
+/// bytes, encoding them on up to `threads` threads.
+pub fn compress_segmented(data: &[u8], p: Params, seg_log: u32, threads: usize) -> Vec<u8> {
+    let seg_log = seg_log.clamp(crate::SEG_LOG_MIN, crate::SEG_LOG_MAX);
+    let seg = 1usize << seg_log;
+    if data.len() <= seg {
+        return compress_with(data, p);
+    }
+    // no match can cross a segment start, so no window beyond a segment
+    let p = Params { window_log: p.window_log.min(seg_log as u8), ..p };
+    let nseg = data.len().div_ceil(seg);
+    let bodies: Vec<std::sync::Mutex<Vec<u8>>> = (0..nseg).map(|_| std::sync::Mutex::new(Vec::new())).collect();
+    let run = |k: usize| {
+        let s = &data[k * seg..((k + 1) * seg).min(data.len())];
+        let tail = if k + 1 < nseg { SEG_TAIL } else { 0 };
+        let mut b = Vec::with_capacity(s.len() / 2 + 64);
+        encode_body(s, p, tail, &mut b);
+        *bodies[k].lock().unwrap() = b;
+    };
+    let threads = threads.clamp(1, nseg);
+    if threads == 1 {
+        (0..nseg).for_each(run);
+    } else {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|sc| {
+            for _ in 0..threads {
+                sc.spawn(|| loop {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    if k >= nseg {
+                        break;
+                    }
+                    run(k);
+                });
+            }
+        });
+    }
+    let bodies: Vec<Vec<u8>> = bodies.into_iter().map(|m| m.into_inner().unwrap()).collect();
+    let mut out = Vec::with_capacity(bodies.iter().map(|b| b.len() + 5).sum::<usize>() + 32);
+    out.extend_from_slice(&MAGIC);
+    out.push(p.window_log);
+    out.push(crate::FLAG_SEGMENTED);
+    write_varint(&mut out, data.len() as u64);
+    out.push(seg_log as u8);
+    for b in &bodies {
+        write_varint(&mut out, b.len() as u64);
+    }
+    for b in &bodies {
+        out.extend_from_slice(b);
+    }
+    out
+}
+
+/// Appends the blocks for non-empty `data` to `out`, the last one flagged.
+/// With `tail` > 0 the final `tail` bytes go out as a raw block of their
+/// own (the end of a segment; see `compress_segmented`).
+fn encode_body(data: &[u8], p: Params, tail: usize, out: &mut Vec<u8>) {
+    debug_assert!(!data.is_empty() && data.len() > tail);
+    let mut parser = crate::enc::Parser::new(data, p);
+    let mut reps: [u32; 3] = [1, 4, 8];
+    let mut tabs = Tabs::default();
+    let mut scratch = Scratch::default();
     let mut bs = 0usize;
     let mut seqs: Vec<Seq> = Vec::new();
-    while bs < data.len() {
-        let be = (bs + BLOCK_MAX).min(data.len());
+    let stop = data.len() - tail;
+    while bs < stop {
+        let be = (bs + BLOCK_MAX).min(stop);
         let last = be == data.len();
         let block = &data[bs..be];
         // RLE block?
         if block.iter().all(|&b| b == block[0]) {
-            write_varint(&mut out, ((block.len() as u64) << 3) | ((last as u64) << 2) | 1);
+            write_varint(out, ((block.len() as u64) << 3) | ((last as u64) << 2) | 1);
             out.push(block[0]);
             parser.skip(bs, be);
             bs = be;
@@ -75,19 +156,22 @@ pub fn compress_with(data: &[u8], p: Params) -> Vec<u8> {
         let body = encode_block(data, bs, be, &seqs, &mut reps, &mut tabs, &mut scratch);
         match body {
             Some(b) if b.len() < block.len() => {
-                write_varint(&mut out, ((b.len() as u64) << 3) | ((last as u64) << 2) | 2);
+                write_varint(out, ((b.len() as u64) << 3) | ((last as u64) << 2) | 2);
                 out.extend_from_slice(&b);
             }
             _ => {
                 reps = saved;
                 tabs = saved_tabs;
-                write_varint(&mut out, ((block.len() as u64) << 3) | ((last as u64) << 2));
+                write_varint(out, ((block.len() as u64) << 3) | ((last as u64) << 2));
                 out.extend_from_slice(block);
             }
         }
         bs = be;
     }
-    out
+    if tail > 0 {
+        write_varint(out, ((tail as u64) << 3) | 4);
+        out.extend_from_slice(&data[stop..]);
+    }
 }
 
 // ---------------------------------------------------------------- entropy
@@ -1331,7 +1415,9 @@ impl<'a> Parser<'a> {
         // Candidates are gathered first, newest first, and their data
         // prefetched, so the cache misses on them overlap (as in zstd's
         // row matcher); then they are compared in order.
-        let mut cands = [0u32; 64];
+        // only cands[..nc] is ever read, so it is left uninitialised
+        let mut cands = core::mem::MaybeUninit::<[u32; 64]>::uninit();
+        let cp = cands.as_mut_ptr() as *mut u32;
         let mut nc = 0usize;
         while m != 0 && nc < self.depth.min(64) {
             let j = m.trailing_zeros() as usize;
@@ -1350,10 +1436,13 @@ impl<'a> Parser<'a> {
             unsafe {
                 core::arch::x86_64::_mm_prefetch(d.as_ptr().add(cand) as *const i8, core::arch::x86_64::_MM_HINT_T0)
             };
-            cands[nc] = cand as u32;
+            // SAFETY: nc < 64
+            unsafe { cp.add(nc).write(cand as u32) };
             nc += 1;
         }
-        for &c in &cands[..nc] {
+        // SAFETY: the first nc entries were written above
+        let cands = unsafe { core::slice::from_raw_parts(cp as *const u32, nc) };
+        for &c in cands {
             let cand = c as usize;
             let bl = best.0;
             // SAFETY: cand < ip and ip + bl < be <= d.len()

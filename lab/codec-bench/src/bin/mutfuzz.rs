@@ -14,6 +14,16 @@ fn main() {
             frames.push(prism_lzx::compress(&data[st..st + len], lvl));
         }
     }
+    // segmented frames (128 KiB segments), decoded on several threads
+    let nplain = frames.len();
+    for &lvl in &[1, 5, 13] {
+        for &len in &[200_000usize, 700_000] {
+            let st = (rnd() as usize) % (data.len() - len);
+            let p = prism_lzx::Params::for_level(lvl, len);
+            frames.push(prism_lzx::compress_segmented(&data[st..st + len], p, 17, 2));
+        }
+    }
+    let _ = nplain;
     let (mut ok, mut err) = (0, 0);
     for i in 0..iters {
         let f = &frames[i % frames.len()];
@@ -27,7 +37,8 @@ fn main() {
                 _ => { g.truncate(p.max(7)); break; }
             }
         }
-        match prism_lzx::decompress(&g) { Ok(_) => ok += 1, Err(_) => err += 1 }
+        let mut o = Vec::new();
+        match prism_lzx::decompress_into_mt(&g, &mut o, 3) { Ok(_) => ok += 1, Err(_) => err += 1 }
     }
     println!("{} damaged frames: {} decoded, {} rejected, no crash", iters, ok, err);
 }
