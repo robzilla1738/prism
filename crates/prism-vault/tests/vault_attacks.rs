@@ -498,13 +498,27 @@ fn corrupt_manifest_is_clear_error_not_panic() {
     fs::write(&mpath, &plain).unwrap();
     assert!(vault.load_manifest(&head).is_ok(), "plain-text manifest must stay readable");
 
-    // Variant 0: flip bytes inside the compressed frame -> Err, never a panic.
+    // Variant 0: flip bytes inside the compressed frame -> never a panic, and
+    // never a different manifest. A flip can land on a bit the entropy decoder
+    // never reads (for example spare bits of the final coder state), in which
+    // case the frame still decodes to the identical text and the snapshot id
+    // check rightly passes. Any flip that changes the decoded text must fail.
+    let mut changed = 0;
     for i in (12..good.len()).step_by(41) {
         let mut f = good.clone();
         f[i] ^= 0x20;
         fs::write(&mpath, &f).unwrap();
-        assert!(vault.load_manifest(&head).is_err(), "flipped compressed byte {i} must be rejected");
+        let decodes_identically = prism_vm::execute_cluster_frame(&f[12..])
+            .map(|d| d == plain)
+            .unwrap_or(false);
+        let loaded = vault.load_manifest(&head);
+        if decodes_identically {
+            continue;
+        }
+        changed += 1;
+        assert!(loaded.is_err(), "flipped compressed byte {i} changes the manifest and must be rejected");
     }
+    assert!(changed > 0, "at least one flip must change the decoded manifest");
 
     // Variant A: flip a byte in the pack line (still parses, id check fails).
     let mut bad = plain.clone();
