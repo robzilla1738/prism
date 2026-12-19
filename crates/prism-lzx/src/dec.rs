@@ -311,16 +311,14 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
             let lrep = reps[0] as usize;
             let off: usize;
             if eo.eb == 0xff {
+                // branchless LRU rotate: i=0 keeps, 1 -> [r1,r0,r2], 2 -> [r2,r0,r1]
                 let i = eo.base as usize;
-                off = reps[i] as usize;
-                if i > 0 {
-                    let v = reps[i];
-                    reps[i] = reps[i - 1];
-                    if i == 2 {
-                        reps[1] = reps[0];
-                    }
-                    reps[0] = v;
-                }
+                let (r0, r1, r2) = (reps[0], reps[1], reps[2]);
+                let v = reps[i];
+                off = v as usize;
+                reps[0] = v;
+                reps[1] = if i == 0 { r1 } else { r0 };
+                reps[2] = if i == 2 { r1 } else { r2 };
             } else {
                 let v = if eo.eb as u32 >= seq::ALIGN_BITS {
                     let hi = take!(ca, cn, eo.eb - 4) as usize;
@@ -373,8 +371,22 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
                         k += 8;
                     }
                 } else {
-                    for k in 0..ml {
-                        *d.add(k) = *src.add(k);
+                    // short offset: spread the first 8 bytes so the rest can be
+                    // copied 8 at a time (zstd's dec32/dec64 trick)
+                    const INC: [usize; 8] = [0, 1, 2, 1, 4, 4, 4, 4];
+                    const SUB: [usize; 8] = [8, 8, 8, 7, 8, 9, 10, 11];
+                    *d = *src;
+                    *d.add(1) = *src.add(1);
+                    *d.add(2) = *src.add(2);
+                    *d.add(3) = *src.add(3);
+                    let m = src.add(INC[off]);
+                    core::ptr::copy_nonoverlapping(m, d.add(4), 4);
+                    // from here on the gap between output and source is >= 8
+                    let m = m.add(8).sub(SUB[off]);
+                    let mut k = 8;
+                    while k < ml {
+                        core::ptr::copy_nonoverlapping(m.add(k - 8), d.add(k), 8);
+                        k += 8;
                     }
                 }
                 op += ml;

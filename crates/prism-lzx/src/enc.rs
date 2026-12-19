@@ -380,13 +380,14 @@ impl<'a> Parser<'a> {
             6 => (Strategy::Lazy, 19, 5, 32, 2),
             7 => (Strategy::Lazy, 19, 4, 48, 2),
             8 => (Strategy::Lazy, 20, 4, 64, 2),
-            9 => (Strategy::Lazy, 20, 4, 128, 2),
+            9 => (Strategy::Lazy, 21, 4, 64, 2),
+            10..=12 => (Strategy::Lazy, 22, 4, 64, 2),
             _ => (Strategy::Opt, 20, 4, 0, 0),
         };
         // Levels 3-7 use a row-hash match finder (zstd-style tag rows): each
         // hash row keeps the last 2^row_log positions plus an 8-bit tag, and
         // a SIMD tag compare skips almost every wrong candidate.
-        let row_log: u32 = match p.level { 3 | 4 => 4, 5 | 6 => 5, 7 => 6, _ => 0 };
+        let row_log: u32 = match p.level { 3 | 4 => 4, 5 | 6 => 5, 7..=12 => 6, _ => 0 };
         let rows = row_log > 0;
         let chain_log = if strat == Strategy::Lazy && !rows { (p.window_log as u32).min(hash_bits + 2) } else { 0 };
         let opt = if strat == Strategy::Opt { Some(crate::opt::OptState::new(d, p)) } else { None };

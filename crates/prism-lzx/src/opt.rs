@@ -46,6 +46,7 @@ struct Prices {
 }
 
 const LL_CAP: usize = 4096;
+const JUMP_MIN: usize = 128;
 const LIT_PRIOR: f64 = 1.0;
 const ML_CAP: usize = 4096;
 
@@ -177,11 +178,11 @@ const HASH3_BITS: u32 = 16;
 impl<'a> OptState<'a> {
     pub fn new(d: &'a [u8], p: Params) -> Self {
         let (depth, nice, passes) = match p.level {
-            10..=11 => (12, 40, 1),
-            12..=13 => (24, 64, 1),
-            14..=15 => (40, 96, 1),
-            16..=17 => (64, 160, 1),
-            18..=19 => (128, 300, 2),
+            13..=14 => (8, 96, 1),
+            15..=16 => (16, 128, 1),
+            17 => (32, 192, 1),
+            18 => (64, 256, 2),
+            19 => (128, 300, 2),
             _ => (512, 1000, 3),
         };
         let bt_log = (p.window_log as u32).min(26);
@@ -375,9 +376,10 @@ impl<'a> OptState<'a> {
                             longest = longest.max(l);
                         }
                     }
-                    if longest >= self.nice {
-                        skip_until = pos + longest - 1;
-                    }
+                    // No skipping inside long matches: the DP can land
+                    // mid-match from an earlier jump and needs candidates
+                    // there (skipping cost 30-50% on JSON).
+                    let _ = longest;
                 }
             } else if self.next <= pos {
                 self.next = pos + 1;
@@ -438,8 +440,9 @@ impl<'a> OptState<'a> {
                     1 => [cur.reps[1], cur.reps[0], cur.reps[2]],
                     _ => [cur.reps[2], cur.reps[0], cur.reps[1]],
                 };
-                let top = len.min(self.nice.max(3));
-                let mut ml = if len > self.nice { len } else { 3 };
+                let long = self.nice.max(JUMP_MIN);
+                let top = len.min(long);
+                let mut ml = if len > long { len } else { 3 };
                 while ml <= len {
                     let p = base + ofp + pr.ml(ml);
                     let nx = &mut nodes[i + ml];
@@ -479,7 +482,7 @@ impl<'a> OptState<'a> {
                     [dist, cur.reps[0], cur.reps[1]]
                 };
                 let mut ml = prev + 1;
-                if len > self.nice {
+                if len > self.nice.max(JUMP_MIN) {
                     ml = len; // long match: only its full length
                 }
                 while ml <= len {
@@ -493,7 +496,7 @@ impl<'a> OptState<'a> {
                 prev = len;
             }
             let longest = prev.max(best_rep_len);
-            if longest >= self.nice {
+            if longest >= self.nice.max(JUMP_MIN) {
                 // jump: positions inside a long match are not worth evaluating
                 i += longest;
                 continue;
