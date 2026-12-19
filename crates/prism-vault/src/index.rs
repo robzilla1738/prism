@@ -327,7 +327,12 @@ pub(crate) fn rebuild_index_from_packs(
                 pack_path: fe.path.clone(),
                 raw_len: fe.original_size,
             };
-            if idx.insert_if_absent(fe.sha256, loc) {
+            // `deltas/<target>.<base>` entries reconstruct `target`; the pack's
+            // own entry hash is the hash of the delta blob.
+            let key = crate::delta::parse_delta_path(&fe.path)
+                .map(|(target, _)| target)
+                .unwrap_or(fe.sha256);
+            if idx.insert_if_absent(key, loc) {
                 stats.chunks_indexed += 1;
             } else {
                 stats.duplicate_chunks_skipped += 1;

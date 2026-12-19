@@ -22,7 +22,6 @@ use prism_peel::{
 };
 use prism_vm::deflate_replay::{replay_deflate_decode_with_scratch, ReferenceLzPredictor};
 use prism_vm::jpeg_replay::replay_jpeg_v2_multiscan;
-use prism_vm::rans::estimate_rans_bytes;
 use prism_vm::transforms::{png_apply_filters, ycocg8_decode};
 
 use crate::cdc::{fastcdc_ranges, CdcConfig};
@@ -156,15 +155,49 @@ impl StreamChunkerPlan {
     }
 }
 
-fn estimate_bytes(bytes: &[u8]) -> u64 {
-    if bytes.is_empty() {
-        0
-    } else if bytes.len() < 64 {
-        bytes.len() as u64
-    } else {
-        estimate_rans_bytes(bytes).min(bytes.len()) as u64
+/// Bytes above which [`trial_cost`] samples evenly spaced windows instead of
+/// compressing everything (keeps the guard O(1 MiB) per file).
+const TRIAL_FULL_LIMIT: usize = 4 * 1024 * 1024;
+const TRIAL_WINDOW: usize = 256 * 1024;
+
+/// LZ-aware compressed-size estimate for a set of chunks as they would sit
+/// together in a pack: concatenate and run Prism's fast LZ + rANS frame
+/// encoder. Large inputs are estimated from evenly spaced 256 KiB windows and
+/// scaled, which keeps the guard cheap for files up to `max_peel_bytes`.
+fn trial_cost(parts: &[&[u8]]) -> u64 {
+    let total: usize = parts.iter().map(|p| p.len()).sum();
+    if total == 0 {
+        return 0;
     }
+    if total < 64 {
+        return total as u64;
+    }
+    let mut buf = Vec::with_capacity(total.min(TRIAL_FULL_LIMIT));
+    if total <= TRIAL_FULL_LIMIT {
+        for p in parts {
+            buf.extend_from_slice(p);
+        }
+        return (prism_vm::encode_basic_frame(&buf, 8).len() as u64).min(total as u64 + 16);
+    }
+    let windows = TRIAL_FULL_LIMIT / TRIAL_WINDOW;
+    let stride = total / windows;
+    let mut concat_pos = 0usize;
+    let mut next_take = 0usize;
+    for p in parts {
+        let p_end = concat_pos + p.len();
+        while next_take < p_end && buf.len() < TRIAL_FULL_LIMIT {
+            let off = next_take - concat_pos;
+            let take = TRIAL_WINDOW.min(p.len() - off);
+            buf.extend_from_slice(&p[off..off + take]);
+            next_take += stride.max(take);
+        }
+        concat_pos = p_end;
+    }
+    let sampled = buf.len().max(1) as u64;
+    let est = prism_vm::encode_basic_frame(&buf, 8).len() as u64;
+    (est.saturating_mul(total as u64) / sampled).min(total as u64 + 16)
 }
+
 
 /// Attempt to peel `raw` as a known container, verify 100% bit-exact replay,
 /// chunk canonical streams with FastCDC, and apply the Never-Bloat guard.
@@ -199,31 +232,37 @@ pub(crate) fn try_peel_and_chunk(
         return None;
     }
 
-    // Never-Bloat check: compare estimated compressed cost of *new* unique
-    // chunks in the peeled plan (+ recipe) vs *new* unique raw CDC chunks.
+    // Never-Bloat check: compare the LZ-aware trial-compressed cost of *new*
+    // unique chunks in the peeled plan (+ recipe) against *new* unique raw CDC
+    // chunks. An order-0 entropy estimate is not enough here: peeled payloads
+    // are text-like and highly repetitive, so order-0 overstates their cost by
+    // 5-15x and rejected every first-seen container (0 of 555 files peeled in
+    // the Dec 2026 history benchmark).
     let has_reused_payload = plan.payload_hashes.iter().any(|h| is_known_chunk(h));
 
     let mut seen_peel = std::collections::HashSet::new();
-    let mut peel_new_est = 0u64;
+    let mut peel_new: Vec<&[u8]> = Vec::new();
     for (d, b) in &plan.chunks {
         if !is_known_chunk(d) && seen_peel.insert(*d) {
-            peel_new_est += estimate_bytes(b);
+            peel_new.push(b);
         }
     }
     if !is_known_chunk(&recipe_sha256) && seen_peel.insert(recipe_sha256) {
-        peel_new_est += estimate_bytes(&recipe_bytes);
+        peel_new.push(&recipe_bytes);
     }
+    let peel_new_est = trial_cost(&peel_new);
 
     let raw_ranges = fastcdc_ranges(raw, cfg);
     let mut seen_raw = std::collections::HashSet::new();
-    let mut raw_new_est = 0u64;
+    let mut raw_new: Vec<&[u8]> = Vec::new();
     for (s, e) in raw_ranges {
         let slice = &raw[s..e];
         let d = sha256(slice);
         if !is_known_chunk(&d) && seen_raw.insert(d) {
-            raw_new_est += estimate_bytes(slice);
+            raw_new.push(slice);
         }
     }
+    let raw_new_est = trial_cost(&raw_new);
 
     let pays = if has_reused_payload {
         // Cross-revision or intra-snapshot reuse of canonical payload chunks:

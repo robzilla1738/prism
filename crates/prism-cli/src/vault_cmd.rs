@@ -304,7 +304,7 @@ fn cmd_snapshot(args: &[String]) {
 
     if json_mode {
         println!(
-            "{{\"snapshot_id\":\"{}\",\"label\":\"{}\",\"logical_bytes\":{},\"pack_bytes\":{},\"manifest_bytes\":{},\"index_bytes\":{},\"incremental_bytes\":{},\"unique_chunks\":{},\"new_chunks\":{},\"reused_chunks\":{},\"peeled_files\":{},\"raw_chunked_files\":{},\"empty_files\":{},\"files_reused_whole\":{}}}",
+            "{{\"snapshot_id\":\"{}\",\"label\":\"{}\",\"logical_bytes\":{},\"pack_bytes\":{},\"manifest_bytes\":{},\"index_bytes\":{},\"incremental_bytes\":{},\"unique_chunks\":{},\"new_chunks\":{},\"reused_chunks\":{},\"peeled_files\":{},\"raw_chunked_files\":{},\"empty_files\":{},\"files_reused_whole\":{},\"delta_chunks\":{}}}",
             json_escape(id.as_str()),
             json_escape(&label),
             st.logical_bytes,
@@ -318,7 +318,8 @@ fn cmd_snapshot(args: &[String]) {
             st.peeled_files,
             st.raw_chunked_files,
             st.empty_files,
-            st.files_reused_whole
+            st.files_reused_whole,
+            st.delta_chunks
         );
     } else {
         println!("Snapshot: {}", id);
@@ -330,9 +331,10 @@ fn cmd_snapshot(args: &[String]) {
             st.logical_bytes, st.pack_bytes, st.manifest_bytes, index_bytes
         );
         println!(
-            "  Chunks: {} unique ({} new, {} reused) | Files: {} peeled, {} raw ({} empty, {} reused whole)",
+            "  Chunks: {} unique ({} new, {} as deltas, {} reused) | Files: {} peeled, {} raw ({} empty, {} reused whole)",
             unique_chunks,
             st.new_chunks,
+            st.delta_chunks,
             st.reused_chunks,
             st.peeled_files,
             st.raw_chunked_files,

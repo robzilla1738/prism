@@ -64,6 +64,7 @@
 //!   retained; pack compaction/repacking is not yet implemented.
 
 pub mod cdc;
+mod delta;
 mod index;
 mod manifest;
 mod peel;
@@ -284,6 +285,9 @@ pub struct VaultConfig {
     pub max_peel_bytes: u64,
     /// Prism compression level (`1..=9`) for `.pzm` chunk packs and exports.
     pub pack_level: u8,
+    /// Store a changed chunk as a `PVDL` delta against a similar chunk of the
+    /// same path in the parent snapshot when that is much smaller.
+    pub enable_delta: bool,
 }
 
 impl Default for VaultConfig {
@@ -293,6 +297,7 @@ impl Default for VaultConfig {
             enable_peeling: true,
             max_peel_bytes: DEFAULT_MAX_PEEL_BYTES,
             pack_level: DEFAULT_PACK_LEVEL,
+            enable_delta: true,
         }
     }
 }
@@ -310,6 +315,8 @@ pub struct SnapshotCreateStats {
     pub raw_chunked_files: usize,
     pub empty_files: usize,
     pub files_reused_whole: usize,
+    /// New chunks stored as `PVDL` deltas against an earlier revision.
+    pub delta_chunks: usize,
 }
 
 /// Aggregate vault storage, deduplication, and chunk-representation metrics.
@@ -489,6 +496,9 @@ struct PackReaderCache {
     lru: VecDeque<String>,
     opened_packs: HashSet<String>,
     max_open: usize,
+    /// Reconstructed chunks that are bases of delta chains (bounded memo).
+    base_memo: HashMap<[u8; 32], Vec<u8>>,
+    base_memo_bytes: usize,
 }
 
 impl PackReaderCache {
@@ -499,6 +509,8 @@ impl PackReaderCache {
             lru: VecDeque::new(),
             opened_packs: HashSet::new(),
             max_open: max_open.max(1),
+            base_memo: HashMap::new(),
+            base_memo_bytes: 0,
         }
     }
 
@@ -572,6 +584,99 @@ impl PackReaderCache {
             )));
         }
         Ok(bytes)
+    }
+
+    /// Extract a pack entry without a hash check (the caller verifies what it
+    /// reconstructs from it).
+    fn read_entry_unverified(&mut self, pack_id: &str, pack_path: &str, label: &str) -> Result<Vec<u8>> {
+        self.ensure_open(pack_id)?;
+        let (reader, path_map) = self
+            .readers
+            .get_mut(pack_id)
+            .expect("reader ensured open above");
+        let idx = path_map.get(pack_path).copied().ok_or_else(|| {
+            VaultError::Pack(format!(
+                "pack {pack_id} does not contain {pack_path:?} (needed for {label:?})"
+            ))
+        })?;
+        reader.extract_file_by_index(idx).map_err(|err| {
+            VaultError::Pack(format!("extracting {pack_path:?} from pack {pack_id}: {err}"))
+        })
+    }
+
+    /// Read one content-addressed chunk by digest, following `PVDL` delta
+    /// chains (bounded by [`delta::MAX_DELTA_DEPTH`]) and verifying the
+    /// length and SHA-256 of every chunk reconstructed along the way.
+    fn read_chunk(
+        &mut self,
+        chunk_index: &ChunkIndex,
+        digest: &[u8; 32],
+        expected_len: u64,
+        label: &str,
+    ) -> Result<Vec<u8>> {
+        self.read_chunk_depth(chunk_index, digest, expected_len, label, 0)
+    }
+
+    fn read_chunk_depth(
+        &mut self,
+        chunk_index: &ChunkIndex,
+        digest: &[u8; 32],
+        expected_len: u64,
+        label: &str,
+        depth: usize,
+    ) -> Result<Vec<u8>> {
+        if let Some(b) = self.base_memo.get(digest) {
+            if b.len() as u64 == expected_len {
+                return Ok(b.clone());
+            }
+        }
+        let loc = chunk_index.get(digest).ok_or_else(|| {
+            VaultError::MissingPack(format!(
+                "chunk {} for {:?} not found in chunk index (try rebuild_index)",
+                hex_sha256(digest),
+                label
+            ))
+        })?;
+        let Some((target, base)) = delta::parse_delta_path(&loc.pack_path) else {
+            return self.read_entry(&loc.pack_id, &loc.pack_path.clone(), expected_len, digest, label);
+        };
+        let corrupt = |m: String| {
+            VaultError::ChecksumMismatch(format!(
+                "delta chunk {} for {label:?}: {m}",
+                hex_sha256(digest)
+            ))
+        };
+        if target != *digest {
+            return Err(corrupt("index entry names a different target".into()));
+        }
+        if depth >= delta::MAX_DELTA_DEPTH * 4 {
+            return Err(corrupt("delta chain too deep".into()));
+        }
+        let (pack_id, pack_path) = (loc.pack_id.clone(), loc.pack_path.clone());
+        let blob = self.read_entry_unverified(&pack_id, &pack_path, label)?;
+        let hdr = delta::parse_delta_header(&blob).map_err(corrupt)?;
+        if hdr.base_sha != base {
+            return Err(corrupt("blob base does not match its pack path".into()));
+        }
+        if hdr.target_len != expected_len {
+            return Err(corrupt("blob target length does not match manifest".into()));
+        }
+        let base_bytes = self.read_chunk_depth(chunk_index, &base, hdr.base_len, label, depth + 1)?;
+        let out = delta::apply_delta(&blob, &base_bytes, expected_len).map_err(corrupt)?;
+        if out.len() as u64 != expected_len || sha256(&out) != *digest {
+            return Err(corrupt(format!(
+                "reconstructed bytes do not match expected sha256 {}",
+                hex_sha256(digest)
+            )));
+        }
+        // Keep the base: siblings in the same file usually share it.
+        if self.base_memo_bytes + base_bytes.len() > 64 * 1024 * 1024 {
+            self.base_memo.clear();
+            self.base_memo_bytes = 0;
+        }
+        self.base_memo_bytes += base_bytes.len();
+        self.base_memo.insert(base, base_bytes);
+        Ok(out)
     }
 
     fn opened_count(&self) -> usize {
@@ -720,6 +825,7 @@ fn is_reserved_chunk_path(rel_path: &str) -> bool {
         .strip_prefix("chunks/")
         .map(|rest| is_hex64(rest))
         .unwrap_or(false)
+        || delta::parse_delta_path(rel_path).is_some()
 }
 
 /// Queue of new unique chunks to pack into the current snapshot's `.pzm` pack.
@@ -729,6 +835,10 @@ struct PendingPackQueue {
     used_paths: HashSet<String>,
     inputs: Vec<InputMemFile>,
     keys: Vec<(String, [u8; 32])>,
+    /// pack entry path -> chunk digest it reconstructs, for `deltas/` entries
+    /// (whose pack entry hash is the hash of the delta blob, not the chunk).
+    delta_targets: HashMap<String, [u8; 32]>,
+    delta_chunks: usize,
 }
 
 impl PendingPackQueue {
@@ -738,7 +848,30 @@ impl PendingPackQueue {
             used_paths: HashSet::new(),
             inputs: Vec::new(),
             keys: Vec::new(),
+            delta_targets: HashMap::new(),
+            delta_chunks: 0,
         }
+    }
+
+    /// Queue `target` as a delta blob against an already-stored `base` chunk.
+    fn intern_delta(&mut self, target: [u8; 32], base: [u8; 32], blob: Vec<u8>, mtime: u64) {
+        if self.by_hash.contains_key(&target) {
+            return;
+        }
+        let entry_path = delta::delta_path(&target, &base);
+        let blob_sha = sha256(&blob);
+        self.used_paths.insert(entry_path.clone());
+        self.by_hash
+            .insert(target, (entry_path.clone(), blob.len() as u64));
+        self.keys.push((entry_path.clone(), blob_sha));
+        self.delta_targets.insert(entry_path.clone(), target);
+        self.delta_chunks += 1;
+        self.inputs.push(InputMemFile {
+            path: entry_path,
+            bytes: blob,
+            mode: 0o644,
+            mtime,
+        });
     }
 
     fn contains(&self, digest: &[u8; 32]) -> bool {
@@ -795,6 +928,116 @@ impl PendingPackQueue {
         });
         (true, None, entry_path)
     }
+}
+
+// ---------------------------------------------------------------------------
+// Delta bases (similar chunks from the parent snapshot's same-path file)
+// ---------------------------------------------------------------------------
+
+/// Parent files above this size are not loaded as delta bases (keeps snapshot
+/// RAM bounded for very large files).
+const MAX_DELTA_BASE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Chunks smaller than this are always stored whole.
+const MIN_DELTA_CHUNK_BYTES: usize = 256;
+
+struct DeltaBase {
+    digest: [u8; 32],
+    bytes: Vec<u8>,
+    sketch: Vec<u32>,
+}
+
+/// How many deltas a reader must follow to rebuild `digest` (0 = stored whole).
+fn delta_depth(chunk_index: &ChunkIndex, digest: &[u8; 32]) -> usize {
+    let mut d = *digest;
+    let mut depth = 0usize;
+    while let Some((_, base)) = chunk_index
+        .get(&d)
+        .and_then(|l| delta::parse_delta_path(&l.pack_path))
+    {
+        depth += 1;
+        if depth > 4 * delta::MAX_DELTA_DEPTH {
+            break;
+        }
+        d = base;
+    }
+    depth
+}
+
+fn load_delta_bases(
+    entry: &ManifestV2Entry,
+    chunk_index: &ChunkIndex,
+    readers: &mut PackReaderCache,
+) -> Vec<DeltaBase> {
+    if entry.size > MAX_DELTA_BASE_FILE_BYTES {
+        return Vec::new();
+    }
+    let mut refs: Vec<&ChunkRef> = entry.chunks.iter().collect();
+    if let FileRepr::Peeled { recipe } = &entry.repr {
+        refs.push(recipe);
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for c in refs {
+        if (c.len as usize) < MIN_DELTA_CHUNK_BYTES
+            || !seen.insert(c.sha256)
+            || delta_depth(chunk_index, &c.sha256) >= delta::MAX_DELTA_DEPTH
+        {
+            continue;
+        }
+        if let Ok(bytes) = readers.read_chunk(chunk_index, &c.sha256, c.len, &entry.path) {
+            let sketch = delta::sketch(&bytes);
+            out.push(DeltaBase {
+                digest: c.sha256,
+                bytes,
+                sketch,
+            });
+        }
+    }
+    out
+}
+
+/// Pick the most similar base by sketch overlap and return a delta blob when
+/// it is at most half the size of the chunk.
+fn choose_delta(bases: &[DeltaBase], bytes: &[u8]) -> Option<([u8; 32], Vec<u8>)> {
+    if bases.is_empty() || bytes.len() < MIN_DELTA_CHUNK_BYTES {
+        return None;
+    }
+    let sk = delta::sketch(bytes);
+    let best = bases
+        .iter()
+        .map(|b| (delta::sketch_overlap(&sk, &b.sketch), b))
+        .filter(|(n, _)| *n >= 2)
+        .max_by_key(|(n, _)| *n)?
+        .1;
+    let blob = delta::encode_delta(&best.bytes, &best.digest, bytes);
+    if blob.len().saturating_mul(2) <= bytes.len() {
+        Some((best.digest, blob))
+    } else {
+        None
+    }
+}
+
+/// Queue a chunk for this snapshot's pack: reuse it if already stored, store
+/// it as a delta when a similar base exists, otherwise store it whole.
+fn intern_chunk(
+    pending: &mut PendingPackQueue,
+    digest: [u8; 32],
+    bytes: &[u8],
+    preferred_path: Option<&str>,
+    mtime: u64,
+    chunk_index: &ChunkIndex,
+    bases: &[DeltaBase],
+) -> (Option<String>, String) {
+    if chunk_index.contains_key(&digest) || pending.contains(&digest) {
+        let (_, pid, path) = pending.intern(digest, Vec::new(), preferred_path, mtime, chunk_index);
+        return (pid, path);
+    }
+    if let Some((base, blob)) = choose_delta(bases, bytes) {
+        pending.intern_delta(digest, base, blob, mtime);
+        return (None, delta::delta_path(&digest, &base));
+    }
+    let (_, pid, path) = pending.intern(digest, bytes.to_vec(), preferred_path, mtime, chunk_index);
+    (pid, path)
 }
 
 // ---------------------------------------------------------------------------
@@ -1051,6 +1294,14 @@ impl Vault {
             }
         }
 
+        let mut parent_v2_by_path: HashMap<String, ManifestV2Entry> = HashMap::new();
+        if let Some(ParsedManifest::V2(pm)) = &parent_manifest {
+            for e in &pm.entries {
+                parent_v2_by_path.insert(e.path.clone(), e.clone());
+            }
+        }
+        let mut base_readers = PackReaderCache::new(self.packs_dir(), MAX_OPEN_PACK_READERS);
+
         let scanned = scan_tree(src_dir)?;
         let mut pending = PendingPackQueue::new();
         let mut entries: Vec<ManifestV2Entry> = Vec::with_capacity(scanned.len());
@@ -1128,6 +1379,17 @@ impl Vault {
                 }
             }
 
+            // Similar chunks from the same path in the parent snapshot, used
+            // as delta bases for chunks that changed.
+            let bases: Vec<DeltaBase> = if self.config.enable_delta {
+                parent_v2_by_path
+                    .get(&f.rel_path)
+                    .map(|pe| load_delta_bases(pe, &chunk_index, &mut base_readers))
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+
             // Peelable container path (bounded by max_peel_bytes).
             let try_peel = self.config.enable_peeling
                 && f.size <= self.config.max_peel_bytes
@@ -1139,12 +1401,14 @@ impl Vault {
                 if let Some(peeled) = try_peel_and_chunk(&raw_bytes, &f.ext, self.config.cdc, &is_known) {
                     let recipe_len = peeled.recipe_bytes.len() as u64;
                     let recipe_sha = peeled.recipe_sha256;
-                    let (_, rep_pack_id_opt, rep_pack_path) = pending.intern(
+                    let (rep_pack_id_opt, rep_pack_path) = intern_chunk(
+                        &mut pending,
                         recipe_sha,
-                        peeled.recipe_bytes,
+                        &peeled.recipe_bytes,
                         None,
                         f.mtime,
                         &chunk_index,
+                        &bases,
                     );
                     unique_chunk_hashes.insert(recipe_sha);
                     total_chunk_refs += 1;
@@ -1152,7 +1416,7 @@ impl Vault {
                     let mut chunk_refs = Vec::with_capacity(peeled.chunk_bytes.len());
                     for (digest, bytes) in peeled.chunk_bytes {
                         let clen = bytes.len() as u64;
-                        pending.intern(digest, bytes, None, f.mtime, &chunk_index);
+                        intern_chunk(&mut pending, digest, &bytes, None, f.mtime, &chunk_index, &bases);
                         unique_chunk_hashes.insert(digest);
                         total_chunk_refs += 1;
                         chunk_refs.push(ChunkRef {
@@ -1194,12 +1458,8 @@ impl Vault {
                     } else {
                         None
                     };
-                    let (_, pid_opt, ppath) = if chunk_index.contains_key(&digest) || pending.contains(&digest) {
-                        let (_, pid_o, pp) = pending.intern(digest, Vec::new(), pref, f.mtime, &chunk_index);
-                        (false, pid_o, pp)
-                    } else {
-                        pending.intern(digest, slice.to_vec(), pref, f.mtime, &chunk_index)
-                    };
+                    let (pid_opt, ppath) =
+                        intern_chunk(&mut pending, digest, slice, pref, f.mtime, &chunk_index, &bases);
                     if first_loc.is_none() {
                         first_loc = Some((pid_opt, ppath));
                     }
@@ -1260,27 +1520,17 @@ impl Vault {
                     } else {
                         if let Some((fc_ref, fc_bytes)) = first_chunk_buf.take() {
                             is_multi = true;
-                            let (_, pid_opt, ppath) = pending.intern(
+                            first_loc = Some(intern_chunk(
+                                &mut pending,
                                 fc_ref.sha256,
-                                fc_bytes,
+                                &fc_bytes,
                                 None,
                                 f.mtime,
                                 &chunk_index,
-                            );
-                            first_loc = Some((pid_opt, ppath));
+                                &bases,
+                            ));
                         }
-                        let need_bytes = !chunk_index.contains_key(&digest) && !pending.contains(&digest);
-                        pending.intern(
-                            digest,
-                            if need_bytes {
-                                chunk_slice.to_vec()
-                            } else {
-                                Vec::new()
-                            },
-                            None,
-                            f.mtime,
-                            &chunk_index,
-                        );
+                        intern_chunk(&mut pending, digest, chunk_slice, None, f.mtime, &chunk_index, &bases);
                     }
                     unique_chunk_hashes.insert(digest);
                     total_chunk_refs += 1;
@@ -1300,14 +1550,15 @@ impl Vault {
 
             // Flush single-chunk file with preferred entry path = rel_path.
             if let Some((fc_ref, fc_bytes)) = first_chunk_buf.take() {
-                let (_, pid_opt, ppath) = pending.intern(
+                first_loc = Some(intern_chunk(
+                    &mut pending,
                     fc_ref.sha256,
-                    fc_bytes,
+                    &fc_bytes,
                     Some(f.rel_path.as_str()),
                     f.mtime,
                     &chunk_index,
-                );
-                first_loc = Some((pid_opt, ppath));
+                    &bases,
+                ));
             }
             let (rep_pid, rep_ppath) = first_loc.unwrap_or((None, f.rel_path.clone()));
             raw_chunked_files += 1;
@@ -1414,7 +1665,8 @@ impl Vault {
         }
 
         // 3) Chunk location index updated atomically (rebuildable from packs/).
-        for (entry_path, digest) in &pending.keys {
+        for (entry_path, entry_digest) in &pending.keys {
+            let digest = pending.delta_targets.get(entry_path).unwrap_or(entry_digest);
             let raw_len = pending
                 .by_hash
                 .get(digest)
@@ -1450,6 +1702,7 @@ impl Vault {
             raw_chunked_files,
             empty_files,
             files_reused_whole,
+            delta_chunks: pending.delta_chunks,
         };
         Ok((snapshot_id, stats))
     }
@@ -1466,39 +1719,13 @@ impl Vault {
         let recipe_bytes = match &entry.repr {
             FileRepr::Raw => None,
             FileRepr::Peeled { recipe } => {
-                let rloc = chunk_index.get(&recipe.sha256).ok_or_else(|| {
-                    VaultError::MissingPack(format!(
-                        "recipe chunk {} for {:?} not found in chunk index (try rebuild_index)",
-                        hex_sha256(&recipe.sha256),
-                        entry.path
-                    ))
-                })?;
-                Some(readers.read_entry(
-                    &rloc.pack_id,
-                    &rloc.pack_path,
-                    recipe.len,
-                    &recipe.sha256,
-                    &entry.path,
-                )?)
+                Some(readers.read_chunk(chunk_index, &recipe.sha256, recipe.len, &entry.path)?)
             }
         };
 
         let mut load_chunk = |i: usize| -> Result<Vec<u8>> {
             let cref = &entry.chunks[i];
-            let loc = chunk_index.get(&cref.sha256).ok_or_else(|| {
-                VaultError::MissingPack(format!(
-                    "chunk {} for {:?} not found in chunk index (try rebuild_index)",
-                    hex_sha256(&cref.sha256),
-                    entry.path
-                ))
-            })?;
-            readers.read_entry(
-                &loc.pack_id,
-                &loc.pack_path,
-                cref.len,
-                &cref.sha256,
-                &entry.path,
-            )
+            readers.read_chunk(chunk_index, &cref.sha256, cref.len, &entry.path)
         };
 
         let bytes = match recipe_bytes {
@@ -1533,20 +1760,7 @@ impl Vault {
                 let mut hasher = Sha256::new();
                 let mut written = 0u64;
                 for cref in &entry.chunks {
-                    let loc = chunk_index.get(&cref.sha256).ok_or_else(|| {
-                        VaultError::MissingPack(format!(
-                            "chunk {} for {:?} not found in chunk index (try rebuild_index)",
-                            hex_sha256(&cref.sha256),
-                            entry.path
-                        ))
-                    })?;
-                    let b = readers.read_entry(
-                        &loc.pack_id,
-                        &loc.pack_path,
-                        cref.len,
-                        &cref.sha256,
-                        &entry.path,
-                    )?;
+                    let b = readers.read_chunk(chunk_index, &cref.sha256, cref.len, &entry.path)?;
                     hasher.update(&b);
                     written += b.len() as u64;
                     writer.write_all(&b)?;
@@ -1912,6 +2126,15 @@ impl Vault {
             ChunkIndex::default()
         };
         if need_index {
+            // Delta-stored chunks keep their base chunks alive.
+            let mut work: Vec<[u8; 32]> = reachable_chunks.iter().copied().collect();
+            while let Some(d) = work.pop() {
+                if let Some((_, base)) = chunk_index.get(&d).and_then(|l| delta::parse_delta_path(&l.pack_path)) {
+                    if reachable_chunks.insert(base) {
+                        work.push(base);
+                    }
+                }
+            }
             for digest in &reachable_chunks {
                 if let Some(loc) = chunk_index.get(digest) {
                     referenced_packs.insert(loc.pack_id.clone());
