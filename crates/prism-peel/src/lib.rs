@@ -15,7 +15,7 @@ use prism_vm::transforms::{paeth_predictor, ycocg8_encode};
 use std::borrow::Cow;
 
 pub use jpeg_peel::{
-    peel_jpeg_v2_verified, peel_jpeg_verified, JpegDctHint, JpegGridComponent, PeeledJpegData,
+    jpeg_component_quant_tables, peel_jpeg_v2_verified, peel_jpeg_verified, JpegDctHint, JpegGridComponent, PeeledJpegData,
     PeeledJpegV2Data,
 };
 pub use pdf_peel::{peel_pdf_verified, PeeledPdfContainer, PeeledPdfSegment};

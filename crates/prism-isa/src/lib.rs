@@ -184,7 +184,7 @@ impl Default for DecodeLimits {
     }
 }
 
-/// Frozen 20-Opcode Acyclic Vector Dataflow Instruction Set (`0x00..=0x13`) for Prism v1.0.
+/// Acyclic Vector Dataflow Instruction Set: the frozen v1.0 opcodes `0x00..=0x13` plus `0x14` (`DctAdaptive`, added in format 1.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Opcode {
@@ -228,6 +228,8 @@ pub enum Opcode {
     ContextRans = 0x12,
     /// `0x13`: 2D Spatial-DCT (`8x8` quantized `i16` block grid) Lakhani/MED neighbor predictor & context inverse (`params = [blocks_w: u16_le, blocks_h: u16_le]`, `5` inputs).
     DctSpatial = 0x13,
+    /// `0x14`: Adaptive binary arithmetic DCT grid decoder with block-edge prediction (`params = [blocks_w: u16_le, blocks_h: u16_le, quant: 64 x u16_le zigzag]`, `1` input).
+    DctAdaptive = 0x14,
 }
 
 impl Opcode {
@@ -253,6 +255,7 @@ impl Opcode {
             0x11 => Some(Self::ReplayDeflate),
             0x12 => Some(Self::ContextRans),
             0x13 => Some(Self::DctSpatial),
+            0x14 => Some(Self::DctAdaptive),
             _ => None,
         }
     }
@@ -279,6 +282,7 @@ impl Opcode {
             Self::ReplayDeflate => "ReplayDeflate",
             Self::ContextRans => "ContextRans",
             Self::DctSpatial => "DctSpatial",
+            Self::DctAdaptive => "DctAdaptive",
         }
     }
 }
@@ -522,6 +526,22 @@ impl DagRecipe {
                         }
                     }
                 }
+                Opcode::DctAdaptive => {
+                    if node.params.len() != 132 {
+                        Some("DctAdaptive expects 132 param bytes")
+                    } else {
+                        let bw = u16::from_le_bytes([node.params[0], node.params[1]]) as u64;
+                        let bh = u16::from_le_bytes([node.params[2], node.params[3]]) as u64;
+                        if bw == 0 || bh == 0 {
+                            Some("DctAdaptive dimensions must be >= 1")
+                        } else {
+                            match bw.checked_mul(bh).and_then(|b| b.checked_mul(128)) {
+                                Some(eb) if eb == node.out_len as u64 => None,
+                                _ => Some("DctAdaptive out_len != blocks_w * blocks_h * 128"),
+                            }
+                        }
+                    }
+                }
                 Opcode::FieldLz => {
                     let mode = node.params.first().copied().unwrap_or(0);
                     match mode {
@@ -559,7 +579,7 @@ impl DagRecipe {
                 Opcode::Identity | Opcode::Rans4x8 | Opcode::Transpose | Opcode::FloatPlane
                 | Opcode::Delta | Opcode::ZigZag | Opcode::XorPrev | Opcode::RleZero
                 | Opcode::Bitpack | Opcode::YCoCgR | Opcode::BcjX86 | Opcode::BcjArm64
-                | Opcode::ContextRans => node.inputs.len() == 1,
+                | Opcode::ContextRans | Opcode::DctAdaptive => node.inputs.len() == 1,
                 Opcode::DictGather | Opcode::Paeth2D | Opcode::ReplayDeflate => {
                     node.inputs.len() == 2
                 }
@@ -1555,8 +1575,8 @@ mod tests {
         let mut out = String::new();
         out.push_str("{\n");
         out.push_str("  \"schema\": \"prism-conformance-vectors/1\",\n");
-        out.push_str("  \"format_version\": \"1.1.0\",\n");
-        out.push_str("  \"isa_opcodes\": 20,\n");
+        out.push_str("  \"format_version\": \"1.2.0\",\n");
+        out.push_str("  \"isa_opcodes\": 21,\n");
 
         // 1. Varint & ZigZag
         out.push_str("  \"varint\": {\n");
@@ -1798,7 +1818,7 @@ mod tests {
         ));
         out.push_str("  },\n");
 
-        // 5. DAG recipe encodings (valid minimal recipes for all 20 opcodes + invalid cases)
+        // 5. DAG recipe encodings (valid minimal recipes for all 21 opcodes + invalid cases)
         out.push_str("  \"dag_recipes\": {\n");
         let r_raw = InputRef::RawSlice { offset: 0, len: 4 };
         let valid_recipes: Vec<(&str, DagRecipe, usize)> = vec![
@@ -1824,6 +1844,7 @@ mod tests {
             ("replay_deflate", DagRecipe { nodes: vec![node(Opcode::ReplayDeflate, vec![], vec![r_raw, r_raw])] }, 4),
             ("context_rans_hi4", DagRecipe { nodes: vec![node(Opcode::ContextRans, vec![0], vec![r_raw])] }, 4),
             ("dct_spatial_1x1", DagRecipe { nodes: vec![DagNode { op: Opcode::DctSpatial, out_len: 128, params: vec![1, 0, 1, 0], inputs: vec![r_raw; 5] }] }, 4),
+            ("dct_adaptive_1x1_q1", DagRecipe { nodes: vec![DagNode { op: Opcode::DctAdaptive, out_len: 128, params: { let mut p = vec![1, 0, 1, 0]; for _ in 0..64 { p.extend_from_slice(&[1, 0]); } p }, inputs: vec![r_raw] }] }, 4),
         ];
         out.push_str("    \"valid\": [\n");
         for (i, (name, rec, payload_len)) in valid_recipes.iter().enumerate() {
@@ -1864,7 +1885,7 @@ mod tests {
         write_varint(4, &mut inv_param_overflow);
         write_varint(u64::MAX, &mut inv_param_overflow);
 
-        let inv_bad_opcode = vec![1u8, 0x14u8];
+        let inv_bad_opcode = vec![1u8, 0x15u8];
 
         let mut inv_cycle = Vec::new();
         DagRecipe {
@@ -1910,6 +1931,12 @@ mod tests {
         }
         .encode(&mut inv_bad_param_domain_dct);
 
+        let mut inv_bad_param_len_dct_adaptive = Vec::new();
+        DagRecipe {
+            nodes: vec![DagNode { op: Opcode::DctAdaptive, out_len: 128, params: vec![1, 0, 1, 0], inputs: vec![r_raw] }],
+        }
+        .encode(&mut inv_bad_param_len_dct_adaptive);
+
         let mut inv_bad_param_domain_fieldlz = Vec::new();
         DagRecipe {
             nodes: vec![node(Opcode::FieldLz, vec![2, 3], vec![r_raw; 5])],
@@ -1918,7 +1945,7 @@ mod tests {
 
         let invalid_recipes: Vec<(&str, &str, Vec<u8>, usize)> = vec![
             ("empty_dag", "decode", vec![0x00], 4),
-            ("unknown_opcode_0x14", "decode", inv_bad_opcode, 4),
+            ("unknown_opcode_0x15", "decode", inv_bad_opcode, 4),
             ("too_many_nodes", "decode", inv_too_many_nodes, 4),
             ("too_many_inputs", "decode", inv_too_many_inputs, 4),
             ("param_len_u64_max", "decode", inv_param_overflow, 4),
@@ -1928,6 +1955,7 @@ mod tests {
             ("bad_param_domain_bitpack_3", "verify", inv_bad_param_domain_bitpack, 4),
             ("bad_param_domain_float_2", "verify", inv_bad_param_domain_float, 4),
             ("bad_param_domain_dct_zero_w", "verify", inv_bad_param_domain_dct, 4),
+            ("bad_param_len_dct_adaptive", "verify", inv_bad_param_len_dct_adaptive, 4),
             ("bad_param_domain_fieldlz_ctx3", "verify", inv_bad_param_domain_fieldlz, 4),
         ];
         out.push_str("    \"invalid\": [\n");

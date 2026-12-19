@@ -1,7 +1,7 @@
 {
   "schema": "prism-conformance-vectors/1",
-  "format_version": "1.1.0",
-  "isa_opcodes": 20,
+  "format_version": "1.2.0",
+  "isa_opcodes": 21,
   "varint": {
     "valid": [
       { "value": 0, "hex": "00" },
@@ -149,11 +149,12 @@
       { "name": "bcj_arm64", "opcode": 16, "payload_len": 4, "working_set": 4, "hex": "0110040001000004" },
       { "name": "replay_deflate", "opcode": 17, "payload_len": 4, "working_set": 4, "hex": "0111040002000004000004" },
       { "name": "context_rans_hi4", "opcode": 18, "payload_len": 4, "working_set": 4, "hex": "011204010001000004" },
-      { "name": "dct_spatial_1x1", "opcode": 19, "payload_len": 4, "working_set": 128, "hex": "01138001040100010005000004000004000004000004000004" }
+      { "name": "dct_spatial_1x1", "opcode": 19, "payload_len": 4, "working_set": 128, "hex": "01138001040100010005000004000004000004000004000004" },
+      { "name": "dct_adaptive_1x1_q1", "opcode": 20, "payload_len": 4, "working_set": 128, "hex": "01148001840101000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000100010001000004" }
     ],
     "invalid": [
       { "name": "empty_dag", "stage": "decode", "payload_len": 4, "hex": "00" },
-      { "name": "unknown_opcode_0x14", "stage": "decode", "payload_len": 4, "hex": "0114" },
+      { "name": "unknown_opcode_0x15", "stage": "decode", "payload_len": 4, "hex": "0115" },
       { "name": "too_many_nodes", "stage": "decode", "payload_len": 4, "hex": "41" },
       { "name": "too_many_inputs", "stage": "decode", "payload_len": 4, "hex": "010b040009" },
       { "name": "param_len_u64_max", "stage": "decode", "payload_len": 4, "hex": "010004ffffffffffffffffff01" },
@@ -163,6 +164,7 @@
       { "name": "bad_param_domain_bitpack_3", "stage": "verify", "payload_len": 4, "hex": "010904010301000004" },
       { "name": "bad_param_domain_float_2", "stage": "verify", "payload_len": 4, "hex": "010404010201000004" },
       { "name": "bad_param_domain_dct_zero_w", "stage": "verify", "payload_len": 4, "hex": "01138001040000010005000004000004000004000004000004" },
+      { "name": "bad_param_len_dct_adaptive", "stage": "verify", "payload_len": 4, "hex": "01148001040100010001000004" },
       { "name": "bad_param_domain_fieldlz_ctx3", "stage": "verify", "payload_len": 4, "hex": "01020402020305000004000004000004000004000004" }
     ]
   }

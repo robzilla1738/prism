@@ -279,6 +279,75 @@ fn extend_jpeg_diff(amp: u16, sz: u8) -> i32 {
     }
 }
 
+/// Quantization table (zigzag order) for each frame component, in SOF
+/// component order, as defined before the first scan. Missing tables come
+/// back as all-ones. Returns `None` if the header cannot be walked.
+pub fn jpeg_component_quant_tables(jpeg: &[u8]) -> Option<Vec<[u16; 64]>> {
+    if jpeg.len() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
+        return None;
+    }
+    let mut tables: [Option<[u16; 64]>; 4] = [None; 4];
+    let mut selectors: Vec<usize> = Vec::new();
+    let mut pos = 2usize;
+    while pos + 4 <= jpeg.len() {
+        if jpeg[pos] != 0xFF {
+            return None;
+        }
+        let marker = jpeg[pos + 1];
+        if marker == 0xFF {
+            pos += 1;
+            continue;
+        }
+        if marker == 0xD8 || (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
+            pos += 2;
+            continue;
+        }
+        let len = u16::from_be_bytes([jpeg[pos + 2], jpeg[pos + 3]]) as usize;
+        if len < 2 || pos + 2 + len > jpeg.len() {
+            return None;
+        }
+        let seg = &jpeg[pos + 4..pos + 2 + len];
+        match marker {
+            0xDB => {
+                let mut i = 0usize;
+                while i < seg.len() {
+                    let pq = seg[i] >> 4;
+                    let tq = (seg[i] & 0x0F) as usize;
+                    i += 1;
+                    let width = if pq == 0 { 1 } else { 2 };
+                    if tq > 3 || i + 64 * width > seg.len() {
+                        return None;
+                    }
+                    let mut t = [0u16; 64];
+                    for (k, slot) in t.iter_mut().enumerate() {
+                        *slot = if width == 1 {
+                            seg[i + k] as u16
+                        } else {
+                            u16::from_be_bytes([seg[i + 2 * k], seg[i + 2 * k + 1]])
+                        };
+                    }
+                    tables[tq] = Some(t);
+                    i += 64 * width;
+                }
+            }
+            0xC0..=0xCF if marker != 0xC4 && marker != 0xC8 && marker != 0xCC => {
+                if seg.len() < 6 {
+                    return None;
+                }
+                let n = seg[5] as usize;
+                if seg.len() < 6 + 3 * n {
+                    return None;
+                }
+                selectors = (0..n).map(|c| (seg[6 + 3 * c + 2] & 3) as usize).collect();
+            }
+            0xDA => break,
+            _ => {}
+        }
+        pos += 2 + len;
+    }
+    Some(selectors.iter().map(|&t| tables[t].unwrap_or([1u16; 64])).collect())
+}
+
 /// Prism v1.0 Multi-Scan Baseline (`SOF0`), Extended (`SOF1`), and Progressive (`SOF2`) JPEG Peeler!
 /// Decodes all scans into canonical 2D `i16` (`blocks_h * blocks_w * 64`) DCT coefficient grids and
 /// verifies 100% byte-identical reconstruction via `replay_jpeg_v2_multiscan`.

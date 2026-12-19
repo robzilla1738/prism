@@ -13,7 +13,7 @@ use prism_isa::{
 };
 use prism_lift::{encode_lifted_frame, looks_liftable};
 use prism_peel::{
-    peel_gzip_verified, peel_jpeg_v2_verified, peel_pdf_verified, peel_png_verified,
+    jpeg_component_quant_tables, peel_gzip_verified, peel_jpeg_v2_verified, peel_pdf_verified, peel_png_verified,
     peel_tar_verified, peel_zip_verified, peel_zlib_verified, PeeledJpegV2Data, PeeledPdfContainer,
     PeeledPngData, PeeledStream, PeeledTarContainer, PeeledZipContainer,
 };
@@ -72,7 +72,40 @@ pub const MODE_TYPE_REGULAR: u32 = 0o100000;
 /// Files larger than this are ingested by bounded-window streaming (`DirectChunks`, no peel),
 /// for every extension. Container peel APIs take `&[u8]`, so peeling a larger container would
 /// require holding the whole file in RAM; correctness/memory bound win over peel benefit here.
+/// Band size for JPEG coefficient grids coded with `DctAdaptive`. Its context
+/// model restarts at every band, so bands are larger than the generic
+/// cluster target; the value was chosen by measurement (lab/REPORT.md).
+pub const DCT_ADAPTIVE_BAND_TARGET: usize = 8 * 1024 * 1024;
+
+/// Coefficient grids at or above this size skip the `DctSpatial` size trial.
+const DCT_SPATIAL_TRIAL_LIMIT: usize = 256 * 1024;
+
 pub const STREAMING_INGEST_THRESHOLD: u64 = 16 * 1024 * 1024;
+
+/// Largest JPEG / PDF that is still read whole so it can be peeled, even
+/// though it is above [`STREAMING_INGEST_THRESHOLD`]. Camera and scanner
+/// output routinely exceeds 16 MiB, and these are exactly the files whose
+/// inner streams recompress well.
+pub const PEEL_IN_MEMORY_LIMIT: u64 = 256 * 1024 * 1024;
+
+fn peel_in_memory(path: &Path, len: u64) -> bool {
+    if len > PEEL_IN_MEMORY_LIMIT {
+        return false;
+    }
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "jpg" | "jpeg" | "jpe" | "jfif" | "pdf") {
+        return false;
+    }
+    let mut head = [0u8; 5];
+    let ok = File::open(path)
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
+        .is_ok();
+    ok && (head[..2] == [0xFF, 0xD8] || &head == b"%PDF-")
+}
 
 fn mode_has_type(mode: u32, ty: u32) -> bool {
     mode & MODE_TYPE_MASK == ty
@@ -376,6 +409,43 @@ struct ImageHint {
 struct DctHint {
     blocks_w: u16,
     blocks_h: u16,
+    /// Component quantization table (zigzag). Enables `DctAdaptive`.
+    quant: Option<[u16; 64]>,
+}
+
+/// Code one grid band with the smaller of `DctAdaptive` (when the quant
+/// table is known) and `DctSpatial`.
+fn add_best_dct_node(fb: &mut FrameBuilder, slice: &[u8], h: DctHint) -> Option<prism_isa::InputRef> {
+    if let Some(q) = h.quant {
+        if let Some(coded) =
+            prism_vm::dct_adaptive::dct_adaptive_encode(slice, h.blocks_w as usize, h.blocks_h as usize, &q)
+        {
+            // On grids of real photos the adaptive coder wins by 8-10 points, so
+            // the spatial trial only runs on small grids, where fixed costs decide.
+            let adaptive_wins = slice.len() >= DCT_SPATIAL_TRIAL_LIMIT || {
+                let spatial =
+                    prism_vm::dct_spatial::dct_spatial_encode(slice, h.blocks_w as usize, h.blocks_h as usize);
+                spatial
+                    .as_ref()
+                    .map(|p| {
+                        p.dc_packed.len() + p.eob_packed.len() + p.ac_packed.len() + p.eob_nz_packed.len()
+                            + p.extra_bits.len()
+                    })
+                    .map_or(true, |sl| coded.len() + 128 <= sl)
+            };
+            if adaptive_wins {
+                let s0 = fb.add_raw_slice(&coded);
+                let mut params = vec![0u8; 132];
+                params[0..2].copy_from_slice(&h.blocks_w.to_le_bytes());
+                params[2..4].copy_from_slice(&h.blocks_h.to_le_bytes());
+                for (k, v) in q.iter().enumerate() {
+                    params[4 + 2 * k..6 + 2 * k].copy_from_slice(&v.to_le_bytes());
+                }
+                return Some(fb.add_node(Opcode::DctAdaptive, slice.len(), params, vec![s0]));
+            }
+        }
+    }
+    fb.add_dct_spatial_subgraph(slice, h.blocks_w, h.blocks_h)
 }
 
 fn build_dct_cluster_frame(raw: &[u8], chunk_lens: &[usize], dct_hints: &[Option<DctHint>]) -> Option<Vec<u8>> {
@@ -385,7 +455,7 @@ fn build_dct_cluster_frame(raw: &[u8], chunk_lens: &[usize], dct_hints: &[Option
     let mut fb = FrameBuilder::new();
     if chunk_lens.len() == 1 {
         let h = dct_hints[0]?;
-        fb.add_dct_spatial_subgraph(raw, h.blocks_w, h.blocks_h)?;
+        add_best_dct_node(&mut fb, raw, h)?;
         return Some(fb.finish());
     }
 
@@ -395,7 +465,7 @@ fn build_dct_cluster_frame(raw: &[u8], chunk_lens: &[usize], dct_hints: &[Option
         let h = h_opt?;
         let slice = &raw[off..off + clen];
         off += clen;
-        nodes.push(fb.add_dct_spatial_subgraph(slice, h.blocks_w, h.blocks_h)?);
+        nodes.push(add_best_dct_node(&mut fb, slice, h)?);
     }
     fb.add_node(Opcode::SplitJoin, raw.len(), Vec::new(), nodes);
     if fb.nodes.len() > prism_isa::MAX_DAG_NODES {
@@ -1308,13 +1378,15 @@ impl<W: Write> StreamingPackEngine<W> {
         grid_le: &[u8],
         blocks_w: u16,
         blocks_h: u16,
+        quant: Option<[u16; 64]>,
     ) -> std::io::Result<Vec<u32>> {
         let g = self.alloc_group_id();
         let row_bytes = (blocks_w as usize) * 128;
         if row_bytes == 0 {
             return Ok(Vec::new());
         }
-        let max_rows_per_band = (CLUSTER_TARGET_FAST / row_bytes).max(1).min(blocks_h as usize);
+        let band_target = if quant.is_some() { DCT_ADAPTIVE_BAND_TARGET } else { CLUSTER_TARGET_FAST };
+        let max_rows_per_band = (band_target / row_bytes).max(1).min(blocks_h as usize);
         let mut ids = Vec::new();
         let mut row = 0usize;
         let mut seq = 0u32;
@@ -1325,6 +1397,7 @@ impl<W: Write> StreamingPackEngine<W> {
             let hint = Some(DctHint {
                 blocks_w,
                 blocks_h: take_rows as u16,
+                quant,
             });
             ids.push(self.intern_atom_grouped(
                 &grid_le[s..e],
@@ -1536,8 +1609,19 @@ impl<W: Write> StreamingPackEngine<W> {
                     true
                 } else {
                     let mut est = prism_vm::rans::rans_encode_4x(&jpg.recipe).len() + 48;
-                    for comp in &jpg.components {
-                        if let Some(p) = prism_vm::dct_spatial::dct_spatial_encode(
+                    let qts = jpeg_component_quant_tables(raw_bytes)
+                        .filter(|q| q.len() == jpg.components.len());
+                    for (ci, comp) in jpg.components.iter().enumerate() {
+                        if let Some(a) = qts.as_ref().and_then(|q| {
+                            prism_vm::dct_adaptive::dct_adaptive_encode(
+                                &comp.grid_le,
+                                comp.blocks_w as usize,
+                                comp.blocks_h as usize,
+                                &q[ci],
+                            )
+                        }) {
+                            est += a.len() + 140;
+                        } else if let Some(p) = prism_vm::dct_spatial::dct_spatial_encode(
                             &comp.grid_le,
                             comp.blocks_w as usize,
                             comp.blocks_h as usize,
@@ -1560,11 +1644,15 @@ impl<W: Write> StreamingPackEngine<W> {
                     self.containers_peeled += 1;
                     self.jpegs_peeled += 1;
                     let mut comp_grid_chunks = Vec::with_capacity(jpg.components.len());
-                    for comp in jpg.components {
+                    let qts = jpeg_component_quant_tables(raw_bytes)
+                        .filter(|q| q.len() == jpg.components.len());
+                    for (ci, comp) in jpg.components.into_iter().enumerate() {
+                        let quant = qts.as_ref().map(|q| q[ci]);
                         comp_grid_chunks.push(self.intern_dct_grid(
                             &comp.grid_le,
                             comp.blocks_w,
                             comp.blocks_h,
+                            quant,
                         )?);
                     }
                     let recipe_chunk =
@@ -3009,7 +3097,7 @@ fn pack_path_inner(
                 CollectedKind::Regular => {}
             }
 
-            if meta0.len() > STREAMING_INGEST_THRESHOLD {
+            if meta0.len() > STREAMING_INGEST_THRESHOLD && !peel_in_memory(&item.disk, meta0.len()) {
                 let ext0 = item
                     .disk
                     .extension()
@@ -3041,7 +3129,7 @@ fn pack_path_inner(
                     break;
                 }
                 let m = fs::symlink_metadata(&it.disk).map_err(|e| e.to_string())?;
-                if m.len() > STREAMING_INGEST_THRESHOLD {
+                if m.len() > STREAMING_INGEST_THRESHOLD && !peel_in_memory(&it.disk, m.len()) {
                     break;
                 }
                 if !batch_files.is_empty() && batch_bytes + (m.len() as usize) > 24 * 1024 * 1024 {
@@ -3801,4 +3889,77 @@ pub fn inspect_path_json_with_passphrase(
     }
     s.push_str("]}");
     Ok(s)
+}
+
+#[cfg(test)]
+mod dct_adaptive_tests {
+    use super::*;
+
+    fn smooth_grid(bw: usize, bh: usize) -> Vec<u8> {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as i64
+        };
+        let mut grid = Vec::with_capacity(bw * bh * 128);
+        for by in 0..bh {
+            for bx in 0..bw {
+                for k in 0..64usize {
+                    let v: i64 = if k == 0 {
+                        (bx as i64 * 3 + by as i64 * 2) % 200 - 100 + next() % 3
+                    } else if k < 10 && next() % (k as i64 + 1) == 0 {
+                        next() % 7 - 3
+                    } else {
+                        0
+                    };
+                    grid.extend_from_slice(&(v as i16).to_le_bytes());
+                }
+            }
+        }
+        grid
+    }
+
+    fn frame_opcodes(frame: &[u8]) -> Vec<Opcode> {
+        let mut cur = 0usize;
+        let recipe = prism_isa::DagRecipe::decode(frame, &mut cur).unwrap();
+        recipe.nodes.iter().map(|n| n.op).collect()
+    }
+
+    #[test]
+    fn dct_cluster_frame_uses_adaptive_when_quant_known_and_roundtrips() {
+        // Large enough to skip the DctSpatial size trial.
+        let (bw, bh) = (64usize, 40usize);
+        let grid = smooth_grid(bw, bh);
+        let mut quant = [0u16; 64];
+        for (k, q) in quant.iter_mut().enumerate() {
+            *q = 2 + k as u16;
+        }
+        let hint = DctHint { blocks_w: bw as u16, blocks_h: bh as u16, quant: Some(quant) };
+        let frame = build_dct_cluster_frame(&grid, &[grid.len()], &[Some(hint)]).unwrap();
+        assert!(frame_opcodes(&frame).contains(&Opcode::DctAdaptive));
+        assert_eq!(prism_vm::execute_cluster_frame(&frame).unwrap(), grid);
+
+        // Without quantization tables the archive keeps the older DctSpatial path.
+        let hint = DctHint { blocks_w: bw as u16, blocks_h: bh as u16, quant: None };
+        let frame = build_dct_cluster_frame(&grid, &[grid.len()], &[Some(hint)]).unwrap();
+        let ops = frame_opcodes(&frame);
+        assert!(!ops.contains(&Opcode::DctAdaptive));
+        assert!(ops.contains(&Opcode::DctSpatial));
+        assert_eq!(prism_vm::execute_cluster_frame(&frame).unwrap(), grid);
+    }
+
+    #[test]
+    fn dct_cluster_frame_with_several_bands_roundtrips() {
+        let quant = [1u16; 64];
+        let a = smooth_grid(16, 8);
+        let b = smooth_grid(16, 3);
+        let mut raw = a.clone();
+        raw.extend_from_slice(&b);
+        let hints = [
+            Some(DctHint { blocks_w: 16, blocks_h: 8, quant: Some(quant) }),
+            Some(DctHint { blocks_w: 16, blocks_h: 3, quant: Some(quant) }),
+        ];
+        let frame = build_dct_cluster_frame(&raw, &[a.len(), b.len()], &hints).unwrap();
+        assert_eq!(prism_vm::execute_cluster_frame(&frame).unwrap(), raw);
+    }
 }
