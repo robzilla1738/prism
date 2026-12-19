@@ -520,7 +520,7 @@ unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqR
     if PF {
         // decode stage runs PF sequences ahead of the copy stage so the far
         // match sources can be prefetched before they are needed
-        const PF_N: usize = 8;
+        const PF_N: usize = 16;
         let mut ring = [(0usize, 0usize, 0usize, 0usize); PF_N];
         let mut dd = d;
         macro_rules! dec_pf {
