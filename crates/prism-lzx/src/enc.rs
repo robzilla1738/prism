@@ -100,8 +100,11 @@ fn hist(syms: impl Iterator<Item = usize>, alpha: usize) -> Vec<u32> {
     h
 }
 
+/// Aligned offset bits are sent when they save at least this many
+/// thousandths of the block's bits.
+#[inline(always)]
 fn align_min() -> u64 {
-    std::env::var("PZ_AL").ok().and_then(|v| v.parse().ok()).unwrap_or(5)
+    5
 }
 
 /// Table state shared by consecutive compressed blocks: the lengths each
@@ -117,8 +120,12 @@ const T_ML: usize = 3;
 const T_OF: usize = 4;
 const T_AL: usize = 5;
 
+/// Longest code length for every sequence table.
+const SEQ_MAX_BITS: u32 = 11;
+
+#[inline(always)]
 fn rep_tol() -> u64 {
-    std::env::var("PZ_RT").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+    0
 }
 
 fn bits_with(h: &[u32], lens: &[u8]) -> Option<u64> {
@@ -136,8 +143,8 @@ fn bits_with(h: &[u32], lens: &[u8]) -> Option<u64> {
 
 /// Picks fresh lengths or the previous table, whichever codes `h` in fewer
 /// bits counting the table header. Returns (lengths, repeat).
-fn choose(h: &[u32], prev: &Option<Vec<u8>>) -> (Vec<u8>, bool) {
-    let lens = huff::build_lengths(h, huff::MAX_BITS);
+fn choose(h: &[u32], prev: &Option<Vec<u8>>, maxb: u32) -> (Vec<u8>, bool) {
+    let lens = huff::build_lengths(h, maxb);
     if let Some(p) = prev {
         if let Some(pb) = bits_with(h, p) {
             let mut hdr = Vec::new();
@@ -151,7 +158,7 @@ fn choose(h: &[u32], prev: &Option<Vec<u8>>) -> (Vec<u8>, bool) {
     (lens, false)
 }
 
-fn write_table(out: &mut Vec<u8>, h: &[u32], prev: &mut Option<Vec<u8>>) -> EncTable {
+fn write_table(out: &mut Vec<u8>, h: &[u32], prev: &mut Option<Vec<u8>>, maxb: u32) -> EncTable {
     let used: Vec<usize> = (0..h.len()).filter(|&i| h[i] > 0).collect();
     if used.is_empty() {
         out.push(2);
@@ -166,7 +173,7 @@ fn write_table(out: &mut Vec<u8>, h: &[u32], prev: &mut Option<Vec<u8>>) -> EncT
         lens[used[0]] = 1;
         EncTable::from_lengths(lens)
     } else {
-        let (lens, rep) = choose(h, prev);
+        let (lens, rep) = choose(h, prev, maxb);
         if rep {
             out.push(3);
         } else {
@@ -183,20 +190,45 @@ fn write_table(out: &mut Vec<u8>, h: &[u32], prev: &mut Option<Vec<u8>>) -> EncT
 pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut [u32; 3], tabs: &mut Tabs) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity((be - bs) / 2 + 64);
     write_varint(&mut out, (be - bs) as u64);
-    // gather literals, and sub-literals (byte minus the byte at rep0)
-    let mut lits = Vec::with_capacity(be - bs);
-    let mut subs = Vec::with_capacity(be - bs);
+    // literals and sub-literals (byte minus the byte at rep0), gathered with
+    // 16-byte wild copies into buffers that have 16 bytes of slack
+    let mut lits = vec![0u8; be - bs + 16];
+    let mut subs = vec![0u8; be - bs + 16];
+    let mut nl = 0usize;
     let mut p = bs;
     let mut r = *reps;
-    let push = |lits: &mut Vec<u8>, subs: &mut Vec<u8>, a: usize, b: usize, r0: usize| {
-        for q in a..b {
-            let m = if q >= r0 { data[q - r0] } else { 0 };
-            lits.push(data[q]);
-            subs.push(data[q].wrapping_sub(m));
+    let mut push = |a: usize, b: usize, r0: usize| {
+        let len = b - a;
+        if a >= r0 && b + 16 <= data.len() {
+            // SAFETY: reads stay below data.len() (b + 16 bound) and at or
+            // above 0 (a >= r0); writes stay below nl + len + 16 <= buffer len
+            unsafe {
+                let dp = data.as_ptr();
+                let (lp, sp) = (lits.as_mut_ptr().add(nl), subs.as_mut_ptr().add(nl));
+                let mut k = 0;
+                while k < len {
+                    let x = core::ptr::read_unaligned(dp.add(a + k) as *const [u8; 16]);
+                    let m = core::ptr::read_unaligned(dp.add(a + k - r0) as *const [u8; 16]);
+                    let mut o = [0u8; 16];
+                    for i in 0..16 {
+                        o[i] = x[i].wrapping_sub(m[i]);
+                    }
+                    core::ptr::write_unaligned(lp.add(k) as *mut [u8; 16], x);
+                    core::ptr::write_unaligned(sp.add(k) as *mut [u8; 16], o);
+                    k += 16;
+                }
+            }
+        } else {
+            for q in a..b {
+                let m = if q >= r0 { data[q - r0] } else { 0 };
+                lits[nl + q - a] = data[q];
+                subs[nl + q - a] = data[q].wrapping_sub(m);
+            }
         }
+        nl += len;
     };
     for s in seqs {
-        push(&mut lits, &mut subs, p, p + s.ll as usize, r[0] as usize);
+        push(p, p + s.ll as usize, r[0] as usize);
         p += (s.ll + s.ml) as usize;
         let d = s.dist;
         if d == r[0] {
@@ -208,7 +240,9 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
             r = [d, r[0], r[1]];
         }
     }
-    push(&mut lits, &mut subs, p, be, r[0] as usize);
+    push(p, be, r[0] as usize);
+    lits.truncate(nl);
+    subs.truncate(nl);
     let (cl, cs) = (lit_cost(&lits), lit_cost(&subs));
     if cs + cs / 50 < cl {
         encode_literals(&mut out, &subs, 3, &mut tabs.prev[T_LIT]);
@@ -260,10 +294,10 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     let hll = hist(seqs.iter().zip(&codes).filter(|(s, _)| s.ll >= seq::CMD_ESC).map(|(_, c)| c.llc as usize), seq::LL_ALPHA);
     let hml = hist(seqs.iter().zip(&codes).filter(|(s, _)| s.ml - MIN_MATCH >= seq::CMD_ESC).map(|(_, c)| c.mlc as usize), seq::ML_ALPHA);
     let hof = hist(codes.iter().map(|c| c.ofc as usize), seq::OF_ALPHA);
-    let tcmd = write_table(&mut out, &hcmd, &mut tabs.prev[T_CMD]);
-    let tll = write_table(&mut out, &hll, &mut tabs.prev[T_LL]);
-    let tml = write_table(&mut out, &hml, &mut tabs.prev[T_ML]);
-    let tof = write_table(&mut out, &hof, &mut tabs.prev[T_OF]);
+    let tcmd = write_table(&mut out, &hcmd, &mut tabs.prev[T_CMD], SEQ_MAX_BITS);
+    let tll = write_table(&mut out, &hll, &mut tabs.prev[T_LL], SEQ_MAX_BITS);
+    let tml = write_table(&mut out, &hml, &mut tabs.prev[T_ML], SEQ_MAX_BITS);
+    let tof = write_table(&mut out, &hof, &mut tabs.prev[T_OF], SEQ_MAX_BITS);
     let mut hal = hist(codes.iter().filter(|c| c.ofe as u32 >= seq::ALIGN_BITS).map(|c| (c.ofv & 15) as usize), 16);
     // the aligned low-bits code costs a second table lookup per offset on
     // decode; use it only when it saves a meaningful amount
@@ -277,7 +311,7 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
         }
     }
     let use_al = hal.iter().any(|&c| c > 0);
-    let tal = write_table(&mut out, &hal, &mut tabs.prev[T_AL]);
+    let tal = write_table(&mut out, &hal, &mut tabs.prev[T_AL], SEQ_MAX_BITS);
     let mut wa = BitWriter::with_capacity(seqs.len() * 2 + 16);
     let mut wb = BitWriter::with_capacity(seqs.len() / 2 + 16);
     let mut wc = BitWriter::with_capacity(seqs.len() * 3 + 16);
@@ -308,13 +342,37 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     Some(out)
 }
 
+/// Estimated Huffman-coded size in bits (Shannon bound from the histogram;
+/// Huffman lands within about 1% of it on literal data).
 fn lit_cost(lits: &[u8]) -> u64 {
     if lits.len() < 32 {
         return lits.len() as u64 * 8;
     }
-    let h = hist(lits.iter().map(|&b| b as usize), 256);
-    let lens = huff::build_lengths(&h, huff::MAX_BITS);
-    h.iter().zip(&lens).map(|(&c, &l)| c as u64 * l as u64).sum()
+    let h = byte_hist(lits);
+    let n = lits.len() as f64;
+    let mut bits = 0f64;
+    for &c in h.iter() {
+        if c > 0 {
+            bits += c as f64 * (n / c as f64).log2();
+        }
+    }
+    bits as u64
+}
+
+/// Byte histogram with four interleaved tables to avoid store stalls.
+fn byte_hist(b: &[u8]) -> Vec<u32> {
+    let mut t = [[0u32; 256]; 4];
+    let mut c = b.chunks_exact(4);
+    for q in &mut c {
+        t[0][q[0] as usize] += 1;
+        t[1][q[1] as usize] += 1;
+        t[2][q[2] as usize] += 1;
+        t[3][q[3] as usize] += 1;
+    }
+    for &x in c.remainder() {
+        t[0][x as usize] += 1;
+    }
+    (0..256).map(|i| t[0][i] + t[1][i] + t[2][i] + t[3][i]).collect()
 }
 
 fn encode_literals(out: &mut Vec<u8>, lits: &[u8], huff_mode: u8, prev: &mut Option<Vec<u8>>) {
@@ -331,7 +389,7 @@ fn encode_literals(out: &mut Vec<u8>, lits: &[u8], huff_mode: u8, prev: &mut Opt
         }
         return raw(out);
     }
-    let h = hist(lits.iter().map(|&b| b as usize), 256);
+    let h = byte_hist(lits);
     let used = h.iter().filter(|&&c| c > 0).count();
     if used == 1 && huff_mode == 2 {
         out.push(1);
@@ -339,7 +397,7 @@ fn encode_literals(out: &mut Vec<u8>, lits: &[u8], huff_mode: u8, prev: &mut Opt
         out.push(lits[0]);
         return;
     }
-    let (lens, rep) = choose(&h, prev);
+    let (lens, rep) = choose(&h, prev, huff::MAX_BITS);
     let bits: u64 = h.iter().zip(&lens).map(|(&c, &l)| c as u64 * l as u64).sum();
     let est = bits / 8 + 20 + if rep { 0 } else { used as u64 / 2 };
     if huff_mode == 2 && est >= n as u64 - n as u64 / 64 {
@@ -360,7 +418,7 @@ fn encode_literals(out: &mut Vec<u8>, lits: &[u8], huff_mode: u8, prev: &mut Opt
 
 #[inline(always)]
 fn read32(d: &[u8], p: usize) -> u32 {
-    u32::from_le_bytes([d[p], d[p + 1], d[p + 2], d[p + 3]])
+    u32::from_le_bytes(d[p..p + 4].try_into().unwrap())
 }
 #[inline(always)]
 fn read64(d: &[u8], p: usize) -> u64 {
@@ -510,51 +568,68 @@ impl<'a> Parser<'a> {
         let mut rep0 = reps_in[0] as usize;
         let mut rep1 = reps_in[1] as usize;
         let mut anchor = bs;
-        let mut ip = bs + (bs == 0) as usize;
         let (hb, mls) = (self.hash_bits, self.mls);
-        while ip < ilimit {
-            let step = 1 + ((ip - anchor) >> 7);
-            let h = hash(read64(d, ip), hb, mls);
-            let cand = self.head[h] as usize;
-            self.head[h] = ip as u32;
-            // rep check at ip+1
-            if ip + 1 < ilimit && rep0 <= ip + 1 && read32(d, ip + 1) == read32(d, ip + 1 - rep0) {
-                let mstart = ip + 1;
-                let ml = 4 + count(d, mstart + 4 - rep0, mstart + 4, be);
-                seqs.push(Seq { ll: (mstart - anchor) as u32, ml: ml as u32, dist: rep0 as u32 });
-                ip = mstart + ml;
-                anchor = ip;
-            } else if cand != u32::MAX as usize && ip - cand <= self.window && read32(d, cand) == read32(d, ip) {
-                let mut mstart = ip;
-                let mut src = cand;
-                let mut ml = 4 + count(d, cand + 4, ip + 4, be);
-                while mstart > anchor && src > 0 && d[mstart - 1] == d[src - 1] {
-                    mstart -= 1;
+        let window = self.window;
+        let head = &mut self.head[..];
+        // Two-position pipeline: the candidate for the next position is
+        // loaded before the current one is checked, so the two hash-table
+        // misses overlap.
+        let mut ip0 = bs + (bs == 0) as usize;
+        let mut h0 = hash(read64(d, ip0), hb, mls);
+        let mut c0 = head[h0] as usize;
+        'outer: while ip0 + 1 < ilimit {
+            let step = 1 + ((ip0 - anchor) >> 7);
+            let ip1 = ip0 + step;
+            if ip1 >= ilimit {
+                break;
+            }
+            let h1 = hash(read64(d, ip1), hb, mls);
+            let c1 = head[h1] as usize;
+            head[h0] = ip0 as u32;
+            let (mstart, ml, dist);
+            if rep0 <= ip0 + 1 && read32(d, ip0 + 1) == read32(d, ip0 + 1 - rep0) {
+                mstart = ip0 + 1;
+                ml = 4 + count(d, mstart + 4 - rep0, mstart + 4, be);
+                dist = rep0;
+            } else if c0 < ip0 && ip0 - c0 <= window && read32(d, c0) == read32(d, ip0) {
+                let (mut ms, mut src) = (ip0, c0);
+                let mut l = 4 + count(d, c0 + 4, ip0 + 4, be);
+                while ms > anchor && src > 0 && d[ms - 1] == d[src - 1] {
+                    ms -= 1;
                     src -= 1;
-                    ml += 1;
+                    l += 1;
                 }
-                let dist = mstart - src;
+                mstart = ms;
+                ml = l;
+                dist = ms - src;
                 rep1 = rep0;
                 rep0 = dist;
-                seqs.push(Seq { ll: (mstart - anchor) as u32, ml: ml as u32, dist: dist as u32 });
-                ip = mstart + ml;
-                anchor = ip;
             } else {
-                ip += step;
+                ip0 = ip1;
+                h0 = h1;
+                c0 = c1;
                 continue;
             }
-            // fill a couple of hash entries inside the match, check rep1 swap
+            seqs.push(Seq { ll: (mstart - anchor) as u32, ml: ml as u32, dist: dist as u32 });
+            let mut ip = mstart + ml;
+            anchor = ip;
             if ip < ilimit {
                 let p2 = ip - 2;
-                self.head[hash(read64(d, p2), hb, mls)] = p2 as u32;
+                head[hash(read64(d, p2), hb, mls)] = p2 as u32;
                 while ip < ilimit && rep1 <= ip && read32(d, ip) == read32(d, ip - rep1) {
-                    let ml = 4 + count(d, ip + 4 - rep1, ip + 4, be);
+                    let l = 4 + count(d, ip + 4 - rep1, ip + 4, be);
                     core::mem::swap(&mut rep0, &mut rep1);
-                    seqs.push(Seq { ll: 0, ml: ml as u32, dist: rep0 as u32 });
-                    ip += ml;
+                    seqs.push(Seq { ll: 0, ml: l as u32, dist: rep0 as u32 });
+                    ip += l;
                     anchor = ip;
                 }
             }
+            if ip + 1 >= ilimit {
+                break 'outer;
+            }
+            ip0 = ip;
+            h0 = hash(read64(d, ip0), hb, mls);
+            c0 = head[h0] as usize;
         }
     }
 

@@ -6,8 +6,11 @@ use crate::{read_varint, Error, BLOCK_MAX, MAGIC, MAX_WINDOW_LOG, MIN_WINDOW_LOG
 
 const SLACK: usize = 64;
 const LONG_OFF: u32 = 1 << 16;
+/// Use the prefetching sequence loop when at least this many of every 256
+/// offset-table entries (by weight) code offsets of 64 KiB or more.
+#[inline(always)]
 fn long_share() -> usize {
-    std::env::var("PZ_LS").ok().and_then(|v| v.parse().ok()).unwrap_or(40)
+    40
 }
 
 /// Decodes a whole frame held in memory.

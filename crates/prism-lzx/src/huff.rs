@@ -26,6 +26,57 @@ pub fn build_lengths(freq: &[u32], max_len: u32) -> Vec<u8> {
     }
     assert!(leaves.len() <= (1usize << max_len));
     leaves.sort_unstable();
+    // plain Huffman first (Moffat-Katajainen, in place); it is optimal
+    // whenever no length exceeds the limit, which is the common case
+    {
+        let n = leaves.len();
+        let mut a: Vec<u64> = leaves.iter().map(|&(w, _)| w).collect();
+        let (mut s, mut r) = (0usize, 0usize);
+        for t in 0..n - 1 {
+            if s >= n || (r < t && a[r] < a[s]) {
+                a[t] = a[r];
+                a[r] = t as u64;
+                r += 1;
+            } else {
+                a[t] = a[s];
+                s += 1;
+            }
+            if s >= n || (r < t && a[r] < a[s]) {
+                a[t] += a[r];
+                a[r] = t as u64;
+                r += 1;
+            } else {
+                a[t] += a[s];
+                s += 1;
+            }
+        }
+        a[n - 2] = 0;
+        for t in (0..n - 2).rev() {
+            a[t] = a[a[t] as usize] + 1;
+        }
+        let (mut avail, mut used, mut depth) = (1i64, 0i64, 0u64);
+        let (mut t, mut x) = (n as isize - 2, n as isize - 1);
+        while avail > 0 {
+            while t >= 0 && a[t as usize] == depth {
+                used += 1;
+                t -= 1;
+            }
+            while avail > used {
+                a[x as usize] = depth;
+                x -= 1;
+                avail -= 1;
+            }
+            avail = 2 * used;
+            depth += 1;
+            used = 0;
+        }
+        if a.iter().all(|&l| l <= max_len as u64) {
+            for (i, &(_, sym)) in leaves.iter().enumerate() {
+                lens[sym] = a[i] as u8;
+            }
+            return lens;
+        }
+    }
     // nodes: leaf (sym) or package (two children)
     #[derive(Clone, Copy)]
     enum Node {
@@ -224,6 +275,7 @@ impl DecTable {
 pub struct EncTable {
     pub codes: Vec<u16>,
     pub lens: Vec<u8>,
+    packed: Vec<u32>,
 }
 
 impl EncTable {
@@ -240,11 +292,13 @@ impl EncTable {
                 }
             }
         }
-        EncTable { codes, lens }
+        let packed = codes.iter().zip(&lens).map(|(&c, &l)| c as u32 | (l as u32) << 16).collect();
+        EncTable { codes, lens, packed }
     }
     #[inline(always)]
     pub fn put(&self, w: &mut BitWriter, sym: usize) {
-        w.put(self.codes[sym] as u64, self.lens[sym] as u32);
+        let e = self.packed[sym];
+        w.put((e & 0xffff) as u64, e >> 16);
     }
 }
 
@@ -396,4 +450,72 @@ pub fn decode_literals_4(data: &[u8], pos: &mut usize, n: usize, out: &mut [u8],
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cost(f: &[u32], l: &[u8]) -> u64 {
+        f.iter().zip(l).map(|(&a, &b)| a as u64 * b as u64).sum()
+    }
+
+    /// The fast path must match package-merge exactly in total cost and
+    /// produce a complete prefix code within the limit.
+    #[test]
+    fn fast_lengths_are_optimal() {
+        let mut seed = 12345u64;
+        for case in 0..2000 {
+            let n = 2 + case % 255;
+            let f: Vec<u32> = (0..n)
+                .map(|_| {
+                    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                    let r = (seed >> 33) as u32;
+                    if r % 7 == 0 { 0 } else { 1 + (r % (1 + (case as u32 % 4000))) }
+                })
+                .collect();
+            if f.iter().filter(|&&x| x > 0).count() < 2 {
+                continue;
+            }
+            for &lim in &[11u32, 15] {
+                let l = build_lengths(&f, lim);
+                assert!(l.iter().all(|&x| (x as u32) <= lim));
+                let max = *l.iter().max().unwrap() as u32;
+                let k: u64 = l.iter().filter(|&&x| x > 0).map(|&x| 1u64 << (max - x as u32)).sum();
+                assert_eq!(k, 1u64 << max, "incomplete code");
+                // reference: package-merge only
+                let r = package_merge_ref(&f, lim);
+                assert_eq!(cost(&f, &l), cost(&f, &r));
+            }
+        }
+    }
+
+    fn package_merge_ref(freq: &[u32], max_len: u32) -> Vec<u8> {
+        // tiny independent package-merge for testing
+        let mut items: Vec<(u64, Vec<usize>)> = freq.iter().enumerate().filter(|(_, &f)| f > 0).map(|(i, &f)| (f as u64, vec![i])).collect();
+        items.sort();
+        let leaves = items.clone();
+        let mut cur = items;
+        for _ in 1..max_len {
+            let mut packs = Vec::new();
+            let mut i = 0;
+            while i + 1 < cur.len() {
+                let mut v = cur[i].1.clone();
+                v.extend(cur[i + 1].1.iter());
+                packs.push((cur[i].0 + cur[i + 1].0, v));
+                i += 2;
+            }
+            let mut m = leaves.clone();
+            m.extend(packs);
+            m.sort_by_key(|x| x.0);
+            cur = m;
+        }
+        let mut lens = vec![0u8; freq.len()];
+        for it in cur.iter().take(2 * leaves.len() - 2) {
+            for &s in &it.1 {
+                lens[s] += 1;
+            }
+        }
+        lens
+    }
 }

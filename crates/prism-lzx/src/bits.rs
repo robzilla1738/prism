@@ -30,10 +30,12 @@ impl BitWriter {
             let new_len = self.buf.len() * 2;
             self.buf.resize(new_len, 0);
         }
-        self.buf[self.pos..self.pos + 8].copy_from_slice(&self.acc.to_le_bytes());
+        // SAFETY: pos + 8 <= buf.len() was ensured just above
+        unsafe { core::ptr::write_unaligned(self.buf.as_mut_ptr().add(self.pos) as *mut u64, self.acc.to_le()) };
         let bytes = (self.n >> 3) as usize;
         self.pos += bytes;
-        self.acc = if bytes == 8 { 0 } else { self.acc >> (bytes * 8) };
+        // n < 64 here, so bytes <= 7 and the shift is in range
+        self.acc >>= bytes * 8;
         self.n &= 7;
     }
 
