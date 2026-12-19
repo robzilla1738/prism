@@ -556,10 +556,10 @@ impl<'a> Parser<'a> {
             4 => (Strategy::Lazy, 18, 5, 8, 1),
             5 => (Strategy::Lazy, 18, 5, 16, 2),
             6 => (Strategy::Lazy, 19, 5, 32, 2),
-            7 => (Strategy::Lazy, 19, 4, 48, 2),
-            8 => (Strategy::Lazy, 20, 4, 64, 2),
-            9 => (Strategy::Lazy, 21, 4, 64, 2),
-            10..=12 => (Strategy::Lazy, 22, 4, 64, 2),
+            7 => (Strategy::Lazy, 19, 5, 48, 2),
+            8 => (Strategy::Lazy, 20, 5, 64, 2),
+            9 => (Strategy::Lazy, 21, 5, 64, 2),
+            10..=12 => (Strategy::Lazy, 22, 5, 64, 2),
             _ => (Strategy::Opt, 20, 4, 0, 0),
         };
         // Levels 3-7 use a row-hash match finder (zstd-style tag rows): each
