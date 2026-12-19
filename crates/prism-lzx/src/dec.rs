@@ -52,11 +52,12 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
             v
         },
         lit_tab: None,
-        c_cmd: None,
+        tab: Box::new(SeqTab { cmd: [0; TN], of: [Fused::default(); TN], al: [0; TN] }),
+        has_cmd: false,
         c_ll: None,
         c_ml: None,
-        c_of: None,
-        c_al: None,
+        of_pf: None,
+        al: None,
     };
     loop {
         let hdr = read_varint(data, &mut pos)?;
@@ -118,11 +119,14 @@ struct State {
     of_base: Vec<(u32, u8)>,
     // tables of the last block that sent each one (table mode 3 repeats them)
     lit_tab: Option<DecTable>,
-    c_cmd: Option<(Vec<(u8, u8, u8)>, u32)>,
+    tab: Box<SeqTab>,
+    has_cmd: bool,
     c_ll: Option<(Vec<Fused>, u32)>,
     c_ml: Option<(Vec<Fused>, u32)>,
-    c_of: Option<(Vec<Fused>, u32, bool)>,
-    c_al: Option<(DecTable, bool)>,
+    /// whether the offset table calls for the prefetch pipeline
+    of_pf: Option<bool>,
+    /// whether the align table is in use
+    al: Option<bool>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -220,6 +224,345 @@ unsafe fn sub_lits(outp: *mut u8, op: usize, s: *const u8, ll: usize, rep0: usiz
     }
 }
 
+/// Bits of a table index in the fixed-size sequence tables (the longest code).
+const TB: u32 = huff::MAX_BITS;
+const TN: usize = 1 << TB;
+const TM: u64 = (TN - 1) as u64;
+/// Zero bytes after each sequence stream, so refills never check the end.
+const PAD: usize = 64;
+
+/// The sequence tables the hot loop reads, kept in one allocation. Codes
+/// shorter than TB bits fill their entries cyclically, so any table is read
+/// with the same mask.
+#[repr(C, align(64))]
+struct SeqTab {
+    /// ll class | ml class << 8 | code length << 16
+    cmd: [u32; TN],
+    of: [Fused; TN],
+    /// symbol | code length << 8
+    al: [u16; TN],
+}
+
+/// Repeats the first `n` entries (a power of two) to fill the table.
+fn replicate<T: Copy>(t: &mut [T], n: usize) {
+    let mut have = n.max(1);
+    while have < t.len() {
+        let m = have.min(t.len() - have);
+        t.copy_within(..m, have);
+        have += m;
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Bits {
+    acc: u64,
+    n: u32,
+    p: *const u8,
+}
+
+struct SeqRun {
+    tab: *const SeqTab,
+    esc: Esc,
+    litp: *const u8,
+    outp: *mut u8,
+    op: usize,
+    lp: usize,
+    block_end: usize,
+    window: usize,
+    nseq: usize,
+    a: Bits,
+    c: Bits,
+    a_lim: *const u8,
+    c_lim: *const u8,
+    reps: [u32; 3],
+}
+
+/// What the rare escape paths need: the ll and ml escape tables and the
+/// ml stream (B), kept out of the hot loop's registers.
+struct Esc {
+    fll: *const Fused,
+    llm: u64,
+    fml: *const Fused,
+    mlm: u64,
+    b: Bits,
+    b_lim: *const u8,
+}
+
+/// A length no block can hold, so the bounds check rejects the sequence.
+const BAD_LEN: usize = 1 << 40;
+
+/// Reads an escaped literal length from the peeked bits `x` of stream A;
+/// returns (bits used, length).
+#[inline(always)]
+fn ll_escape(x: u64, x_: &Esc) -> (u64, usize) {
+    // SAFETY: the table holds llm + 1 entries
+    let el = unsafe { *x_.fll.add((x & x_.llm) as usize) };
+    let k = el.eb as u32;
+    let v = (x >> el.len) & ((1u64 << k) - 1);
+    (el.len as u64 + k as u64, el.base as usize + v as usize)
+}
+
+/// Reads an escaped match length from stream B.
+#[cold]
+#[inline(never)]
+unsafe fn ml_escape(x: &mut Esc) -> usize {
+    let b = &mut x.b;
+    if b.p > x.b_lim {
+        return BAD_LEN;
+    }
+    let v = core::ptr::read_unaligned(b.p as *const u64).to_le();
+    b.acc |= v << b.n;
+    b.p = b.p.add(((63 - b.n) >> 3) as usize);
+    b.n |= 56;
+    let em = *x.fml.add((b.acc & x.mlm) as usize);
+    b.acc >>= em.len;
+    b.n -= em.len as u32;
+    let k = em.eb as u32;
+    let v = b.acc & ((1u64 << k) - 1);
+    b.acc >>= k;
+    b.n -= k;
+    em.base as usize + v as usize
+}
+
+/// Picks the sequence loop built for this block's literal mode, prefetch
+/// choice and align table, each compiled on its own so it gets the
+/// registers to itself.
+#[inline(always)]
+unsafe fn run_dispatch<const BMI: bool>(r: &mut SeqRun, sub: bool, pf: bool, al: bool) -> Result<(), Error> {
+    macro_rules! go {
+        ($s:literal, $p:literal, $a:literal) => {{
+            #[cfg(target_arch = "x86_64")]
+            if BMI {
+                return seqs_bmi2::<$s, $p, $a>(r);
+            }
+            seqs_base::<$s, $p, $a>(r)
+        }};
+    }
+    match (sub, pf, al) {
+        (false, false, false) => go!(false, false, false),
+        (false, false, true) => go!(false, false, true),
+        (false, true, false) => go!(false, true, false),
+        (false, true, true) => go!(false, true, true),
+        (true, false, false) => go!(true, false, false),
+        (true, false, true) => go!(true, false, true),
+        (true, true, false) => go!(true, true, false),
+        (true, true, true) => go!(true, true, true),
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "bmi1,bmi2")]
+#[inline(never)]
+unsafe fn seqs_bmi2<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqRun) -> Result<(), Error> {
+    run_seqs::<SUB, PF, AL>(r)
+}
+
+#[inline(never)]
+unsafe fn seqs_base<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqRun) -> Result<(), Error> {
+    run_seqs::<SUB, PF, AL>(r)
+}
+
+/// # Safety
+/// The tables, literals and streams in `r` must be valid for the block, the
+/// streams padded with PAD readable bytes, the literal buffer must hold
+/// BLOCK_MAX + 16 bytes, and `outp` must have SLACK bytes of room past
+/// `block_end` with everything below `op` written.
+///
+/// Literal positions are not checked per sequence: `lp` never exceeds the
+/// bytes written in this block (each sequence adds `ll` to it and
+/// `ll + ml` to the output), so literal reads stay inside the buffer, and
+/// the caller rejects the block afterwards if `lp > n_lit`.
+#[inline(always)]
+unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqRun) -> Result<(), Error> {
+    let tab = r.tab;
+    let cmdp = (*tab).cmd.as_ptr();
+    let ofp = (*tab).of.as_ptr();
+    let alp = (*tab).al.as_ptr();
+    let outp = r.outp;
+    let end = outp.add(r.block_end);
+    let window = r.window;
+    let nseq = r.nseq;
+    // Streams A and C are each held as one number, the address of the next
+    // unread bit (byte address * 8 + bit), so a sequence reads each stream
+    // with one load and the loop carries one register per stream.
+    debug_assert!(r.a.n == 0 && r.c.n == 0);
+    let (pa, pc) = (r.a.p, r.c.p);
+    let mut ab = (pa as u64) << 3;
+    let mut cb = (pc as u64) << 3;
+    let (a_lim, c_lim) = ((r.a_lim as u64) << 3, (r.c_lim as u64) << 3);
+    let (mut rp0, mut rp1, mut rp2) = (r.reps[0], r.reps[1], r.reps[2]);
+    // write and literal cursors
+    let mut d = outp.add(r.op);
+    let mut lit = r.litp.add(r.lp);
+    let esc = &mut r.esc;
+    macro_rules! peek {
+        ($base:ident, $b:ident) => {
+            core::ptr::read_unaligned($base.with_addr(($b >> 3) as usize) as *const u64).to_le() >> ($b & 7)
+        };
+    }
+    // Decodes one sequence whose output starts at `$dd`.
+    macro_rules! decode_seq {
+        ($dd:ident) => {{
+            if (ab > a_lim) | (cb > c_lim) {
+                return Err(Error::Corrupt("sequence stream overrun"));
+            }
+            // at least 57 bits each; a sequence takes at most 38 from A
+            // and 50 from C
+            let xa = peek!(pa, ab);
+            let xc = peek!(pc, cb);
+            let e = *cmdp.add((xa & TM) as usize);
+            let eo = *ofp.add((xc & TM) as usize);
+            let clen = (e >> 16) as u64;
+            ab += clen;
+            let cl = e & 0xff;
+            let cm = (e >> 8) & 0xff;
+            let mut ll = cl as usize;
+            if cl == seq::CMD_ESC {
+                let (used, v) = ll_escape(xa >> clen, esc);
+                ab += used;
+                ll = v;
+            }
+            let mut ml = cm as usize + MIN_MATCH as usize;
+            if cm == seq::CMD_ESC {
+                ml = ml_escape(esc);
+            }
+            let xc = xc >> eo.len;
+            cb += eo.len as u64;
+            let lrep = rp0 as usize;
+            let off: usize;
+            if eo.eb == 0xff {
+                // branchless LRU rotate: i=0 keeps, 1 -> [r1,r0,r2], 2 -> [r2,r0,r1]
+                let i = eo.base as usize;
+                let (r0, r1, r2) = (rp0, rp1, rp2);
+                let v = if i == 0 { r0 } else if i == 1 { r1 } else { r2 };
+                off = v as usize;
+                rp0 = v;
+                rp1 = if i == 0 { r1 } else { r0 };
+                rp2 = if i == 2 { r1 } else { r2 };
+            } else {
+                let v = if AL && eo.eb as u32 >= seq::ALIGN_BITS {
+                    let k = (eo.eb - 4) as u32;
+                    let hi = (xc & ((1u64 << k) - 1)) as usize;
+                    let e = *alp.add(((xc >> k) & TM) as usize);
+                    cb += (k + (e >> 8) as u32) as u64;
+                    (hi << 4) | (e & 15) as usize
+                } else {
+                    let k = eo.eb as u32;
+                    cb += k as u64;
+                    (xc & ((1u64 << k) - 1)) as usize
+                };
+                off = eo.base as usize + v + 1;
+                rp2 = rp1;
+                rp1 = rp0;
+                rp0 = off as u32;
+            }
+            // the match must fit the block and start inside both the output
+            // and the window (off >= 1 always holds)
+            let ms = $dd as usize + ll;
+            if ll + ml > end as usize - $dd as usize || off > ms - outp as usize || off > window {
+                return Err(Error::Corrupt("sequence out of bounds"));
+            }
+            (ll, ml, off, lrep)
+        }};
+    }
+    macro_rules! exec_seq {
+        ($e:expr) => {{
+            let (ll, ml, off, lrep) = $e;
+            let _ = lrep;
+            if SUB {
+                sub_lits(outp, d as usize - outp as usize, lit, ll, lrep);
+            } else {
+                copy16(d, lit);
+                if ll > 16 {
+                    let mut k = 16;
+                    while k < ll {
+                        copy16(d.add(k), lit.add(k));
+                        k += 16;
+                    }
+                }
+            }
+            d = d.add(ll);
+            lit = lit.add(ll);
+            let src = d.sub(off);
+            if off >= 16 {
+                copy16(d, src);
+                let mut k = 16;
+                while k < ml {
+                    copy16(d.add(k), src.add(k));
+                    k += 16;
+                }
+            } else if off >= 8 {
+                let mut k = 0;
+                while k < ml {
+                    core::ptr::copy_nonoverlapping(src.add(k), d.add(k), 8);
+                    k += 8;
+                }
+            } else {
+                // short offset: spread the first 8 bytes so the rest can be
+                // copied 8 at a time (zstd's dec32/dec64 trick)
+                const INC: [usize; 8] = [0, 1, 2, 1, 4, 4, 4, 4];
+                const SUB_: [usize; 8] = [8, 8, 8, 7, 8, 9, 10, 11];
+                *d = *src;
+                *d.add(1) = *src.add(1);
+                *d.add(2) = *src.add(2);
+                *d.add(3) = *src.add(3);
+                let m = src.add(INC[off]);
+                core::ptr::copy_nonoverlapping(m, d.add(4), 4);
+                // from here on the gap between output and source is >= 8
+                let m = m.add(8).sub(SUB_[off]);
+                let mut k = 8;
+                while k < ml {
+                    core::ptr::copy_nonoverlapping(m.add(k - 8), d.add(k), 8);
+                    k += 8;
+                }
+            }
+            d = d.add(ml);
+        }};
+    }
+    if PF {
+        // decode stage runs PF sequences ahead of the copy stage so the far
+        // match sources can be prefetched before they are needed
+        const PF_N: usize = 8;
+        let mut ring = [(0usize, 0usize, 0usize, 0usize); PF_N];
+        let mut dd = d;
+        macro_rules! dec_pf {
+            () => {{
+                let s = decode_seq!(dd);
+                #[cfg(target_arch = "x86_64")]
+                core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(dd.add(s.0).sub(s.2) as *const i8);
+                dd = dd.add(s.0 + s.1);
+                s
+            }};
+        }
+        let pre = nseq.min(PF_N);
+        for i in 0..pre {
+            ring[i] = dec_pf!();
+        }
+        for i in pre..nseq {
+            let s = dec_pf!();
+            let e = ring[i % PF_N];
+            ring[i % PF_N] = s;
+            exec_seq!(e);
+        }
+        for i in nseq - pre..nseq {
+            exec_seq!(ring[i % PF_N]);
+        }
+    } else {
+        for _ in 0..nseq {
+            let s = decode_seq!(d);
+            exec_seq!(s);
+        }
+    }
+    r.op = d as usize - outp as usize;
+    r.lp = lit as usize - r.litp as usize;
+    r.reps = [rp0, rp1, rp2];
+    // leave each stream as a pointer and the bits of its byte already used
+    // (n holds minus that count, which the caller's overrun check expects)
+    r.a = Bits { acc: 0, n: (ab & 7) as u32, p: pa.with_addr((ab >> 3) as usize) };
+    r.c = Bits { acc: 0, n: (cb & 7) as u32, p: pc.with_addr((cb >> 3) as usize) };
+    Ok(())
+}
+
 #[inline(always)]
 unsafe fn copy16(dst: *mut u8, src: *const u8) {
     core::ptr::copy_nonoverlapping(src, dst, 16);
@@ -244,16 +587,16 @@ unsafe fn decode_block(body: &[u8], out: *mut u8, op0: usize, total: usize, wind
 #[target_feature(enable = "bmi1,bmi2")]
 #[inline(never)]
 unsafe fn decode_block_bmi2(body: &[u8], out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
-    decode_block_impl(body, out, op0, total, window, st)
+    decode_block_impl::<true>(body, out, op0, total, window, st)
 }
 
 #[inline(never)]
 unsafe fn decode_block_base(body: &[u8], out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
-    decode_block_impl(body, out, op0, total, window, st)
+    decode_block_impl::<false>(body, out, op0, total, window, st)
 }
 
 #[inline(always)]
-unsafe fn decode_block_impl(body: &[u8], out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
+unsafe fn decode_block_impl<const BMI: bool>(body: &[u8], out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
     let mut pos = 0usize;
     let raw_size = read_varint(body, &mut pos)? as usize;
     if raw_size == 0 || raw_size > BLOCK_MAX || op0 + raw_size > total {
@@ -299,37 +642,49 @@ unsafe fn decode_block_impl(body: &[u8], out: *mut u8, op0: usize, total: usize,
     let mut op = op0;
     let mut lp = 0usize;
     if nseq > 0 {
-        macro_rules! table {
-            ($slot:ident, $alpha:expr, |$t:ident| $build:expr) => {{
-                if let Some($t) = read_table(body, &mut pos, $alpha)? {
-                    st.$slot = Some($build);
-                }
-                st.$slot.as_ref().ok_or(Error::Corrupt("repeated table missing"))?
-            }};
+        // tables: cmd, offset and align are expanded to a fixed 2^11 entries
+        // in one arena, so the hot loop indexes them with a constant mask off
+        // one base pointer; the rarely used ll/ml escape tables stay as is.
+        if let Some(t) = read_table(body, &mut pos, seq::CMD_ALPHA)? {
+            let n = t.lut.len();
+            for (j, &e) in t.lut.iter().enumerate() {
+                let sym = (e & 0xff) as u32;
+                st.tab.cmd[j] = (sym >> 4) | ((sym & 15) << 8) | (((e >> 8) as u32) << 16);
+            }
+            replicate(&mut st.tab.cmd, n);
+            st.has_cmd = true;
         }
-        let (fcmd, cmd_bits) = table!(c_cmd, seq::CMD_ALPHA, |t| (
-            t.lut.iter().map(|&e| (((e & 0xff) >> 4) as u8, (e & 15) as u8, (e >> 8) as u8)).collect::<Vec<_>>(),
-            t.bits
-        ));
-        let fcmdp = fcmd.as_ptr();
-        let cmdm = (1u64 << cmd_bits) - 1;
-        let (fll, ll_bits) = table!(c_ll, seq::LL_ALPHA, |t| (fuse(&t, &st.ll_base, 0, false, 16), t.bits));
-        let (fml, ml_bits) = table!(c_ml, seq::ML_ALPHA, |t| (fuse(&t, &st.ml_base, MIN_MATCH, false, 16), t.bits));
-        let (fof, of_bits, pf) = table!(c_of, seq::OF_ALPHA, |t| {
+        if !st.has_cmd {
+            return Err(Error::Corrupt("repeated table missing"));
+        }
+        if let Some(t) = read_table(body, &mut pos, seq::LL_ALPHA)? {
+            st.c_ll = Some((fuse(&t, &st.ll_base, 0, false, 16), t.bits));
+        }
+        let (fll, ll_bits) = st.c_ll.as_ref().ok_or(Error::Corrupt("repeated table missing"))?;
+        if let Some(t) = read_table(body, &mut pos, seq::ML_ALPHA)? {
+            st.c_ml = Some((fuse(&t, &st.ml_base, MIN_MATCH, false, 16), t.bits));
+        }
+        let (fml, ml_bits) = st.c_ml.as_ref().ok_or(Error::Corrupt("repeated table missing"))?;
+        if let Some(t) = read_table(body, &mut pos, seq::OF_ALPHA)? {
             // prefetch pipeline only pays when many matches reach far back
             let far = t.lut.iter().filter(|&&e| {
                 let c = (e & 0xff) as usize;
                 c >= seq::OF_REPS as usize && st.of_base[c].0 >= LONG_OFF
             }).count();
-            (fuse(&t, &st.of_base, 0, true, 28), t.bits, far * 256 >= t.lut.len() * long_share())
-        });
-        let pf = *pf;
+            let f = fuse(&t, &st.of_base, 0, true, 28);
+            st.tab.of[..f.len()].copy_from_slice(&f);
+            replicate(&mut st.tab.of, f.len());
+            st.of_pf = Some(far * 256 >= t.lut.len() * long_share());
+        }
+        let pf = st.of_pf.ok_or(Error::Corrupt("repeated table missing"))?;
         // an empty align table means offsets carry their low bits raw
         let tal_empty = body.get(pos) == Some(&2);
-        let (tal, al) = table!(c_al, 16, |t| (t, !tal_empty));
-        let al = *al;
-        let alm = (1u64 << tal.bits) - 1;
-        let alp = tal.lut.as_ptr();
+        if let Some(t) = read_table(body, &mut pos, 16)? {
+            st.tab.al[..t.lut.len()].copy_from_slice(&t.lut);
+            replicate(&mut st.tab.al, t.lut.len());
+            st.al = Some(!tal_empty);
+        }
+        let al = st.al.ok_or(Error::Corrupt("repeated table missing"))?;
         // three independent bitstreams (ll, ml, of), copied with padding so
         // refills never branch on the end
         let la = read_varint(body, &mut pos)? as usize;
@@ -339,7 +694,6 @@ unsafe fn decode_block_impl(body: &[u8], out: *mut u8, op0: usize, total: usize,
             return Err(Error::Corrupt("seq streams"));
         }
         let lc = rest - la - lb;
-        const PAD: usize = 64;
         st.sbuf.clear();
         st.sbuf.extend_from_slice(&body[pos..pos + la]);
         st.sbuf.resize(la + PAD, 0);
@@ -348,211 +702,43 @@ unsafe fn decode_block_impl(body: &[u8], out: *mut u8, op0: usize, total: usize,
         st.sbuf.extend_from_slice(&body[pos + la + lb..]);
         st.sbuf.resize(la + lb + lc + 3 * PAD, 0);
         let sp = st.sbuf.as_ptr();
-        let (ea, eb_, ec) = (la, la + PAD + lb, la + lb + 2 * PAD + lc);
-        let (llm, mlm, ofm) = ((1u64 << ll_bits) - 1, (1u64 << ml_bits) - 1, (1u64 << of_bits) - 1);
-        let mut reps = st.reps;
-        let outp = out;
-        let litp = st.lits.as_ptr();
-        let (mut aa, mut an, mut ap): (u64, u32, usize) = (0, 0, 0);
-        let (mut ba, mut bn, mut bpp): (u64, u32, usize) = (0, 0, la + PAD);
-        let (mut ca, mut cn, mut cp): (u64, u32, usize) = (0, 0, la + lb + 2 * PAD);
-        macro_rules! refill {
-            ($acc:ident, $n:ident, $p:ident) => {{
-                let v = unsafe { core::ptr::read_unaligned(sp.add($p) as *const u64) }.to_le();
-                $acc |= v << $n;
-                $p += ((63 - $n) >> 3) as usize;
-                $n |= 56;
-            }};
-        }
-        macro_rules! take {
-            ($acc:ident, $n:ident, $k:expr) => {{
-                let k = $k as u32;
-                let v = $acc & ((1u64 << k) - 1);
-                $acc >>= k;
-                $n -= k;
-                v
-            }};
-        }
-        let fllp = fll.as_ptr();
-        let fmlp = fml.as_ptr();
-        let fofp = fof.as_ptr();
-        let (mut rp0, mut rp1, mut rp2) = (reps[0], reps[1], reps[2]);
-        macro_rules! seq_loop {
-            ($sub:expr, $pf:expr, $al:expr) => {
-        // decode stage runs PF sequences ahead of the copy stage so the far
-        // match sources can be prefetched before they are needed
-        const PF: usize = 8;
-        let mut ring = [(0usize, 0usize, 0usize, 0usize); PF];
-        let mut dop = op;
-        let mut dlp = lp;
-        macro_rules! decode_seq {
-            () => {{
-            if (ap > ea + 8) | (cp > ec + 8) {
-                return Err(Error::Corrupt("sequence stream overrun"));
-            }
-            refill!(aa, an, ap);
-            refill!(ca, cn, cp);
-            let (cl, cm, clen) = unsafe { *fcmdp.add((aa & cmdm) as usize) };
-            let eo = unsafe { *fofp.add((ca & ofm) as usize) };
-            aa >>= clen;
-            an -= clen as u32;
-            ca >>= eo.len;
-            cn -= eo.len as u32;
-            let mut ll = cl as usize;
-            if cl as u32 == seq::CMD_ESC {
-                let el = unsafe { *fllp.add((aa & llm) as usize) };
-                aa >>= el.len;
-                an -= el.len as u32;
-                ll = el.base as usize + take!(aa, an, el.eb) as usize;
-            }
-            let mut ml = cm as usize + MIN_MATCH as usize;
-            if cm as u32 == seq::CMD_ESC {
-                if bpp > eb_ + 8 {
-                    return Err(Error::Corrupt("sequence stream overrun"));
-                }
-                refill!(ba, bn, bpp);
-                let em = unsafe { *fmlp.add((ba & mlm) as usize) };
-                ba >>= em.len;
-                bn -= em.len as u32;
-                ml = em.base as usize + take!(ba, bn, em.eb) as usize;
-            }
-            let lrep = rp0 as usize;
-            let off: usize;
-            if eo.eb == 0xff {
-                // branchless LRU rotate: i=0 keeps, 1 -> [r1,r0,r2], 2 -> [r2,r0,r1]
-                let i = eo.base as usize;
-                let (r0, r1, r2) = (rp0, rp1, rp2);
-                let v = if i == 0 { r0 } else if i == 1 { r1 } else { r2 };
-                off = v as usize;
-                rp0 = v;
-                rp1 = if i == 0 { r1 } else { r0 };
-                rp2 = if i == 2 { r1 } else { r2 };
-            } else {
-                let v = if $al && eo.eb as u32 >= seq::ALIGN_BITS {
-                    let hi = take!(ca, cn, eo.eb - 4) as usize;
-                    let e = unsafe { *alp.add((ca & alm) as usize) };
-                    let l = (e >> 8) as u32;
-                    ca >>= l;
-                    cn -= l;
-                    (hi << 4) | (e & 15) as usize
-                } else {
-                    take!(ca, cn, eo.eb) as usize
-                };
-                off = eo.base as usize + v + 1;
-                rp2 = rp1;
-                rp1 = rp0;
-                rp0 = off as u32;
-            }
-            if dlp + ll > n_lit || dop + ll + ml > block_end || off > dop + ll || off > window {
-                return Err(Error::Corrupt("sequence out of bounds"));
-            }
-            #[cfg(target_arch = "x86_64")]
-            if $pf { unsafe {
-                core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(outp.add(dop + ll - off) as *const i8);
-            } }
-            dop += ll + ml;
-            dlp += ll;
-            (ll, ml, off, lrep)
-            }};
-        }
-        macro_rules! exec_seq {
-            ($e:expr) => {{
-            let (ll, ml, off, lrep) = $e;
-            let _ = lrep;
-            unsafe {
-                let d = outp.add(op);
-                let s = litp.add(lp);
-                if $sub {
-                    sub_lits(outp, op, s, ll, lrep);
-                } else {
-                    copy16(d, s);
-                    if ll > 16 {
-                        let mut k = 16;
-                        while k < ll {
-                            copy16(d.add(k), s.add(k));
-                            k += 16;
-                        }
-                    }
-                }
-                op += ll;
-                lp += ll;
-                let d = outp.add(op);
-                let src = d.sub(off);
-                if off >= 16 {
-                    copy16(d, src);
-                    let mut k = 16;
-                    while k < ml {
-                        copy16(d.add(k), src.add(k));
-                        k += 16;
-                    }
-                } else if off >= 8 {
-                    let mut k = 0;
-                    while k < ml {
-                        core::ptr::copy_nonoverlapping(src.add(k), d.add(k), 8);
-                        k += 8;
-                    }
-                } else {
-                    // short offset: spread the first 8 bytes so the rest can be
-                    // copied 8 at a time (zstd's dec32/dec64 trick)
-                    const INC: [usize; 8] = [0, 1, 2, 1, 4, 4, 4, 4];
-                    const SUB: [usize; 8] = [8, 8, 8, 7, 8, 9, 10, 11];
-                    *d = *src;
-                    *d.add(1) = *src.add(1);
-                    *d.add(2) = *src.add(2);
-                    *d.add(3) = *src.add(3);
-                    let m = src.add(INC[off]);
-                    core::ptr::copy_nonoverlapping(m, d.add(4), 4);
-                    // from here on the gap between output and source is >= 8
-                    let m = m.add(8).sub(SUB[off]);
-                    let mut k = 8;
-                    while k < ml {
-                        core::ptr::copy_nonoverlapping(m.add(k - 8), d.add(k), 8);
-                        k += 8;
-                    }
-                }
-                op += ml;
-            }
-            }};
-        }
-        if $pf {
-        let pre = nseq.min(PF);
-        for i in 0..pre {
-            ring[i] = decode_seq!();
-        }
-        for i in pre..nseq {
-            let s = decode_seq!();
-            let e = ring[i % PF];
-            ring[i % PF] = s;
-            exec_seq!(e);
-        }
-        for i in nseq - pre..nseq {
-            exec_seq!(ring[i % PF]);
-        }
-        } else {
-            for _ in 0..nseq {
-                let s = decode_seq!();
-                exec_seq!(s);
-            }
-        }
-            };
-        }
-        macro_rules! by_al {
-            ($s:expr, $p:expr) => {
-                if al { seq_loop!($s, $p, true); } else { seq_loop!($s, $p, false); }
-            };
-        }
-        match (sub, pf) {
-            (true, true) => { by_al!(true, true); }
-            (true, false) => { by_al!(true, false); }
-            (false, true) => { by_al!(false, true); }
-            (false, false) => { by_al!(false, false); }
-        }
-        reps = [rp0, rp1, rp2];
-        let over = |p: usize, n: u32, start: usize, len: usize| ((p - start) as u64) * 8 - n as u64 > (len as u64) * 8;
-        if over(ap, an, 0, la) || over(bpp, bn, la + PAD, lb) || over(cp, cn, la + lb + 2 * PAD, lc) {
+        let (sa, sb, sc) = (sp, sp.add(la + PAD), sp.add(la + lb + 2 * PAD));
+        let mut r = SeqRun {
+            tab: &*st.tab,
+            esc: Esc {
+                fll: fll.as_ptr(),
+                llm: (1u64 << ll_bits) - 1,
+                fml: fml.as_ptr(),
+                mlm: (1u64 << ml_bits) - 1,
+                b: Bits { acc: 0, n: 0, p: sb },
+                b_lim: sb.add(lb + 8),
+            },
+            litp: st.lits.as_ptr(),
+            outp: out,
+            op,
+            lp,
+            block_end,
+            window,
+            nseq,
+            a: Bits { acc: 0, n: 0, p: sa },
+            c: Bits { acc: 0, n: 0, p: sc },
+            a_lim: sa.add(la + 8),
+            c_lim: sc.add(lc + 8),
+            reps: st.reps,
+        };
+        run_dispatch::<BMI>(&mut r, sub, pf, al)?;
+        // bits used: B holds n unread bits in its accumulator; A and C stop
+        // n bits into the byte at p
+        let used = |b: &Bits, start: *const u8, ahead: bool| {
+            let bits = (b.p.offset_from(start) as u64) * 8;
+            if ahead { bits + b.n as u64 } else { bits - b.n as u64 }
+        };
+        if r.lp > n_lit || used(&r.a, sa, true) > la as u64 * 8 || used(&r.esc.b, sb, false) > lb as u64 * 8 || used(&r.c, sc, true) > lc as u64 * 8 {
             return Err(Error::Corrupt("sequence stream overrun"));
         }
-        st.reps = reps;
+        op = r.op;
+        lp = r.lp;
+        st.reps = r.reps;
     }
     let rest = n_lit - lp;
     if op + rest != block_end {
