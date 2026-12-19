@@ -53,7 +53,7 @@ impl BitWriter {
 
 pub struct BitReader<'a> {
     data: &'a [u8],
-    pos: usize,
+    pub(crate) pos: usize,
     pub acc: u64,
     pub n: u32,
 }

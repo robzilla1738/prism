@@ -274,6 +274,9 @@ pub fn encode_literals_4(out: &mut Vec<u8>, lits: &[u8], lens: &[u8]) {
 }
 
 pub fn decode_literals_4(data: &[u8], pos: &mut usize, n: usize, out: &mut [u8]) -> Result<(), Error> {
+    if out.len() < n {
+        return Err(Error::Corrupt("literal buffer"));
+    }
     let lens = read_lengths(data, pos, 256)?;
     let t = DecTable::new(&lens)?;
     let mut sizes = [0usize; 4];
@@ -317,7 +320,54 @@ pub fn decode_literals_4(data: &[u8], pos: &mut usize, n: usize, out: &mut [u8])
             $r.n -= l;
         }};
     }
-    if per >= 4 {
+    if per >= 4 && len3 >= 4 {
+        // fast path: all four streams in registers, unchecked reads while
+        // every stream has 8 readable bytes left (streams 0..2 may read into
+        // the next stream's bytes, which is harmless; overruns are caught
+        // by in_bounds below)
+        let dp = data.as_ptr();
+        let dl = data.len();
+        let lp = lut.as_ptr();
+        let op = out.as_mut_ptr();
+        debug_assert!(lut.len() == 1 << t.bits);
+        let (mut a0, mut n0, mut p0) = (r[0].acc, r[0].n, r[0].pos + starts[0]);
+        let (mut a1, mut n1, mut p1) = (r[1].acc, r[1].n, r[1].pos + starts[1]);
+        let (mut a2, mut n2, mut p2) = (r[2].acc, r[2].n, r[2].pos + starts[2]);
+        let (mut a3, mut n3, mut p3) = (r[3].acc, r[3].n, r[3].pos + starts[3]);
+        macro_rules! rf {
+            ($a:ident, $n:ident, $p:ident) => {{
+                let v = unsafe { core::ptr::read_unaligned(dp.add($p) as *const u64) }.to_le();
+                $a |= v << $n;
+                $p += ((63 - $n) >> 3) as usize;
+                $n |= 56;
+            }};
+        }
+        macro_rules! d1 {
+            ($a:ident, $n:ident, $o:expr) => {{
+                let e = unsafe { *lp.add(($a & mask) as usize) };
+                unsafe { *op.add($o) = e as u8 };
+                let l = (e >> 8) as u32;
+                $a >>= l;
+                $n -= l;
+            }};
+        }
+        while i + 4 <= len3 && p0.max(p1).max(p2).max(p3) + 8 <= dl {
+            rf!(a0, n0, p0);
+            rf!(a1, n1, p1);
+            rf!(a2, n2, p2);
+            rf!(a3, n3, p3);
+            for k in 0..4 {
+                d1!(a0, n0, o0 + i + k);
+                d1!(a1, n1, o1 + i + k);
+                d1!(a2, n2, o2 + i + k);
+                d1!(a3, n3, o3 + i + k);
+            }
+            i += 4;
+        }
+        r[0].acc = a0; r[0].n = n0; r[0].pos = p0 - starts[0];
+        r[1].acc = a1; r[1].n = n1; r[1].pos = p1 - starts[1];
+        r[2].acc = a2; r[2].n = n2; r[2].pos = p2 - starts[2];
+        r[3].acc = a3; r[3].n = n3; r[3].pos = p3 - starts[3];
         while i + 4 <= len3 {
             r[0].refill();
             r[1].refill();

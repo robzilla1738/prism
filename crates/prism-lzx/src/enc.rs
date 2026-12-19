@@ -97,6 +97,10 @@ fn hist(syms: impl Iterator<Item = usize>, alpha: usize) -> Vec<u32> {
     h
 }
 
+fn align_min() -> u64 {
+    std::env::var("PZ_AL").ok().and_then(|v| v.parse().ok()).unwrap_or(5)
+}
+
 fn write_table(out: &mut Vec<u8>, h: &[u32]) -> EncTable {
     let used: Vec<usize> = (0..h.len()).filter(|&i| h[i] > 0).collect();
     if used.is_empty() {
@@ -203,7 +207,19 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     let tll = write_table(&mut out, &hll);
     let tml = write_table(&mut out, &hml);
     let tof = write_table(&mut out, &hof);
-    let hal = hist(codes.iter().filter(|c| c.ofe as u32 >= seq::ALIGN_BITS).map(|c| (c.ofv & 15) as usize), 16);
+    let mut hal = hist(codes.iter().filter(|c| c.ofe as u32 >= seq::ALIGN_BITS).map(|c| (c.ofv & 15) as usize), 16);
+    // the aligned low-bits code costs a second table lookup per offset on
+    // decode; use it only when it saves a meaningful amount
+    let n_al: u64 = hal.iter().map(|&c| c as u64).sum();
+    if n_al > 0 {
+        let lens = huff::build_lengths(&hal, huff::MAX_BITS);
+        let coded: u64 = hal.iter().zip(&lens).map(|(&c, &l)| c as u64 * l as u64).sum();
+        let gain = (n_al * 4).saturating_sub(coded + 64);
+        if gain * 1000 < (be - bs) as u64 * 8 * align_min() {
+            hal.iter_mut().for_each(|c| *c = 0);
+        }
+    }
+    let use_al = hal.iter().any(|&c| c > 0);
     let tal = write_table(&mut out, &hal);
     let mut wa = BitWriter::with_capacity(seqs.len() * 2 + 16);
     let mut wb = BitWriter::with_capacity(seqs.len() / 2 + 16);
@@ -219,7 +235,7 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
             wb.put(c.mlv as u64, c.mle as u32);
         }
         tof.put(&mut wc, c.ofc as usize);
-        if c.ofe as u32 >= seq::ALIGN_BITS {
+        if use_al && c.ofe as u32 >= seq::ALIGN_BITS {
             wc.put((c.ofv >> 4) as u64, c.ofe as u32 - 4);
             tal.put(&mut wc, (c.ofv & 15) as usize);
         } else {

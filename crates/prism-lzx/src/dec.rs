@@ -5,6 +5,10 @@ use crate::seq::{self, MIN_MATCH};
 use crate::{read_varint, Error, BLOCK_MAX, MAGIC, MAX_WINDOW_LOG, MIN_WINDOW_LOG};
 
 const SLACK: usize = 64;
+const LONG_OFF: u32 = 1 << 16;
+fn long_share() -> usize {
+    std::env::var("PZ_LS").ok().and_then(|v| v.parse().ok()).unwrap_or(40)
+}
 
 /// Decodes a whole frame held in memory.
 pub fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
@@ -240,6 +244,7 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
         let tll = read_table(body, &mut pos, seq::LL_ALPHA)?;
         let tml = read_table(body, &mut pos, seq::ML_ALPHA)?;
         let tof = read_table(body, &mut pos, seq::OF_ALPHA)?;
+        let tal_empty = body.get(pos) == Some(&2);
         let tal = read_table(body, &mut pos, 16)?;
         let alm = (1u64 << tal.bits) - 1;
         let alp = tal.lut.as_ptr();
@@ -297,8 +302,15 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
         let fofp = fof.as_ptr();
         let (mut rp0, mut rp1, mut rp2) = (reps[0], reps[1], reps[2]);
         macro_rules! seq_loop {
-            ($sub:expr) => {
-        for _ in 0..nseq {
+            ($sub:expr, $pf:expr, $al:expr) => {
+        // decode stage runs PF sequences ahead of the copy stage so the far
+        // match sources can be prefetched before they are needed
+        const PF: usize = 8;
+        let mut ring = [(0usize, 0usize, 0usize, 0usize); PF];
+        let mut dop = op;
+        let mut dlp = lp;
+        macro_rules! decode_seq {
+            () => {{
             if (ap > ea + 8) | (cp > ec + 8) {
                 return Err(Error::Corrupt("sequence stream overrun"));
             }
@@ -340,7 +352,7 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
                 rp1 = if i == 0 { r1 } else { r0 };
                 rp2 = if i == 2 { r1 } else { r2 };
             } else {
-                let v = if eo.eb as u32 >= seq::ALIGN_BITS {
+                let v = if $al && eo.eb as u32 >= seq::ALIGN_BITS {
                     let hi = take!(ca, cn, eo.eb - 4) as usize;
                     let e = unsafe { *alp.add((ca & alm) as usize) };
                     let l = (e >> 8) as u32;
@@ -355,9 +367,22 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
                 rp1 = rp0;
                 rp0 = off as u32;
             }
-            if lp + ll > n_lit || op + ll + ml > block_end || off > op + ll || off > window {
+            if dlp + ll > n_lit || dop + ll + ml > block_end || off > dop + ll || off > window {
                 return Err(Error::Corrupt("sequence out of bounds"));
             }
+            #[cfg(target_arch = "x86_64")]
+            if $pf { unsafe {
+                core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(outp.add(dop + ll - off) as *const i8);
+            } }
+            dop += ll + ml;
+            dlp += ll;
+            (ll, ml, off, lrep)
+            }};
+        }
+        macro_rules! exec_seq {
+            ($e:expr) => {{
+            let (ll, ml, off, lrep) = $e;
+            let _ = lrep;
             unsafe {
                 let d = outp.add(op);
                 let s = litp.add(lp);
@@ -411,13 +436,48 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
                 }
                 op += ml;
             }
+            }};
+        }
+        if $pf {
+        let pre = nseq.min(PF);
+        for i in 0..pre {
+            ring[i] = decode_seq!();
+        }
+        for i in pre..nseq {
+            let s = decode_seq!();
+            let e = ring[i % PF];
+            ring[i % PF] = s;
+            exec_seq!(e);
+        }
+        for i in nseq - pre..nseq {
+            exec_seq!(ring[i % PF]);
+        }
+        } else {
+            for _ in 0..nseq {
+                let s = decode_seq!();
+                exec_seq!(s);
+            }
         }
             };
         }
-        if sub {
-            seq_loop!(true);
-        } else {
-            seq_loop!(false);
+        // prefetch pipeline only pays when many matches reach far back
+        let far = tof.lut.iter().filter(|&&e| {
+            let c = (e & 0xff) as usize;
+            c >= seq::OF_REPS as usize && st.of_base[c].0 >= LONG_OFF
+        }).count();
+        let pf = far * 256 >= tof.lut.len() * long_share();
+        // an empty align table means offsets carry their low bits raw
+        let al = !(tal.bits == 0 && tal.lut[0] == 0 && tal_empty);
+        macro_rules! by_al {
+            ($s:expr, $p:expr) => {
+                if al { seq_loop!($s, $p, true); } else { seq_loop!($s, $p, false); }
+            };
+        }
+        match (sub, pf) {
+            (true, true) => { by_al!(true, true); }
+            (true, false) => { by_al!(true, false); }
+            (false, true) => { by_al!(false, true); }
+            (false, false) => { by_al!(false, false); }
         }
         reps = [rp0, rp1, rp2];
         let over = |p: usize, n: u32, start: usize, len: usize| ((p - start) as u64) * 8 - n as u64 > (len as u64) * 8;
