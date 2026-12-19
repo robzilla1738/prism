@@ -491,9 +491,23 @@ fn corrupt_manifest_is_clear_error_not_panic() {
         .join("manifests")
         .join(format!("{}.manifest", head.as_str()));
     let good = fs::read(&mpath).unwrap();
+    // Manifests are stored compressed (`PVZ\x01` wrapper); readers also accept
+    // the plain text form, which is what the text-level tampering below edits.
+    assert_eq!(&good[..4], b"PVZ\x01", "manifest should be stored compressed");
+    let plain = prism_vm::execute_cluster_frame(&good[12..]).unwrap();
+    fs::write(&mpath, &plain).unwrap();
+    assert!(vault.load_manifest(&head).is_ok(), "plain-text manifest must stay readable");
+
+    // Variant 0: flip bytes inside the compressed frame -> Err, never a panic.
+    for i in (12..good.len()).step_by(41) {
+        let mut f = good.clone();
+        f[i] ^= 0x20;
+        fs::write(&mpath, &f).unwrap();
+        assert!(vault.load_manifest(&head).is_err(), "flipped compressed byte {i} must be rejected");
+    }
 
     // Variant A: flip a byte in the pack line (still parses, id check fails).
-    let mut bad = good.clone();
+    let mut bad = plain.clone();
     // Locate "pack " and flip the following hex digit.
     let idx = bad.windows(5).position(|w| w == b"pack ").unwrap() + 5;
     bad[idx] = if bad[idx] == b'a' { b'b' } else { b'a' };

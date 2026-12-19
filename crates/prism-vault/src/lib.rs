@@ -10,9 +10,9 @@
 //! vault_dir/
 //!   HEAD                          # current snapshot id (hex + '\n'), updated last, atomically
 //!   pins.manifest                 # durable legal holds / snapshot pins (GC roots)
-//!   manifests/<snapshot-id>.manifest
+//!   manifests/<snapshot-id>.manifest  # text manifest, stored in a PVZ\x01 compressed wrapper
 //!   packs/<pack-id>.pzm           # immutable Prism-compressed chunk packs
-//!   index/chunks.idx              # rebuildable binary chunk location index (PVCI\x01)
+//!   index/chunks.idx              # rebuildable chunk location index (PVCI\x01, PVZ\x01-wrapped)
 //! ```
 //!
 //! # How a v2 snapshot works
@@ -69,6 +69,7 @@ mod index;
 mod manifest;
 mod peel;
 mod pins;
+mod stored;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -1130,6 +1131,8 @@ impl Vault {
             }
         })?;
         let len = bytes.len() as u64;
+        let bytes = stored::unwrap(bytes)
+            .map_err(|e| VaultError::InvalidManifest(format!("manifest {id}: {e}")))?;
         let parsed = parse_manifest_any(&bytes)?;
         let recomputed = compute_snapshot_id(parsed.parent(), &bytes);
         if recomputed != *id {
@@ -1178,6 +1181,9 @@ impl Vault {
                 continue;
             }
             let Ok(bytes) = fs::read(&p) else {
+                continue;
+            };
+            let Ok(bytes) = stored::unwrap(bytes) else {
                 continue;
             };
             let Ok(parsed) = parse_manifest_any(&bytes) else {
@@ -1654,15 +1660,16 @@ impl Vault {
         let manifest_bytes = serialize_manifest_v2(&manifest);
         let snapshot_id = compute_snapshot_id(&parent_id, &manifest_bytes);
         let manifest_dest = self.manifest_path(&snapshot_id);
-        match fs::read(&manifest_dest) {
-            Ok(existing) if existing == manifest_bytes => {}
+        let stored_manifest = stored::wrap(&manifest_bytes);
+        match fs::read(&manifest_dest).map(stored::unwrap) {
+            Ok(Ok(existing)) if existing == manifest_bytes => {}
             Ok(_) => {
                 return Err(VaultError::InvalidManifest(format!(
                     "manifest file for {snapshot_id} exists with different bytes; refusing to overwrite"
                 )))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                write_atomic(&manifest_dest, &manifest_bytes, &snapshot_id.0[..8])?;
+                write_atomic(&manifest_dest, &stored_manifest, &snapshot_id.0[..8])?;
             }
             Err(e) => return Err(e.into()),
         }
@@ -1698,7 +1705,7 @@ impl Vault {
             snapshot_id: snapshot_id.clone(),
             logical_bytes,
             pack_bytes: pack_bytes_len,
-            manifest_bytes: manifest_bytes.len() as u64,
+            manifest_bytes: stored_manifest.len() as u64,
             new_chunks: packed_chunks,
             reused_chunks,
             peeled_files,
