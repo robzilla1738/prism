@@ -125,6 +125,15 @@ impl<'a> BitReader<'a> {
         v
     }
 
+    /// A reader positioned `bit` bits into `data` (may lie past the end; it
+    /// then reads zeros and `in_bounds` reports the overrun).
+    pub fn at(data: &'a [u8], bit: usize) -> Self {
+        let mut r = BitReader { data, pos: bit >> 3, acc: 0, n: 0 };
+        r.refill();
+        r.consume((bit & 7) as u32);
+        r
+    }
+
     /// True if no more bits were consumed than the stream holds.
     pub fn in_bounds(&self) -> bool {
         (self.pos as u64) * 8 - (self.n as u64) <= (self.data.len() as u64) * 8

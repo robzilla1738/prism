@@ -483,14 +483,19 @@ unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqR
             lit = lit.add(ll);
             let src = d.sub(off);
             if off >= 16 {
+                // two chunks up front: most matches end within 32 bytes, so
+                // the loop below is rarely entered and its exit rarely missed
                 copy16(d, src);
-                let mut k = 16;
+                copy16(d.add(16), src.add(16));
+                let mut k = 32;
                 while k < ml {
                     copy16(d.add(k), src.add(k));
                     k += 16;
                 }
             } else if off >= 8 {
-                let mut k = 0;
+                core::ptr::copy_nonoverlapping(src, d, 8);
+                core::ptr::copy_nonoverlapping(src.add(8), d.add(8), 8);
+                let mut k = 16;
                 while k < ml {
                     core::ptr::copy_nonoverlapping(src.add(k), d.add(k), 8);
                     k += 8;
@@ -508,7 +513,8 @@ unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqR
                 core::ptr::copy_nonoverlapping(m, d.add(4), 4);
                 // from here on the gap between output and source is >= 8
                 let m = m.add(8).sub(SUB_[off]);
-                let mut k = 8;
+                core::ptr::copy_nonoverlapping(m, d.add(8), 8);
+                let mut k = 16;
                 while k < ml {
                     core::ptr::copy_nonoverlapping(m.add(k - 8), d.add(k), 8);
                     k += 8;
@@ -572,7 +578,7 @@ unsafe fn copy16(dst: *mut u8, src: *const u8) {
 unsafe fn decode_block(body: &[u8], out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
     #[cfg(target_arch = "x86_64")]
     {
-        if std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("bmi1") {
+        if std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("bmi1") && std::is_x86_feature_detected!("lzcnt") {
             // SAFETY: the CPU supports the features enabled on this variant
             return unsafe { decode_block_bmi2(body, out, op0, total, window, st) };
         }
@@ -583,7 +589,7 @@ unsafe fn decode_block(body: &[u8], out: *mut u8, op0: usize, total: usize, wind
 /// Same code compiled with BMI1/BMI2, whose shift and bit-extract
 /// instructions shorten every bitstream read.
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "bmi1,bmi2")]
+#[target_feature(enable = "bmi1,bmi2,lzcnt")]
 #[inline(never)]
 unsafe fn decode_block_bmi2(body: &[u8], out: *mut u8, op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
     decode_block_impl::<true>(body, out, op0, total, window, st)
@@ -628,10 +634,13 @@ unsafe fn decode_block_impl<const BMI: bool>(body: &[u8], out: *mut u8, op0: usi
             let mut p = 0;
             if lmode <= 3 {
                 let lens = huff::read_lengths(s, &mut p, 256)?;
-                st.lit_tab = Some(DecTable::new(&lens)?);
+                match st.lit_tab.as_mut() {
+                    Some(t) => t.rebuild(&lens)?,
+                    None => st.lit_tab = Some(DecTable::new(&lens)?),
+                }
             }
             let t = st.lit_tab.as_ref().ok_or(Error::Corrupt("repeated table missing"))?;
-            huff::decode_literals_4(s, &mut p, n_lit, &mut lits[..], t)?;
+            huff::decode_literals_4::<BMI>(s, &mut p, n_lit, &mut lits[..], t)?;
             pos = end;
         }
         _ => return Err(Error::Corrupt("lit mode")),

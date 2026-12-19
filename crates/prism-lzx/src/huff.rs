@@ -281,7 +281,7 @@ pub fn read_lengths(data: &[u8], pos: &mut usize, alpha: usize) -> Result<Vec<u8
     Ok(lens)
 }
 
-/// Decode table: entry = symbol | (length << 8)... stored as u16 with sym in low 8 bits
+/// Literal decode table: entry = length | (symbol << 8), always 2^MAX_BITS entries.
 /// for alphabets up to 256.
 pub struct DecTable {
     pub lut: Vec<u16>,
@@ -291,9 +291,22 @@ pub struct DecTable {
 impl DecTable {
     pub fn new(lens: &[u8]) -> Result<DecTable, Error> {
         let max = check_lengths(lens)?;
-        let mut lut = vec![0u16; 1 << max];
-        fill_table(lens, max, &mut lut, |s, l| s as u16 | (l as u16) << 8);
+        // always the full 11-bit table, so the literal loop can mask with a
+        // constant; shorter codes simply repeat
+        let mut lut = vec![0u16; 1 << MAX_BITS];
+        fill_table(lens, max, &mut lut, |s, l| l as u16 | (s as u16) << 8);
         Ok(DecTable { lut, bits: max })
+    }
+
+    /// Rebuilds the table in place for new code lengths, keeping its storage.
+    pub fn rebuild(&mut self, lens: &[u8]) -> Result<(), Error> {
+        let max = check_lengths(lens)?;
+        if max == 0 {
+            self.lut.fill(0);
+        }
+        fill_table(lens, max, &mut self.lut, |s, l| l as u16 | (s as u16) << 8);
+        self.bits = max;
+        Ok(())
     }
 }
 
@@ -342,32 +355,63 @@ pub fn fill_table<T: Copy>(lens: &[u8], max: u32, dst: &mut [T], f: impl Fn(usiz
         }
         return;
     }
-    let mut cnt = [0u32; MAX_BITS as usize + 1];
+    // Canonical codes in (length, symbol) order fill the table read
+    // MSB-first from the start, each symbol a run of 2^(max - len) slots;
+    // the LSB-first table is that one with its index bit-reversed. Building
+    // it this way keeps every loop's trip count fixed per length, which the
+    // branch predictor follows (the per-symbol strided fill it replaces
+    // missed about once a symbol).
+    const MAXA: usize = 512;
+    assert!(lens.len() <= MAXA);
+    let mut cnt = [0u16; MAX_BITS as usize + 2];
     for &l in lens {
-        cnt[l as usize] += 1;
+        cnt[l as usize + 1] += 1;
     }
-    let mut next = [0u32; MAX_BITS as usize + 1];
-    let mut code = 0u32;
-    for l in 1..=MAX_BITS as usize {
-        code = (code + cnt[l - 1] * (l > 1) as u32) << 1;
-        next[l] = code;
+    for l in 1..cnt.len() {
+        cnt[l] += cnt[l - 1];
     }
-    for (s, &l) in lens.iter().enumerate() {
-        if l == 0 {
-            continue;
+    // cnt[l] is now where bucket l starts
+    let mut order = [0u16; MAXA];
+    for (sym, &l) in lens.iter().enumerate() {
+        let at = &mut cnt[l as usize];
+        order[*at as usize] = sym as u16;
+        *at += 1;
+    }
+    // after the scatter cnt[l] is where bucket l ends, so bucket l spans
+    // cnt[l - 1]..cnt[l]
+    let shift = MAX_BITS - max;
+    let mut pos = 0u32;
+    for l in 1..=max as usize {
+        let run = 1u32 << (max as usize - l);
+        for &sym in &order[cnt[l - 1] as usize..cnt[l] as usize] {
+            let v = f(sym as usize, l as u8);
+            for k in pos..pos + run {
+                let j = (REV[k as usize] >> shift) as usize;
+                // SAFETY: k < 2^max (the code is complete) so j < 2^max <= len
+                unsafe { *dst.get_unchecked_mut(j) = v };
+            }
+            pos += run;
         }
-        let c = next[l as usize];
-        next[l as usize] += 1;
-        let v = f(s, l);
-        let step = 1usize << l;
-        let mut j = ((c as u16).reverse_bits() >> (16 - l as u32)) as usize;
-        while j < dst.len() {
-            // SAFETY: j < dst.len()
-            unsafe { *dst.get_unchecked_mut(j) = v };
-            j += step;
-        }
+    }
+    debug_assert_eq!(pos, 1 << max);
+    let n = 1usize << max;
+    let mut j = n;
+    while j < dst.len() {
+        dst.copy_within(0..n, j);
+        j += n;
     }
 }
+
+/// Bit reversal of every MAX_BITS-bit index.
+static REV: [u16; 1 << MAX_BITS] = {
+    let mut t = [0u16; 1 << MAX_BITS];
+    let mut i = 0;
+    while i < t.len() {
+        t[i] = ((i as u16).reverse_bits() >> (16 - MAX_BITS)) as u16;
+        i += 1;
+    }
+    t
+};
 
 /// Encoder-side table.
 pub struct EncTable {
@@ -476,8 +520,66 @@ pub fn encode_literals_4(out: &mut Vec<u8>, lits: &[u8], lens: &[u8], with_table
     }
 }
 
+/// Symbols each stream decodes per 64-bit read in the fast loop (5 x 11 bits
+/// fits in the 57 bits a read guarantees after the sub-byte shift).
+const LIT_PER: usize = 5;
+
+/// Hot loop of `decode_literals_4`: `rounds` rounds of LIT_PER symbols for
+/// each of the four streams. `ab[s]` is the absolute bit address (byte
+/// address * 8 + bit) of stream s; stream s writes to `w + s*q`.
+/// Kept out of line so its few live values stay in registers.
+///
+/// SAFETY: every read at (ab>>3) for the rounds run must have 8 readable
+/// bytes, `lut` must hold 2048 entries and the outputs `rounds*LIT_PER`
+/// bytes at each of the four output offsets.
 #[inline(always)]
-pub fn decode_literals_4(data: &[u8], pos: &mut usize, n: usize, out: &mut [u8], t: &DecTable) -> Result<(), Error> {
+unsafe fn lit4_fast(lut: *const u16, w: *mut u8, q: usize, rounds: usize, ab: &mut [usize; 4]) {
+    let (mut a0, mut a1, mut a2, mut a3) = (ab[0], ab[1], ab[2], ab[3]);
+    let mut w = w;
+    let end = w.add(rounds * LIT_PER);
+    let (q1, q2, q3) = (q, 2 * q, 3 * q);
+    const TOP: u64 = 1 << 63;
+    macro_rules! stream {
+        ($a:ident, $off:expr) => {{
+            let sh = ($a & 7) as u32;
+            // marker bit just above the valid bits: lzcnt then counts the
+            // sub-byte shift plus every bit consumed below
+            let mut x = (core::ptr::read_unaligned(($a >> 3) as *const u64).to_le() >> sh) | (TOP >> sh);
+            for k in 0..LIT_PER {
+                // length in the low byte: the shift takes the entry as is
+                // (shift counts are masked to 6 bits), keeping the symbol
+                // extraction off the dependency chain
+                let e = *lut.add((x & 0x7ff) as usize);
+                *w.add($off + k) = (e >> 8) as u8;
+                x >>= (e & 63) as u32;
+            }
+            $a = ($a & !7) + x.leading_zeros() as usize;
+        }};
+    }
+    while w < end {
+        stream!(a0, 0);
+        stream!(a1, q1);
+        stream!(a2, q2);
+        stream!(a3, q3);
+        w = w.add(LIT_PER);
+    }
+    *ab = [a0, a1, a2, a3];
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "bmi1,bmi2,lzcnt")]
+#[inline(never)]
+unsafe fn lit4_fast_bmi2(lut: *const u16, w: *mut u8, q: usize, rounds: usize, ab: &mut [usize; 4]) {
+    lit4_fast(lut, w, q, rounds, ab)
+}
+
+#[inline(never)]
+unsafe fn lit4_fast_base(lut: *const u16, w: *mut u8, q: usize, rounds: usize, ab: &mut [usize; 4]) {
+    lit4_fast(lut, w, q, rounds, ab)
+}
+
+#[inline(always)]
+pub fn decode_literals_4<const BMI: bool>(data: &[u8], pos: &mut usize, n: usize, out: &mut [u8], t: &DecTable) -> Result<(), Error> {
     if out.len() < n {
         return Err(Error::Corrupt("literal buffer"));
     }
@@ -503,96 +605,62 @@ pub fn decode_literals_4(data: &[u8], pos: &mut usize, n: usize, out: &mut [u8],
     let q = (n + 3) / 4;
     let bounds: [(usize, usize); 4] = core::array::from_fn(|s| ((s * q).min(n), ((s + 1) * q).min(n)));
     if t.bits == 0 {
-        out[..n].fill(t.lut[0] as u8);
+        out[..n].fill((t.lut[0] >> 8) as u8);
         return Ok(());
     }
-    let mut r: [BitReader; 4] = core::array::from_fn(|s| BitReader::new(&data[starts[s]..starts[s] + sizes[s]]));
-    let lut = &t.lut[..];
-    let mask = (1u64 << t.bits) - 1;
-    let per = (56 / t.bits) as usize;
+    debug_assert!(t.lut.len() == 1 << MAX_BITS);
     let len3 = bounds[3].1 - bounds[3].0;
-    let mut i = 0usize; // index within each stream
-    let (o0, o1, o2, o3) = (bounds[0].0, bounds[1].0, bounds[2].0, bounds[3].0);
-    macro_rules! dec {
-        ($r:expr, $o:expr) => {{
-            let e = lut[($r.acc & mask) as usize];
-            out[$o] = e as u8;
-            let l = (e >> 8) as u32;
-            $r.acc >>= l;
-            $r.n -= l;
-        }};
-    }
-    if per >= 4 && len3 >= 4 {
-        // fast path: all four streams in registers, unchecked reads while
-        // every stream has 8 readable bytes left (streams 0..2 may read into
-        // the next stream's bytes, which is harmless; overruns are caught
-        // by in_bounds below)
-        let dp = data.as_ptr();
-        let dl = data.len();
-        let lp = lut.as_ptr();
-        let op = out.as_mut_ptr();
-        debug_assert!(lut.len() == 1 << t.bits);
-        let (mut a0, mut n0, mut p0) = (r[0].acc, r[0].n, r[0].pos + starts[0]);
-        let (mut a1, mut n1, mut p1) = (r[1].acc, r[1].n, r[1].pos + starts[1]);
-        let (mut a2, mut n2, mut p2) = (r[2].acc, r[2].n, r[2].pos + starts[2]);
-        let (mut a3, mut n3, mut p3) = (r[3].acc, r[3].n, r[3].pos + starts[3]);
-        macro_rules! rf {
-            ($a:ident, $n:ident, $p:ident) => {{
-                let v = unsafe { core::ptr::read_unaligned(dp.add($p) as *const u64) }.to_le();
-                $a |= v << $n;
-                $p += ((63 - $n) >> 3) as usize;
-                $n |= 56;
-            }};
-        }
-        macro_rules! d1 {
-            ($a:ident, $n:ident, $o:expr) => {{
-                let e = unsafe { *lp.add(($a & mask) as usize) };
-                unsafe { *op.add($o) = e as u8 };
-                let l = (e >> 8) as u32;
-                $a >>= l;
-                $n -= l;
-            }};
-        }
-        while i + 4 <= len3 && p0.max(p1).max(p2).max(p3) + 8 <= dl {
-            rf!(a0, n0, p0);
-            rf!(a1, n1, p1);
-            rf!(a2, n2, p2);
-            rf!(a3, n3, p3);
-            for k in 0..4 {
-                d1!(a0, n0, o0 + i + k);
-                d1!(a1, n1, o1 + i + k);
-                d1!(a2, n2, o2 + i + k);
-                d1!(a3, n3, o3 + i + k);
+    let dp = data.as_ptr() as usize;
+    let dl = data.len();
+    let mut i = 0usize; // symbols done in each stream
+    let mut ab: [usize; 4] = core::array::from_fn(|s| (dp + starts[s]) * 8);
+    if dl >= 8 && t.lut.len() == 1 << MAX_BITS {
+        // run the fast loop in batches: each batch takes as many rounds as
+        // every stream can run with 8 readable bytes at each read, assuming
+        // the worst case of LIT_PER * MAX_BITS bits a round; real codes are
+        // shorter, so a few batches cover nearly all of the stream
+        let lim = (dp + dl - 8) * 8;
+        let per_round = LIT_PER * MAX_BITS as usize;
+        loop {
+            let mut rounds = (len3 - i) / LIT_PER;
+            for &a in &ab {
+                rounds = rounds.min(if lim >= a { (lim - a) / per_round + 1 } else { 0 });
             }
-            i += 4;
-        }
-        r[0].acc = a0; r[0].n = n0; r[0].pos = p0 - starts[0];
-        r[1].acc = a1; r[1].n = n1; r[1].pos = p1 - starts[1];
-        r[2].acc = a2; r[2].n = n2; r[2].pos = p2 - starts[2];
-        r[3].acc = a3; r[3].n = n3; r[3].pos = p3 - starts[3];
-        while i + 4 <= len3 {
-            r[0].refill();
-            r[1].refill();
-            r[2].refill();
-            r[3].refill();
-            for k in 0..4 {
-                dec!(r[0], o0 + i + k);
-                dec!(r[1], o1 + i + k);
-                dec!(r[2], o2 + i + k);
-                dec!(r[3], o3 + i + k);
+            if rounds < 4 {
+                break;
             }
-            i += 4;
+            // SAFETY: reads stay within data by the bound above; stream s
+            // writes s*q + [i, i + rounds*LIT_PER), below s*q + len3 <= n.
+            let w = unsafe { out.as_mut_ptr().add(i) };
+            #[cfg(target_arch = "x86_64")]
+            if BMI {
+                // SAFETY: BMI is set only on CPUs with these features
+                unsafe { lit4_fast_bmi2(t.lut.as_ptr(), w, q, rounds, &mut ab) };
+            } else {
+                unsafe { lit4_fast_base(t.lut.as_ptr(), w, q, rounds, &mut ab) };
+            }
+            #[cfg(not(target_arch = "x86_64"))]
+            unsafe { lit4_fast_base(t.lut.as_ptr(), w, q, rounds, &mut ab) };
+            i += rounds * LIT_PER;
         }
     }
+    let lut = &t.lut[..];
     for s in 0..4 {
         let (a, b) = bounds[s];
+        let bit = ab[s] - (dp + starts[s]) * 8;
+        if bit > sizes[s] * 8 {
+            return Err(Error::Corrupt("literal stream overrun"));
+        }
+        let mut r = BitReader::at(&data[starts[s]..starts[s] + sizes[s]], bit);
         let mut j = a + i;
         while j < b {
-            r[s].refill();
-            dec!(r[s], j);
+            r.refill();
+            let e = lut[(r.acc & 0x7ff) as usize];
+            out[j] = (e >> 8) as u8;
+            r.consume((e & 63) as u32);
             j += 1;
         }
-        if !r[s].in_bounds() {
+        if !r.in_bounds() {
             return Err(Error::Corrupt("literal stream overrun"));
         }
     }
