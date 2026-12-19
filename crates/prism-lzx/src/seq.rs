@@ -60,16 +60,66 @@ pub fn of_code_dist(dist: u32) -> (u32, u32, u32) {
     (c + OF_REPS, eb, ev)
 }
 
-/// Joint command symbol: literal-length class (0..=14 direct, 15 escape)
-/// times match-length class (ml 3..=17 direct as 0..=14, 15 escape).
+/// Joint command symbol: literal-length class times match-length class.
 pub const CMD_ALPHA: usize = 256;
 pub const CMD_ESC: u32 = 15;
 
+/// Literal lengths from here on escape to the ll code; shorter ones are
+/// coded by their class in the command symbol, with the class's raw extra
+/// bits right after the command code in stream A. Raw bits instead of an
+/// escape keep the decoder's per-sequence branch predictable: escapes
+/// for every run of 15 or more missed about one sequence in ten at fast
+/// levels.
+pub const LL_ESC_MIN: u32 = 64;
+
+/// (base, extra bits) of literal-length classes 0..=14 (15 escapes).
+pub const LL_CLASS: [(u32, u32); 15] =
+    [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 0), (11, 0), (12, 2), (16, 4), (32, 5)];
+
+/// Literal-length class of `ll` (15 for an escape).
+#[inline(always)]
+pub fn ll_class(ll: u32) -> u32 {
+    if ll < 12 {
+        ll
+    } else if ll < 16 {
+        12
+    } else if ll < 32 {
+        13
+    } else if ll < LL_ESC_MIN {
+        14
+    } else {
+        CMD_ESC
+    }
+}
+
+/// Match lengths from here on escape to the ml code (in stream B); shorter
+/// ones are coded like literal lengths: a class in the command symbol and
+/// the class's raw extra bits in stream A, after the ll class's.
+pub const ML_ESC_MIN: u32 = 29;
+
+/// (base, extra bits) of match-length classes 0..=14 (15 escapes).
+pub const ML_CLASS: [(u32, u32); 15] =
+    [(3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 0), (11, 0), (12, 0), (13, 0), (14, 0), (15, 1), (17, 2), (21, 3)];
+
+/// Match-length class of `ml` (15 for an escape).
+#[inline(always)]
+pub fn ml_class(ml: u32) -> u32 {
+    if ml < 15 {
+        ml - MIN_MATCH
+    } else if ml < 17 {
+        12
+    } else if ml < 21 {
+        13
+    } else if ml < ML_ESC_MIN {
+        14
+    } else {
+        CMD_ESC
+    }
+}
+
 #[inline(always)]
 pub fn cmd_sym(ll: u32, ml: u32) -> u32 {
-    let l = ll.min(CMD_ESC);
-    let m = (ml - MIN_MATCH).min(CMD_ESC);
-    l * 16 + m
+    ll_class(ll) * 16 + ml_class(ml)
 }
 
 /// Offsets whose extra bits number at least this many code their low four

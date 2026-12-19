@@ -355,7 +355,7 @@ unsafe fn seqs_base<const SUB: bool, const PF: bool, const AL: bool>(r: &mut Seq
 /// # Safety
 /// The tables, literals and streams in `r` must be valid for the block, the
 /// streams padded with PAD readable bytes, the literal buffer must hold
-/// BLOCK_MAX + 16 bytes, and `outp` must have SLACK bytes of room past
+/// BLOCK_MAX + 32 bytes, and `outp` must have SLACK bytes of room past
 /// `block_end` with everything below `op` written.
 ///
 /// Literal positions are not checked per sequence: `lp` never exceeds the
@@ -397,27 +397,33 @@ unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqR
             if (ab > a_lim) | (bb > b_lim) | (cb > c_lim) {
                 return Err(Error::Corrupt("sequence stream overrun"));
             }
-            // at least 57 bits each; a sequence takes at most 39 bits from
+            // at least 57 bits each; a sequence takes at most 42 bits from
             // any stream
             let xa = peek!(pa, ab);
             let xc = peek!(pc, cb);
             let e = *cmdp.add((xa & TM) as usize);
             let eo = *ofp.add((xc & TM) as usize);
-            let clen = (e >> 16) as u64;
-            ab += clen;
+            // entry: ll class base | ml class base << 8 (0xff: escape) |
+            // code length << 16 | ll raw bits << 20 | ml raw bits << 23 |
+            // all three summed << 26
+            let clen = ((e >> 16) & 15) as u64;
+            let leb = ((e >> 20) & 7) as u64;
+            let meb = ((e >> 23) & 7) as u64;
             let cl = e & 0xff;
             let cm = (e >> 8) & 0xff;
-            let mut ll = cl as usize;
-            if cl == seq::CMD_ESC {
-                let (used, v) = ll_escape(xa >> clen, esc);
+            let xl = xa >> clen;
+            let mut ll = cl as usize + (xl & ((1u64 << leb) - 1)) as usize;
+            let mut ml = cm as usize + ((xl >> leb) & ((1u64 << meb) - 1)) as usize;
+            ab += (e >> 26) as u64;
+            if cl == 0xff {
+                let (used, v) = ll_escape(xa >> (e >> 26), esc);
                 ab += used;
                 ll = v;
             }
-            let mut ml = cm as usize + MIN_MATCH as usize;
             // stream B: the ml escape, then (with AL) the aligned low bits
-            let xb = if AL || cm == seq::CMD_ESC { peek!(pb, bb) } else { 0 };
+            let xb = if AL || cm == 0xff { peek!(pb, bb) } else { 0 };
             let mut ub = 0u64;
-            if cm == seq::CMD_ESC {
+            if cm == 0xff {
                 let (used, v) = ml_escape(xb, esc);
                 ub = used;
                 ml = v;
@@ -470,9 +476,12 @@ unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqR
             if SUB {
                 sub_lits(outp, d as usize - outp as usize, lit, ll, lrep);
             } else {
+                // 32 bytes up front, for the same reason as matches below:
+                // a run over 16 is common and random, over 32 much rarer
                 copy16(d, lit);
-                if ll > 16 {
-                    let mut k = 16;
+                copy16(d.add(16), lit.add(16));
+                if ll > 32 {
+                    let mut k = 32;
                     while k < ll {
                         copy16(d.add(k), lit.add(k));
                         k += 16;
@@ -655,7 +664,10 @@ unsafe fn decode_block_impl<const BMI: bool>(body: &[u8], out: *mut u8, op0: usi
         // one base pointer; the rarely used ll/ml escape tables stay as is.
         if let Some(c) = read_table(body, &mut pos, seq::CMD_ALPHA)? {
             huff::fill_table(&c.lens, c.max, &mut st.tab.cmd[..], |sym, len| {
-                (sym as u32 >> 4) | ((sym as u32 & 15) << 8) | ((len as u32) << 16)
+                let (lb, le) = seq::LL_CLASS.get(sym >> 4).copied().unwrap_or((0xff, 0));
+                let (mb, me) = seq::ML_CLASS.get(sym & 15).copied().unwrap_or((0xff, 0));
+                let len = len as u32;
+                lb | mb << 8 | len << 16 | le << 20 | me << 23 | (len + le + me) << 26
             });
             st.has_cmd = true;
         }

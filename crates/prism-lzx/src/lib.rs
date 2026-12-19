@@ -1,4 +1,4 @@
-//! Prism LZX (`.pzs` version 2): an LZ77 + Huffman stream codec built for
+//! Prism LZX (`.pzs` version 3): an LZ77 + Huffman stream codec built for
 //! fast, table-driven decoding.
 //!
 //! Frame:
@@ -34,7 +34,7 @@ impl core::fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
-pub const MAGIC: [u8; 4] = *b"PZS\x02";
+pub const MAGIC: [u8; 4] = *b"PZS\x03";
 pub const BLOCK_MAX: usize = 128 * 1024;
 pub const MIN_WINDOW_LOG: u8 = 10;
 pub const MAX_WINDOW_LOG: u8 = 30;

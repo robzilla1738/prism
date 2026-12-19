@@ -336,19 +336,22 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     for s in seqs {
         let cmd = seq::cmd_sym(s.ll, s.ml) as u8;
         hcmd[cmd as usize] += 1;
-        let (llc, lle, llv) = if s.ll >= seq::CMD_ESC {
+        // an escape's ll code and extra bits, or the class's raw bits
+        let (llc, lle, llv) = if s.ll >= seq::LL_ESC_MIN {
             let (c, e, v) = seq::ll_code(s.ll);
             hll[c as usize] += 1;
             (c, e, v)
         } else {
-            (0, 0, 0)
+            let (b, e) = seq::LL_CLASS[seq::ll_class(s.ll) as usize];
+            (0, e, s.ll - b)
         };
-        let (mlc, mle, mlv) = if s.ml - MIN_MATCH >= seq::CMD_ESC {
+        let (mlc, mle, mlv) = if s.ml >= seq::ML_ESC_MIN {
             let (c, e, v) = seq::ml_code(s.ml);
             hml[c as usize] += 1;
             (c, e, v)
         } else {
-            (0, 0, 0)
+            let (b, e) = seq::ML_CLASS[seq::ml_class(s.ml) as usize];
+            (0, e, s.ml - b)
         };
         let d = s.dist;
         let (ofc, ofe, ofv) = if d == reps[0] {
@@ -391,15 +394,15 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     }
     let use_al = hal.iter().any(|&c| c > 0);
     let tal = write_table(&mut out, &hal, &mut tabs.prev[T_AL], SEQ_MAX_BITS);
-    // Each stream gets at most 11 + 11 + 17 (A), 11 + 17 + 11 (B) or
-    // 11 + 26 (C) bits per sequence, so after a flush (< 8 bits left) one
-    // sequence always fits and every stream flushes once per sequence
-    // without a branch on the bit count. The aligned low offset bits go to
-    // B, not C, so the decoder's two offset table reads do not wait on
-    // each other.
+    // Each stream gets at most 11 + 5 + 11 + 15 (A: command, ml class
+    // bits, ll escape), 11 + 17 + 11 (B) or 11 + 30 (C) bits per sequence,
+    // so after a flush (< 8 bits left) one sequence always fits and every
+    // stream flushes once per sequence without a branch on the bit count.
+    // The aligned low offset bits go to B, not C, so the decoder's two
+    // offset table reads do not wait on each other.
     // Worst case per sequence: 41 bits in C (11-bit code and 30 extra
-    // bits when aligned bits are off), 39 in A and B, so 6 bytes each plus
-    // one 8-byte store of slack.
+    // bits when aligned bits are off), 42 in A, 39 in B, so 6 bytes each
+    // plus one 8-byte store of slack.
     let cap = seqs.len() * 6 + 16;
     if scratch.sbuf.len() < 3 * cap {
         scratch.sbuf.resize(3 * cap, 0);
@@ -413,12 +416,21 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     };
     let (pcmd, pll, pml, pof, pal) = (&tcmd.packed[..], &tll.packed[..], &tml.packed[..], &tof.packed[..], &tal.packed[..]);
     for (c, s) in codes.iter().zip(seqs) {
+        // stream A: command, the ll and ml classes' raw bits, then an ll
+        // escape; an ml escape goes to stream B
         wa.code(pcmd[c.cmd as usize]);
-        if s.ll >= seq::CMD_ESC {
+        let (lesc, mesc) = (s.ll >= seq::LL_ESC_MIN, s.ml >= seq::ML_ESC_MIN);
+        if !lesc {
+            wa.add(c.llv as u64, c.lle as u32);
+        }
+        if !mesc {
+            wa.add(c.mlv as u64, c.mle as u32);
+        }
+        if lesc {
             wa.code(pll[c.llc as usize]);
             wa.add(c.llv as u64, c.lle as u32);
         }
-        if s.ml - MIN_MATCH >= seq::CMD_ESC {
+        if mesc {
             wb.code(pml[c.mlc as usize]);
             wb.add(c.mlv as u64, c.mle as u32);
         }
