@@ -15,8 +15,8 @@ impl Params {
         let level = level.clamp(1, 22);
         let mut wlog: u8 = match level {
             1..=2 => 19,
-            3..=9 => 21,
-            10..=12 => 22,
+            3..=6 => 21,
+            7..=12 => 22,
             13..=17 => 23,
             18..=19 => 24,
             _ => 27,
@@ -854,12 +854,12 @@ impl<'a> Parser<'a> {
             3 => (Strategy::DFast, 17, 5, 16, 0),
             4 => (Strategy::DFast, 18, 5, 18, 0),
             // lazy levels: hash bits, bytes hashed, candidates, lazy steps
-            5 => (Strategy::Lazy, 18, 5, 4, 0),
-            6 => (Strategy::Lazy, 19, 5, 8, 0),
+            5 => (Strategy::Lazy, 19, 5, 4, 0),
+            6 => (Strategy::Lazy, 19, 5, 4, 1),
             7 => (Strategy::Lazy, 19, 5, 8, 1),
             8 => (Strategy::Lazy, 20, 5, 8, 1),
             9 => (Strategy::Lazy, 20, 5, 16, 1),
-            10 => (Strategy::Lazy, 21, 5, 16, 2),
+            10 => (Strategy::Lazy, 21, 5, 24, 2),
             11 => (Strategy::Lazy, 22, 5, 32, 2),
             12 => (Strategy::Lazy, 22, 5, 64, 2),
             _ => (Strategy::Opt, 20, 4, 0, 0),
