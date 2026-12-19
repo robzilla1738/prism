@@ -49,6 +49,7 @@ pub fn compress_with(data: &[u8], p: Params) -> Vec<u8> {
     write_varint(&mut out, data.len() as u64);
     let mut parser = crate::enc::Parser::new(data, p);
     let mut reps: [u32; 3] = [1, 4, 8];
+    let mut tabs = Tabs::default();
     if data.is_empty() {
         write_varint(&mut out, 4); // empty raw last block
         return out;
@@ -70,7 +71,8 @@ pub fn compress_with(data: &[u8], p: Params) -> Vec<u8> {
         seqs.clear();
         parser.parse(bs, be, &reps, &mut seqs);
         let saved = reps;
-        let body = encode_block(data, bs, be, &seqs, &mut reps);
+        let saved_tabs = tabs.clone();
+        let body = encode_block(data, bs, be, &seqs, &mut reps, &mut tabs);
         match body {
             Some(b) if b.len() < block.len() => {
                 write_varint(&mut out, ((b.len() as u64) << 3) | ((last as u64) << 2) | 2);
@@ -78,6 +80,7 @@ pub fn compress_with(data: &[u8], p: Params) -> Vec<u8> {
             }
             _ => {
                 reps = saved;
+                tabs = saved_tabs;
                 write_varint(&mut out, ((block.len() as u64) << 3) | ((last as u64) << 2));
                 out.extend_from_slice(block);
             }
@@ -101,29 +104,83 @@ fn align_min() -> u64 {
     std::env::var("PZ_AL").ok().and_then(|v| v.parse().ok()).unwrap_or(5)
 }
 
-fn write_table(out: &mut Vec<u8>, h: &[u32]) -> EncTable {
+/// Table state shared by consecutive compressed blocks: the lengths each
+/// table was last sent with (mode 0), which a later block may repeat (mode 3).
+#[derive(Clone, Default)]
+pub struct Tabs {
+    prev: [Option<Vec<u8>>; 6],
+}
+const T_LIT: usize = 0;
+const T_CMD: usize = 1;
+const T_LL: usize = 2;
+const T_ML: usize = 3;
+const T_OF: usize = 4;
+const T_AL: usize = 5;
+
+fn rep_tol() -> u64 {
+    std::env::var("PZ_RT").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+fn bits_with(h: &[u32], lens: &[u8]) -> Option<u64> {
+    let mut b = 0u64;
+    for (&c, &l) in h.iter().zip(lens) {
+        if c > 0 {
+            if l == 0 {
+                return None;
+            }
+            b += c as u64 * l as u64;
+        }
+    }
+    Some(b)
+}
+
+/// Picks fresh lengths or the previous table, whichever codes `h` in fewer
+/// bits counting the table header. Returns (lengths, repeat).
+fn choose(h: &[u32], prev: &Option<Vec<u8>>) -> (Vec<u8>, bool) {
+    let lens = huff::build_lengths(h, huff::MAX_BITS);
+    if let Some(p) = prev {
+        if let Some(pb) = bits_with(h, p) {
+            let mut hdr = Vec::new();
+            huff::write_lengths(&mut hdr, &lens);
+            let nb = bits_with(h, &lens).unwrap_or(u64::MAX) + hdr.len() as u64 * 8;
+            if pb * 1000 <= nb * (1000 + rep_tol()) {
+                return (p.clone(), true);
+            }
+        }
+    }
+    (lens, false)
+}
+
+fn write_table(out: &mut Vec<u8>, h: &[u32], prev: &mut Option<Vec<u8>>) -> EncTable {
     let used: Vec<usize> = (0..h.len()).filter(|&i| h[i] > 0).collect();
     if used.is_empty() {
         out.push(2);
+        *prev = None;
         return EncTable::from_lengths(vec![0u8; h.len()]);
     }
     if used.len() == 1 {
         out.push(1);
         out.push(used[0] as u8);
+        *prev = None;
         let mut lens = vec![0u8; h.len()];
         lens[used[0]] = 1;
         EncTable::from_lengths(lens)
     } else {
-        out.push(0);
-        let lens = huff::build_lengths(h, huff::MAX_BITS);
-        huff::write_lengths(out, &lens);
+        let (lens, rep) = choose(h, prev);
+        if rep {
+            out.push(3);
+        } else {
+            out.push(0);
+            huff::write_lengths(out, &lens);
+            *prev = Some(lens.clone());
+        }
         EncTable::from_lengths(lens)
     }
 }
 
 /// Encodes one block's literals and sequences. `reps` is updated to the
 /// decoder's state after the block.
-pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut [u32; 3]) -> Option<Vec<u8>> {
+pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut [u32; 3], tabs: &mut Tabs) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity((be - bs) / 2 + 64);
     write_varint(&mut out, (be - bs) as u64);
     // gather literals, and sub-literals (byte minus the byte at rep0)
@@ -154,9 +211,9 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     push(&mut lits, &mut subs, p, be, r[0] as usize);
     let (cl, cs) = (lit_cost(&lits), lit_cost(&subs));
     if cs + cs / 50 < cl {
-        encode_literals(&mut out, &subs, 3);
+        encode_literals(&mut out, &subs, 3, &mut tabs.prev[T_LIT]);
     } else {
-        encode_literals(&mut out, &lits, 2);
+        encode_literals(&mut out, &lits, 2, &mut tabs.prev[T_LIT]);
     }
     write_varint(&mut out, seqs.len() as u64);
     if seqs.is_empty() {
@@ -203,10 +260,10 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
     let hll = hist(seqs.iter().zip(&codes).filter(|(s, _)| s.ll >= seq::CMD_ESC).map(|(_, c)| c.llc as usize), seq::LL_ALPHA);
     let hml = hist(seqs.iter().zip(&codes).filter(|(s, _)| s.ml - MIN_MATCH >= seq::CMD_ESC).map(|(_, c)| c.mlc as usize), seq::ML_ALPHA);
     let hof = hist(codes.iter().map(|c| c.ofc as usize), seq::OF_ALPHA);
-    let tcmd = write_table(&mut out, &hcmd);
-    let tll = write_table(&mut out, &hll);
-    let tml = write_table(&mut out, &hml);
-    let tof = write_table(&mut out, &hof);
+    let tcmd = write_table(&mut out, &hcmd, &mut tabs.prev[T_CMD]);
+    let tll = write_table(&mut out, &hll, &mut tabs.prev[T_LL]);
+    let tml = write_table(&mut out, &hml, &mut tabs.prev[T_ML]);
+    let tof = write_table(&mut out, &hof, &mut tabs.prev[T_OF]);
     let mut hal = hist(codes.iter().filter(|c| c.ofe as u32 >= seq::ALIGN_BITS).map(|c| (c.ofv & 15) as usize), 16);
     // the aligned low-bits code costs a second table lookup per offset on
     // decode; use it only when it saves a meaningful amount
@@ -220,7 +277,7 @@ pub fn encode_block(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut 
         }
     }
     let use_al = hal.iter().any(|&c| c > 0);
-    let tal = write_table(&mut out, &hal);
+    let tal = write_table(&mut out, &hal, &mut tabs.prev[T_AL]);
     let mut wa = BitWriter::with_capacity(seqs.len() * 2 + 16);
     let mut wb = BitWriter::with_capacity(seqs.len() / 2 + 16);
     let mut wc = BitWriter::with_capacity(seqs.len() * 3 + 16);
@@ -260,7 +317,7 @@ fn lit_cost(lits: &[u8]) -> u64 {
     h.iter().zip(&lens).map(|(&c, &l)| c as u64 * l as u64).sum()
 }
 
-fn encode_literals(out: &mut Vec<u8>, lits: &[u8], huff_mode: u8) {
+fn encode_literals(out: &mut Vec<u8>, lits: &[u8], huff_mode: u8, prev: &mut Option<Vec<u8>>) {
     let n = lits.len();
     let raw = |out: &mut Vec<u8>| {
         out.push(0);
@@ -282,15 +339,18 @@ fn encode_literals(out: &mut Vec<u8>, lits: &[u8], huff_mode: u8) {
         out.push(lits[0]);
         return;
     }
-    let lens = huff::build_lengths(&h, huff::MAX_BITS);
+    let (lens, rep) = choose(&h, prev);
     let bits: u64 = h.iter().zip(&lens).map(|(&c, &l)| c as u64 * l as u64).sum();
-    let est = bits / 8 + 20 + used as u64 / 2;
+    let est = bits / 8 + 20 + if rep { 0 } else { used as u64 / 2 };
     if huff_mode == 2 && est >= n as u64 - n as u64 / 64 {
         return raw(out);
     }
     let mut sec = Vec::with_capacity(bits as usize / 8 + 300);
-    huff::encode_literals_4(&mut sec, lits, &lens);
-    out.push(huff_mode);
+    huff::encode_literals_4(&mut sec, lits, &lens, !rep);
+    if !rep {
+        *prev = Some(lens.clone());
+    }
+    out.push(if rep { huff_mode + 2 } else { huff_mode });
     write_varint(out, n as u64);
     write_varint(out, sec.len() as u64);
     out.extend_from_slice(&sec);
@@ -713,13 +773,14 @@ pub fn parse_blocks(data: &[u8], level: i32) -> Vec<(usize, usize, Vec<Seq>)> {
     let p = Params::for_level(level, data.len());
     let mut parser = Parser::new(data, p);
     let mut reps: [u32; 3] = [1, 4, 8];
+    let mut tabs = Tabs::default();
     let mut out = Vec::new();
     let mut bs = 0;
     while bs < data.len() {
         let be = (bs + BLOCK_MAX).min(data.len());
         let mut seqs = Vec::new();
         parser.parse(bs, be, &reps, &mut seqs);
-        let _ = encode_block(data, bs, be, &seqs, &mut reps);
+        let _ = encode_block(data, bs, be, &seqs, &mut reps, &mut tabs);
         out.push((bs, be, seqs));
         bs = be;
     }

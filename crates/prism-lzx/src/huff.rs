@@ -250,9 +250,11 @@ impl EncTable {
 
 /// Encodes a byte buffer as 4 interleaved Huffman streams. Writes the table,
 /// then three stream sizes, then the streams. Returns None if not worth it.
-pub fn encode_literals_4(out: &mut Vec<u8>, lits: &[u8], lens: &[u8]) {
+pub fn encode_literals_4(out: &mut Vec<u8>, lits: &[u8], lens: &[u8], with_table: bool) {
     let table = EncTable::from_lengths(lens.to_vec());
-    write_lengths(out, lens);
+    if with_table {
+        write_lengths(out, lens);
+    }
     let n = lits.len();
     let q = (n + 3) / 4;
     let mut streams = Vec::with_capacity(4);
@@ -273,12 +275,10 @@ pub fn encode_literals_4(out: &mut Vec<u8>, lits: &[u8], lens: &[u8]) {
     }
 }
 
-pub fn decode_literals_4(data: &[u8], pos: &mut usize, n: usize, out: &mut [u8]) -> Result<(), Error> {
+pub fn decode_literals_4(data: &[u8], pos: &mut usize, n: usize, out: &mut [u8], t: &DecTable) -> Result<(), Error> {
     if out.len() < n {
         return Err(Error::Corrupt("literal buffer"));
     }
-    let lens = read_lengths(data, pos, 256)?;
-    let t = DecTable::new(&lens)?;
     let mut sizes = [0usize; 4];
     for s in sizes.iter_mut().take(3) {
         *s = crate::read_varint(data, pos)? as usize;

@@ -44,6 +44,12 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
             v.extend(seq::code_table(seq::OF_DIRECT, seq::OF_ALPHA - seq::OF_REPS as usize));
             v
         },
+        lit_tab: None,
+        c_cmd: None,
+        c_ll: None,
+        c_ml: None,
+        c_of: None,
+        c_al: None,
     };
     loop {
         let hdr = read_varint(data, &mut pos)?;
@@ -98,6 +104,13 @@ struct State {
     ll_base: Vec<(u32, u8)>,
     ml_base: Vec<(u32, u8)>,
     of_base: Vec<(u32, u8)>,
+    // tables of the last block that sent each one (table mode 3 repeats them)
+    lit_tab: Option<DecTable>,
+    c_cmd: Option<(Vec<(u8, u8, u8)>, u32)>,
+    c_ll: Option<(Vec<Fused>, u32)>,
+    c_ml: Option<(Vec<Fused>, u32)>,
+    c_of: Option<(Vec<Fused>, u32, bool)>,
+    c_al: Option<(DecTable, bool)>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -130,13 +143,13 @@ fn fuse(t: &DecTable, bases: &[(u32, u8)], add: u32, is_of: bool, max_eb: u8) ->
         .collect()
 }
 
-fn read_table(body: &[u8], pos: &mut usize, alpha: usize) -> Result<DecTable, Error> {
+fn read_table(body: &[u8], pos: &mut usize, alpha: usize) -> Result<Option<DecTable>, Error> {
     let mode = *body.get(*pos).ok_or(Error::Corrupt("table mode"))?;
     *pos += 1;
     match mode {
         0 => {
             let lens = huff::read_lengths(body, pos, alpha)?;
-            DecTable::new(&lens)
+            DecTable::new(&lens).map(Some)
         }
         1 => {
             let s = *body.get(*pos).ok_or(Error::Corrupt("table"))? as usize;
@@ -144,9 +157,10 @@ fn read_table(body: &[u8], pos: &mut usize, alpha: usize) -> Result<DecTable, Er
             if s >= alpha {
                 return Err(Error::Corrupt("table symbol"));
             }
-            Ok(DecTable { lut: vec![s as u16], bits: 0 })
+            Ok(Some(DecTable { lut: vec![s as u16], bits: 0 }))
         }
-        2 => Ok(DecTable { lut: vec![0], bits: 0 }),
+        2 => Ok(Some(DecTable { lut: vec![0], bits: 0 })),
+        3 => Ok(None),
         _ => Err(Error::Corrupt("table mode")),
     }
 }
@@ -226,34 +240,57 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
             lits[..n_lit].fill(b);
             pos += 1;
         }
-        2 | 3 => {
+        2..=5 => {
             let sec = read_varint(body, &mut pos)? as usize;
             let end = pos.checked_add(sec).filter(|&e| e <= body.len()).ok_or(Error::Corrupt("literal section"))?;
+            let s = &body[pos..end];
             let mut p = 0;
-            huff::decode_literals_4(&body[pos..end], &mut p, n_lit, &mut lits[..])?;
+            if lmode <= 3 {
+                let lens = huff::read_lengths(s, &mut p, 256)?;
+                st.lit_tab = Some(DecTable::new(&lens)?);
+            }
+            let t = st.lit_tab.as_ref().ok_or(Error::Corrupt("repeated table missing"))?;
+            huff::decode_literals_4(s, &mut p, n_lit, &mut lits[..], t)?;
             pos = end;
         }
         _ => return Err(Error::Corrupt("lit mode")),
     }
-    let sub = lmode == 3;
+    let sub = lmode == 3 || lmode == 5;
     let nseq = read_varint(body, &mut pos)? as usize;
     let mut op = op0;
     let mut lp = 0usize;
     if nseq > 0 {
-        let tcmd = read_table(body, &mut pos, seq::CMD_ALPHA)?;
-        let tll = read_table(body, &mut pos, seq::LL_ALPHA)?;
-        let tml = read_table(body, &mut pos, seq::ML_ALPHA)?;
-        let tof = read_table(body, &mut pos, seq::OF_ALPHA)?;
+        macro_rules! table {
+            ($slot:ident, $alpha:expr, |$t:ident| $build:expr) => {{
+                if let Some($t) = read_table(body, &mut pos, $alpha)? {
+                    st.$slot = Some($build);
+                }
+                st.$slot.as_ref().ok_or(Error::Corrupt("repeated table missing"))?
+            }};
+        }
+        let (fcmd, cmd_bits) = table!(c_cmd, seq::CMD_ALPHA, |t| (
+            t.lut.iter().map(|&e| (((e & 0xff) >> 4) as u8, (e & 15) as u8, (e >> 8) as u8)).collect::<Vec<_>>(),
+            t.bits
+        ));
+        let fcmdp = fcmd.as_ptr();
+        let cmdm = (1u64 << cmd_bits) - 1;
+        let (fll, ll_bits) = table!(c_ll, seq::LL_ALPHA, |t| (fuse(&t, &st.ll_base, 0, false, 16), t.bits));
+        let (fml, ml_bits) = table!(c_ml, seq::ML_ALPHA, |t| (fuse(&t, &st.ml_base, MIN_MATCH, false, 16), t.bits));
+        let (fof, of_bits, pf) = table!(c_of, seq::OF_ALPHA, |t| {
+            // prefetch pipeline only pays when many matches reach far back
+            let far = t.lut.iter().filter(|&&e| {
+                let c = (e & 0xff) as usize;
+                c >= seq::OF_REPS as usize && st.of_base[c].0 >= LONG_OFF
+            }).count();
+            (fuse(&t, &st.of_base, 0, true, 28), t.bits, far * 256 >= t.lut.len() * long_share())
+        });
+        let pf = *pf;
+        // an empty align table means offsets carry their low bits raw
         let tal_empty = body.get(pos) == Some(&2);
-        let tal = read_table(body, &mut pos, 16)?;
+        let (tal, al) = table!(c_al, 16, |t| (t, !tal_empty));
+        let al = *al;
         let alm = (1u64 << tal.bits) - 1;
         let alp = tal.lut.as_ptr();
-        let fll = fuse(&tll, &st.ll_base, 0, false, 16);
-        let fcmd: Vec<(u8, u8, u8)> = tcmd.lut.iter().map(|&e| (((e & 0xff) >> 4) as u8, (e & 15) as u8, (e >> 8) as u8)).collect();
-        let fcmdp = fcmd.as_ptr();
-        let cmdm = (1u64 << tcmd.bits) - 1;
-        let fml = fuse(&tml, &st.ml_base, MIN_MATCH, false, 16);
-        let fof = fuse(&tof, &st.of_base, 0, true, 28);
         // three independent bitstreams (ll, ml, of), copied with padding so
         // refills never branch on the end
         let la = read_varint(body, &mut pos)? as usize;
@@ -273,7 +310,7 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
         st.sbuf.resize(la + lb + lc + 3 * PAD, 0);
         let sp = st.sbuf.as_ptr();
         let (ea, eb_, ec) = (la, la + PAD + lb, la + lb + 2 * PAD + lc);
-        let (llm, mlm, ofm) = ((1u64 << tll.bits) - 1, (1u64 << tml.bits) - 1, (1u64 << tof.bits) - 1);
+        let (llm, mlm, ofm) = ((1u64 << ll_bits) - 1, (1u64 << ml_bits) - 1, (1u64 << of_bits) - 1);
         let mut reps = st.reps;
         let outp = out.as_mut_ptr();
         let litp = st.lits.as_ptr();
@@ -460,14 +497,6 @@ fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: u
         }
             };
         }
-        // prefetch pipeline only pays when many matches reach far back
-        let far = tof.lut.iter().filter(|&&e| {
-            let c = (e & 0xff) as usize;
-            c >= seq::OF_REPS as usize && st.of_base[c].0 >= LONG_OFF
-        }).count();
-        let pf = far * 256 >= tof.lut.len() * long_share();
-        // an empty align table means offsets carry their low bits raw
-        let al = !(tal.bits == 0 && tal.lut[0] == 0 && tal_empty);
         macro_rules! by_al {
             ($s:expr, $p:expr) => {
                 if al { seq_loop!($s, $p, true); } else { seq_loop!($s, $p, false); }
