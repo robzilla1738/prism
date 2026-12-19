@@ -467,8 +467,15 @@ fn read64(d: &[u8], p: usize) -> u64 {
 pub fn count(d: &[u8], a: usize, b: usize, limit: usize) -> usize {
     let mut n = 0;
     let max = limit.saturating_sub(b);
+    // every read below ends at or before b + max = limit (or below it for
+    // a < b), so this one check covers them all
+    assert!(limit <= d.len() && a < b);
     while n + 8 <= max {
-        let x = read64(d, a + n) ^ read64(d, b + n);
+        // SAFETY: a + n + 8 < b + n + 8 <= b + max <= limit <= d.len()
+        let x = unsafe {
+            core::ptr::read_unaligned(d.as_ptr().add(a + n) as *const u64) ^ core::ptr::read_unaligned(d.as_ptr().add(b + n) as *const u64)
+        }
+        .to_le();
         if x != 0 {
             return n + (x.trailing_zeros() / 8) as usize;
         }
@@ -606,11 +613,29 @@ impl<'a> Parser<'a> {
         let (hb, mls) = (self.hash_bits, self.mls);
         let window = self.window;
         let head = &mut self.head[..];
+        // Every position read below is < ilimit + 8 <= d.len() (ilimit is
+        // at most d.len() - 8, candidates and rep sources lie below the
+        // current position), and every hash is < 2^hb <= head.len(); the
+        // asserts make that hold for the unchecked accesses (each SAFETY
+        // note on an `unsafe` below refers to this).
+        assert!(ilimit + 8 <= d.len() && head.len() >= 1usize << hb && hb <= 32);
+        #[inline(always)]
+        unsafe fn r32(d: &[u8], p: usize) -> u32 {
+            debug_assert!(p + 4 <= d.len());
+            // SAFETY: the caller keeps p + 4 <= d.len()
+            unsafe { core::ptr::read_unaligned(d.as_ptr().add(p) as *const u32) }.to_le()
+        }
+        #[inline(always)]
+        unsafe fn r64(d: &[u8], p: usize) -> u64 {
+            debug_assert!(p + 8 <= d.len());
+            // SAFETY: the caller keeps p + 8 <= d.len()
+            unsafe { core::ptr::read_unaligned(d.as_ptr().add(p) as *const u64) }.to_le()
+        }
         // Two-position pipeline: the candidate for the next position is
         // loaded before the current one is checked, so the two hash-table
         // misses overlap.
         let mut ip0 = bs + (bs == 0) as usize;
-        let mut h0 = hash(read64(d, ip0), hb, mls);
+        let mut h0 = hash(unsafe { r64(d, ip0) }, hb, mls);
         let mut c0 = head[h0] as usize;
         'outer: while ip0 + 1 < ilimit {
             let step = 1 + ((ip0 - anchor) >> 7);
@@ -618,15 +643,17 @@ impl<'a> Parser<'a> {
             if ip1 >= ilimit {
                 break;
             }
-            let h1 = hash(read64(d, ip1), hb, mls);
-            let c1 = head[h1] as usize;
-            head[h0] = ip0 as u32;
+            let h1 = hash(unsafe { r64(d, ip1) }, hb, mls);
+            // SAFETY: h1 < 2^hb <= head.len()
+            let c1 = unsafe { *head.get_unchecked(h1) } as usize;
+            // SAFETY: h0 < 2^hb <= head.len()
+            unsafe { *head.get_unchecked_mut(h0) = ip0 as u32 };
             let (mstart, ml, dist);
-            if rep0 <= ip0 + 1 && read32(d, ip0 + 1) == read32(d, ip0 + 1 - rep0) {
+            if rep0 <= ip0 + 1 && unsafe { r32(d, ip0 + 1) } == unsafe { r32(d, ip0 + 1 - rep0) } {
                 mstart = ip0 + 1;
                 ml = 4 + count(d, mstart + 4 - rep0, mstart + 4, be);
                 dist = rep0;
-            } else if c0 < ip0 && ip0 - c0 <= window && read32(d, c0) == read32(d, ip0) {
+            } else if c0 < ip0 && ip0 - c0 <= window && unsafe { r32(d, c0) } == unsafe { r32(d, ip0) } {
                 let (mut ms, mut src) = (ip0, c0);
                 let mut l = 4 + count(d, c0 + 4, ip0 + 4, be);
                 while ms > anchor && src > 0 && d[ms - 1] == d[src - 1] {
@@ -650,8 +677,8 @@ impl<'a> Parser<'a> {
             anchor = ip;
             if ip < ilimit {
                 let p2 = ip - 2;
-                head[hash(read64(d, p2), hb, mls)] = p2 as u32;
-                while ip < ilimit && rep1 <= ip && read32(d, ip) == read32(d, ip - rep1) {
+                head[hash(unsafe { r64(d, p2) }, hb, mls)] = p2 as u32;
+                while ip < ilimit && rep1 <= ip && unsafe { r32(d, ip) } == unsafe { r32(d, ip - rep1) } {
                     let l = 4 + count(d, ip + 4 - rep1, ip + 4, be);
                     core::mem::swap(&mut rep0, &mut rep1);
                     seqs.push(Seq { ll: 0, ml: l as u32, dist: rep0 as u32 });
@@ -663,7 +690,7 @@ impl<'a> Parser<'a> {
                 break 'outer;
             }
             ip0 = ip;
-            h0 = hash(read64(d, ip0), hb, mls);
+            h0 = hash(unsafe { r64(d, ip0) }, hb, mls);
             c0 = head[h0] as usize;
         }
     }
@@ -761,12 +788,9 @@ impl<'a> Parser<'a> {
         let mut m = if s == 0 { m } else { ((m >> s) | (m << (r - s))) & full };
         let lowest = ip.saturating_sub(self.window);
         let mut best = (0usize, 0usize);
-        // Collect the candidates first and prefetch their data, so the
-        // window cache misses overlap instead of following one another.
-        let mut cands = [0u32; 64];
-        let mut nc = 0usize;
-        let depth = self.depth.min(64);
-        while m != 0 && nc < depth {
+        let mut n = self.depth;
+        assert!(be <= d.len());
+        while m != 0 && n > 0 {
             let j = 63 - m.leading_zeros() as usize;
             m &= !(1u64 << j);
             let slot = base + ((j + s) & (r - 1));
@@ -774,18 +798,10 @@ impl<'a> Parser<'a> {
             if cand >= ip || cand < lowest {
                 continue;
             }
-            #[cfg(target_arch = "x86_64")]
-            // SAFETY: prefetch of an in-bounds address (cand < ip < d.len())
-            unsafe {
-                core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(d.as_ptr().add(cand) as *const i8)
-            };
-            cands[nc] = cand as u32;
-            nc += 1;
-        }
-        for &cand in &cands[..nc] {
-            let cand = cand as usize;
+            n -= 1;
             let bl = best.0;
-            if ip + bl < be && d[cand + bl] == d[ip + bl] {
+            // SAFETY: cand < ip and ip + bl < be <= d.len()
+            if ip + bl < be && unsafe { *d.get_unchecked(cand + bl) == *d.get_unchecked(ip + bl) } {
                 let l = count(d, cand, ip, be);
                 if l > bl {
                     best = (l, ip - cand);
