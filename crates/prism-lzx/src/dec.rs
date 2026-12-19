@@ -213,8 +213,33 @@ unsafe fn copy16(dst: *mut u8, src: *const u8) {
     core::ptr::copy_nonoverlapping(src, dst, 16);
 }
 
-#[inline(never)]
 fn decode_block(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::is_x86_feature_detected!("bmi2") && std::is_x86_feature_detected!("bmi1") {
+            // SAFETY: the CPU supports the features enabled on this variant
+            return unsafe { decode_block_bmi2(body, out, op0, total, window, st) };
+        }
+    }
+    decode_block_base(body, out, op0, total, window, st)
+}
+
+/// Same code compiled with BMI1/BMI2, whose shift and bit-extract
+/// instructions shorten every bitstream read.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "bmi1,bmi2")]
+#[inline(never)]
+unsafe fn decode_block_bmi2(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
+    decode_block_impl(body, out, op0, total, window, st)
+}
+
+#[inline(never)]
+fn decode_block_base(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
+    decode_block_impl(body, out, op0, total, window, st)
+}
+
+#[inline(always)]
+fn decode_block_impl(body: &[u8], out: &mut [u8], op0: usize, total: usize, window: usize, st: &mut State) -> Result<usize, Error> {
     let mut pos = 0usize;
     let raw_size = read_varint(body, &mut pos)? as usize;
     if raw_size == 0 || raw_size > BLOCK_MAX || op0 + raw_size > total {

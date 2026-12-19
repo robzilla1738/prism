@@ -275,6 +275,7 @@ pub fn encode_literals_4(out: &mut Vec<u8>, lits: &[u8], lens: &[u8], with_table
     }
 }
 
+#[inline(always)]
 pub fn decode_literals_4(data: &[u8], pos: &mut usize, n: usize, out: &mut [u8], t: &DecTable) -> Result<(), Error> {
     if out.len() < n {
         return Err(Error::Corrupt("literal buffer"));
