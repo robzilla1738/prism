@@ -6,6 +6,8 @@ We requested the [first five 15-minute rainfall measures](https://environment.da
 
 For each measure we requested all of calendar year 2024, sorted by dateTime, with a limit of 40,000 rows. The [manifest](manifest.tsv) pins the five URLs and SHA-256 digests because discovery order and historical records can change. Two downloads matched byte for byte. Each benchmark input is the complete CSV response, including the header, repeated measure URI, timestamps, dates, rainfall totals in millimetres, completeness, quality and qcode. Repeated metadata and frequent zeros contribute to compression. Results describe whole CSV exports and cannot establish compression of numeric readings alone.
 
+The development and holdout labels refer to the [original table experiment](README.md). All five files were already known in the [later speed study](../speed/METHOD.md). They do not constitute a fresh holdout for that study.
+
 ## Source checks
 
 All five files contain 35,136 records plus the header. Each has a numeric value every 15 minutes from January 1 at 00:00 through December 31 at 23:45. We retained all flags. The Incomplete column counts a separate field that can overlap any quality category.
@@ -28,7 +30,10 @@ from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 
-files = sorted(Path("target/field-fresh").glob("rain-*.csv"))
+with Path("lab/realworld/production/manifest.tsv").open() as manifest:
+    files = [Path("target/field-fresh") / row["file"]
+             for row in csv.DictReader(manifest, delimiter="\t")
+             if row["file"].startswith("rain-")]
 assert len(files) == 5
 for path in files:
     with path.open(newline="") as source:

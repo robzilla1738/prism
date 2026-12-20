@@ -1,6 +1,8 @@
-# Prism LZX on Apple M5 Max
+# Historical PZS v3 LZX measurements on Apple M5 Max
 
 December 20, 2026 · macOS 27.2.1 · Rust 1.100.0 · Zstandard 1.6.0 · Brotli 1.2.1
+
+These results were published in [3a3e260](https://github.com/robzilla1738/prism/tree/3a3e260). They measure the standalone LZX codec exposed by `prism compress --lzx`. Separate studies cover [web text](text/README.md), [table speed](speed/METHOD.md) and [raster prediction](nontable/SOURCES.md).
 
 ## What changed
 
@@ -76,8 +78,7 @@ bandwidth or browser page load times.
 LZX 9 saved 8,997 bytes over Zstandard 9 but encoded more slowly. At level
 19 Zstandard beat LZX on both size and encoding speed. Raising LZX from
 19 to 22 saved only 719 bytes. LZX 22 was still 4.60% larger than Brotli 11.
-The priority for web use is to reduce that gap on held-out sites and to
-measure small responses separately.
+The subsequent [text preset](text/README.md) cut total bytes below Brotli 11 on this development set but used more on a six-file holdout.
 
 | Codec | Bytes | Encode MB/s | Decode MB/s |
 |---|---:|---:|---:|
@@ -99,7 +100,7 @@ measure small responses separately.
 ## Reproduce
 
 Use Bash with Rust, Python 3.9+, curl, unzip, shasum, pkg-config and the
-native Zstandard and Brotli development libraries. Run from the repo root.
+native Zstandard and Brotli development libraries. Run from the repo root. The script builds the local checkout. Use the linked revision for the original study.
 
 ```sh
 bash lab/realworld/run_lzx.sh

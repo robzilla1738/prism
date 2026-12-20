@@ -1,4 +1,6 @@
-# PZS v4 text measurements
+# PZS v4 web text measurements
+
+The [published run](https://github.com/robzilla1738/prism/tree/3a3e260) measures `--text` on separate web files. For other workloads see [table speed](../speed/METHOD.md) and [raster prediction](../nontable/SOURCES.md).
 
 The text preset closed the original 4.60% size gap on the eight-file development set. It won on total bytes by 0.96%. **Only the largest file was smaller than Brotli 11.** On a separate six-file set chosen before measuring it, Prism used 1.82% more bytes than Brotli 11.
 
@@ -15,7 +17,7 @@ Apple M5 Max, macOS 27.2.1, rustc 1.100.0. Each file is compressed independently
 | Holdout | LZX 22 | 477,174 | 2.9 | 2,438.1 |
 | Holdout | Brotli 11 | 445,167 | 1.2 | 1,142.2 |
 
-The extra expansion pass costs decode speed versus LZX 22. The original LZX mode remains available. The earlier [LZX benchmark](../LZX.md) used an older parser. The table above compares both presets in the same build.
+The extra expansion pass costs decode speed versus LZX 22. The original LZX mode remains available. The [LZX study](../LZX.md) recorded the same LZX 22 byte count in a separate run. The table above compares both presets in the same build.
 
 [Development times](web.csv) · [Holdout times](hold.csv) · [Development sizes](web-files.csv) · [Holdout sizes](hold-files.csv)
 
@@ -49,7 +51,7 @@ The WHATWG source accounts for 8,180,039 of 12,842,521 input bytes in the develo
 
 ## Reproduce
 
-From the repository root run `bash lab/realworld/text/run.sh`. The script needs rustc, Python 3.9+, curl, shasum, pkg-config, and the Brotli and Zstandard development libraries. It verifies the [original inputs](../web_assets_sources.txt) and [held-out inputs](holdout.txt) by SHA-256. A changed download fails the run. Results go under target in a fresh directory.
+The script measures the checkout you run it from. To repeat the original build, use the linked revision. From the repository root run `bash lab/realworld/text/run.sh`. The script needs rustc, Python 3.9+, curl, shasum, pkg-config, and the Brotli and Zstandard development libraries. It verifies the [original inputs](../web_assets_sources.txt) and [held-out inputs](holdout.txt) by SHA-256. A changed download fails the run. Results go under target in a fresh directory.
 
 The [harness](../compare.rs) uses native Brotli 1.2.1, quality 11, generic mode, 24-bit window. It rotates order over one warmup and three measured rounds. All three codecs run in memory, including allocation and dictionary construction. Every decode must match every input byte. Verification and disk I/O are outside the timers. Times are medians on a shared machine with no CPU pinning. The preset name `text:22` identifies the internal LZX level. The CLI exposes only `--text`.
 

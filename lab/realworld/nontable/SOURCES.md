@@ -23,13 +23,13 @@ From the repository root, run the shared fetcher with this manifest. The command
 python3 lab/realworld/production/fetch.py target/nontable --manifest lab/realworld/nontable/manifest.tsv
 ```
 
-## Results
+## Results for the [3333554 raster preset](https://github.com/robzilla1738/prism/tree/3333554)
 
 The [full report](results/summary.md) includes [raw timings](results/raw) and [versions](results/environment.txt). The opt-in raster preset compresses the original with LZX 6. On a supported image it also splits color planes, predicts neighboring values and compresses the residuals with LZX 6. Both passes and the size decision count toward encode time. It uses ordinary LZX when smaller or tied and on unsupported files. The text, executable and PNG are fallback controls.
 
-On Apple M5 Max, the preset reduced four of five raw images versus ordinary LZX 6. On the held-out `testorig.ppm`, the full frame was 44,636 bytes versus 81,352 for Zstandard 3. Prism encoded that file at 33 MB/s versus 342 MB/s for Zstandard 3. Across all eight files, seven outputs were smaller than Zstandard 3. Zstandard 3 encoded all eight faster. None achieved simultaneous 10× size and encoding gains against any tested baseline.
+On Apple M5 Max, the preset reduced four of five raw images versus ordinary LZX 6. On the held-out `testorig.ppm`, the full frame was 44,636 bytes versus 81,352 for Zstandard 3. Prism encoded that file at 33 MB/s versus 342 MB/s for Zstandard 3. Across all eight files, seven outputs were smaller than Zstandard 3. Zstandard 3 encoded all eight faster. Against Brotli 11, Prism encoded faster on all eight files but produced smaller output on only three. None achieved simultaneous 10× size and encoding gains against any tested baseline. The [table speed study](../speed/METHOD.md) covers a different preset and workload.
 
-Use the [production protocol](../production/README.md) with a fresh output directory. The empty third argument selects every manifest entry. All seven codecs get one warmup and three measured rounds per file with byte verification on every decode.
+Use the [production protocol](../production/README.md) with a fresh output directory and the raster option below. This measures the current checkout. The empty third argument selects every manifest entry. All seven codecs get one warmup and three measured rounds per file with byte verification on every decode.
 
 ```sh
 bash lab/realworld/production/run.sh target/image-run target/nontable '' --raster

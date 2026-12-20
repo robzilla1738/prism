@@ -4,6 +4,12 @@ From the repository root, run `python3 lab/realworld/production/fetch.py target/
 
 The repository contains the download instructions and hashes. The original data stays under `target/`. Each input is a complete published file or a complete API response for the stated query. Headers, encoding markers, missing values, row order, whitespace and line endings are preserved. Different stations or products from a single provider share a format, so they do not count as separate independent data sources.
 
+The [original benchmark](README.md) used all 18 files below. The [speed follow-up](../speed/METHOD.md) reuses them and adds six files from three more NOAA stations with a [separate manifest](../speed/manifest.tsv).
+
+## Environment Agency rainfall
+
+The [five 2024 gauge exports](RAIN.md) contain 15-minute rainfall readings, timestamps, measure identifiers and quality flags. The source notes include station selection, record counts and licence attribution.
+
 ## Public transit schedules
 
 The French national transport portal archives the following feeds under [Licence Ouverte 2.0](https://ia.numerique.gouv.fr/licence-ouverte-open-licence/). Both inputs are full GTFS `stop_times.txt` members renamed to `.csv`. These records describe scheduled service, not vehicle tracking.
@@ -39,7 +45,7 @@ These are US federal data products. [NOAA's public information guidance](https:/
 | [8771450, Galveston Pier 21, TX](https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/8771450.json) | Verified (`v`) |
 | [9414290, San Francisco, CA](https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/9414290.json) | Preliminary (`p`) |
 
-# Toronto airport hourly weather, 2024
+## Toronto airport hourly weather, 2024
 
 Environment and Climate Change Canada publishes [hourly National Climate Archive observations](https://api.weather.gc.ca/collections/climate-hourly?f=html) through MSC GeoMet. We chose [Toronto Pearson airport](https://climate.weather.gc.ca/climate_normals/results_1991_2020_e.html?climate_id=6158731), station TORONTO INTL A (6158731), for a separate provider and schema after the codec was frozen. We did no compression screening.
 
@@ -47,7 +53,7 @@ The [manifest](manifest.tsv) gives the exact URL and SHA-256 digest. The request
 
 The 41-column CSV is 2,177,421 bytes. This example tests one station and year. Historical observations may be revised, so check the digest before comparing results.
 
-# Montréal–Trudeau hourly weather, 2024
+## Montréal–Trudeau hourly weather, 2024
 
 After reviewing Toronto results, we selected [Montréal–Trudeau](https://climate.weather.gc.ca/climate_normals/results_1991_2020_e.html?climate_id=7025251) as a second airport before measuring compression on this file. This checks transfer to another station within the same provider and schema. Toronto is development data for this comparison.
 

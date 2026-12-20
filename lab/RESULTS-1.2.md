@@ -1,22 +1,20 @@
-# Prism 1.2 (branch `headline-improvements`): measured results
+# Historical Prism 1.2 measurements
 
-Every number below was measured on this branch, with every round trip
-checked byte for byte. Losses are listed next to wins. Machine: 4-vCPU
+This is the [ae31bef report](https://github.com/robzilla1738/prism/tree/ae31bef) from the `headline-improvements` branch. Its streaming tests use the original block codec. Separate studies cover [LZX](realworld/LZX.md), [web text](realworld/text/README.md), [table speed](realworld/speed/METHOD.md) and [raster prediction](realworld/nontable/SOURCES.md). The version and test counts below describe the historical checkout. Some external inputs and profiling experiments were never archived, so the report cannot be reproduced in full.
+
+The original run used a 4-vCPU
 Intel Xeon 2.1 GHz cloud VM, rustc 1.97.0, gzip 1.12, zstd 1.5.5,
 Brotli 1.1.0, xz 5.4.5, restic installed from the distribution. Timings
 are wall clock including file IO.
 
-Short version:
+## Summary of the historical run
 
-- **Vault** now stores edited Office and PDF files as small deltas. On a
+- **Vault** stored edited Office and PDF files as small deltas. On a
   20-revision Office/PDF history it is 7.6× smaller than restic at maximum
   compression and 39% smaller than `tar | xz -9e`.
 - **JPEG recompression** went from 6.3% to 17.9% saved on a 28-image test
   set, and JPEGs inside PDFs are now recompressed too.
-- **New stream codec** (`prism compress`, `.pzs`) beats gzip at every level
-  on size and decode speed. **It does not beat zstd or Brotli.** For every
-  Prism level there is a zstd level that is both smaller and faster, and
-  zstd decodes about 4× faster.
+- **Stream codec** on the Silesia tar. Prism levels 1, 6 and 9 produced smaller files and decoded faster than the matching gzip levels. For each tested single-thread Prism level, at least one Zstandard setting produced a smaller file and encoded faster.
 - **Format 1.2** is frozen in `SPEC.md` §6: one new opcode, one new formula
   tag, Argon2id passphrase keys and the `.pzs` stream format. The browser
   decoder reads all of it.
@@ -173,9 +171,9 @@ seven of the eight files** (all but `citm_catalog.json`).
 
 enwik8 was not measured (it was not fetched in this run).
 
-### What it would take to match or beat zstd
+### Historical engineering hypotheses
 
-Measured, not guessed:
+The proposed designs and profiling estimates below were not validated by the timing table.
 
 1. **Decode speed (the biggest gap, ~4×).** Prism decodes LZ tokens with
    one rANS symbol at a time through several streams. zstd uses
@@ -195,10 +193,7 @@ Measured, not guessed:
    (patch kept outside the repository, not merged). Closing the 10% gap to xz/Brotli -11 needs an adaptively priced
    optimal parser and context-mixed literals, at xz-like decode speed.
 
-None of these is small. Prism's real advantage is structure: containers
-(PDF, Office, ZIP, gzip), JPEGs and revision histories, as the next section
-shows. As a plain byte-stream codec, it is a better gzip today, not a zstd
-replacement.
+The measurements above apply to the original stream format. The next section covers a different workload, archive packing.
 
 ## 4. Lab suite before and after
 
@@ -250,17 +245,31 @@ branch on the same machine. `lab/REPORT.md` is the full after report.
 - Level 9 is slow: 0.3 MB/s single-threaded on Silesia.
 - The pure-JS Argon2id is about 12× slower than Rust.
 
-## Reproducing
+## Reproducing the historical tests
+
+Use a checkout at `ae31bef` on Linux with GNU coreutils, bc, the named compressors, Node, Rust and Python. The first block uses local fixtures. Test counts can vary with the environment.
 
 ```bash
 cargo build --release
 cargo test --release --workspace            # 236 pass
 node web/test_decoder.mjs                   # 81 pass
 node web/test_matrix.mjs                    # 130 pass
-lab/realworld/bench_codecs.sh timed silesia.tar
-lab/realworld/bench_codecs.sh sizes FILE    # one web-asset row
-python3 lab/realworld/plot_codecs.py        # redraws the chart
-lab/realworld/bench_jpeg.sh target/release/prism JPEG_DIR /tmp/jpg 9
-lab/realworld/bench_history.sh target/release/prism HISTORY_DIR /tmp/hist
-python3 lab/bench.py --prism target/release/prism --levels 1,3,6,9 --reps 5 --range-reps 7 --seed 20261218
+python3 lab/bench.py --prism target/release/prism --levels 1,3,6,9 --reps 5 --range-reps 7 --seed 20261218 --out target/phase01.json --markdown target/phase01.md
 ```
+
+For the stream test, supply the original tar in the repository root and check it against the [saved digest and timings](realworld/silesia_tar_codecs.txt). The [LZX runner](realworld/run_lzx.sh) concatenates the files without tar headers, so that input has a different digest.
+
+```bash
+echo '241f75288a36c449aea733ed0c5ff8e0f3527e7cc7fa274555d927fe6311b374  silesia.tar' | sha256sum -c - &&
+  bash lab/realworld/bench_codecs.sh timed silesia.tar
+```
+
+For the five-revision history, install python-docx, openpyxl, LibreOffice and restic. The history script recreates its work directory, so give it a fresh absolute path. Generated Office documents can differ across environments.
+
+```bash
+work=$(mktemp -d)
+python3 lab/realworld/make_history.py "$work/history" 5
+bash lab/realworld/bench_history.sh "$PWD/target/release/prism" "$work/history" "$work/results"
+```
+
+The [Office generator](realworld/make_office_history.py) additionally uses python-pptx, ImageMagick and cjpeg. The [JPEG runner](realworld/bench_jpeg.sh) requires a directory of source JPG files and jpegtran. Its third argument must also be a fresh scratch path.

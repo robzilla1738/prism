@@ -1,14 +1,29 @@
-# Prism Lab — Phase 01 Benchmark, Stress & Conformance Suite
+# Prism benchmarks and verification
 
-Reproducible, Python 3 standard-library-only materials for challenging Prism's
-compression, container peeling, history retention, range-read latency, streaming
-scale, and corruption handling **from the repository alone** (zero pip installs,
-zero network downloads, < 50 MiB generated corpus budget).
+Choose the workload and preset first. The public data runners measure in-memory codecs, the archive suite measures full tools on generated data, and the Lift study measures both separately. Sizes include the frame or archive produced by that test.
+
+| Question | Evidence and reproduction |
+|---|---|
+| Can Prism compete with Zstandard 3 on speed? | [Table speed study](realworld/speed/METHOD.md) comparing two Prism builds and Zstandard 3 on 24 tables, with exact frame checks |
+| Where did size and encoding time both improve by 10×? | [Earlier 18-table comparison](realworld/production/README.md) against Brotli and Zstandard settings, including a column transform control |
+| Does this carry over to other files? | [Web assets](realworld/text/README.md), [raw images and fallback controls](realworld/nontable/SOURCES.md), [LZX on Silesia and web assets](realworld/LZX.md) |
+| What did the original 10× test measure? | [Lift on a synthetic fixture and two web controls](realworld/TEN.md) |
+| How did the older archive and stream formats perform? | [Phase 01 archive report](REPORT.md) and [historical 1.2 results](RESULTS-1.2.md) |
+
+Run the speed study from the repository root with a fresh output directory. The [method](realworld/speed/METHOD.md) lists toolchain and git history requirements. The public suites fetch external files and reject changes to the pinned inputs.
+
+```sh
+bash lab/realworld/speed/run.sh target/speed-run
+```
+
+## Phase 01 archive suite
+
+The Python harness uses the standard library to generate a small local corpus. It needs a built Prism CLI or a Rust toolchain with the dependencies available offline. Installed competitor tools affect the comparisons. The commands below use separate output files to preserve the historical report.
 
 | File | Purpose |
 | --- | --- |
 | `lab/bench.py` | Multi-competitor Phase-01 benchmark suite (4 workload dimensions, JSON + Markdown output). |
-| `lab/REPORT.md` | Checked-in benchmark report; the report records the measured commit, environment, and reproduction command. |
+| `lab/REPORT.md` | Historical benchmark report with the measured commit, environment, and reproduction command. |
 | `lab/scale_stream.py` | Bounded-window deterministic streaming stress generator (constant-memory buffer, SHA-256 verify). |
 | `lab/fuzz_mutate.py` | Deterministic mutation fuzzer for `.pzm` archives (`prism verify` with hard timeout). |
 | `lab/bench.sh` | Builds the release binary if needed, then invokes `lab/bench.py`. |
@@ -28,7 +43,7 @@ zero network downloads, < 50 MiB generated corpus budget).
 3. **Multi-revision history retention (`history_retention`)**:
    `project_history` (6 revisions with unchanged files, renamed files, small edits, and new files),
    comparing `separate_zips-6 (stdlib)`, `separate_prism-L6`, `tar+gz-6 (stdlib)`, `tar+xz-6 (stdlib)`,
-   CLI `gzip`/`xz`/`zip`, `prism pack` levels, and optional `prism-vault`/`restic`/`borg` if installed.
+   CLI `gzip`/`xz`/`zip`, `prism pack` levels, and other detected archive compressors. The harness only checks availability of `prism-vault`, `restic` and `borg`.
 4. **Partial / range-read latency (`range_read`)**:
    `prism cat --range 0:4096` and middle-offset range reads on direct-chunk (`Canonical`) vs peeled
    (`PeeledDeflate`) entries, reporting median/p95 ms, exit code, SHA-256 match, and whether Prism
@@ -43,27 +58,25 @@ zero network downloads, < 50 MiB generated corpus budget).
 - **Stdlib baselines labeled separately:** `zipfile-deflated-6`, `tar+gz-6 (stdlib)`, and
   `tar+xz-6 (stdlib)` are clearly labeled apart from native CLI tools.
 - **Randomized order & verification:** Tool/level order is shuffled each repetition round (seeded
-  from `--seed`). Every single encode/decode run is byte-exact SHA-256 verified.
+  from `--seed`). The harness compares SHA-256 digests of restored files against the inputs. Prism pack timings include `--verify`.
 - **Statistics:** Reports median, IQR, min/max encode and decode time, MiB/s, total archive bytes
   (including headers, indexes, and recipes), and weighted geometric mean per workload family.
-- **True child peak RSS:** Measured in a dedicated untimed probe via `/proc/<pid>/status` `VmHWM`
+- **Child memory:** Measured in a dedicated untimed probe via `/proc/<pid>/status` `VmHWM`
   on Linux (avoiding the parent-process `fork()` floor that contaminates `wait4().ru_maxrss`).
   Sub-millisecond commands that exit before sampling are reported honestly as `proc_vmhwm_subms`.
-- **Honest losses:** Every size and L6 encode-speed loss against detected competitors is listed
-  explicitly in both JSON (`honest_losses`) and Markdown (`REPORT.md`).
+- **Losses** appear in JSON (`honest_losses`) and the optional Markdown report. The harness compares the best tested Prism size with the smallest competitor and compares level 6 encoding with the fastest competitor.
 
 ## How to run
 
 ```bash
-# Full benchmark suite (default: 5 reps, 7 range-read reps, levels 1,3,6,9)
-CARGO_TARGET_DIR=/tmp/prism-lab-target python3 lab/bench.py \
-  --out lab/results.json --markdown lab/REPORT.md
+# Build the current CLI explicitly to avoid reusing a stale executable
+cargo build --release --locked --offline -p prism-cli --target-dir target
+python3 lab/bench.py --prism target/release/prism \
+  --out target/phase01.json --markdown target/phase01.md
 
-# Release-curve run (7 reps)
-python3 lab/bench.py --reps 7 --range-reps 11 --out lab/results.json --markdown lab/REPORT.md
-
-# Conformance + scale_stream smoke + benchmark
-lab/run_tests.sh
+# Conformance + scale_stream smoke + longer benchmark
+lab/run_tests.sh --reps 7 --range-reps 11 \
+  --out target/phase01-long.json --markdown target/phase01-long.md
 
 # Conformance + scale_stream smoke only
 lab/run_tests.sh --skip-bench
@@ -76,13 +89,12 @@ python3 lab/scale_stream.py --size-mb 64 --pattern mixed \
 
 # Mutation fuzz harness against a seed archive
 python3 lab/fuzz_mutate.py samples/demo_showcase.pzm \
-  --seed 42 --count 200 --out /tmp/prism-fuzz --bin /tmp/prism-lab-target/release/prism
+  --seed 42 --count 200 --out target/prism-fuzz --bin target/release/prism
 ```
 
-## Baseline results
+## Historical archive results
 
 See [the checked-in report](REPORT.md) for the measured results, including
 missing optional tools, weighted geometric means by workload family,
-range-read latency, and losses. The checked-in `project_history` result is a
-comparison of standalone archives; it does not measure `prism vault`
-against Restic or Borg.
+range-read latency, and losses. The checked-in `project_history` result compares standalone archives. For measurements of `prism vault`
+against restic, see [the separate 1.2 history study](RESULTS-1.2.md).

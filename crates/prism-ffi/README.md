@@ -1,14 +1,20 @@
 # `prism-ffi`
 
-Minimal, stable C ABI (`libprism_ffi`) for embedding Prism (`.pzm`) archives in
+C ABI (`libprism_ffi`) for embedding Prism (`.pzm`) archives in
 C, C++, Python, .NET, Go, or any language with a C FFI.
+
+The [C header](include/prism.h) covers [v1 archives through format 1.2](../../SPEC.md).
+Use `prism_pack_path` to create an archive and `prism_open_file` or
+`prism_open_memory` to read one. The Python example uses the same ABI.
+`prism_ffi_version()` reports the Cargo package version. The ABI has no
+functions for [standalone streams](../../docs/STREAMS.md) or Vault snapshots.
 
 - Zero external (non-workspace) dependencies (depends only on `prism-isa`,
   `prism-vm`, and `prism-archive`).
 - `#![deny(unsafe_op_in_unsafe_fn)]`: all `unsafe` code is confined to thin FFI
   boundary validation wrappers.
-- Every `extern "C"` call catches Rust panics via `std::panic::catch_unwind` and
-  reports diagnostics through the thread-local `prism_last_error()` buffer.
+- Status-returning functions catch unwinding Rust panics via `std::panic::catch_unwind` and
+  report diagnostics through the thread-local `prism_last_error()` buffer.
 
 ## Build
 
@@ -16,9 +22,9 @@ C, C++, Python, .NET, Go, or any language with a C FFI.
 cargo build --release --offline -p prism-ffi
 ```
 
-Artifacts produced under `target/release/`:
+The build writes libraries under `target/release/`. The C header lives in the source tree.
 
-- `libprism_ffi.so` (shared library, `cdylib`)
+- `libprism_ffi.so` on Linux or `libprism_ffi.dylib` on macOS (`cdylib`)
 - `libprism_ffi.a` (static library, `staticlib`)
 - Header: `crates/prism-ffi/include/prism.h` (C99 & C++ compatible)
 
@@ -54,7 +60,8 @@ Set `PRISM_FFI_LIB=/path/to/libprism_ffi.so` to override library discovery.
 - **`PrismBuffer`**: populated by `prism_inspect_json`, `prism_extract_file`,
   `prism_extract_by_path`, and `prism_read_range`. Always release with
   `prism_buf_free(&buf)`, which frees the backing allocation and zeroes the
-  struct (`{ NULL, 0, 0 }`). Passing `NULL` or an already-freed buffer is safe.
+  struct (`{ NULL, 0, 0 }`). Passing `NULL` or the same zeroed struct is safe.
+  Never free a copy of a buffer that has already been released.
   Empty outputs are normalized to `{ NULL, 0, 0 }`. Buffer bytes are NOT
   guaranteed to be NUL-terminated.
 - **`prism_ffi_version()`**: returns a static NUL-terminated UTF-8 string; do

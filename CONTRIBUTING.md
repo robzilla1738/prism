@@ -6,14 +6,15 @@ the [roadmap](ROADMAP.md) for what has shipped and what remains open.
 
 ## Build and test
 
-From the repository root, with Rust and Cargo installed:
+Run the workspace tests from the repository root with Rust and Cargo installed.
+The separate `fuzz/` project is outside this workspace.
 
 ```bash
 cargo test --workspace --release --locked --offline
 ```
 
 For the full set of preview checks, use a Linux machine with Bash, Rust via
-rustup, Node.js 22, Python 3, and a C99 compiler:
+rustup, Node.js (for example, 22), Python 3 and a C99 compiler.
 
 ```bash
 rustup target add wasm32-unknown-unknown
@@ -23,18 +24,34 @@ bash lab/verify.sh
 This runs the Rust workspace tests, checks the synthetic golden archive
 against regenerated payloads, and runs the pure JS decoder tests,
 Rust/JS/WASM differential matrix, and C/Python FFI smoke tests. It requires
-the WASM leg instead of silently skipping it. The
+the WASM binary. The
 [GitHub Actions workflow](.github/workflows/verify.yml) runs the same command
-on pull requests and pushes to `main`.
+on Ubuntu 24.04 for pull requests and pushes to `main`. Its separate ARM64
+job runs the following subset on an ARM64 runner.
+
+```sh
+cargo test --release --locked --offline -p prism-lzx
+cargo test --release --locked --offline -p prism-cli --test stream_cli
+```
+
+## Benchmark changes
+
+Conformance CI does not time codecs. The [rain gauge](.github/workflows/rain.yml)
+and [table speed](.github/workflows/speed.yml) workflows run on manual dispatch.
+The speed workflow needs Git history for the baseline encoder. Follow the
+[public table protocol](lab/realworld/production/README.md) or
+[speed comparison](lab/realworld/speed/METHOD.md) to reproduce those runs.
+Keep tuning inputs separate from held-out evaluations. Record the corpus,
+commands, tool versions, input hashes, full frame sizes, raw timings, thread
+counts and competitor settings. Check each decoded output against its original.
+Report size, encode time and decode time separately, including regressions
+and fallbacks. [Prism Lab](lab/README.md) also provides synthetic fixtures.
 
 ## What makes a useful contribution
 
 - For correctness changes, add a small test that verifies restored bytes,
-  not just that extraction returns successfully. Changes to the wire format
-  should explain their versioning and compatibility impact in [SPEC.md](SPEC.md).
-- For performance claims, include the corpus, command, tool versions, archive
-  size, and encode/decode results. Compare equivalent work and report losses
-  too. See [Prism Lab](lab/README.md) for a reproducible starting point.
+  including the expected length. Explain versioning and reader compatibility
+  for [archive](SPEC.md) or [stream](docs/STREAMS.md) changes.
 - Keep fixtures synthetic or document where they came from and what permits
   redistribution. Don't submit customer data, credentials, or archives that
   you aren't allowed to share.

@@ -1,40 +1,62 @@
 # Prism cross-implementation differential matrix (Rust ↔ JS ↔ WASM)
 
-_Last run: 2026-12-18 (America/Chicago) · branch `cursor/wave1-decoder-sdk-wasm-250c` · Node v22.24.0 · rustc 1.83.0_
-_Harness: `web/test_matrix.mjs` (Node stdlib only) — **147 checks passed, 0 failed**_
+The matrix covers `.pzm` archive readers. Its 12 cells compare the Rust CLI
+with the JavaScript decoder at levels 1, 6 and 9, each with four combinations
+of encryption and parity. WASM is a separate set of checks on unencrypted
+fixtures. It shares the Rust decoder. The JavaScript implementation is
+separate. See [contributing](../CONTRIBUTING.md) for the full Linux checks.
 
-Three decode paths are checked for byte-for-byte agreement:
-the Rust CLI (`prism pack/verify/inspect/cat`), the hardened pure-JS decoder
-(`web/pzm_decoder.js`, async `PzmArchiveReader.open` + `web/prism_sdk.mjs`),
-and the hardened WASM decoder (`crates/prism-wasm`, `wasm32-unknown-unknown`).
-Rust and WASM share the core decoder; JavaScript is a separate implementation.
-For full source-preview verification, see [CONTRIBUTING.md](../CONTRIBUTING.md).
+[Decoder tests](test_decoder.mjs) also cover format 1.2 `DctAdaptive`,
+`Spliced` and Argon2id archives using the CLI and JavaScript. The
+[WASM reader](../crates/prism-wasm/src/lib.rs) rejects encrypted archives
+and its formula prevalidation accepts tags 0–7, excluding `Spliced` (8).
+This suite covers neither [PZS streams](../docs/STREAMS.md) nor Vault.
 
 ## How to run
 
-```bash
-export CARGO_TARGET_DIR=/tmp/w1-target
-cargo build --release --offline -p prism-cli
-cargo build --release --offline -p prism-wasm --target wasm32-unknown-unknown
-cargo test --release --offline -p prism-wasm
+Run from the repository root with Node, Cargo and the WASM target installed.
+The explicit paths require both the CLI and WASM binary.
 
-PRISM_BIN=/tmp/w1-target/release/prism node web/test_decoder.mjs
-PRISM_BIN=/tmp/w1-target/release/prism \
-PRISM_WASM=/tmp/w1-target/wasm32-unknown-unknown/release/prism_wasm.wasm \
-  node web/test_matrix.mjs
+```bash
+export CARGO_TARGET_DIR="$PWD/target"
+cargo build --release --locked --offline -p prism-cli
+cargo build --release --locked --offline -p prism-wasm --target wasm32-unknown-unknown
+cargo test --release --locked --offline -p prism-wasm
+
+export PRISM_BIN="$CARGO_TARGET_DIR/release/prism"
+export PRISM_WASM="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/prism_wasm.wasm"
+node web/test_decoder.mjs
+MATRIX_WASM=1 node web/test_matrix.mjs
 ```
 
-- `PRISM_BIN` — prism CLI binary. If set but missing, the harness exits 2
-  loudly (no silent fallback).
-- `PRISM_WASM` / `--wasm=<path>` — forces the WASM leg at that path (missing
-  file = failure).
-- `--no-wasm` (or `MATRIX_WASM=0`) skips the WASM leg; `--keep` keeps the
-  temp fixture/archive directory.
-- Exit code is 0 iff all 12 matrix cells pass, the salt regression passes,
-  and the WASM leg (when run) passes. Final line:
-  `MATRIX_RESULT cells=12 passed=12 failed=0 salt_regression=pass wasm=pass`.
+For a full run check both scripts’ exit status, zero failures in each
+`RESULT` line and this matrix summary.
 
-## Measured binary & suite summary (2026-12-18)
+```text
+MATRIX_RESULT cells=12 passed=12 failed=0 salt_regression=pass wasm=pass
+```
+
+The decoder script can skip CLI coverage if the binary is missing.
+The matrix requires a usable CLI and fails on a missing explicit WASM
+path. Without an explicit path, WASM can be skipped. `--no-wasm` or
+`MATRIX_WASM=0` requests a partial run. Use `--keep` to retain the matrix
+fixtures. The [verification script](../lab/verify.sh) checks both binaries
+and enables the WASM leg.
+
+## Local verification on 2026-12-20
+
+With Node 26.15.0 on Apple silicon and Rust 1.99.0 for the WASM build,
+the decoder suite passed 81 checks and the matrix passed 148, including
+12 of 12 Rust/JS cells, the salt regression and the WASM leg. All nine
+native `prism-wasm` tests passed. These are correctness checks. Their
+runtime and binary size depend on the build and environment.
+
+## Historical Wave 1 results
+
+_Recorded: 2026-12-18 (America/Chicago) · branch `cursor/wave1-decoder-sdk-wasm-250c` · Node v22.24.0 · rustc 1.83.0_
+_Harness: `web/test_matrix.mjs` (Node stdlib only) — **147 checks passed, 0 failed**_
+
+### Measured binary & suite summary (2026-12-18)
 
 | Suite / artifact | Result |
 |---|---|
@@ -44,7 +66,7 @@ PRISM_WASM=/tmp/w1-target/wasm32-unknown-unknown/release/prism_wasm.wasm \
 | `node web/test_decoder.mjs` | **48 passed, 0 failed** |
 | `node web/test_matrix.mjs` | **147 passed, 0 failed** (`cells=12 passed=12 failed=0 salt_regression=pass wasm=pass`) |
 
-## Rust ↔ JS 12-cell matrix results (2026-12-18)
+### Rust ↔ JS 12-cell matrix results (2026-12-18)
 
 | level | mode | archive B | Rust verify+inspect+cat | JS (async) all 6 files | wrong-pw | result |
 |------:|------|----------:|:-----------------------:|:----------------------:|:--------:|:------:|
@@ -61,7 +83,7 @@ PRISM_WASM=/tmp/w1-target/wasm32-unknown-unknown/release/prism_wasm.wasm \
 | 9 | parity | 24,611 | PASS | PASS (3 ms) | – | PASS |
 | 9 | enc+parity | 24,707 | PASS | PASS (13 ms) | reject | PASS |
 
-## What Wave 1 added to the matrix
+### What Wave 1 added to the matrix
 
 1. **Header flag `0x04` (`PZM_FLAG_EXT_FS_METADATA`) across Rust ↔ JS ↔ WASM**:
    empty directory (`kind == "dir"`), symlink (`kind == "symlink"` with decoded
@@ -99,7 +121,7 @@ PRISM_WASM=/tmp/w1-target/wasm32-unknown-unknown/release/prism_wasm.wasm \
    imports, zero external URLs / CDN links, zero `.innerHTML` usage, and valid
    inline module JavaScript syntax (`node --check`).
 
-## Known gaps
+### Known gaps in Wave 1
 
 - **WASM cannot open encrypted archives** (no passphrase export); encrypted
   conformance is covered by the Rust↔JS 12-cell matrix and `web/test_decoder.mjs`.

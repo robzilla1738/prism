@@ -1,10 +1,13 @@
 # prism-vault
 
-Persistent, immutable snapshot store over Prism `.pzm` packs with
-**content-defined canonical chunk-level deduplication** (v2) and full
-read/restore compatibility with v1 whole-file manifests
-(`PRISM_VAULT_MANIFEST_V1`). Pure safe Rust (`#![forbid(unsafe_code)]`),
-zero non-workspace dependencies.
+Vault stores immutable snapshots in local [Prism archives](../../SPEC.md).
+A v2 manifest records which chunks and replay recipes reconstruct each file.
+Vault also reads v1 whole-file manifests. Both use `PZM\x01` packs.
+The manifest version is independent of the [v2 archive draft](../../docs/V2-SPEC.md)
+and the [standalone stream formats](../../docs/STREAMS.md).
+
+**Storage limits.** Vault assumes a single writer. It stores packs and
+metadata without encryption at rest. Keep a separate recovery copy.
 
 ## Layout
 
@@ -22,7 +25,7 @@ vault_dir/
 1. **Scan** the source tree (sorted relative paths, regular files only),
    streaming a SHA-256 per file. Unchanged files already present in a v2 parent
    snapshot reuse their exact representation (including peeled canonical chunks)
-   without being re-read.
+   without a second read after hashing.
 2. **Post-peel canonical chunking (with Never-Bloat fallback)**:
    - For container files (`.pdf`, `.ai`, `.zip`, `.docx`, `.xlsx`, `.pptx`,
      `.odt`, `.ods`, `.tar`, `.gz`, `.tgz`, `.zlib`, `.zz`, `.png`, `.jpg`,
@@ -48,14 +51,29 @@ vault_dir/
    - Unique unseen chunks (and `PVCR\x01` recipe blobs) are batched into one
      immutable `.pzm` pack (`packs/<pack-id>.pzm`), leveraging Prism compression
      across the pack.
-   - Single-chunk raw files keep their relative path as the pack entry path
+   - For full chunks, single-chunk raw files keep their relative path as the pack entry path
      (unless reserved or colliding) so pack inspection and v1 expectations stay
      readable; multi-chunk raw files, canonical streams, and recipes use
      `chunks/<sha256>`.
-5. **Strict atomic publish order**:
+5. **Revision deltas.** By default, `VaultConfig::enable_delta` lets Vault
+   compare a changed chunk with chunks from the same path in the parent
+   snapshot. A selected [delta](src/delta.rs) occupies a
+   `deltas/<target_sha256>.<base_sha256>` pack entry containing a `PVDL\x01`
+   record. The writer limits new chains to eight deltas. Restore needs the
+   base chunks as well as the delta records, and checks the reconstructed
+   chunk digest. Use `export_pzm` to create a self-contained archive.
+6. **Publish order**:
    `pack (synced & verified) -> manifest (synced & renamed) -> index/chunks.idx (updated, rebuildable) -> HEAD (synced & renamed last)`.
 
 ## Manifest formats
+
+The layouts here and in the index section describe **unwrapped** bytes.
+The [storage layer](src/stored.rs) can wrap a manifest or chunk index in
+`PVZ\x01`, a little-endian 64-bit raw length and one Prism cluster frame
+when this saves space. Readers accept either form. Snapshot IDs use the
+unwrapped manifest. A reader that only understands plain metadata or full
+chunks cannot restore every vault written with these features.
+
 
 ### Manifest v2 (`PRISM_VAULT_MANIFEST_V2`)
 
@@ -126,7 +144,7 @@ corrupted, reads and GC fail loudly with `VaultError::CorruptIndex` until
 
 ```rust
 let vault = prism_vault::Vault::init(vault_dir)?;
-// or: Vault::init_with_config(vault_dir, VaultConfig { cdc, enable_peeling, max_peel_bytes, pack_level })?;
+// or: Vault::init_with_config(vault_dir, VaultConfig { enable_delta: false, ..VaultConfig::default() })?;
 
 let v1 = vault.create_snapshot(src_dir, "v1")?;
 let (v2, snap_stats) = vault.create_snapshot_with_stats(src_dir, "v2")?;
@@ -147,7 +165,13 @@ vault.cleanup_orphans_to_quarantine(q_dir)?;     // or cleanup_orphans()
 let rb = vault.rebuild_index()?;                 // recover index/ from packs/*.pzm
 ```
 
-## Measured results (`cargo test --release --offline -p prism-vault -- --nocapture`)
+## Historical measurements
+
+The following fixture results use `v1`, `v2` and `v3` as **revision labels**.
+They describe earlier runs. Current defaults include revision deltas and
+metadata compression, so rerunning the tests can produce different byte
+counts. See [the format 1.2 report](../../lab/RESULTS-1.2.md) for the
+Office/PDF and small-project history comparisons.
 
 ### Single-file FastCDC dedup (`tests/vault_v2_chunking.rs`)
 

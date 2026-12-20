@@ -1,17 +1,43 @@
 # Prism Archive Format (`.pzm` v1.0–1.2) — Binary Wire & ISA Specification
 
-**Status:** Frozen v1.0.0 Specification, v1.1.0 errata (§5) and frozen format 1.2 additions (§6)  
-**Reference Implementation:** Clean-room safe Rust (`#![forbid(unsafe_code)]`, zero external dependencies) + independent clean-room JavaScript decoder (`web/pzm_decoder.js`)
+This specification covers the frozen v1.0 archive, v1.1 errata (§5) and
+format 1.2 additions (§6). All three use `PZM\x01`. Readers must inspect header
+flags, opcodes and formula tags to determine which features an archive uses.
+The Rust archive and VM crates forbid unsafe code. The
+[JavaScript decoder](web/pzm_decoder.js) also reads this archive format.
+
+Section 6.4 defines the original standalone stream (`PZS\x01`). See
+[stream formats](docs/STREAMS.md) for the experimental codecs and their
+limits. Stream version numbers, [Vault manifest versions](crates/prism-vault/README.md)
+and crate versions are independent of the archive version.
+The [v2 archive draft](docs/V2-SPEC.md) describes a proposed format.
 
 ## 1. Design Goals & Security Model
 
-Prism (`.pzm`) is a self-describing, random-access structural archive format engineered to achieve recompression-grade density without embedding Turing-complete bytecode (such as WebAssembly) inside archives:
+Prism archives store an index, independent cluster frames and recipes for
+reconstructing files. The archive carries data and a bounded set of operations.
 
-1. **Zero Untrusted Code Execution:** Every cluster frame embeds a topologically ordered, loop-free Directed Acyclic Graph (`DagRecipe`) over a 21-opcode vector instruction set (`0x00..=0x13` frozen in format 1.0, plus `0x14` added in format 1.2).
-2. **Microsecond Static Verification:** Before allocating or decoding payload bytes, any conforming decoder verifies in `O(|V| + |E|)` (`<= 64` nodes, `<= 8` inputs/node) that all node edges reference strictly preceding nodes (`target < current`), all raw slices lie within frame bounds, and total sum of node output buffers does not exceed `MAX_CLUSTER_WORKING_SET` (`128 MiB`).
-3. **Post-Peel Canonical Deduplication:** Known compressed and uncompressed containers (RFC 1951 DEFLATE, `zlib`, `gzip`, `.png`, multi-entry `.zip`/`.docx`/`.xlsx`/`.epub`/`.whl`, multi-entry POSIX `ustar` `.tar`, multi-stream `%PDF-` `/FlateDecode` documents, and Baseline `SOF0` / Extended `SOF1` / Multi-Scan Progressive `SOF2` JPEGs) are unwrapped to canonical raw streams plus compact deterministic bitstream-replay recipes *prior* to Gear-hash Content-Defined Chunking (`FastCDC`). This enables cross-container and cross-transcode deduplication (including `SOF0 <-> SOF2` lossless JPEG transcodes) while guaranteeing bit-exact 256-bit SHA-256 reconstruction and enforcing an exact Never-Bloat Cost Guard.
-4. **Micro-Solid Blast Radius & Bounded Streaming:** Canonical chunks are routed by `(StreamClass, File-Group 64-bit Structural SimHash)` into independent `2–4 MiB` clusters. `StreamingPackEngine` bounds encoder memory to at most 8 open stream buckets per worker batch, while `StreamArchiveReader` opens archives via a single `SeekFrom::End(-28)` seek and caches at most 16 decoded clusters (`<= 64 MiB` LRU).
-5. **Per-Cluster AEAD Encryption & Self-Healing Parity:** Optional `PZM_FLAG_ENCRYPTED` (`0x01`) derives a 256-bit key via `PBKDF2-HMAC-SHA256` (`32,768` iterations, 16-byte header salt) and seals each cluster frame and the Directory Index independently with RFC 8439 `ChaCha20-Poly1305` AEAD (preserving `O(1)` single-file decrypt & seek). Optional `PZM_FLAG_PARITY` (`0x02`) appends a striped `PZMPAR01` XOR parity recovery record before the Directory Index, enabling automatic self-healing of any single damaged cluster prior to AEAD authentication and DAG execution.
+1. **Cluster recipes.** A frame contains a topologically ordered, loop-free
+   graph (`DagRecipe`). Format 1.0 defines opcodes `0x00..=0x13`.
+   Format 1.2 adds `0x14`.
+2. **Static verification.** Before execution the verifier checks that
+   references point to earlier nodes and raw slices fit within the frame.
+   The default limits allow 64 nodes, eight inputs per node and 128 MiB
+   in total node outputs.
+3. **Deduplication.** For supported containers, the encoder can separate
+   canonical data from a recipe that reconstructs the original bytes.
+   This allows different files to reference shared data. The index includes
+   a SHA-256 digest for checking each reconstructed file.
+4. **Random access.** The reference packer targets 256 KiB clusters for
+   Seekable, 2 MiB for Fast and 4 MiB for Balanced and Dense. The reader
+   caches up to 16 clusters. Memory use depends on actual cluster sizes.
+   See the [reader limits](crates/prism-archive/src/limits.rs).
+5. **Encryption and parity.** With flag `0x01`, the archive seals each
+   cluster and the directory index independently using ChaCha20-Poly1305.
+   The writer selects Argon2id with flag `0x08` (§6.3). Legacy encrypted
+   archives without that flag use PBKDF2-HMAC-SHA256 with 32,768 iterations.
+   Flag `0x02` adds a striped XOR record before the index for recovery
+   of one damaged cluster.
 
 ## 2. Outer Container Layout
 
@@ -27,13 +53,23 @@ Prism (`.pzm`) is a self-describing, random-access structural archive format eng
 
 All variable-length unsigned integers use unsigned **LEB128** (`write_varint` / `read_varint`); signed deltas use **ZigZag** mapping `((v << 1) ^ (v >> 63))`.
 
-## 3. Frozen 20-Opcode Acyclic Vector Dataflow ISA
+## 3. Acyclic Vector Dataflow ISA (20 original opcodes and one added in 1.2)
 
-Each cluster frame consists of `[DagRecipe][FramePayload]`. Every `DagNode` encodes `(op: u8, out_len: varint, param_len: varint, params: [u8], input_count: varint, inputs: [InputRef])`, where `InputRef` is either `0x00 (RawSlice { offset, len })` or `0x01 (Node(preceding_idx))`. The final node's output buffer is the cluster's decoded payload.
+The [recipe encoder](crates/prism-isa/src/lib.rs) writes the following
+fields in order. Raw offsets are relative to the start of the payload.
+The final node supplies the decoded cluster bytes.
+
+```text
+frame    = node_count:varint  node[node_count]  payload
+node     = op:u8  out_len:varint  param_len:varint  params[param_len]
+           input_count:varint  input[input_count]
+input    = 0x00  offset:varint  len:varint
+         | 0x01  preceding_node_index:u8
+```
 
 | Opcode | Mnemonic | Inputs | Params | Semantics |
 | :--- | :--- | :--- | :--- | :--- |
-| `0x00` | `Identity` | `1` | — | Zero-copy passthrough (prevents expansion on incompressible slices) |
+| `0x00` | `Identity` | `1` | — | Pass through the input bytes unchanged |
 | `0x01` | `Rans4x8` | `1` | — | 4-way interleaved byte-aligned rANS decoder (`SCALE = 4096`, `L = 2^23`, modes: Empty/Const/Raw/rANS4) |
 | `0x02` | `FieldLz` | `4` or `5` | `mode: u8, [ctx: u8]` | Disaggregated LZ77: Mode 0 (4-stream), Mode 1 (5-stream log2 distance slots + LSB extra bits), Mode 2 (True-Output-Context 16-bucket literal reassembly conditioned on `out[pos - 1]` across LZ match boundaries) |
 | `0x03` | `Transpose` | `1` | `stride: u16_le` | Inverse fixed-stride byte plane transpose with tail passthrough |
@@ -195,10 +231,10 @@ are not authenticated directly, but changing them changes the key, so the
 first AEAD check fails. Test vectors: `argon2id_rfc9106_5_3` and
 `pzm_argon2id_archive_key` in `docs/conformance-vectors.json`.
 
-### 6.4 `.pzs` stream format
+### 6.4 Standalone stream format (PZS v1)
 
-A `.pzs` file compresses one byte stream (like a `.gz` or `.zst` file) for
-`prism compress` / `prism decompress` and the `prism_archive::stream` API.
+A `.pzs` v1 file compresses one byte stream. This is the default for
+`prism compress` and the `prism_archive::stream` API.
 It has no index and no footer, so it can be written to a pipe and decoded
 with memory bounded by the block size.
 

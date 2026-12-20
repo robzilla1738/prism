@@ -1,10 +1,15 @@
 # Prism v1.0 Specification Appendix — Implementability Gaps & v1.1 Proposals
 
-Companion to `SPEC.md` (frozen v1.0.0). This appendix does not change v1.0; it lists
-what a third-party implementer currently cannot determine from `SPEC.md` alone, the
-byte-level answers the reference implementation actually uses (with locations), a
-proposed v1.1 errata list, a versioning policy, and a conformance-vector plan.
-Security findings referenced here are detailed in `SECURITY.md`.
+This appendix records gaps in the original v1.0 specification and proposals
+made before format 1.2. References to “today” describe that review.
+Use [the archive specification](../SPEC.md) for the implemented layout and
+[the conformance vectors](conformance-vectors.json) for byte examples.
+
+**The proposed header in §4 was never adopted.** Implemented archives use
+`PZM\x01`. Flag `0x04` carries extended filesystem metadata (§5.2 of the
+specification). Flag `0x08` selects Argon2id (§6.3). The
+[v2 archive draft](V2-SPEC.md) separately proposes `PZM\x02`.
+[Standalone streams](STREAMS.md) have their own magic and version numbers.
 
 ## 1. Gap list: byte-level details missing from SPEC.md
 
@@ -207,7 +212,7 @@ index size.
 - **E-7 (editorial):** "18-opcode" → "20-opcode" in crate descriptions; parity
   comment alignment (§1.5).
 
-## 4. Versioning policy proposal (including KDF agility)
+## 4. Historical versioning proposal (superseded)
 
 **Problem.** v1.0 stores no KDF parameters. Raising `PZM_PBKDF2_ITERS` (M-1) breaks
 all existing encrypted archives at `AuthFailed`, with no way for a new reader to know

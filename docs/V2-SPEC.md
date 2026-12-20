@@ -1,15 +1,16 @@
 # Prism Archive Format (`.pzm` v2.0) — Normative Draft Specification
 
-**Status:** Normative Draft for Independent Review (**NOT yet implemented in v1.x**)  
-**Companion Documents:** `SPEC.md` (frozen v1.0.0 + v1.1.0 errata), `docs/SPEC-APPENDIX.md`, `docs/TOKEN-TAPE.md`, `docs/conformance-vectors.json`, `SECURITY.md`
+**Draft for independent review.** The archive reader and writer implement
+[formats 1.0–1.2](../SPEC.md) with `PZM\x01` and `MZP\x01`. Readers reject
+`PZM\x02`. Requirements below apply only to this proposed archive format.
+The [standalone stream codecs](STREAMS.md) and [Vault v2 manifests](../crates/prism-vault/README.md)
+use independent version numbers.
 
-> **Implementation Notice:** Nothing in this document alters `.pzm` v1.0 or v1.1
-> wire bytes. v1.x packers emit `PZM\x01` / `MZP\x01`; v1.x readers reject
-> `PZM\x02`. This draft specifies the v2 wire design needed to close the
-> structural gaps identified in `SECURITY.md` (M-1 KDF agility, header-bound
-> AAD, cross-archive splicing resistance) and `docs/SPEC-APPENDIX.md`
-> (capability negotiation, seekable restart checkpoints, streaming framing,
-> Live token-tape opcode reservation, and full metadata fidelity).
+Format 1.2 introduced Argon2id parameters. This draft proposes a broader
+envelope with header binding, explicit capability negotiation and restart
+checkpoints. See the [historical appendix](SPEC-APPENDIX.md),
+[Token Tape proposal](TOKEN-TAPE.md), [v1 vectors](conformance-vectors.json)
+and [security notes](../SECURITY.md).
 
 ---
 
@@ -350,14 +351,18 @@ non-panicking error category (never silently passing through malformed params):
 
 1. **v1 readability preserved indefinitely:** v2 readers MUST retain a strict
    v1.x reader path triggered exclusively by magic `PZM\x01` / `MZP\x01`.
-   - Under `PZM\x01`, the reader uses v1 historical constants (`PBKDF2 = 32,768`,
-     `PZM1-CLUSTER` / `PZM1-INDEX` AAD, `PZM_INDEX_FRAME_ID = 0xFFFF_FFFF`).
+   - Under `PZM\x01`, readers MUST support format 1.2, including
+     `DctAdaptive` (`0x14`), `Spliced` (`0x08`) and the header flags in
+     [§2](../SPEC.md#2-outer-container-layout). For encrypted archives use
+     Argon2id when flag `0x08` is set and legacy PBKDF2 otherwise.
+     Preserve `PZM1-CLUSTER` / `PZM1-INDEX` AAD and
+     `PZM_INDEX_FRAME_ID = 0xFFFF_FFFF`.
    - Mixed-version magic (`PZM\x01` head with `MZP\x02` tail, or `PZM\x02` head
      with `MZP\x01` tail) MUST be rejected as `FramingError` (downgrade guard).
 2. **No silent in-place upgrade of v1 constants:** `PZM_PBKDF2_ITERS` in v1 MUST
-   remain `32_768`. Stronger KDF parameters apply exclusively via `PZM\x02`
+   remain `32_768`. The proposed v2 parameter block applies only to `PZM\x02`
    `ENVELOPE_PARAMS`.
-3. **Explicit re-pack migration:** Upgrading a v1.0/v1.1 archive to v2 requires
+3. **Explicit re-pack migration:** Upgrading a v1.x archive to v2 requires
    re-packing (reading canonical contents + metadata and sealing with fresh
    entropy, Argon2id/high-iter PBKDF2, and `PZM\x02` header-bound AAD).
 4. **v1.x decoder safety:** v1.x readers seeing `PZM\x02` already fail loudly

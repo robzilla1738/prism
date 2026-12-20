@@ -1,10 +1,9 @@
 # Releasing the Prism developer preview
 
 The preview is for experimentation, benchmark replication, and interoperability
-work. It is not a production backup or security certification. A push to a
-private repository does not publish the preview.
+work. It is not a production backup or security certification. The source is public. A tagged release is a separate step.
 
-## Before making anything public
+## Before publishing a release
 
 1. **Confirm release authority.** Obtain the rights holder's approval to
    distribute the imported source and subsequent contributions under
@@ -15,14 +14,18 @@ private repository does not publish the preview.
    but not the original private Git history. Build releases from the public
    history. Removing or replacing a file in a later commit does not remove
    it from earlier commits.
-3. **Set up private disclosure.** Enable a private advisory channel on the
-   public forge or publish a maintainer-approved private reporting address.
-   Verify that reports can be submitted and that someone will receive them;
-   update [SECURITY.md](../SECURITY.md) with the working route.
+3. **Set up private disclosure.** Confirm that the [private advisory channel](https://github.com/robzilla1738/prism/security/advisories/new) remains enabled.
+   Verify that reports reach the maintainer. Keep [SECURITY.md](../SECURITY.md) current.
 4. **Verify the candidate.** Run `bash lab/verify.sh` on Linux and run the
    README quick start from the exact source you intend to distribute. The
-   [Verify workflow](../.github/workflows/verify.yml) runs the full checks
-   on GitHub. Keep benchmark claims tied to a measured corpus and commit.
+   [Verify workflow](../.github/workflows/verify.yml) runs conformance on
+   Ubuntu and a separate ARM64 subset for the LZX library and CLI stream tests.
+   Check both jobs on the release commit.
+5. **Verify performance claims separately.** Record the source revision,
+   corpus hashes, codec versions and settings, raw measurements and byte-for-byte
+   round trips. Include any losses. The [rain](../.github/workflows/rain.yml)
+   and [speed](../.github/workflows/speed.yml) workflows require manual runs.
+   Use a checkout with history for the speed comparison against a prior commit.
 
 ## Prepare a source snapshot
 
@@ -39,8 +42,17 @@ the [conformance vectors](conformance-vectors.json)), and run the release checks
 from an extracted copy. The archive includes the tracked tree at `HEAD`, not
 its history. It is not a substitute for checking the files in that tree.
 
-In the release notes, distinguish the v1.1.0 software from the [v1 `.pzm` wire
-format](../SPEC.md) and the [draft v2 format](V2-SPEC.md). Keep the known
-limits explicit: no independent security audit or unaffiliated decoder,
-no Vault encryption at rest, and no claim of general compression superiority
-from the current synthetic results.
+## Release notes
+
+Record the commit and package versions separately from format versions.
+The CLI package is 1.1.0 and `prism-lzx` is 0.1.0. The [archive specification](../SPEC.md)
+includes frozen 1.2 additions. Call out features older readers reject,
+including Argon2id encrypted archives, `DctAdaptive` and `Spliced`.
+Describe [PZS streams](STREAMS.md) separately, including their version,
+resource requirements and checksum coverage. [Archive v2](V2-SPEC.md)
+remains a draft.
+
+Link the [security policy](../SECURITY.md) and [web reader limits](../web/MATRIX.md).
+Prism has no independent security audit. Vault snapshots lack encryption at rest.
+Distinguish synthetic fixtures from public data, identify shared schemas and
+limit benchmark conclusions to the tested workloads and settings.

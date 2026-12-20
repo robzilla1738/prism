@@ -1,22 +1,19 @@
 # Token Tape — v2 candidate design note
 
-Status: research prototype (`crates/prism-vm/examples/token_tape_bench.rs`),
-measured 2026-12-18 on the Wave-3 VM. **Not wired into the pack path; no
-format change.** This note records the design and the measured evidence for
-a future decision.
+The [research benchmark](../crates/prism-vm/examples/token_tape_bench.rs)
+tests an alternative way to replay DEFLATE tokens. The [v2 archive draft](V2-SPEC.md)
+reserves opcode `0x15` for this proposal. The [v1 archive](../SPEC.md)
+uses `ReplayDeflate` (`0x11`). Neither the archive writer nor the
+[standalone stream presets](STREAMS.md) emit `TokenTapeDeflate`.
 
-## Recommendation (up front)
+## Recommendation from the December 18, 2026 experiment
 
-**Adopt only as a new Live/streaming opcode (`TokenTapeDeflate`, proposed
-`0x15`); reject as a replacement for predictive replay in the archival
-profile.** The tape decoder is 10–35× faster and needs no LZ search state,
-but on real streams where a predictor profile reproduces the original
-encoder's tokens, the v1 residual recipe is up to ~60× smaller than an
-explicit tape. The tape only becomes size-competitive when it is itself
-entropy-coded by the outer VM layers, and even then it cannot beat the
-predictive recipe on predictor-friendly streams. Its wins are latency,
-bounded deterministic work, memory, and JS parity — exactly what a Live
-profile optimizes for.
+Consider token tape for a future Live profile. Retain predictive replay
+for archives. On the demo gzip fixture, the prototype emitted fixed-Huffman
+bytes in 0.06 ms versus 1.35 ms for predictor search with the same emitter.
+The raw tape cost 16,001 bytes versus 265 bytes for the archive recipe.
+The measurements below cover replay on the Wave-3 VM. They do not measure
+end-to-end compression, JavaScript performance or the final archive size.
 
 ## Background: v1 predictive replay
 
@@ -81,10 +78,7 @@ Reference points on the same machine:
 Note the tape sizes above are **raw, pre-entropy-coding**. In a real
 opcode the tape would be an input stream that the surrounding DAG can
 entropy-code (e.g. via `Rans4x8`/`ContextRans` like every other stream).
-Token varints and literal-run bytes entropy-code well, so the on-disk
-tape would land much closer to the original DEFLATE size — but the v1
-recipe would still usually win, because it never stores the ~97% of
-tokens the predictor already knows.
+The experiment did not measure how much that step would shrink the tape.
 
 ## Proposed byte layout (v2 candidate, opcode `0x15`)
 
@@ -153,83 +147,41 @@ matter for a zero-trust verifier:
   `tape_len <= plain_len + 2 * token_count + 2 * varint_len(plain_len)`
   and reject longer tapes before decoding. Archive frame bounds already
   cap the tape slice itself.
-- **Determinism**: decode time does not depend on match quality, hash
-  collisions, or profile choice. This is the property a Live/streaming
-  profile wants; predictive replay decode time varies ~30× with content
-  (0.02–17 ms across the fixtures above at similar sizes).
+- **Decode work.** Explicit tokens remove predictor searches. Token count
+  and output length still affect runtime.
 
-## JS parity cost
+## JavaScript implementation
 
-- **Tape decoder in JS**: ~100 lines — varint reader, two record kinds,
-  `output.copyWithin`/typed-array sets. No tables, no search. Runs at
-  memcpy speed.
-- **Predictive replay in JS**: requires porting
-  `ReferenceLzPredictor` (hash chains, lazy matching, 11 profiles) plus
-  the residual-tag state machine ("pending hits" bookkeeping). That is
-  the single most expensive opcode to keep at parity in the JS decoder,
-  and the easiest to get subtly wrong (tie-breaking in chain walks).
-  In Wasm the Rust code is reused, so parity cost is a JS-only concern —
-  but it is precisely the JS decoder that a tape opcode makes cheap.
+The [JavaScript decoder](../web/pzm_decoder.js) implements predictive
+replay with `RefLzPredictor` and residual tags. A tape decoder would
+instead read explicit records and replay the recorded literals and matches.
+The prototype benchmark covers Rust only.
 
-## Why this must be a new opcode, not a new profile
+## Compatibility with existing profiles
 
-`ReplayDeflate` recipes begin with envelope + a **profile id byte**, and
-old readers clamp unknown profile ids:
-`PREDICTOR_PROFILES[(profile_id as usize).min(PREDICTOR_PROFILES.len() - 1)]`
-(in both `ReferenceLzPredictor::new` and `reset`). A future "profile 11 =
-tape" would therefore **silently decode with profile 10** in every
-already-shipped reader: no error, wrong bytes out (or a corrupt-stream
-error far from the cause). Silent wrong-output is the worst failure mode
-for a zero-trust format.
+`ReferenceLzPredictor::new` and `reset` clamp out-of-range profile IDs
+to the final entry of `PREDICTOR_PROFILES`. A reader with 11 profiles
+would interpret profile 11 as profile 10. By contrast, `Opcode::from_u8`
+rejects unknown opcodes during recipe decoding. This is why the draft
+assigns a separate opcode to token tape.
 
-By contrast, unknown **opcodes** hard-reject: `DagRecipe` decoding maps
-the opcode byte through `Opcode::from_u8` and returns
-`IsaError::UnknownOpcode` on no match, before any execution. A tape
-opcode (`0x15`) is therefore safe to deploy ahead of reader support:
-old binaries refuse the archive loudly instead of mis-decoding it.
-Rule: **never allocate profile ids ≥ 11; tape is opcode-level.**
+## Proposed encoder selection
 
-## Encoder selection rule (when tape wins)
-
-The encoder has all three options at pack time and should measure, not
-guess. Recommended policy:
-
-1. **Incompressible / stored** (`tape_len ≥ plain_len`, or the stream is
-   stored-block DEFLATE): direct/stored represents it best; neither tape
-   nor predictive replay should be chosen. (Prototype worst case:
-   random data, tape = 100.1% of plaintext.)
-2. **Archival profile, predictor-friendly stream** (hit rate high,
-   recipe small): predictive replay. This is the common case for
-   re-emitting third-party gzip/PDF/PNG streams — the demo gzip recipe
-   is 265 B vs a 16 001 B raw tape.
-3. **Live/streaming profile, or low predictor hit rate, or a hard
-   decode-latency/memory bound**: tape. Also choose tape when the
-   encoder's own parser found tokens no profile reproduces (residual
-   recipe would approach tape size anyway, while decode stays slow).
-4. Always compare the *entropy-coded* tape size (after the DAG's normal
-   rANS layer) against the recipe size; pick tape only if it is smaller
-   **or** the profile mandates bounded decode. Never pick tape on raw
-   size alone in the archival profile.
-
-A tape encoder does not need the predictor at all: any LZ77 parser
-(the lift/FieldLz machinery already in the tree) can emit tokens
-directly. The prototype's predictor walk is just the cheapest correct
-parser already available in `prism-vm`.
+Compare the total bytes required for direct storage, predictive replay
+and an entropy-coded tape, including all headers and replay metadata.
+Include only candidates that reconstruct the original compressed bytes
+exactly. For a Live profile, measure decode latency and memory alongside
+size. The Rust benchmark uses the predictor to obtain tokens and emits
+fixed-Huffman blocks. Its round trip to plaintext alone cannot establish
+that it reproduces an arbitrary input DEFLATE stream byte for byte.
 
 ## Open questions before any adoption
 
-- Entropy-coded tape sizing: measure the tape through the actual
-  `FieldLz`+`ContextRans` subgraph used for other streams; the raw
-  numbers above overstate tape cost. If entropy-coded tape lands within
-  ~1.2× of the recipe on predictor-friendly streams, the Live-only
-  restriction could be revisited.
-- Matches longer than 258: splitting at encode time adds ≤1 record per
-  258 bytes; confirm no pathological interaction with litrun grouping.
-- Envelope parity: tape emit currently always uses fixed Huffman; for
-  large archival-grade streams dynamic Huffman would shrink the
-  re-emitted container — but container size is the *archive's* problem
-  only insofar as consumers re-inflate it; the tape itself is what the
-  archive stores.
+- Measure the tape after `FieldLz` and `ContextRans` and compare the
+  resulting frame with predictive replay on the same inputs.
+- Check how splitting matches longer than 258 affects literal runs.
+- Test byte-exact reproduction of block boundaries, dynamic Huffman
+  tables and padding against independently encoded streams.
 - Interaction with `ReplayDeflate` envelope 4 (PNG IDAT re-splitting)
   and envelope 5 (JPEG): tape applies to envelopes 1–3 as proposed;
   PNG/JPEG containers keep their current paths.

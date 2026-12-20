@@ -1,6 +1,8 @@
-# Where the two 10× gains coincide
+# Historical Lift experiment on synthetic JSONL
 
-On the existing 207,012-byte synthetic JSONL fixture, the complete
+This [3a3e260 experiment](https://github.com/robzilla1738/prism/tree/3a3e260) used a deliberately regular conformance fixture. For complete public exports, see the [table comparison](production/README.md) and the [later speed study](speed/METHOD.md). Those use the separate `--table` preset.
+
+On the 207,012-byte synthetic JSONL fixture, the complete
 `prism pack --profile fast` archive was **489 bytes**. Brotli 11 used
 6,759 bytes, or **13.82× as many**. Median encoding time was 8.04 ms
 versus 162.99 ms, a **20.26× speedup**. CLI decoding took about 7 ms
@@ -80,13 +82,29 @@ encoder needs to account for the cost of deciding which inputs benefit.
 
 ## Method
 
-From the source root, run `bash lab/realworld/ten/run.sh --web`. Omit
-`--web` for the original offline test alone. This requires Rust, Python 3,
+From the source root of the linked revision or a current checkout, run `bash lab/realworld/ten/run.sh --web`. Omit
+`--web` for the original offline test alone. The script builds the local CLI with Cargo in offline mode. It requires Rust, Python 3,
 shasum, pkg-config, and both the native libraries and command-line tools for
 Brotli and Zstandard. The script extracts the original Rust fixture generator,
 checks its SHA-256 and prints the directory holding all measurements.
-Recompute recorded rates with
-`python3 lab/realworld/summarize_lzx.py lab/realworld/ten/current/*.csv`.
+Recompute throughput with `python3 lab/realworld/summarize_lzx.py lab/realworld/ten/current/*.csv`. To recover the milliseconds in the tables, use the recorded nanoseconds directly.
+
+```sh
+python3 - <<'PYTHON'
+import csv
+from pathlib import Path
+from statistics import median
+
+for name in ("memory", "cli"):
+    with (Path("lab/realworld/ten/current") / (name + ".csv")).open() as stream:
+        rows = [r for r in csv.DictReader(stream) if int(r["round"]) > 0]
+    for codec in sorted({r["codec"] for r in rows}):
+        group = [r for r in rows if r["codec"] == codec]
+        assert len(group) == 3
+        ms = [median(int(r[k]) for r in group) / 1_000_000 for k in ("encode_ns", "decode_ns")]
+        print(codec, group[0]["output_bytes"], *(f"{t:.4f}" for t in ms))
+PYTHON
+```
 
 Measured on Apple M5 Max, Rust 1.100.0, Brotli 1.2.1 (quality 11, window 24)
 and Zstandard 1.6.0. Each group rotates order, excludes round zero and
