@@ -21,7 +21,8 @@ The CLI reports `prism 1.1.0 (PZM v1)`. This is the software version and archive
 | Preserve files, names and metadata | `prism pack` | A `.pzm` archive for `verify`, `cat`, `unpack` or `export` |
 | Compress one byte stream or a pipe | `prism compress` | `PZS\x01` (default, CRC32) or **`PZS\x07` (`--v7` fast / `--ultra` dense, CRC32C)** |
 | Try a legacy specialized encoder | `prism compress` with `--lzx`, `--text`, `--table`, `--raster` | Experimental PZS v3–v6 whole-file frame without a content checksum |
-| Retain revisions | `prism vault` | A local snapshot store (`PV7P\x01` solid v7 packs + `PVSC\x01` stat-cache) with standalone archive export |
+| Retain revisions | `prism vault` | A local snapshot store (`PVM3+WAL`, `PV7P\x01` solid v7 packs, `PVSC\x01` stat-cache) with standalone archive export |
+| Query compressed CSVs | `prism query` | Column-filtered aggregations over `PZS\x07` tables without full materialization |
 
 See [`docs/FORMAT-SPEC.md`](docs/FORMAT-SPEC.md) for the `PZS\x07` wire format and the [stream guide](docs/STREAMS.md) for `PZS\x01` limits and examples. Prism is currently rated **Breakthrough Level 1 — Competitive** ([`docs/BREAKTHROUGHS.md`](docs/BREAKTHROUGHS.md)); it does **not** yet claim general-purpose superiority over Zstandard or Brotli.
 
@@ -59,14 +60,14 @@ Prism is licensed under [Apache License 2.0](LICENSE).
 
 ## What the benchmarks show
 
-See [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) and the audited [`frontier_baseline.md`](lab/realworld/v7_bench/evidence/phase8/frontier_baseline.md) for complete raw-CSV-backed results (including excl-largest, excl-category, tail percentiles, and worst-10 regressions). Key verified figures as of `42b1bf8` (`phase7-checkpoint` `bcc4d33` + hotfixes `effd225`, `f188785`):
+See [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) and the audited [`frontier_baseline.md`](lab/realworld/v7_bench/evidence/phase8/frontier_baseline.md) for complete raw-CSV-backed results (including excl-largest, excl-category, tail percentiles, and worst-10 regressions). Key verified figures as of `b1837e7` (`phase8-checkpoint`):
 
 | Workload | Measured result | Evidence |
 |---|---|---|
-| **Frozen `holdout-v2` (124 real files, `1.284 GiB`, 17 categories)** | `v7:auto`: **`-1.04%`** vs `zstd:3` (`53/124` smaller, **`0/124` strict joint**; `1` pre-fix failure `owid_co2_data.csv` preserved & fixed in `effd225`). `v7:ultra` (`99` `<= 8 MiB`): **`-3.09%`** vs `br:11` (`5.56×` faster enc, `15/99` j, `-0.63%` ex-audio) and **`-9.05%`** vs `zstd:22` (`73/99` smaller). `v7:l8`: `-1.97%` vs `br:11` (**`+0.82%` ex-audio**). | [`scorecard.md`](lab/realworld/v7_bench/evidence/phase7/holdout_v2/scorecard.md) |
-| **Cross-arch CI (Intel Xeon 8573C / AMD EPYC 9V74 / ARM Neoverse-N2)** | **`310/310`** `v7:*` pairs bit-exact identical; **`276/276`** CLI fresh-process SHA-256 passes; `tables_ctrl` `98.11×` (`v7:auto` vs `zstd:3` `5.65–5.74×`); `holdout-v1` `v7:ultra` `-3.65%` vs `br:11` (`6.1–6.4×` faster enc). *Project-run GitHub CI, not third-party replication.* | [`cross_arch/README.md`](lab/realworld/v7_bench/evidence/phase7/cross_arch/README.md) |
-| **`silesia.raw` MT decode (211.94 MB dev)** | `v7:auto -T8`: `65,138,821 B` (`-1.07 MB` vs `zstd:3 -T8`) @ **`5,748.90 MB/s` (`3.23×` vs `zstd:3 -T8` `1,780.01`)**. | [`EXP-006`](docs/RESEARCH-JOURNAL.md) |
-| **`prism-vault` (15 real commits, `51.02 MB` logical, dev)** | `--ultra` `PV7P\x01` packs: **`-18.7%` vs `git gc`** (`1.34` vs `1.65 MB`); `--v7` + stat-cache restores `7.3×` faster than `tar+zstd -3` (`15/15` verified). | [`EXP-006`](docs/RESEARCH-JOURNAL.md) |
+| **Sealed one-shot `holdout-v3` (207 unseen real files, `2.547 GiB`, 21 categories, `0` failures)** | `v7:auto`: **`-8.81%`** vs `zstd:3` (**`592.71 > 589.32 MB/s` enc**, `1,704.2` vs `1,706.7` dec, `79/207` smaller, **`16/207` strict joint**; `10/10` unseen HF `safetensors` `-13.61%`, `6` j; excl. `ml_tensors` `-1.70%` / `10` j; excl. `audio_pcm` `-8.78%` / `10` j). vs `lzfse:1`: **`-9.82%`, `3.58×` enc, `+17.3%` dec, `37/207` j**. `v7:l10` (`165` `<= 8 MiB`): **`-4.62%`** vs `br:11` (`-3.04%` ex-audio, `18` j); `v7:ultra`: **`-1.68%`** (`+0.05%` ex-audio, **`-5.79%` ex-`geojson_gis`**, `-6.62%` vs `zstd:22`); `v7:l8`: `-1.48%` (`+0.26%` ex-audio, `780.9 > 597.2` dec). | [`scorecard.md`](lab/realworld/v7_bench/evidence/phase8/holdout_v3/scorecard.md) |
+| **Phase 8 Cross-arch CI (`bench_v7.yml` `50684747489`, AMD EPYC 9V74 / ARM Neoverse-N2)** | **`310/310`** `v7:*` pairs bit-exact identical; **`276/276`** CLI fresh-process SHA-256 passes; `tables_ctrl` `98.11×`; `holdout-v1` `v7:ultra` **`-4.25%` vs `br:11`** (`3.09–3.43×` faster enc, `-9.16%` to `-9.48%` vs `z22`), `v7:l10` **`-4.36%`**. *Intel Xeon 8573C archived in [`phase7/cross_arch`](lab/realworld/v7_bench/evidence/phase7/cross_arch/README.md). Project-run GitHub CI, not third-party replication.* | [`cross_arch/README.md`](lab/realworld/v7_bench/evidence/phase8/cross_arch/README.md) |
+| **`silesia.raw` ST & MT decode (211.94 MB dev)** | ST: `64,858,842 B` (`-1.91%` vs `z3`) @ `470.3 / 2,331.7 MB/s`. `-T8 --mt-dec`: `66,560,226 B` (`+0.53%` vs `z3 -T8`) @ **`6,556.7 MB/s` (`3.40×` vs `z3 -T8`)**. | [`dev_val/scorecard.md`](lab/realworld/v7_bench/evidence/phase8/dev_val/scorecard.md) |
+| **`prism-vault` `PVM3+WAL` (15 real commits, `66.40 MB` logical, dev)** | `--ultra`: **`-11.2%` vs total `.git/`** (`1.76` vs `1.99 MB`, ALL metadata charged; packs `-19.2%`); `--v7` `1-file = 32.7 ms` (`2.0×` vs `git`), `restore = 275.5 ms` (`9.5×` vs `tar+zstd -3`, `15/15` verified). | [`vault/scorecard.md`](lab/realworld/v7_bench/evidence/phase8/vault/scorecard.md) |
 
 Reproduce across Intel/AMD/ARM with `bash lab/realworld/v7_bench/reproduce_anywhere.sh` ([`docs/REPRODUCIBILITY.md`](docs/REPRODUCIBILITY.md)). Legacy PZS v3–v6 results remain archived in [`lab/README.md`](lab/README.md).
 

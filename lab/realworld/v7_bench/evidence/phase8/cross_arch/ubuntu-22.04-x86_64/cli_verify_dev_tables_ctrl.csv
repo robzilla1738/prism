@@ -1,0 +1,13 @@
+file,mode,raw_bytes,comp_bytes,sha256_ok
+8443970-predictions.csv,v7_auto,1022491,6185,true
+8443970-predictions.csv,v7_ultra,1022491,5983,true
+8443970-water_level.csv,v7_auto,288815,8773,true
+8443970-water_level.csv,v7_ultra,288815,8773,true
+8724580-predictions.csv,v7_auto,1024632,5183,true
+8724580-predictions.csv,v7_ultra,1024632,5296,true
+8724580-water_level.csv,v7_auto,289277,6986,true
+8724580-water_level.csv,v7_ultra,289277,6986,true
+9447130-predictions.csv,v7_auto,1025173,5973,true
+9447130-predictions.csv,v7_ultra,1025173,5779,true
+9447130-water_level.csv,v7_auto,288437,7313,true
+9447130-water_level.csv,v7_ultra,288437,7313,true

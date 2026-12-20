@@ -38,7 +38,8 @@ python3 samples/generate_showcase.py --verify-payloads
 | `production`, `speed`, `nontable`, `web_assets`, `text/holdout`, `silesia.raw`, `dev_extra` | `lab/realworld/{production,speed,nontable}/manifest.tsv` etc. | **Dev / regression** | Inspected; never cite as unseen |
 | `holdout-v1` (40 files, 29.2 MB) | [`lab/realworld/holdout-v1/manifest.tsv`](../lab/realworld/holdout-v1/manifest.tsv) | **Sealed in Phase 5 (`92ee1ec`); now reclassified dev/validation** | Historical Phase 5 & cross-arch CI (`f188785`) archived |
 | `holdout-v2` (124 files, `1.284 GiB`, 17 categories) | [`lab/realworld/holdout-v2/manifest.tsv`](../lab/realworld/holdout-v2/manifest.tsv) | **Sealed in Phase 7 (`bcc4d33`); now reclassified dev/validation** | Informed Phase 8 priorities; `owid_co2_data.csv` failure preserved honestly |
-| `holdout-v3` (Phase 8, 2–5 GiB target) | `lab/realworld/holdout-v3/manifest.tsv` *(in prep by `baseline-bench`)* | **Strictly sealed** | ZERO Prism access until Phase 8 is frozen & tagged |
+| `holdout-v3` (207 files, `2.547 GiB`, 21 categories) | [`lab/realworld/holdout-v3/manifest.tsv`](../lab/realworld/holdout-v3/manifest.tsv) | **Sealed in Phase 8 (`b1837e7`); now reclassified dev/validation** | One-shot post-freeze evidence archived at [`evidence/phase8/holdout_v3/scorecard.md`](../lab/realworld/v7_bench/evidence/phase8/holdout_v3/scorecard.md) |
+| `holdout-v4` (Phase 9) | *not yet created* | **Future strictly sealed** | Must have zero overlap with dev/`holdout-v1..v3` before evaluating Phase 9 |
 
 Raw downloaded holdout payloads are kept out of Git (`target/holdout-v*-data/`) and fetched deterministically by SHA-256 verification scripts (`fetch.py`, `fetch_holdout_v1.py`, `fetch_holdout_v2.py`).
 
@@ -51,3 +52,4 @@ Raw downloaded holdout payloads are kept out of Git (`target/holdout-v*-data/`) 
 - Phase 7.1 hotfix: `effd22504ea24395fd0f2a46c6545df6563ce480` (`Verify` `50675052543` PASS)
 - Phase 7.2 hotfix + cross-arch CI: `f1887858704b064530bf2b8b42859fccca46eb40` (`Verify` `50676184098` PASS, `bench_v7.yml` `50676185142` PASS)
 - Cross-arch archive: `42b1bf8e99be7b849398242bee5f1d9c53244415`
+- **`phase8-checkpoint`**: `b1837e74b49de7d3ecd305486c67eddc71665297` (tag object `00ae3d2fbd04e1708d039bea56ba83f44a84c9b0`; `Verify` [`50684732604`](https://github.com/robzilla1738/prism/actions/runs/50684732604) PASS, `bench_v7.yml` [`50684747489`](https://github.com/robzilla1738/prism/actions/runs/50684747489) PASS, sealed `holdout-v3` `0` failures)

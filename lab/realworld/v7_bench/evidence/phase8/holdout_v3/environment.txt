@@ -1,0 +1,13 @@
+timestamp_utc=2026-12-20T21:52:32Z
+frozen_commit=b1837e74b49de7d3ecd305486c67eddc71665297
+frozen_tag_object=00ae3d2fbd04e1708d039bea56ba83f44a84c9b0
+load_before={ 8.67 6.72 6.70 }
+active_rustc_cargo=0
+cpu=Apple M5 Max
+cores=18
+ram_bytes=137438953472
+macos=27.2.1
+corpus=lab/realworld/holdout-v3/manifest.tsv (207 real files, 2,735,102,925 B, 21 cats, 198 source_groups, 83 providers)
+binary=compiled strictly from git archive phase8-checkpoint crates/prism-lzx/src
+load_after={ 6.29 7.42 7.21 }
+active_rustc_cargo_after=0

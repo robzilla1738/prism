@@ -1,25 +1,29 @@
 # Known Limitations
 
-Honest inventory of current Prism gaps as of `42b1bf8` (post-Phase 7.2). Every item links to measured evidence rather than speculation.
+Honest inventory of current Prism gaps as of `b1837e7` (`phase8-checkpoint` + sealed `holdout-v3`). Every item links to measured evidence rather than speculation.
 
-## 1. General-Purpose Speed vs `zstd-3` (Primary Barrier to Level 2)
+## 1. General-Purpose Speed & Regressions vs `zstd-3` (Primary Barrier to Level 2)
 
-- **Sealed `holdout-v2` (`bcc4d33`, [`scorecard.md`](../lab/realworld/v7_bench/evidence/phase7/holdout_v2/scorecard.md)):** `v7:auto` beat `zstd:3` in aggregate bytes (`-1.04%`, `807.01 MB` vs `815.47 MB` on 123 passing files) and on `53/124` individual sizes, **but scored `0/124` strict joint wins** (`10/124` size+enc). Aggregate throughput trailed `zstd:3` (`620.85 / 1,671.53 MB/s` vs `714.57 / 2,487.73 MB/s`).
-- **Cross-arch CI `holdout-v1` (`f188785`, [`cross_arch/README.md`](../lab/realworld/v7_bench/evidence/phase7/cross_arch/README.md)):** `v7:auto` ST scored `0/40` joint vs `zstd:3` on Intel Xeon 8573C, AMD EPYC 9V74, and ARM Neoverse-N2 (`19–22/40` smaller, `0/40` size+enc; `-T4` gave `2/40` size+enc on AMD/ARM).
-- **Specific fast-mode bottlenecks (`holdout-v2`):**
-  - `audio_pcm` decode: `690.2` vs `1,552.2 MB/s`
-  - `raster_raw` decode: `447.6` vs `1,900.8 MB/s`
-  - `tables_csv_tsv`: `149.8 / 464.4` vs `390.6 / 1,582.6 MB/s`
-  - `logs_jsonl` encode: `185.7` vs `986.6 MB/s`
-  - `large_mixed`: `+3.2%` larger than `zstd:3`
-  - Incompressible CSPRNG (`4 MiB`): `v7:auto` decode `42.2 GB/s` vs `zstd:3` `68.1 GB/s` (though encode is `18.3` vs `8.2 GB/s`).
+- **Sealed `holdout-v3` (`b1837e7`, `207` files, `2.547 GiB`, `0` fail, [`scorecard.md`](../lab/realworld/v7_bench/evidence/phase8/holdout_v3/scorecard.md)):** `v7:auto` beat `zstd:3` in aggregate bytes (`-8.81%`, `1,474.56` vs `1,617.07 MB`), aggregate encode (`592.71 > 589.32 MB/s`), and jumped from `0/124` (`holdout-v2`) to **`16/207` strict joint wins** (`79/207` smaller). **Still far below the `>= 90%` Level 2 target**, and excluding `ml_tensors` (`197` files) drops encode to `491.3` vs `566.7 MB/s` (`-1.70%` bytes, `10` j).
+- **Strongest `holdout-v3` `%` regressions (`v7:auto` vs `zstd:3`):**
+  - `scipy_test_44k_i32_le.wav`: **`+346.1%`** (`11,912` vs `2,670 B`; **`+359.4%`** vs `br:11` `2,593 B`)
+  - `jxl_grayscale_patches_on_splines.pfm`: **`+298.1%`** (`88,226` vs `22,164 B`)
+  - `pq_alp_extended.zstd.parquet`: `+78.9%` (`+94.6 KB`)
+  - `scipy_test_44k_i32_be.wav`: `+67.7%`, `imgrs_black_white.tga`: `+46.4%`, `elastic_auth.log`: `+39.7%`, `imgrs_cbw8.tga`: `+35.7%`
+- **Strongest `holdout-v3` byte regressions (`v7:auto` vs `zstd:3`):**
+  - `fastapi_src.tar`: **`+1,720,745 B` (`+11.34%`)** (#1 byte regression across `2.547 GiB`)
+  - `typst_x86_64`: `+656 KB` (`+2.80%`), `nushell_x86_64_archive.tar.gz`: `+392 KB` (`+0.34%`), `quickdraw_house.npy`: `+237 KB` (`+0.63%`), `tiktoken_bg.wasm`: `+192 KB` (`+8.79%`), `nga_ianFlooding.gpkg`: `+131 KB`, `duckdb_mvp.wasm`: `+122 KB`
+- **Cross-arch CI `holdout-v1` (`b1837e7`, [`phase8/cross_arch/README.md`](../lab/realworld/v7_bench/evidence/phase8/cross_arch/README.md)):** `v7:auto` ST scored `0/40` joint vs `zstd:3` (`21–24/40` smaller; `-T4` gave `2/40` s+e on 24.04/ARM).
+- **Specific fast-mode bottlenecks (`holdout-v3`):** `tables_csv_tsv` (`165/570` vs `650/2,193 MB/s`), `financial_ts` (`65/419` vs `434/1,403 MB/s`), `source_code` (`316/1,047` vs `536/1,562 MB/s`), `multilingual_utf8` (`286/1,102` vs `626/1,736 MB/s`), incompressible CSPRNG `4 MiB` decode (`44.7` vs `71.1 GB/s`, though encode is `22.8` vs `8.2 GB/s`).
 
-## 2. Ultra-Mode Category Dependence & Web/Text Gaps
+## 2. Ultra-Mode Category Dependence, `L9` vs `L10` Anomaly & `> 8 MiB` Coverage
 
-- On `holdout-v2` (`99` files `<= 8 MiB`), `v7:ultra` beat `brotli-11` by `-3.09%` in aggregate bytes (`43.00` vs `44.37 MB`, `5.56×` faster encode), **but won only `36/99` individual sizes and `15/99` strict joint wins** (`v7:l8`: `21/99` size, `15/99` joint). **Excluding `audio_pcm` (`91` files), `v7:l8` flips from `-1.97%` to `+0.82%` (eq-cat `+1.54%`, `13/91` smaller, `7/91` joint)** and `v7:ultra` narrows to `-0.63%` (eq-cat `-0.45%`, `28/91` smaller, `7/91` joint; excluding `tables_csv_tsv` flips `v7:ultra` eq-cat to `+0.89%`) — see [`frontier_baseline.md`](../lab/realworld/v7_bench/evidence/phase8/frontier_baseline.md).
-- Categories where `v7:ultra` (`<= 8 MiB`) **lost on size to `brotli-11`**: `logs_jsonl` (`+10.9%`), `web_html` (`+8.6%`), `bin_wasm` (`+8.1%`), `web_css_js_min` (`+6.9%`), `web_json` (`+4.5%`), `docs_compressed` (`+3.9%`), non-Latin `multilingual_utf8` (`+2.4%`, though `7/8` beat `zstd:22`), `source_code` (`+1.2%`), `numeric_arrays` (`+1.2%`).
-- `v7:ultra` ST decode (`307.1 MB/s` on `holdout-v2`; `129.2–162.7 MB/s` on `holdout-v1` across Intel/AMD/ARM) trails `brotli-11` (`413.1` / `300.5–406.2 MB/s`) and `zstd-22` (`1,662.9` / `1,052.2–1,254.8 MB/s`).
-- `v7:ultra` `holdout-v2` coverage only includes files `<= 8 MiB` (`99/124`); the 25 files `> 8 MiB` (`1.281 GB`) ran fast-only.
+- **Sealed `holdout-v3` (`165` files `<= 8 MiB`):** `v7:l10` beat `br:11` by **`-4.62%`** (`-3.04%` ex-`audio_pcm`, `61/165` sm, `18` j), while **`v7:l8` flips to `+0.26%` (`eq +1.66%`)** and **`v7:ultra` moves to `+0.05%` (`eq -2.45%`)** excluding `audio_pcm` (`151` files).
+- **Categories where `v7:ultra` (`<= 8 MiB`) lost on size to `br:11`:** `geojson_gis` **`+13.73%`** (excl. `geojson_gis`, `v7:ultra` drops to **`-5.79%`** @ `397.4 MB/s` dec), `source_code` **`+8.21%`**, `web_css_js_min` **`+7.98%`**, `databases` `+4.24%`, `archives_tar` `+3.12%`, `bin_wasm` `+2.28%`.
+- **Specific `L9` (`v7:ultra`) vs `L10` (`v7:l10`) gaps:** `tailwind_2219.min.css` is `99,250 B` (**`+36.3%`** vs `br:11`) at `v7:ultra` vs **`69,521 B` (`-4.5%` smaller than `br:11`!)** at `v7:l10`; `ne_10m_time_zones.geojson` is `937,036 B` (**`+42.6%`**) at `v7:ultra` vs `666,950 B` (`+1.5%`) at `v7:l10`.
+- **Ultra ST decode & `> 8 MiB` coverage:** `v7:ultra` ST decode (`233.7 MB/s` on `holdout-v3`; `166.5–170.6 MB/s` on `holdout-v1`) trails `br:11` (`597.2` / `404.5–420.4 MB/s`) and `zstd:22` (`1,881.6` / `1,156.2–1,293.0 MB/s`). `42` `holdout-v3` files `> 8 MiB` (`2.603 GB`, incl. all `ml_tensors` and `numeric_arrays`) ran fast-only.
+- **Cross-arch `v7:ultra` encode tradeoff:** `holdout-v1` `v7:ultra` encode shifted from `3.67–4.22 MB/s` (Phase 7) to `2.11–2.32 MB/s` (Phase 8, still `3.09–3.43×` faster than `br:11`) for deeper `BLK_LZRC` density (`-3.65% → -4.25%` vs `br:11`).
+- *(Historical `holdout-v2` gaps preserved in [`phase7/holdout_v2/scorecard.md`](../lab/realworld/v7_bench/evidence/phase7/holdout_v2/scorecard.md) and [`frontier_baseline.md`](../lab/realworld/v7_bench/evidence/phase8/frontier_baseline.md).)*
 
 ## 3. Streaming, Format & Hardware Gaps
 
@@ -32,8 +36,8 @@ Honest inventory of current Prism gaps as of `42b1bf8` (post-Phase 7.2). Every i
 ## 4. Vault, Security & Ecosystem Gaps
 
 - **Vault encryption at rest:** Not implemented yet. Protect snapshot directories with OS/disk encryption.
-- **Vault incremental latency:** Phase 7 measured `91.4 ms` for a 1-file edit on a 526-file tree (Phase 8 targets `< 15 ms` / `< 2 ms`).
+- **Vault incremental latency:** Phase 8B.2 (`PVM3+WAL`) measured **`32.7 ms`** for a 1-file edit on a cold CLI run with `F_FULLFSYNC` (`2.0×` vs `git` `64.1 ms`, `4.4×` vs legacy `143.2 ms`), still above the `< 15 ms` / `< 2 ms` target due to APFS `lstat` walk + `F_FULLFSYNC`.
 - **Vault competitors:** `restic`, `borg`, `kopia`, `7z`, `zpaq`, `flac`, `wavpack` are not installed on the primary dev host; only `git gc` and `tar+zstd` have been measured locally so far.
-- **Prism Drive:** Not yet a mounted OS kernel filesystem (macOS FileProvider / FUSE-T, Linux FUSE3, Windows ProjFS/WinFsp remain architectural/prototype work).
+- **Prism Drive:** Pure-Rust temp-fixture prototype (`drive.rs`) and read-only `inspector.rs` only; not yet a mounted OS kernel filesystem (macOS FileProvider / FUSE-T, Linux FUSE3, Windows ProjFS/WinFsp remain future work).
 - **No independent professional security audit** of `.pzm` cryptography, `prism-lzx` `unsafe` hot loops, or `prism-ffi` C ABI.
-- **Ecosystem adoption:** C ABI (`prism-ffi`), Python/Go bindings, and `lzbench` adapter are Phase 8 targets; no stable `1.0` wire freeze for `PZS\x07` yet.
+- **Ecosystem adoption:** `prism-ffi` v7 C ABI (`PRISM_V7_ABI_VERSION=1`) and `bindings/{c,python,go,lzbench,wasm}` now exist, with no stable `1.0` wire freeze for `PZS\x07` yet.
