@@ -44,8 +44,10 @@ fn print_usage() {
          \x20 prism compress (--text | --table | --raster) [<input>|-] [<output.pzs>|-] [-c] [-f]\n\
          \x20   Experimental single-thread presets for text (v4), tables (v5) and PGM/PPM/BMP (v6).\n\
          \x20   These buffer whole frames (1 GiB raw, 2 GiB encoded) and can fall back to v3.\n\
+         \x20 prism compress (--v7 | --ultra) [<input>|-] [<output.pzs>|-] [-1..-22 | --level N] [-c] [-f]\n\
+         \x20   PZS v7 auto-routed stream codec with CRC32C checksum (--v7 = fast L3, --ultra = dense L9).\n\
          \x20 prism decompress [<input.pzs>|-] [<output>|-] [-c] [-f]\n\
-         \x20   Automatically detects PZS v1, v3, v4, v5 and v6.\n\
+         \x20   Automatically detects PZS v1, v3, v4, v5, v6 and v7.\n\
          \x20 prism vault init <vault_dir> [--chunk-kb <avg>]\n\
          \x20 prism vault snapshot <vault_dir> <input_dir> [--label <label>] [--json]\n\
          \x20 prism vault list <vault_dir> [--json]\n\

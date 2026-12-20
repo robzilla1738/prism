@@ -1,0 +1,624 @@
+#[path = "../src/v7/col_entropy.rs"]
+mod col_entropy;
+#[path = "../src/v7/numeric_vec.rs"]
+mod numeric_vec;
+#[path = "../src/v7/records.rs"]
+mod records;
+#[path = "../src/v7/table_v2.rs"]
+mod table_v2;
+
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::Instant;
+
+struct Rng(u64);
+impl Rng {
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+    fn usize(&mut self, n: usize) -> usize {
+        (self.next_u64() as usize) % n
+    }
+}
+
+#[test]
+fn col_entropy_roundtrip_and_fuzz() {
+    let mut rng = Rng(0xC01E_0701_2026_0001);
+    let cases: Vec<Vec<u8>> = vec![
+        vec![],
+        vec![7],
+        vec![42; 10_000],
+        vec![0; 50_000],
+        (0..2000).map(|i| if i % 137 == 0 { 1 } else { 0 }).collect(),
+        (0..4096).map(|i| (i % 4) as u8).collect(),
+        (0..4099).map(|i| (i % 3) as u8).collect(),
+        (0..4097).map(|i| (i % 5) as u8).collect(),
+        (0..4099).map(|i| (i % 6) as u8).collect(),
+        (0..4096).map(|i| (i % 16) as u8).collect(),
+        (0..8192).map(|_| (rng.next_u64() & 0xFF) as u8).collect(),
+        (0..8192).map(|_| ((rng.next_u64() % 11) + (rng.next_u64() % 5)) as u8).collect(),
+        b"repeated string repeated string repeated string repeated string repeated string ".repeat(80),
+    ];
+    let mut sc = col_entropy::Scratch::new();
+    for c in &cases {
+        let mut enc = Vec::new();
+        col_entropy::encode_bytes_scratch(c, false, false, &mut sc, &mut enc);
+        let dec = col_entropy::decode_bytes(&enc, c.len()).expect("decode_bytes");
+        assert_eq!(&dec, c);
+
+        let mut blob = Vec::new();
+        col_entropy::encode_bytes_scratch(c, true, false, &mut sc, &mut blob);
+        let bdec = col_entropy::decode_blob(&blob, c.len()).expect("decode_blob");
+        assert_eq!(&bdec, c);
+    }
+
+    let ints: Vec<i64> = (0..5000)
+        .map(|i| match i % 5 {
+            0 => i as i64 * 60,
+            1 => -(i as i64),
+            2 => (rng.next_u64() as i64) >> 12,
+            3 => i64::MIN / 4,
+            _ => 0,
+        })
+        .collect();
+    let mut enc_i = Vec::new();
+    col_entropy::encode_i64_series_scratch(&ints, 3, &mut sc, &mut enc_i);
+    let mut pos = 0;
+    let dec_i = col_entropy::decode_i64_series(&enc_i, &mut pos, ints.len()).expect("decode_i64");
+    assert_eq!(pos, enc_i.len());
+    assert_eq!(dec_i, ints);
+
+    // Arithmetic progression and constant.
+    for series in [vec![123i64; 1000], (0..1000).map(|i| -500 + i * 900).collect()] {
+        let mut e = Vec::new();
+        col_entropy::encode_i64_series_scratch(&series, 3, &mut sc, &mut e);
+        assert!(e.len() < 20, "const/arith should be tiny: {}", e.len());
+        let mut p = 0;
+        assert_eq!(col_entropy::decode_i64_series(&e, &mut p, series.len()).unwrap(), series);
+        assert_eq!(p, e.len());
+    }
+
+    // Extremes including i64::MIN / i64::MAX wrapping delta.
+    let extremes = vec![i64::MIN, i64::MAX, 0, -1, 1, i64::MIN, i64::MAX];
+    let mut e = Vec::new();
+    col_entropy::encode_i64_series_scratch(&extremes, 3, &mut sc, &mut e);
+    let mut p = 0;
+    assert_eq!(col_entropy::decode_i64_series(&e, &mut p, extremes.len()).unwrap(), extremes);
+
+    // Adversarial u64::MAX / oversized varint headers must return Err without panicking.
+    let max_vi = [0xFFu8, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01];
+    let mut pos = 0;
+    assert_eq!(col_entropy::read_varint(&max_vi, &mut pos).unwrap(), u64::MAX);
+    let mut bad_tbl = vec![0u8, b','];
+    bad_tbl.extend_from_slice(&max_vi);
+    assert!(table_v2::decompress(&bad_tbl, 1024).is_err());
+    let mut bad_rec = vec![1u8, 2];
+    bad_rec.extend_from_slice(&max_vi);
+    bad_rec.push(1);
+    assert!(records::decompress(&bad_rec, 1024).is_err());
+    let mut bad_num = vec![4u8];
+    bad_num.extend_from_slice(&max_vi);
+    assert!(numeric_vec::decompress(&bad_num, 1024).is_err());
+    let mut bad_rz = vec![4u8];
+    bad_rz.extend_from_slice(&max_vi);
+    assert!(col_entropy::decode_bytes(&bad_rz, 1024).is_err());
+    let mut bad_blk = Vec::new();
+    bad_blk.extend_from_slice(&max_vi);
+    let mut bp = 0;
+    assert!(col_entropy::read_block(&bad_blk, &mut bp, 1024).is_err());
+
+    // Non-canonical overlong varint ([0x80, 0x00]) must be rejected.
+    let mut np = 0;
+    assert_eq!(col_entropy::read_varint(&[0x80, 0x00], &mut np).unwrap_err(), "invalid varint");
+    assert!(table_v2::decompress(&[0, b',', 0x80, 0x00], 64).is_err());
+    assert!(records::decompress(&[1, 2, 0x80, 0x00, 1], 64).is_err());
+    assert!(numeric_vec::decompress(&[4, 0x80, 0x00], 64).is_err());
+
+    // Regression tests for verifier #40 DoS/recursion/OOM guards.
+    // 1) Chained TAG_RLE_ZERO_TANS4 must reject nesting cleanly (no stack overflow / 2^N OOM).
+    let mut rz_chain = Vec::new();
+    for _ in 0..20 {
+        rz_chain.push(4u8); // TAG_RLE_ZERO_TANS4
+        col_entropy::write_varint(&mut rz_chain, 32);
+    }
+    rz_chain.extend_from_slice(&[1u8, 0]);
+    assert!(col_entropy::decode_bytes(&rz_chain, 16).is_err());
+
+    // 2) Nested COL_EQ_MASK must reject nesting cleanly (no stack overflow).
+    let mut eq_chain = vec![0u8, b',', 0, 16, 3, 1, 0]; // header len 0, 16 rows, 3 cols, col0=const ""
+    for _ in 0..2 {
+        eq_chain.push(4); // COL_EQ_MASK
+        eq_chain.push(0); // src=0
+        col_entropy::write_varint(&mut eq_chain, 2);
+        eq_chain.extend_from_slice(&[1, 0]); // TAG_CONST 0 mask
+    }
+    eq_chain.extend_from_slice(&[1, 0]);
+    assert!(table_v2::decompress(&eq_chain, 1024).is_err());
+
+    // 3) Huge u64::MAX / 2 raw_len / verb_raw_len / vb_len must fail before allocating.
+    let mut huge_vi = Vec::new();
+    col_entropy::write_varint(&mut huge_vi, u64::MAX / 2);
+    let mut bad_vb = vec![6u8]; // mode 6 = order-0 vb+lz
+    bad_vb.extend_from_slice(&huge_vi);
+    let mut vp = 0;
+    assert!(col_entropy::decode_i64_series(&bad_vb, &mut vp, 32).is_err());
+
+    let mut bad_tbl_raw = vec![0u8, b',', 0, 16, 2, 0]; // hdr="", 16 rows, 2 cols, col0=RAW
+    bad_tbl_raw.extend_from_slice(&huge_vi);
+    bad_tbl_raw.push(0);
+    assert!(table_v2::decompress(&bad_tbl_raw, 1024).is_err());
+
+    let mut bad_rec_verb = vec![1u8, 2, 16, 1, 2, 1, 1]; // total=16, nschemas=1, schema_ids=CONST(1)
+    bad_rec_verb.extend_from_slice(&huge_vi);
+    assert!(records::decompress(&bad_rec_verb, 1024).is_err());
+
+    // 4) records total_lines > expected_len + 1 must fail before allocating.
+    let mut bad_rec_lines = vec![1u8, 2];
+    col_entropy::write_varint(&mut bad_rec_lines, 1000);
+    bad_rec_lines.push(1);
+    assert!(records::decompress(&bad_rec_lines, 50).is_err());
+
+    // 5) Nested COL_SPLIT and COL_MAP plus huge COL_MAP raw_len must fail cleanly.
+    let nested_split = [0u8, b',', 0, 16, 2, 9, 1, 9, 1, 1, 0, 1, 0];
+    assert!(table_v2::decompress(&nested_split, 1024).is_err());
+    let mut bad_map = vec![0u8, b',', 0, 16, 2, 1, 0, 10, 0];
+    bad_map.extend_from_slice(&huge_vi);
+    assert!(table_v2::decompress(&bad_map, 1024).is_err());
+    let bad_split_dict = [0u8, b',', 0, 16, 2, 11, 1, 17, 1, 0];
+    assert!(table_v2::decompress(&bad_split_dict, 1024).is_err());
+    // Nested COL_DICT_RLE_SPLIT must reject nesting cleanly (no stack overflow / fanout).
+    let nested_split_dict = [0u8, b',', 0, 16, 2, 11, 16, 1, 11, 16, 1, 1, 0, 0, 0, 0];
+    assert!(table_v2::decompress(&nested_split_dict, 1024).is_err());
+}
+
+#[test]
+fn table_v2_edge_cases_and_fuzz() {
+    // Edge cases: empty, 1 row, irregular columns, quotes, CRLF, no trailing newline, bad calendar dates, trailing zeros.
+    assert!(!table_v2::probe(b""));
+    assert!(!table_v2::probe(b"a,b\n1,2\n"));
+    assert!(table_v2::compress(b"a,b\n1,2\n", 3).is_none());
+
+    let mut tricky = String::from("site,ts,date,sec,space_ts,val,opt,note,dup_sec\r\n");
+    for i in 0..80 {
+        let note = if i % 3 == 0 { r#""a,""b,c""""# } else { "ok" };
+        let val = ["-0.0", "1.20", "1.2", "-3.456", "0.001", "12.345"][i % 6];
+        let opt = if i % 4 == 0 { "NA".to_string() } else { format!("{i}") };
+        let day = if i % 20 == 0 { 30 } else { (i % 28) + 1 };
+        let sec = format!("25:{:02}:{:02}", i % 60, (i * 7) % 60);
+        tricky.push_str(&format!(
+            "\"S1\",2024-02-{day:02}T23:59:{:02},2024-02-{day:02},{sec},2024-02-{day:02} 12:{:02}:00,{val},{opt},{note},{sec}\r\n",
+            i % 60, i % 60
+        ));
+    }
+    let bytes = tricky.as_bytes();
+    assert!(table_v2::probe(bytes));
+    let packed = table_v2::compress(bytes, 3).expect("compress tricky csv");
+    assert_eq!(table_v2::decompress(&packed, bytes.len()).unwrap(), bytes);
+    // Without trailing newline.
+    let no_nl = &bytes[..bytes.len() - 2];
+    let packed_no_nl = table_v2::compress(no_nl, 3).expect("compress no_nl");
+    assert_eq!(table_v2::decompress(&packed_no_nl, no_nl.len()).unwrap(), no_nl);
+
+    // Real leap year transition.
+    let mut leap = String::from("dt,val,c1,c2,flag\n");
+    for i in 0..3000 {
+        let day = if i < 1440 { "2024-02-28" } else if i < 2880 { "2024-02-29" } else { "2024-03-01" };
+        let m = i % 1440;
+        leap.push_str(&format!(
+            "{day} {:02}:{:02},{:.3},0,0,{}\n",
+            m / 60, m % 60, (i as f64 - 1500.0) * 0.003, usize::from(i % 50 == 0)
+        ));
+    }
+    let lb = leap.as_bytes();
+    let lp = table_v2::compress(lb, 3).expect("compress leap");
+    assert_eq!(table_v2::decompress(&lp, lb.len()).unwrap(), lb);
+
+    // Fixed-width space-separated table.
+    let mut fw = String::new();
+    for i in 0..200 {
+        fw.push_str(&format!("12345 20240101 {:04} {:>7.1} {:>7.3} C {:>4}\n", (i % 24) * 100, -4.4 + (i as f64) * 0.1, 2.514, i));
+    }
+    let fwb = fw.as_bytes();
+    assert!(table_v2::probe(fwb));
+    let fwp = table_v2::compress(fwb, 3).expect("compress fixed width");
+    assert_eq!(table_v2::decompress(&fwp, fwb.len()).unwrap(), fwb);
+
+    // Corrupt / truncation + mutation fuzz (2,000 cases).
+    for cut in 0..lp.len().min(300) {
+        assert!(table_v2::decompress(&lp[..cut], lb.len()).is_err());
+    }
+    let mut rng = Rng(0x7AB1_E002_DEAD_BEEF);
+    for _ in 0..2000 {
+        let mut bad = packed.clone();
+        let flips = 1 + rng.usize(4);
+        for _ in 0..flips {
+            let idx = rng.usize(bad.len());
+            bad[idx] ^= (1 + rng.usize(255)) as u8;
+        }
+        let _ = table_v2::decompress(&bad, bytes.len());
+        if rng.usize(5) == 0 {
+            let _ = table_v2::decompress(&bad, bytes.len().saturating_add(rng.usize(64)));
+        }
+    }
+}
+
+#[test]
+fn records_edge_cases_and_fuzz() {
+    let mut jsonl = String::new();
+    for i in 0..400 {
+        if i % 37 == 0 {
+            // Nested object + escaped string -> verbatim fallback.
+            jsonl.push_str(&format!(
+                "{{\"ts\":\"2024-05-01T00:{:02}:{:02}Z\",\"nested\":{{\"a\":{i}}},\"msg\":\"hi\\\"there\"}}\n",
+                (i / 60) % 60, i % 60
+            ));
+        } else {
+            let val = if i % 10 == 0 { "-0" } else if i % 10 == 1 { "1.0" } else { "2.35" };
+            jsonl.push_str(&format!(
+                "{{\"ts\":\"2024-05-01T00:{:02}:{:02}Z\",\"svc\":\"api-gw\",\"level\":\"INFO\",\"status\":{},\"lat\":{val},\"ok\":true}}\n",
+                (i / 60) % 60, i % 60, if i % 9 == 0 { 500 } else { 200 }
+            ));
+        }
+    }
+    let jb = jsonl.as_bytes();
+    assert!(records::probe(jb));
+    let jp = records::compress(jb, 3).expect("compress jsonl");
+    assert_eq!(records::decompress(&jp, jb.len()).unwrap(), jb);
+
+    let mut logs = String::new();
+    for i in 0..400 {
+        logs.push_str(&format!(
+            "2024-05-01T00:{:02}:{:02}Z host=web-{} method=GET path=\"/api/v1/items\" status={} bytes={}\n",
+            (i / 60) % 60, i % 60, i % 4, if i % 11 == 0 { 404 } else { 200 }, 512 + (i % 7) * 32
+        ));
+    }
+    let lb = logs.as_bytes();
+    assert!(records::probe(lb));
+    let lp = records::compress(lb, 3).expect("compress logs");
+    assert_eq!(records::decompress(&lp, lb.len()).unwrap(), lb);
+
+    let mut rng = Rng(0x1065_ABCD_1234_5678);
+    for _ in 0..1500 {
+        let mut bad = jp.clone();
+        let idx = rng.usize(bad.len());
+        bad[idx] ^= (1 + rng.usize(255)) as u8;
+        let _ = records::decompress(&bad, jb.len());
+    }
+}
+
+#[test]
+fn numeric_vec_edge_cases_and_fuzz() {
+    // Random bytes must NOT trigger probe!
+    let mut rng = Rng(0x9876_5432_10FE_DCBA);
+    let random: Vec<u8> = (0..65536).map(|_| (rng.next_u64() >> 32) as u8).collect();
+    assert!(!numeric_vec::probe(&random));
+    assert!(numeric_vec::compress(&random, 3).is_none());
+
+    // Float32 with NaN, Inf, -0.0, smooth sine + tail bytes.
+    let mut f32_bytes = Vec::new();
+    for i in 0..20_000 {
+        let v: f32 = match i {
+            10 => f32::NAN,
+            11 => f32::INFINITY,
+            12 => f32::NEG_INFINITY,
+            13 => -0.0,
+            _ => (i as f32 * 0.002).sin() * 100.0,
+        };
+        f32_bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    f32_bytes.extend_from_slice(&[0xDE, 0xAD, 0xBE]); // unaligned tail
+    assert!(numeric_vec::probe(&f32_bytes));
+    let fp = numeric_vec::compress(&f32_bytes, 6).expect("compress f32");
+    assert_eq!(numeric_vec::decompress(&fp, f32_bytes.len()).unwrap(), f32_bytes);
+
+    // Float64 telemetry.
+    let mut f64_bytes = Vec::new();
+    for i in 0..10_000 {
+        let v = 1013.25 + (i as f64 * 0.01).cos() * 0.5;
+        f64_bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    assert!(numeric_vec::probe(&f64_bytes));
+    let dp = numeric_vec::compress(&f64_bytes, 3).expect("compress f64");
+    assert_eq!(numeric_vec::decompress(&dp, f64_bytes.len()).unwrap(), f64_bytes);
+
+    // Mutation fuzz (1,500 cases -> total 5,000+ across suite).
+    for _ in 0..1500 {
+        let mut bad = fp.clone();
+        let idx = rng.usize(bad.len());
+        bad[idx] ^= (1 + rng.usize(255)) as u8;
+        let _ = numeric_vec::decompress(&bad, f32_bytes.len());
+    }
+    for cut in 0..dp.len().min(150) {
+        assert!(numeric_vec::decompress(&dp[..cut], f64_bytes.len()).is_err());
+    }
+}
+
+fn bench_cli(cmd: &str, args_enc: &[&str], args_dec: &[&str], data: &[u8], rounds: usize) -> Option<(usize, f64, f64)> {
+    let mut enc_times = Vec::with_capacity(rounds);
+    let mut dec_times = Vec::with_capacity(rounds);
+    let mut packed = Vec::new();
+    for r in 0..=rounds {
+        let t0 = Instant::now();
+        let mut child = Command::new(cmd)
+            .args(args_enc)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let mut stdin = child.stdin.take()?;
+        let out = std::thread::scope(|s| {
+            let writer = s.spawn(move || {
+                let _ = stdin.write_all(data);
+                drop(stdin);
+            });
+            let res = child.wait_with_output();
+            let _ = writer.join();
+            res
+        })
+        .ok()?;
+        let enc_s = t0.elapsed().as_secs_f64();
+        if !out.status.success() {
+            return None;
+        }
+        packed = out.stdout;
+
+        let t1 = Instant::now();
+        let mut dchild = Command::new(cmd)
+            .args(args_dec)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let mut dstdin = dchild.stdin.take()?;
+        let pslice = packed.as_slice();
+        let dout = std::thread::scope(|s| {
+            let writer = s.spawn(move || {
+                let _ = dstdin.write_all(pslice);
+                drop(dstdin);
+            });
+            let res = dchild.wait_with_output();
+            let _ = writer.join();
+            res
+        })
+        .ok()?;
+        let dec_s = t1.elapsed().as_secs_f64();
+        if !dout.status.success() || dout.stdout != data {
+            return None;
+        }
+        if r > 0 {
+            enc_times.push(enc_s);
+            dec_times.push(dec_s);
+        }
+    }
+    enc_times.sort_by(|a, b| a.total_cmp(b));
+    dec_times.sort_by(|a, b| a.total_cmp(b));
+    Some((packed.len(), enc_times[rounds / 2], dec_times[rounds / 2]))
+}
+
+fn bench_inmem<F, G>(data: &[u8], rounds: usize, mut enc: F, mut dec: G) -> Option<(usize, f64, f64)>
+where
+    F: FnMut(&[u8]) -> Option<Vec<u8>>,
+    G: FnMut(&[u8], usize) -> Result<Vec<u8>, String>,
+{
+    let mut et = Vec::with_capacity(rounds);
+    let mut dt = Vec::with_capacity(rounds);
+    let mut packed = Vec::new();
+    for r in 0..=rounds {
+        let t0 = Instant::now();
+        packed = enc(data)?;
+        let e = t0.elapsed().as_secs_f64();
+        let t1 = Instant::now();
+        let restored = dec(&packed, data.len()).ok()?;
+        let d = t1.elapsed().as_secs_f64();
+        assert_eq!(restored, data, "roundtrip mismatch!");
+        if r > 0 {
+            et.push(e);
+            dt.push(d);
+        }
+    }
+    et.sort_by(|a, b| a.total_cmp(b));
+    dt.sort_by(|a, b| a.total_cmp(b));
+    Some((packed.len(), et[rounds / 2], dt[rounds / 2]))
+}
+
+fn mbs(bytes: usize, secs: f64) -> f64 {
+    (bytes as f64 / 1_000_000.0) / secs.max(1e-9)
+}
+
+#[test]
+fn benchmark_realworld_tables_and_structured() {
+    if cfg!(debug_assertions) {
+        return; // Benchmarks only run meaningfully under --release.
+    }
+    let mut paths = Vec::new();
+    for dir in ["../../target/field-fresh", "../../target/more-stations"] {
+        let p = Path::new(dir);
+        if p.is_dir() {
+            if let Ok(rd) = fs::read_dir(p) {
+                for entry in rd.flatten() {
+                    let ep = entry.path();
+                    if ep.is_file() {
+                        paths.push(ep);
+                    }
+                }
+            }
+        }
+    }
+    paths.sort();
+
+    println!("\n=== table_v2 vs legacy table:6 (in-memory) vs zstd:3/22 & brotli:11 (CLI, incl. fork overhead) ===");
+    println!(
+        "{:<36} {:>9} | {:>8} {:>7} {:>7} | {:>8} {:>7} {:>7} | {:>8} {:>8} {:>8}",
+        "File", "RawB", "v2B", "v2Enc", "v2Dec", "v5B", "v5Enc", "v5Dec", "zstd3B", "zstd22B", "br11B"
+    );
+    let mut sum_v2 = 0usize;
+    let mut sum_v5 = 0usize;
+    let mut sum_z3 = 0usize;
+    let mut sum_z22 = 0usize;
+    let mut sum_br11 = 0usize;
+    let mut faster_v5_enc = 0usize;
+    let mut faster_v5_dec = 0usize;
+    let mut smaller_v5 = 0usize;
+    let mut smaller_z22 = 0usize;
+    let mut smaller_br11 = 0usize;
+    let slow_cli = std::env::var("BENCH_SLOW_CLI").is_ok();
+    let v2_level = std::env::var("TABLE_V2_LEVEL")
+        .ok()
+        .and_then(|s| s.parse::<u8>().ok())
+        .unwrap_or(3);
+    println!("(table_v2 level={v2_level}, numeric_vec level=3)");
+    for path in &paths {
+        let data = fs::read(path).unwrap();
+        let name = path.file_name().unwrap().to_string_lossy();
+        let probe_ok = table_v2::probe(&data);
+        let v2 = bench_inmem(&data, 7, |d| table_v2::compress(d, v2_level), table_v2::decompress);
+        let v5 = bench_inmem(
+            &data,
+            7,
+            |d| Some(prism_lzx::table::compress(d)),
+            |b, n| prism_lzx::table::decompress(b, n).map_err(|e| e.to_string()),
+        )
+        .unwrap();
+        let z3 = bench_cli("zstd", &["-3", "-q", "-c"], &["-d", "-q", "-c"], &data, 3);
+        let z22 = if slow_cli {
+            bench_cli("zstd", &["-22", "--ultra", "-q", "-c"], &["-d", "-q", "-c"], &data, 1)
+        } else {
+            None
+        };
+        let br11 = if slow_cli {
+            bench_cli("brotli", &["-q", "11", "-c"], &["-d", "-c"], &data, 1)
+        } else {
+            None
+        };
+
+        let (v2b, v2e, v2d) = match v2 {
+            Some(x) => x,
+            None => {
+                println!("{:<36} {:>9} | FALLBACK (probe={probe_ok})", name, data.len());
+                continue;
+            }
+        };
+        let z3b = z3.map(|x| x.0).unwrap_or(0);
+        let z22b = z22.map(|x| x.0).unwrap_or(0);
+        let br11b = br11.map(|x| x.0).unwrap_or(0);
+        sum_v2 += v2b;
+        sum_v5 += v5.0;
+        sum_z3 += z3b;
+        sum_z22 += z22b;
+        sum_br11 += br11b;
+        if v2b < v5.0 { smaller_v5 += 1; }
+        if v2e < v5.1 { faster_v5_enc += 1; }
+        if v2d < v5.2 { faster_v5_dec += 1; }
+        if z22b > 0 && v2b < z22b { smaller_z22 += 1; }
+        if br11b > 0 && v2b < br11b { smaller_br11 += 1; }
+        println!(
+            "{:<36} {:>9} | {:>8} {:>7.0} {:>7.0} | {:>8} {:>7.0} {:>7.0} | {:>8} {:>8} {:>8}{}",
+            name,
+            data.len(),
+            v2b,
+            mbs(data.len(), v2e),
+            mbs(data.len(), v2d),
+            v5.0,
+            mbs(data.len(), v5.1),
+            mbs(data.len(), v5.2),
+            z3b,
+            z22b,
+            br11b,
+            if !probe_ok { " [PROBE=FALSE]" } else { "" }
+        );
+    }
+    if !paths.is_empty() {
+        println!(
+            "TOTAL ({} files): v2={}B v5={}B zstd3={}B zstd22={}B br11={}B | vs v5: smaller={} enc+={} dec+={} | vs z22 smaller={} | vs br11 smaller={}",
+            paths.len(), sum_v2, sum_v5, sum_z3, sum_z22, sum_br11, smaller_v5, faster_v5_enc, faster_v5_dec, smaller_z22, smaller_br11
+        );
+    }
+
+    // Synthetic-realistic JSONL, Server Logs, Float32/Float64 Telemetry & Int32 arrays (4-5 MB each).
+    println!("\n=== records & numeric_vec synthetic-realistic benchmarks (in-memory vs CLI size/enc/dec) ===");
+    let mut jsonl = String::with_capacity(5_000_000);
+    let mut rng = Rng(0x2026_1220_0000_0001);
+    let svcs = ["auth-api", "billing", "edge-gw", "search-idx", "worker"];
+    let lvls = ["INFO", "INFO", "INFO", "WARN", "ERROR"];
+    let routes = ["/v1/users", "/v1/orders", "/v1/search", "/healthz", "/v1/tokens"];
+    for i in 0..42_000usize {
+        let day = 1 + (i / 1440) % 28;
+        let m = i % 1440;
+        let lat = 1.2 + ((rng.next_u64() % 400) as f64) * 0.05;
+        let status = if i % 29 == 0 { 500 } else if i % 13 == 0 { 404 } else { 200 };
+        jsonl.push_str(&format!(
+            "{{\"ts\":\"2026-03-{day:02}T{:02}:{:02}:00Z\",\"service\":\"{}\",\"level\":\"{}\",\"route\":\"{}\",\"status\":{status},\"latency_ms\":{lat:.2},\"bytes\":{}}}\n",
+            m / 60, m % 60, svcs[rng.usize(svcs.len())], lvls[rng.usize(lvls.len())], routes[rng.usize(routes.len())], 256 + (rng.next_u64() % 4096)
+        ));
+    }
+    let mut logs = String::with_capacity(5_000_000);
+    for i in 0..55_000usize {
+        let day = 1 + (i / 3600) % 28;
+        let s = i % 3600;
+        let status = if i % 40 == 0 { 502 } else if i % 15 == 0 { 404 } else { 200 };
+        logs.push_str(&format!(
+            "2026-03-{day:02}T{:02}:{:02}:{:02}Z host=web-{:02} method=GET path=\"{}\" status={status} bytes={}\n",
+            (s / 3600) % 24, (s / 60) % 60, s % 60, i % 8, routes[i % routes.len()], 1024 + (i % 64) * 16
+        ));
+    }
+    let mut f64_sensor = Vec::with_capacity(4_000_000);
+    for i in 0..500_000usize {
+        let v = 21.5 + (i as f64 * 0.0005).sin() * 2.5 + ((i % 7) as f64) * 0.0001;
+        f64_sensor.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut f32_wave = Vec::with_capacity(4_000_000);
+    for i in 0..1_000_000usize {
+        let v = (i as f32 * 0.001).sin() * 100.0;
+        f32_wave.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut i32_ts = Vec::with_capacity(4_000_000);
+    for i in 0..1_000_000usize {
+        let v: i32 = 1_700_000_000i32.wrapping_add((i as i32) * 60 + (i % 3) as i32);
+        i32_ts.extend_from_slice(&v.to_le_bytes());
+    }
+
+    for (label, data, is_rec) in [
+        ("synth_jsonl_5M", jsonl.as_bytes(), true),
+        ("synth_logs_5M", logs.as_bytes(), true),
+        ("synth_f64_sensor_4M", f64_sensor.as_slice(), false),
+        ("synth_f32_wave_4M", f32_wave.as_slice(), false),
+        ("synth_i32_ts_4M", i32_ts.as_slice(), false),
+    ] {
+        let res = if is_rec {
+            assert!(records::probe(data), "records probe failed on {label}");
+            bench_inmem(data, 5, |d| records::compress(d, v2_level), records::decompress)
+        } else {
+            assert!(numeric_vec::probe(data), "numeric_vec probe failed on {label}");
+            bench_inmem(data, 5, |d| numeric_vec::compress(d, v2_level), numeric_vec::decompress)
+        }
+        .unwrap();
+        let z3 = bench_cli("zstd", &["-3", "-q", "-c"], &["-d", "-q", "-c"], data, 2).unwrap();
+        let z22 = if slow_cli {
+            bench_cli("zstd", &["-22", "--ultra", "-q", "-c"], &["-d", "-q", "-c"], data, 1)
+        } else {
+            None
+        };
+        let br11 = if slow_cli {
+            bench_cli("brotli", &["-q", "11", "-c"], &["-d", "-c"], data, 1)
+        } else {
+            None
+        };
+        println!(
+            "{:<22} raw={:>7} | v7={:>7} ({:>6.0}/{:>6.0} MB/s) | z3={:>7} ({:>6.0}/{:>6.0}) | z22={:>7} | br11={:>7}",
+            label, data.len(),
+            res.0, mbs(data.len(), res.1), mbs(data.len(), res.2),
+            z3.0, mbs(data.len(), z3.1), mbs(data.len(), z3.2),
+            z22.map(|x| x.0).unwrap_or(0),
+            br11.map(|x| x.0).unwrap_or(0),
+        );
+    }
+}

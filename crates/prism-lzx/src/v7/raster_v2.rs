@@ -1,0 +1,2955 @@
+//! Single-pass reversible raster codec for PZS v7 (PGM P5, PPM P6, BMP 8/24/32, TGA 8/24/32).
+//! Uses a stack-only tile probe to pick Palette+2D-RLE+rANS (<=256 colors) or single-pass
+//! color-transform + spatial-predictor + gradient-context Golomb-Rice with flat run mode (no LZ77).
+#![forbid(unsafe_code)]
+
+const MODE_PALETTE: u8 = 1;
+const MODE_CONT: u8 = 2;
+const MODE_FAST_RANS: u8 = 3;
+const MODE_PAL_CTX: u8 = 4;
+const MODE_CONT_RANS: u8 = 5;
+
+const CT_NONE: u8 = 0;
+const CT_SUB_GREEN: u8 = 1;
+const CT_YCGCO: u8 = 2;
+const CT_SUB_RED: u8 = 3;
+const CT_SUB_BLUE: u8 = 4;
+
+const PRED_LEFT: u8 = 0;
+const PRED_UP: u8 = 1;
+const PRED_AVG: u8 = 2;
+const PRED_PAETH: u8 = 3;
+const PRED_MED: u8 = 4;
+
+const MAX_DIM: usize = 65_536;
+const MAX_TRAILER_OR_HEADER: usize = 64 << 20;
+const J_TABLE: [u8; 32] = [
+    0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 9, 10, 11, 12, 13,
+    14, 15,
+];
+const NUM_CTX: usize = 32;
+
+// ---------- varints & geometry ----------
+
+#[inline]
+fn write_varint(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push((v as u8) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+#[inline]
+fn read_varint(data: &[u8], pos: &mut usize) -> Result<u64, String> {
+    let mut v = 0u64;
+    let mut shift = 0u32;
+    loop {
+        let b = *data.get(*pos).ok_or_else(|| "truncated varint".to_string())?;
+        *pos += 1;
+        if shift >= 64 || (shift == 63 && b > 1) || (b == 0 && shift > 0) {
+            return Err("invalid varint".to_string());
+        }
+        v |= ((b & 0x7F) as u64) << shift;
+        if b & 0x80 == 0 {
+            return Ok(v);
+        }
+        shift += 7;
+    }
+}
+
+#[inline]
+fn read_len(data: &[u8], pos: &mut usize) -> Result<usize, String> {
+    usize::try_from(read_varint(data, pos)?).map_err(|_| "varint len overflow".to_string())
+}
+
+#[inline]
+fn take_slice<'a>(data: &'a [u8], pos: &mut usize, len: usize) -> Result<&'a [u8], String> {
+    let end = (*pos).checked_add(len).ok_or_else(|| "slice len overflow".to_string())?;
+    let s = data.get(*pos..end).ok_or_else(|| "truncated slice".to_string())?;
+    *pos = end;
+    Ok(s)
+}
+
+#[derive(Clone, Copy)]
+struct Layout {
+    start: usize,
+    end: usize,
+    width: usize,
+    height: usize,
+    channels: usize,
+    stride: usize,
+    is_bmp: bool,
+}
+
+fn pnm_number(data: &[u8], pos: &mut usize) -> Option<usize> {
+    loop {
+        match *data.get(*pos)? {
+            b'#' => *pos += data[*pos..].iter().position(|&b| b == b'\n')? + 1,
+            b if b.is_ascii_whitespace() => *pos += 1,
+            _ => break,
+        }
+    }
+    let start = *pos;
+    let mut n = 0usize;
+    while let Some(&b) = data.get(*pos).filter(|b| b.is_ascii_digit()) {
+        n = n.checked_mul(10)?.checked_add((b - b'0') as usize)?;
+        *pos += 1;
+    }
+    (*pos > start && n > 0 && n <= MAX_DIM).then_some(n)
+}
+
+impl Layout {
+    fn parse(data: &[u8]) -> Option<Self> {
+        if data.len() >= 10 && matches!(&data[..2], b"P5" | b"P6") {
+            return Self::pnm(data);
+        }
+        if data.len() >= 54 && &data[..2] == b"BM" {
+            return Self::bmp(data);
+        }
+        if data.len() >= 18 {
+            return Self::tga(data);
+        }
+        None
+    }
+
+    fn pnm(data: &[u8]) -> Option<Self> {
+        if !data.get(2)?.is_ascii_whitespace() {
+            return None;
+        }
+        let channels = if data[1] == b'5' { 1 } else { 3 };
+        let mut pos = 2;
+        let width = pnm_number(data, &mut pos)?;
+        let height = pnm_number(data, &mut pos)?;
+        let maxval = pnm_number(data, &mut pos)?;
+        if maxval > 255 || !data.get(pos)?.is_ascii_whitespace() {
+            return None;
+        }
+        let stride = width.checked_mul(channels)?;
+        let size = stride.checked_mul(height)?;
+        let end_hdr = data.len().checked_sub(size)?;
+        if end_hdr != pos + 1 && data.get(pos..end_hdr)? != b"\r\n" {
+            return None;
+        }
+        Some(Self {
+            start: end_hdr,
+            end: data.len(),
+            width,
+            height,
+            channels,
+            stride,
+            is_bmp: false,
+        })
+    }
+
+    fn bmp(data: &[u8]) -> Option<Self> {
+        let h = &data[..54];
+        let u32_le = |i: usize| u32::from_le_bytes(h[i..i + 4].try_into().unwrap());
+        let start = u32_le(10) as usize;
+        let dib = u32_le(14) as usize;
+        if dib < 40 || start < dib.checked_add(14)? || h[26..28] != [1, 0] || u32_le(30) != 0 {
+            return None;
+        }
+        let width = usize::try_from(u32_le(18) as i32).ok()?;
+        let height = (u32_le(22) as i32).unsigned_abs() as usize;
+        if width == 0 || height == 0 || width > MAX_DIM || height > MAX_DIM {
+            return None;
+        }
+        let channels = match u16::from_le_bytes([h[28], h[29]]) {
+            8 => 1,
+            24 => 3,
+            32 => 4,
+            _ => return None,
+        };
+        let stride = width.checked_mul(channels)?.checked_add(3)? & !3;
+        let body = stride.checked_mul(height)?;
+        let end = start.checked_add(body)?;
+        if end > data.len() {
+            return None;
+        }
+        Some(Self {
+            start,
+            end,
+            width,
+            height,
+            channels,
+            stride,
+            is_bmp: true,
+        })
+    }
+
+    fn tga(data: &[u8]) -> Option<Self> {
+        // Conservative TGA detection: uncompressed true-color (2) or grayscale (3), no colormap.
+        let id_len = data[0] as usize;
+        let cmap_type = data[1];
+        let img_type = data[2];
+        if cmap_type != 0 || !matches!(img_type, 2 | 3) {
+            return None;
+        }
+        // Colormap spec bytes must be 0 when cmap_type == 0.
+        if data[3..8] != [0, 0, 0, 0, 0] {
+            return None;
+        }
+        let width = u16::from_le_bytes([data[12], data[13]]) as usize;
+        let height = u16::from_le_bytes([data[14], data[15]]) as usize;
+        let bpp = data[16];
+        let desc = data[17];
+        if width == 0 || height == 0 || width > MAX_DIM || height > MAX_DIM {
+            return None;
+        }
+        // Reject unused descriptor bits (bit 6..7) and mismatched bpp/type.
+        if desc & 0xC0 != 0 {
+            return None;
+        }
+        let channels = match (img_type, bpp) {
+            (3, 8) => 1,
+            (2, 24) => 3,
+            (2, 32) => 4,
+            _ => return None,
+        };
+        let start = 18usize.checked_add(id_len)?;
+        let stride = width.checked_mul(channels)?;
+        let body = stride.checked_mul(height)?;
+        let end = start.checked_add(body)?;
+        if end > data.len() {
+            return None;
+        }
+        // Require either exact length or standard TGA v2 footer to avoid false hits on raw data.
+        let tail = data.len() - end;
+        let has_footer = tail >= 26 && &data[data.len() - 18..data.len() - 2] == b"TRUEVISION-XFILE";
+        if tail != 0 && !has_footer {
+            return None;
+        }
+        Some(Self {
+            start,
+            end,
+            width,
+            height,
+            channels,
+            stride,
+            is_bmp: false,
+        })
+    }
+}
+
+/// Fast O(1) header probe (zero heap allocations).
+pub fn probe(input: &[u8]) -> bool {
+    let Some(l) = Layout::parse(input) else {
+        return false;
+    };
+    l.width.saturating_mul(l.height) >= 16
+}
+
+// ---------- color transform & predictors ----------
+
+#[inline]
+fn fwd_color(c0: u8, c1: u8, c2: u8, ct: u8) -> (u8, u8, u8) {
+    match ct {
+        CT_SUB_GREEN => (c0.wrapping_sub(c1), c1, c2.wrapping_sub(c1)),
+        CT_YCGCO => {
+            let cg = c0.wrapping_sub(c1);
+            let cb = c2.wrapping_sub(c1);
+            let t = ((cg as i8 as i16) + (cb as i8 as i16)) >> 2;
+            (c1.wrapping_add(t as u8), cg, cb)
+        }
+        CT_SUB_RED => (c0, c1.wrapping_sub(c0), c2.wrapping_sub(c0)),
+        CT_SUB_BLUE => (c0.wrapping_sub(c2), c1.wrapping_sub(c2), c2),
+        _ => (c0, c1, c2),
+    }
+}
+
+#[inline]
+fn inv_color(p0: u8, p1: u8, p2: u8, ct: u8) -> (u8, u8, u8) {
+    match ct {
+        CT_SUB_GREEN => (p0.wrapping_add(p1), p1, p2.wrapping_add(p1)),
+        CT_YCGCO => {
+            let t = ((p1 as i8 as i16) + (p2 as i8 as i16)) >> 2;
+            let g = p0.wrapping_sub(t as u8);
+            (p1.wrapping_add(g), g, p2.wrapping_add(g))
+        }
+        CT_SUB_RED => (p0, p1.wrapping_add(p0), p2.wrapping_add(p0)),
+        CT_SUB_BLUE => (p0.wrapping_add(p2), p1.wrapping_add(p2), p2),
+        _ => (p0, p1, p2),
+    }
+}
+
+#[inline]
+fn paeth(a: u8, b: u8, c: u8) -> u8 {
+    let ai = a as i32;
+    let bi = b as i32;
+    let ci = c as i32;
+    let p = ai + bi - ci;
+    let pa = (p - ai).abs();
+    let pb = (p - bi).abs();
+    let pc = (p - ci).abs();
+    if pa <= pb && pa <= pc {
+        a
+    } else if pb <= pc {
+        b
+    } else {
+        c
+    }
+}
+
+#[inline]
+fn med(a: u8, b: u8, c: u8) -> u8 {
+    let ai = a as i16;
+    let bi = b as i16;
+    let ci = c as i16;
+    let lo = ai.min(bi);
+    let hi = ai.max(bi);
+    if ci >= hi {
+        lo as u8
+    } else if ci <= lo {
+        hi as u8
+    } else {
+        (ai + bi - ci) as u8
+    }
+}
+
+#[inline]
+fn predict_val(a: u8, b: u8, c: u8, pred: u8) -> u8 {
+    match pred {
+        PRED_LEFT => a,
+        PRED_UP => b,
+        PRED_AVG => ((a as u16 + b as u16) >> 1) as u8,
+        PRED_PAETH => paeth(a, b, c),
+        _ => med(a, b, c),
+    }
+}
+
+#[inline]
+fn zig8(d: u8) -> u32 {
+    let s = d as i8;
+    (((s << 1) ^ (s >> 7)) as u8) as u32
+}
+
+#[inline]
+fn unzig8(z: u32) -> u8 {
+    let v = z as u8;
+    (((v >> 1) as i8) ^ (-((v & 1) as i8))) as u8
+}
+
+#[inline]
+fn grad_ctx(a: u8, b: u8, c: u8, d: u8) -> usize {
+    let g = (a as i32 - c as i32).abs()
+        + (b as i32 - c as i32).abs()
+        + (d as i32 - b as i32).abs();
+    // 32 buckets spanning 0..765 logarithmically with fine spacing near flat gradients.
+    if g == 0 {
+        0
+    } else {
+        let gu = g as u32;
+        let bucket = 32 - gu.leading_zeros();
+        let shift = bucket.saturating_sub(3);
+        let sub = (gu >> shift) & 3;
+        (((bucket - 1) << 2) + sub).min((NUM_CTX - 1) as u32) as usize
+    }
+}
+
+// ---------- fast MSB-first bit writer / reader ----------
+
+struct BitWriter {
+    out: Vec<u8>,
+    buf: u64,
+    bits: u32,
+}
+
+impl BitWriter {
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            out: Vec::with_capacity(cap),
+            buf: 0,
+            bits: 0,
+        }
+    }
+
+    #[inline]
+    fn write_bits(&mut self, val: u64, count: u32) {
+        if count == 0 {
+            return;
+        }
+        debug_assert!(count <= 32);
+        let mask = if count == 32 {
+            u32::MAX as u64
+        } else {
+            (1u64 << count) - 1
+        };
+        let v = val & mask;
+        self.bits += count;
+        self.buf |= v << (64 - self.bits);
+        while self.bits >= 32 {
+            self.out
+                .extend_from_slice(&((self.buf >> 32) as u32).to_be_bytes());
+            self.buf <<= 32;
+            self.bits -= 32;
+        }
+    }
+
+    #[inline]
+    fn write_rice(&mut self, z: u32, k: u32) {
+        let q = z >> k;
+        if q < 16 {
+            let rem = z & ((1u32 << k) - 1);
+            let bits = (1u64 << k) | (rem as u64);
+            let count = q + 1 + k;
+            self.bits += count;
+            self.buf |= bits << (64 - self.bits);
+            if self.bits >= 32 {
+                self.out
+                    .extend_from_slice(&((self.buf >> 32) as u32).to_be_bytes());
+                self.buf <<= 32;
+                self.bits -= 32;
+            }
+        } else {
+            self.write_bits(z as u64, 24);
+        }
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        while self.bits > 0 {
+            self.out.push((self.buf >> 56) as u8);
+            self.buf <<= 8;
+            self.bits = self.bits.saturating_sub(8);
+        }
+        self.out
+    }
+}
+
+struct BitReader<'a> {
+    data: &'a [u8],
+    pos: usize,
+    buf: u64,
+    bits: i32,
+}
+
+impl<'a> BitReader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self {
+            data,
+            pos: 0,
+            buf: 0,
+            bits: 0,
+        }
+    }
+
+    #[inline]
+    fn refill(&mut self) {
+        if self.bits <= 32 && self.pos + 4 <= self.data.len() {
+            let w = u32::from_be_bytes([
+                self.data[self.pos],
+                self.data[self.pos + 1],
+                self.data[self.pos + 2],
+                self.data[self.pos + 3],
+            ]);
+            self.buf |= (w as u64) << (32 - self.bits);
+            self.pos += 4;
+            self.bits += 32;
+            return;
+        }
+        while self.bits <= 56 && self.pos < self.data.len() {
+            self.buf |= (self.data[self.pos] as u64) << (56 - self.bits);
+            self.pos += 1;
+            self.bits += 8;
+        }
+    }
+
+    #[inline]
+    fn read_bit(&mut self) -> Result<u32, String> {
+        if self.bits < 1 {
+            self.refill();
+            if self.bits < 1 {
+                return Err("truncated bitstream".to_string());
+            }
+        }
+        let b = (self.buf >> 63) as u32;
+        self.buf <<= 1;
+        self.bits -= 1;
+        Ok(b)
+    }
+
+    #[inline]
+    fn read_bits(&mut self, n: u32) -> Result<u32, String> {
+        if n == 0 {
+            return Ok(0);
+        }
+        if self.bits < n as i32 {
+            self.refill();
+            if self.bits < n as i32 {
+                return Err("truncated bitstream".to_string());
+            }
+        }
+        let v = (self.buf >> (64 - n)) as u32;
+        self.buf <<= n;
+        self.bits -= n as i32;
+        Ok(v)
+    }
+
+    #[inline]
+    fn read_rice(&mut self, k: u32) -> Result<u32, String> {
+        if self.bits < 24 {
+            self.refill();
+        }
+        let q = self.buf.leading_zeros();
+        if q < 16 {
+            let total = q + 1 + k;
+            if self.bits < total as i32 {
+                return Err("truncated rice code".to_string());
+            }
+            let shifted = self.buf << (q + 1);
+            let rem = if k == 0 { 0 } else { (shifted >> (64 - k)) as u32 };
+            self.buf = shifted << k;
+            self.bits -= total as i32;
+            Ok((q << k) | rem)
+        } else {
+            if self.bits < 24 {
+                return Err("truncated rice escape".to_string());
+            }
+            let v = ((self.buf << 16) >> 56) as u32;
+            self.buf <<= 24;
+            self.bits -= 24;
+            Ok(v)
+        }
+    }
+}
+
+// ---------- compact 4-lane u16-renorm rANS (used for palette & fast continuous modes) ----------
+
+const RANS_BITS: u32 = 12;
+const RANS_SCALE: u32 = 1 << RANS_BITS;
+const RANS_L: u32 = 1 << 16;
+
+fn normalize_counts_scaled(counts: &[u32; 256], scale: u32) -> ([u16; 256], usize) {
+    let total: u64 = counts.iter().map(|&c| c as u64).sum();
+    let mut norm = [0u16; 256];
+    if total == 0 {
+        return (norm, 0);
+    }
+    let mut active = 0usize;
+    let mut sum = 0u32;
+    let mut max_i = 0usize;
+    let mut max_v = 0u16;
+    for (i, &c) in counts.iter().enumerate() {
+        if c == 0 {
+            continue;
+        }
+        active += 1;
+        let scaled = ((c as u64 * scale as u64 + total / 2) / total).max(1) as u16;
+        norm[i] = scaled;
+        sum += scaled as u32;
+        if scaled > max_v {
+            max_v = scaled;
+            max_i = i;
+        }
+    }
+    if sum > scale {
+        let mut diff = sum - scale;
+        if norm[max_i] as u32 > diff + 1 {
+            norm[max_i] -= diff as u16;
+        } else {
+            while diff > 0 {
+                let mut best = 0usize;
+                for i in 0..256 {
+                    if norm[i] > norm[best] {
+                        best = i;
+                    }
+                }
+                let take = (norm[best] as u32 - 1).min(diff);
+                if take == 0 {
+                    break;
+                }
+                norm[best] -= take as u16;
+                diff -= take;
+            }
+        }
+    } else if sum < scale {
+        norm[max_i] += (scale - sum) as u16;
+    }
+    (norm, active)
+}
+
+#[inline]
+fn make_rcp(f: u32) -> (u64, u8) {
+    if f <= 1 {
+        (1u64 << 32, 32u8)
+    } else {
+        let k = 32 - (f - 1).leading_zeros();
+        let sh = 32 + k;
+        let m = ((1u64 << sh) + (f as u64) - 1) / (f as u64);
+        (m, sh as u8)
+    }
+}
+
+#[inline]
+fn rans_enc_step(
+    x: &mut u32,
+    s: usize,
+    norm: &[u16; 256],
+    cum: &[u16; 256],
+    rcp_m: &[u64; 256],
+    rcp_sh: &[u8; 256],
+    buf: &mut [u8],
+    wp: &mut usize,
+) -> bool {
+    let f = norm[s] as u32;
+    let x_max = ((RANS_L >> RANS_BITS) << 16) * f;
+    let mut st = *x;
+    if st >= x_max {
+        if *wp < 2 {
+            return false;
+        }
+        *wp -= 2;
+        buf[*wp..*wp + 2].copy_from_slice(&(st as u16).to_le_bytes());
+        st >>= 16;
+    }
+    let q = (((st as u128) * (rcp_m[s] as u128)) >> rcp_sh[s]) as u32;
+    *x = (q << RANS_BITS) + (st - q * f) + cum[s] as u32;
+    true
+}
+
+fn rans_encode(data: &[u8]) -> Vec<u8> {
+    if data.is_empty() {
+        return vec![0];
+    }
+    let mut counts = [0u32; 256];
+    for &b in data {
+        counts[b as usize] += 1;
+    }
+    let (norm, active) = normalize_counts_scaled(&counts, RANS_SCALE);
+    if active == 1 {
+        let sym = norm.iter().position(|&f| f > 0).unwrap() as u8;
+        return vec![1, sym];
+    }
+    let mut cum = [0u16; 256];
+    let mut rcp_m = [0u64; 256];
+    let mut rcp_sh = [0u8; 256];
+    let mut acc = 0u16;
+    for i in 0..256 {
+        cum[i] = acc;
+        acc += norm[i];
+        if norm[i] > 0 {
+            let (m, sh) = make_rcp(norm[i] as u32);
+            rcp_m[i] = m;
+            rcp_sh[i] = sh;
+        }
+    }
+    // Single contiguous backward buffer (measured faster than 4 split streams on M5 Max).
+    let mut buf = vec![0u8; data.len().saturating_add(16)];
+    let mut wp = buf.len();
+    let mut states = [RANS_L; 4];
+    let tail = data.len() & 3;
+    for i in (data.len() - tail..data.len()).rev() {
+        if !rans_enc_step(
+            &mut states[i & 3],
+            data[i] as usize,
+            &norm,
+            &cum,
+            &rcp_m,
+            &rcp_sh,
+            &mut buf,
+            &mut wp,
+        ) {
+            let mut raw = Vec::with_capacity(data.len() + 1);
+            raw.push(3);
+            raw.extend_from_slice(data);
+            return raw;
+        }
+    }
+    for chunk in data[..data.len() - tail].chunks_exact(4).rev() {
+        let ok = rans_enc_step(&mut states[3], chunk[3] as usize, &norm, &cum, &rcp_m, &rcp_sh, &mut buf, &mut wp)
+            && rans_enc_step(&mut states[2], chunk[2] as usize, &norm, &cum, &rcp_m, &rcp_sh, &mut buf, &mut wp)
+            && rans_enc_step(&mut states[1], chunk[1] as usize, &norm, &cum, &rcp_m, &rcp_sh, &mut buf, &mut wp)
+            && rans_enc_step(&mut states[0], chunk[0] as usize, &norm, &cum, &rcp_m, &rcp_sh, &mut buf, &mut wp);
+        if !ok {
+            let mut raw = Vec::with_capacity(data.len() + 1);
+            raw.push(3);
+            raw.extend_from_slice(data);
+            return raw;
+        }
+    }
+    let rev = &buf[wp..];
+    let mut out = Vec::with_capacity(rev.len() + active * 3 + 24);
+    out.push(2);
+    write_varint(&mut out, active as u64);
+    for i in 0..256 {
+        if norm[i] > 0 {
+            out.push(i as u8);
+            write_varint(&mut out, norm[i] as u64);
+        }
+    }
+    for st in states {
+        out.extend_from_slice(&st.to_le_bytes());
+    }
+    write_varint(&mut out, rev.len() as u64);
+    out.extend_from_slice(rev);
+    if out.len() >= data.len() + 1 {
+        let mut raw = Vec::with_capacity(data.len() + 1);
+        raw.push(3);
+        raw.extend_from_slice(data);
+        return raw;
+    }
+    out
+}
+
+fn rans_decode(src: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    if src.is_empty() {
+        return Err("empty rANS stream".to_string());
+    }
+    match src[0] {
+        0 => {
+            if expected_len == 0 && src.len() == 1 {
+                Ok(Vec::new())
+            } else {
+                Err("rANS empty mismatch".to_string())
+            }
+        }
+        1 => {
+            if src.len() != 2 {
+                return Err("rANS const len".to_string());
+            }
+            Ok(vec![src[1]; expected_len])
+        }
+        3 => {
+            if expected_len.checked_add(1) != Some(src.len()) {
+                return Err("rANS raw len".to_string());
+            }
+            Ok(src[1..].to_vec())
+        }
+        2 => {
+            let mut pos = 1usize;
+            let active = read_len(src, &mut pos)?;
+            if active == 0 || active > 256 {
+                return Err("rANS active count".to_string());
+            }
+            let mut seen = [false; 256];
+            let mut acc = 0u32;
+            // Packed u32 L1D-resident table: sym | (freq << 8) | (cum << 20).
+            let mut tab = [0u32; RANS_SCALE as usize];
+            for _ in 0..active {
+                let sym = *src.get(pos).ok_or_else(|| "rANS trunc sym".to_string())? as usize;
+                pos += 1;
+                let f_u64 = read_varint(src, &mut pos)?;
+                let f = u32::try_from(f_u64).map_err(|_| "rANS freq overflow".to_string())?;
+                if f == 0 || f >= RANS_SCALE || seen[sym] || f > RANS_SCALE - acc {
+                    return Err("rANS invalid freq".to_string());
+                }
+                seen[sym] = true;
+                let entry = (sym as u32) | (f << 8) | (acc << 20);
+                tab[acc as usize..(acc + f) as usize].fill(entry);
+                acc += f;
+            }
+            if acc != RANS_SCALE || src.len().saturating_sub(pos) < 16 {
+                return Err("rANS sum or states".to_string());
+            }
+            let mut s0 = u32::from_le_bytes(src[pos..pos + 4].try_into().unwrap());
+            let mut s1 = u32::from_le_bytes(src[pos + 4..pos + 8].try_into().unwrap());
+            let mut s2 = u32::from_le_bytes(src[pos + 8..pos + 12].try_into().unwrap());
+            let mut s3 = u32::from_le_bytes(src[pos + 12..pos + 16].try_into().unwrap());
+            pos += 16;
+            if s0 < RANS_L || s1 < RANS_L || s2 < RANS_L || s3 < RANS_L {
+                return Err("rANS initial state underflow".to_string());
+            }
+            let rev_len = read_len(src, &mut pos)?;
+            if (rev_len & 1) != 0 || pos.checked_add(rev_len) != Some(src.len()) {
+                return Err("rANS payload len".to_string());
+            }
+            let mut p = pos;
+            let end = src.len();
+            let mut out = vec![0u8; expected_len];
+            let mask = RANS_SCALE - 1;
+            let mut chunks = out.chunks_exact_mut(4);
+            for dst in &mut chunks {
+                let slot0 = s0 & mask;
+                let e0 = tab[slot0 as usize];
+                let slot1 = s1 & mask;
+                let e1 = tab[slot1 as usize];
+                let slot2 = s2 & mask;
+                let e2 = tab[slot2 as usize];
+                let slot3 = s3 & mask;
+                let e3 = tab[slot3 as usize];
+
+                dst[0] = e0 as u8;
+                dst[1] = e1 as u8;
+                dst[2] = e2 as u8;
+                dst[3] = e3 as u8;
+
+                s0 = ((e0 >> 8) & 0xFFF) * (s0 >> RANS_BITS) + slot0 - (e0 >> 20);
+                s1 = ((e1 >> 8) & 0xFFF) * (s1 >> RANS_BITS) + slot1 - (e1 >> 20);
+                s2 = ((e2 >> 8) & 0xFFF) * (s2 >> RANS_BITS) + slot2 - (e2 >> 20);
+                s3 = ((e3 >> 8) & 0xFFF) * (s3 >> RANS_BITS) + slot3 - (e3 >> 20);
+
+                if end - p >= 8 {
+                    let n0 = s0 < RANS_L;
+                    let w0 = u16::from_le_bytes([src[p], src[p + 1]]) as u32;
+                    s0 = if n0 { (s0 << 16) | w0 } else { s0 };
+                    p += (n0 as usize) * 2;
+
+                    let n1 = s1 < RANS_L;
+                    let w1 = u16::from_le_bytes([src[p], src[p + 1]]) as u32;
+                    s1 = if n1 { (s1 << 16) | w1 } else { s1 };
+                    p += (n1 as usize) * 2;
+
+                    let n2 = s2 < RANS_L;
+                    let w2 = u16::from_le_bytes([src[p], src[p + 1]]) as u32;
+                    s2 = if n2 { (s2 << 16) | w2 } else { s2 };
+                    p += (n2 as usize) * 2;
+
+                    let n3 = s3 < RANS_L;
+                    let w3 = u16::from_le_bytes([src[p], src[p + 1]]) as u32;
+                    s3 = if n3 { (s3 << 16) | w3 } else { s3 };
+                    p += (n3 as usize) * 2;
+                } else {
+                    for st in [&mut s0, &mut s1, &mut s2, &mut s3] {
+                        if *st < RANS_L {
+                            if p + 2 > end {
+                                return Err("rANS underrun".to_string());
+                            }
+                            *st = (*st << 16) | u16::from_le_bytes([src[p], src[p + 1]]) as u32;
+                            p += 2;
+                        }
+                    }
+                }
+            }
+            let mut states = [s0, s1, s2, s3];
+            for (lane, dst) in chunks.into_remainder().iter_mut().enumerate() {
+                let mut x = states[lane];
+                let slot = x & mask;
+                let e = tab[slot as usize];
+                *dst = e as u8;
+                x = ((e >> 8) & 0xFFF) * (x >> RANS_BITS) + slot - (e >> 20);
+                if x < RANS_L {
+                    if p + 2 > end {
+                        return Err("rANS underrun".to_string());
+                    }
+                    x = (x << 16) | u16::from_le_bytes([src[p], src[p + 1]]) as u32;
+                    p += 2;
+                }
+                states[lane] = x;
+            }
+            if p != end {
+                return Err("rANS trailing bytes".to_string());
+            }
+            Ok(out)
+        }
+        _ => Err("rANS bad tag".to_string()),
+    }
+}
+
+// ---------- probe (stack-only, zero heap alloc) ----------
+
+#[inline]
+fn pack_pixel(px: &[u8], ch: usize) -> u32 {
+    match ch {
+        1 => px[0] as u32,
+        3 => (px[0] as u32) | ((px[1] as u32) << 8) | ((px[2] as u32) << 16),
+        _ => u32::from_le_bytes([px[0], px[1], px[2], px[3]]),
+    }
+}
+
+/// Returns `Some(palette)`? No heap alloc: returns true if <=256 colors in sampled rows AND high run hit rate.
+fn probe_palette_worthwhile(data: &[u8], l: &Layout) -> bool {
+    const TABLE_SIZE: usize = 512;
+    let mut keys = [0u32; TABLE_SIZE];
+    let mut used = [false; TABLE_SIZE];
+    let mut uniq = 0usize;
+    let mut hits = 0usize;
+    let mut total = 0usize;
+
+    let sample_rows = l.height.min(16);
+    let step = (l.height / sample_rows).max(1);
+    let max_cols = l.width.min(512);
+    for sr in 0..sample_rows {
+        let y = sr * step;
+        let row = &data[l.start + y * l.stride..l.start + y * l.stride + max_cols * l.channels];
+        let prev_row = if y > 0 {
+            Some(&data[l.start + (y - 1) * l.stride..l.start + (y - 1) * l.stride + max_cols * l.channels])
+        } else {
+            None
+        };
+        let mut prev_px = 0u32;
+        for x in 0..max_cols {
+            let off = x * l.channels;
+            let px = pack_pixel(&row[off..], l.channels);
+            if (x > 0 && px == prev_px)
+                || prev_row.is_some_and(|pr| pack_pixel(&pr[off..], l.channels) == px)
+            {
+                hits += 1;
+            }
+            total += 1;
+            prev_px = px;
+
+            let mut idx = (px.wrapping_mul(0x9E37_79B1) >> 23) as usize & (TABLE_SIZE - 1);
+            loop {
+                if !used[idx] {
+                    used[idx] = true;
+                    keys[idx] = px;
+                    uniq += 1;
+                    if uniq > 256 {
+                        return false;
+                    }
+                    break;
+                }
+                if keys[idx] == px {
+                    break;
+                }
+                idx = (idx + 1) & (TABLE_SIZE - 1);
+            }
+        }
+    }
+    // Palette wins decisively on <=64 colors (headers stay <=192 B), or <=128 colors with high runs.
+    uniq <= 64 || (uniq <= 128 && total > 0 && hits * 100 / total >= 45)
+}
+
+fn probe_color_and_pred(data: &[u8], l: &Layout) -> (u8, [u8; 4]) {
+    if l.channels == 1 {
+        let mut sads = [0u64; 5];
+        let sample_rows = l.height.min(16);
+        let step = (l.height / sample_rows).max(1);
+        for sr in 1..sample_rows {
+            let y = sr * step;
+            let row = &data[l.start + y * l.stride..][..l.width];
+            let prev = &data[l.start + (y - 1) * l.stride..][..l.width];
+            for x in 1..l.width.min(512) {
+                let cur = row[x];
+                let a = row[x - 1];
+                let b = prev[x];
+                let c = prev[x - 1];
+                for p in 0..5 {
+                    let d = cur.wrapping_sub(predict_val(a, b, c, p as u8));
+                    sads[p] += (d as i8).unsigned_abs() as u64;
+                }
+            }
+        }
+        let best = (0..5).min_by_key(|&p| sads[p]).unwrap_or(4) as u8;
+        return (CT_NONE, [best; 4]);
+    }
+
+    let ct_count = if l.channels >= 3 { 5 } else { 1 };
+    let mut best_ct = CT_NONE;
+    let mut best_total = u64::MAX;
+    let mut best_preds = [PRED_MED; 4];
+
+    let sample_rows = l.height.min(16);
+    let step = (l.height / sample_rows).max(1);
+    let cols = l.width.min(512);
+    let ch = l.channels;
+
+    for ct in 0..ct_count {
+        let mut sads = [[0u64; 5]; 4];
+        for sr in 0..sample_rows {
+            let y = sr * step;
+            if y == 0 {
+                continue;
+            }
+            let r_off = l.start + y * l.stride;
+            let p_off = l.start + (y - 1) * l.stride;
+            let (mut pa0, mut pa1, mut pa2, mut pa3) = (0u8, 0u8, 0u8, 0u8);
+            let (mut pc0, mut pc1, mut pc2, mut pc3) = (0u8, 0u8, 0u8, 0u8);
+            for x in 0..cols {
+                let ro = r_off + x * ch;
+                let po = p_off + x * ch;
+                let (cur0, cur1, cur2) = fwd_color(data[ro], data[ro + 1], data[ro + 2], ct as u8);
+                let cur3 = if ch == 4 { data[ro + 3] } else { 0 };
+                let (b0, b1, b2) = fwd_color(data[po], data[po + 1], data[po + 2], ct as u8);
+                let b3 = if ch == 4 { data[po + 3] } else { 0 };
+                if x > 0 {
+                    let cur = [cur0, cur1, cur2, cur3];
+                    let a = [pa0, pa1, pa2, pa3];
+                    let b = [b0, b1, b2, b3];
+                    let c = [pc0, pc1, pc2, pc3];
+                    for k in 0..ch {
+                        for p in 0..5 {
+                            let d = cur[k].wrapping_sub(predict_val(a[k], b[k], c[k], p as u8));
+                            sads[k][p] += (d as i8).unsigned_abs() as u64;
+                        }
+                    }
+                }
+                pa0 = cur0;
+                pa1 = cur1;
+                pa2 = cur2;
+                pa3 = cur3;
+                pc0 = b0;
+                pc1 = b1;
+                pc2 = b2;
+                pc3 = b3;
+            }
+        }
+        let mut preds = [PRED_MED; 4];
+        let mut total = 0u64;
+        for k in 0..ch {
+            let best_p = (0..5).min_by_key(|&p| sads[k][p]).unwrap_or(4);
+            preds[k] = best_p as u8;
+            total += sads[k][best_p];
+        }
+        if total < best_total {
+            best_total = total;
+            best_ct = ct as u8;
+            best_preds = preds;
+        }
+    }
+    (best_ct, best_preds)
+}
+
+// ---------- palette path ----------
+
+fn try_encode_palette(data: &[u8], l: &Layout) -> Option<Vec<u8>> {
+    // Build exact palette (<=256 colors) in a single pass.
+    let mut palette: Vec<u32> = Vec::with_capacity(64);
+    const HT_SZ: usize = 1024;
+    let mut ht_key = [0u32; HT_SZ];
+    let mut ht_val = [u16::MAX; HT_SZ];
+    let ch = l.channels;
+    let n_px = l.width * l.height;
+    let mut indices = Vec::with_capacity(n_px);
+
+    for y in 0..l.height {
+        let row = &data[l.start + y * l.stride..][..l.width * ch];
+        for x in 0..l.width {
+            let px = pack_pixel(&row[x * ch..], ch);
+            let mut slot = (px.wrapping_mul(0x9E37_79B1) >> 22) as usize & (HT_SZ - 1);
+            let idx = loop {
+                let v = ht_val[slot];
+                if v == u16::MAX {
+                    if palette.len() >= 256 {
+                        return None;
+                    }
+                    let id = palette.len() as u16;
+                    palette.push(px);
+                    ht_key[slot] = px;
+                    ht_val[slot] = id;
+                    break id as u8;
+                }
+                if ht_key[slot] == px {
+                    break v as u8;
+                }
+                slot = (slot + 1) & (HT_SZ - 1);
+            };
+            indices.push(idx);
+        }
+    }
+
+    // 2D Left/Up RLE tokenization (fast path, >900 MB/s enc / >2,500 MB/s dec):
+    // op 0 = literal (1 byte from lits)
+    // op 1..=64 = left run of length op
+    // op 65..=128 = up run of length op - 64
+    // op 129 = long left run (65 + varint from extras)
+    // op 130 = long up run (65 + varint from extras)
+    let mut ops = Vec::with_capacity(n_px / 4 + 16);
+    let mut lits = Vec::with_capacity(n_px / 4 + 16);
+    let mut extras = Vec::new();
+    let w = l.width;
+
+    for y in 0..l.height {
+        let base = y * w;
+        let mut x = 0usize;
+        while x < w {
+            let mut left_run = 0usize;
+            if x > 0 {
+                let target = indices[base + x - 1];
+                while x + left_run < w && indices[base + x + left_run] == target {
+                    left_run += 1;
+                }
+            }
+            let mut up_run = 0usize;
+            if y > 0 {
+                let prev_base = base - w;
+                while x + up_run < w && indices[base + x + up_run] == indices[prev_base + x + up_run]
+                {
+                    up_run += 1;
+                }
+            }
+            let best_up = up_run > left_run;
+            let best = left_run.max(up_run);
+            if best >= 1 {
+                if best <= 64 {
+                    ops.push(if best_up { 64 + best as u8 } else { best as u8 });
+                } else {
+                    ops.push(if best_up { 130 } else { 129 });
+                    write_varint(&mut extras, (best - 65) as u64);
+                }
+                x += best;
+            } else {
+                ops.push(0);
+                lits.push(indices[base + x]);
+                x += 1;
+            }
+        }
+    }
+
+    let ops_c = rans_encode(&ops);
+    let lits_c = rans_encode(&lits);
+    let extras_c = rans_encode(&extras);
+
+    let mut out = Vec::with_capacity(ops_c.len() + lits_c.len() + extras_c.len() + 128);
+    out.push(MODE_PALETTE);
+    write_frame_meta(&mut out, data, l);
+    out.push((palette.len() - 1) as u8);
+    for &px in &palette {
+        let bytes = px.to_le_bytes();
+        out.extend_from_slice(&bytes[..ch]);
+    }
+    write_varint(&mut out, ops.len() as u64);
+    write_varint(&mut out, lits.len() as u64);
+    write_varint(&mut out, extras.len() as u64);
+    write_varint(&mut out, ops_c.len() as u64);
+    out.extend_from_slice(&ops_c);
+    write_varint(&mut out, lits_c.len() as u64);
+    out.extend_from_slice(&lits_c);
+    write_varint(&mut out, extras_c.len() as u64);
+    out.extend_from_slice(&extras_c);
+    Some(out)
+}
+
+fn decode_palette(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let (mut out, l, mut pos, _trailer) = read_frame_meta(payload, expected_len)?;
+    let n_colors = (*payload.get(pos).ok_or_else(|| "trunc palette".to_string())? as usize) + 1;
+    pos += 1;
+    let ch = l.channels;
+    let pal_bytes = n_colors
+        .checked_mul(ch)
+        .ok_or_else(|| "pal overflow".to_string())?;
+    let pal = take_slice(payload, &mut pos, pal_bytes)?;
+
+    let ops_n = read_len(payload, &mut pos)?;
+    let lits_n = read_len(payload, &mut pos)?;
+    let extras_n = read_len(payload, &mut pos)?;
+    let n_px = l.width * l.height;
+    let max_extras = (n_px / 8).saturating_add(16);
+    if ops_n > n_px || lits_n > n_px || extras_n > max_extras {
+        return Err("palette stream counts too large".to_string());
+    }
+    let ops_clen = read_len(payload, &mut pos)?;
+    let ops_c = take_slice(payload, &mut pos, ops_clen)?;
+    let lits_clen = read_len(payload, &mut pos)?;
+    let lits_c = take_slice(payload, &mut pos, lits_clen)?;
+    let extras_clen = read_len(payload, &mut pos)?;
+    let extras_c = take_slice(payload, &mut pos, extras_clen)?;
+    if pos != payload.len() {
+        return Err("trailing bytes in palette frame".to_string());
+    }
+
+    let ops = rans_decode(ops_c, ops_n)?;
+    let lits = rans_decode(lits_c, lits_n)?;
+    let extras = rans_decode(extras_c, extras_n)?;
+
+    let w = l.width;
+    let mut indices = vec![0u8; n_px];
+    let mut lit_i = 0usize;
+    let mut ext_i = 0usize;
+    let mut cur = 0usize;
+    for &op in &ops {
+        if op == 0 {
+            let c = *lits.get(lit_i).ok_or_else(|| "lits underrun".to_string())?;
+            lit_i += 1;
+            if c as usize >= n_colors || cur >= n_px {
+                return Err("palette index OOB".to_string());
+            }
+            indices[cur] = c;
+            cur += 1;
+        } else if op <= 64 || op == 129 {
+            let run = if op <= 64 {
+                op as usize
+            } else {
+                65usize
+                    .checked_add(read_len(&extras, &mut ext_i)?)
+                    .ok_or_else(|| "run overflow".to_string())?
+            };
+            let end = cur.checked_add(run).ok_or_else(|| "left run overflow".to_string())?;
+            if cur == 0 || end > n_px {
+                return Err("left run OOB".to_string());
+            }
+            let c = indices[cur - 1];
+            indices[cur..end].fill(c);
+            cur = end;
+        } else if op <= 128 || op == 130 {
+            let run = if op <= 128 {
+                (op - 64) as usize
+            } else {
+                65usize
+                    .checked_add(read_len(&extras, &mut ext_i)?)
+                    .ok_or_else(|| "run overflow".to_string())?
+            };
+            let end = cur.checked_add(run).ok_or_else(|| "up run overflow".to_string())?;
+            if cur < w || end > n_px {
+                return Err("up run OOB".to_string());
+            }
+            indices.copy_within(cur - w..cur - w + run, cur);
+            cur = end;
+        } else {
+            return Err("bad palette op".to_string());
+        }
+    }
+    if cur != n_px || lit_i != lits.len() || ext_i != extras.len() {
+        return Err("palette token/size mismatch".to_string());
+    }
+
+    materialize_palette(&mut out, &l, pal, &indices);
+    if out.len() != expected_len {
+        return Err("palette size mismatch".to_string());
+    }
+    Ok(out)
+}
+
+fn materialize_palette(out: &mut [u8], l: &Layout, pal: &[u8], indices: &[u8]) {
+    let w = l.width;
+    let ch = l.channels;
+    for y in 0..l.height {
+        let idx_row = &indices[y * w..(y + 1) * w];
+        let row_out = &mut out[l.start + y * l.stride..][..w * ch];
+        if ch == 1 {
+            for (dst, &c) in row_out.iter_mut().zip(idx_row.iter()) {
+                *dst = pal[c as usize];
+            }
+        } else if ch == 3 {
+            for (dst, &c) in row_out.chunks_exact_mut(3).zip(idx_row.iter()) {
+                let po = c as usize * 3;
+                dst[0] = pal[po];
+                dst[1] = pal[po + 1];
+                dst[2] = pal[po + 2];
+            }
+        } else {
+            for (dst, &c) in row_out.chunks_exact_mut(4).zip(idx_row.iter()) {
+                let po = c as usize * 4;
+                dst[0] = pal[po];
+                dst[1] = pal[po + 1];
+                dst[2] = pal[po + 2];
+                dst[3] = pal[po + 3];
+            }
+        }
+    }
+}
+
+// ---------- Ultra palette path: byte-renorm Subbotin Range Coder + fast `is_eq_a` ----------
+
+const RC_TOP: u32 = 1 << 24;
+const RC_BOT: u32 = 1 << 16;
+
+struct RangeEnc {
+    low: u32,
+    range: u32,
+    out: Vec<u8>,
+}
+
+impl RangeEnc {
+    fn new() -> Self {
+        Self {
+            low: 0,
+            range: u32::MAX,
+            out: Vec::with_capacity(4096),
+        }
+    }
+    #[inline]
+    fn norm(&mut self) {
+        while (self.low ^ self.low.wrapping_add(self.range)) < RC_TOP
+            || (self.range < RC_BOT && {
+                self.range = self.low.wrapping_neg() & (RC_BOT - 1);
+                true
+            })
+        {
+            self.out.push((self.low >> 24) as u8);
+            self.range <<= 8;
+            self.low <<= 8;
+        }
+    }
+    /// Binary symbol with probability `p` in `1..=4095` of bit `1` (`is_a`).
+    #[inline]
+    fn encode_bit(&mut self, bit: bool, p: u32) {
+        let bound = (self.range >> 12) * p;
+        if bit {
+            self.range = bound;
+        } else {
+            self.low = self.low.wrapping_add(bound);
+            self.range -= bound;
+        }
+        self.norm();
+    }
+    #[inline]
+    fn encode(&mut self, cum: u32, freq: u32, total: u32) {
+        let r = self.range / total;
+        self.low = self.low.wrapping_add(r * cum);
+        self.range = r * freq;
+        self.norm();
+    }
+    fn finish(mut self) -> Vec<u8> {
+        for _ in 0..4 {
+            self.out.push((self.low >> 24) as u8);
+            self.low <<= 8;
+        }
+        self.out
+    }
+}
+
+struct RangeDec<'a> {
+    data: &'a [u8],
+    pos: usize,
+    low: u32,
+    range: u32,
+    code: u32,
+}
+
+impl<'a> RangeDec<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        let mut d = Self {
+            data,
+            pos: 0,
+            low: 0,
+            range: u32::MAX,
+            code: 0,
+        };
+        for _ in 0..4 {
+            d.code = (d.code << 8) | d.next_byte() as u32;
+        }
+        d
+    }
+    #[inline]
+    fn next_byte(&mut self) -> u8 {
+        if self.pos < self.data.len() {
+            let b = self.data[self.pos];
+            self.pos += 1;
+            b
+        } else {
+            0
+        }
+    }
+    #[inline]
+    fn norm(&mut self) {
+        while (self.low ^ self.low.wrapping_add(self.range)) < RC_TOP
+            || (self.range < RC_BOT && {
+                self.range = self.low.wrapping_neg() & (RC_BOT - 1);
+                true
+            })
+        {
+            self.code = (self.code << 8) | self.next_byte() as u32;
+            self.range <<= 8;
+            self.low <<= 8;
+        }
+    }
+    #[inline]
+    fn decode_bit(&mut self, p: u32) -> bool {
+        let bound = (self.range >> 12) * p;
+        let is_one = self.code.wrapping_sub(self.low) < bound;
+        if is_one {
+            self.range = bound;
+        } else {
+            self.low = self.low.wrapping_add(bound);
+            self.range -= bound;
+        }
+        self.norm();
+        is_one
+    }
+    #[inline]
+    fn target(&self, total: u32) -> (u32, u32) {
+        let r = self.range / total;
+        let tgt = self.code.wrapping_sub(self.low) / r;
+        (r, tgt)
+    }
+    #[inline]
+    fn consume(&mut self, r: u32, cum: u32, freq: u32) {
+        self.low = self.low.wrapping_add(r * cum);
+        self.range = r * freq;
+        self.norm();
+    }
+}
+
+#[inline]
+fn pal_ctx_idx(a: u8, b: u8, c: u8, n_colors: usize) -> usize {
+    if n_colors <= 16 {
+        ((a as usize) << 8) | ((b as usize) << 4) | (c as usize)
+    } else {
+        (((a as usize) * 131) ^ ((b as usize) * 31) ^ (c as usize)) & 4095
+    }
+}
+
+#[inline]
+fn update_p_a(p: &mut u16, is_a: bool) {
+    let v = *p as i32;
+    let nv = if is_a {
+        v + ((4096 - v) >> 3).max(1)
+    } else {
+        v - (v >> 3).max(1)
+    };
+    *p = nv.clamp(1, 4095) as u16;
+}
+
+fn try_encode_palette_ctx(data: &[u8], l: &Layout) -> Option<Vec<u8>> {
+    let mut palette: Vec<u32> = Vec::with_capacity(32);
+    const HT_SZ: usize = 256;
+    let mut ht_key = [0u32; HT_SZ];
+    let mut ht_val = [u16::MAX; HT_SZ];
+    let ch = l.channels;
+    let n_px = l.width * l.height;
+    let mut indices = Vec::with_capacity(n_px);
+    for y in 0..l.height {
+        let row = &data[l.start + y * l.stride..][..l.width * ch];
+        for x in 0..l.width {
+            let px = pack_pixel(&row[x * ch..], ch);
+            let mut slot = (px.wrapping_mul(0x9E37_79B1) >> 24) as usize & (HT_SZ - 1);
+            let idx = loop {
+                let v = ht_val[slot];
+                if v == u16::MAX {
+                    if palette.len() >= 32 {
+                        return None;
+                    }
+                    let id = palette.len() as u16;
+                    palette.push(px);
+                    ht_key[slot] = px;
+                    ht_val[slot] = id;
+                    break id as u8;
+                }
+                if ht_key[slot] == px {
+                    break v as u8;
+                }
+                slot = (slot + 1) & (HT_SZ - 1);
+            };
+            indices.push(idx);
+        }
+    }
+    let nc = palette.len();
+    if nc == 0 {
+        return None;
+    }
+    let mut p_a = vec![2048u16; 4096];
+    let mut p_run16 = 2048u16;
+    // Lazy-init per-context freq tables so untouched contexts never fault pages.
+    let mut freqs = vec![0u16; 4096 * nc];
+    let mut totals = vec![0u32; 4096];
+    let mut enc = RangeEnc::new();
+    let w = l.width;
+
+    for y in 0..l.height {
+        let base = y * w;
+        let mut x = 0usize;
+        while x < w {
+            let a = if x > 0 { indices[base + x - 1] } else { 0 };
+            let b = if y > 0 { indices[base - w + x] } else { a };
+            let c = if x > 0 && y > 0 {
+                indices[base - w + x - 1]
+            } else {
+                b
+            };
+            if y > 0
+                && a == b
+                && b == c
+                && x + 16 <= w
+                && indices[base - w + x..base - w + x + 16].iter().all(|&v| v == a)
+            {
+                let all_a = indices[base + x..base + x + 16].iter().all(|&v| v == a);
+                enc.encode_bit(all_a, p_run16 as u32);
+                update_p_a(&mut p_run16, all_a);
+                if all_a {
+                    x += 16;
+                    continue;
+                }
+            }
+            let ctx = pal_ctx_idx(a, b, c, nc);
+            let sym = indices[base + x];
+            let is_a = sym == a;
+            enc.encode_bit(is_a, p_a[ctx] as u32);
+            update_p_a(&mut p_a[ctx], is_a);
+            if !is_a && nc > 1 {
+                let s = sym as usize;
+                let au = a as usize;
+                let row_f = &mut freqs[ctx * nc..(ctx + 1) * nc];
+                if totals[ctx] == 0 {
+                    row_f.fill(1);
+                    totals[ctx] = nc as u32;
+                }
+                let tot = totals[ctx] - row_f[au] as u32;
+                let mut cum = 0u32;
+                for (i, &f) in row_f[..s].iter().enumerate() {
+                    if i != au {
+                        cum += f as u32;
+                    }
+                }
+                let freq = row_f[s] as u32;
+                enc.encode(cum, freq, tot);
+                let step = if totals[ctx] < 256 { 8 } else { 16 };
+                row_f[s] += step;
+                let mut nt = totals[ctx] + step as u32;
+                if nt > 4096 {
+                    nt = 0;
+                    for f in row_f.iter_mut() {
+                        *f = (*f >> 1).max(1);
+                        nt += *f as u32;
+                    }
+                }
+                totals[ctx] = nt;
+            }
+            x += 1;
+        }
+    }
+    let bs = enc.finish();
+    let mut out = Vec::with_capacity(bs.len() + 128);
+    out.push(MODE_PAL_CTX);
+    write_frame_meta(&mut out, data, l);
+    out.push((nc - 1) as u8);
+    for &px in &palette {
+        let bytes = px.to_le_bytes();
+        out.extend_from_slice(&bytes[..ch]);
+    }
+    write_varint(&mut out, bs.len() as u64);
+    out.extend_from_slice(&bs);
+    Some(out)
+}
+
+fn decode_palette_ctx(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let (mut out, l, mut pos, _trailer) = read_frame_meta(payload, expected_len)?;
+    let nc = (*payload.get(pos).ok_or_else(|| "trunc pal_ctx".to_string())? as usize) + 1;
+    pos += 1;
+    if nc > 32 {
+        return Err("pal_ctx too many colors".to_string());
+    }
+    let ch = l.channels;
+    let pal_bytes = nc * ch;
+    let pal = take_slice(payload, &mut pos, pal_bytes)?;
+    let bs_len = read_len(payload, &mut pos)?;
+    let bs = take_slice(payload, &mut pos, bs_len)?;
+    if pos != payload.len() {
+        return Err("trailing pal_ctx bytes".to_string());
+    }
+
+    let w = l.width;
+    let n_px = w * l.height;
+    let mut indices = vec![0u8; n_px];
+    let mut p_a = vec![2048u16; 4096];
+    let mut p_run16 = 2048u16;
+    let mut freqs = vec![0u16; 4096 * nc];
+    let mut totals = vec![0u32; 4096];
+    let mut dec = RangeDec::new(bs);
+
+    for y in 0..l.height {
+        let base = y * w;
+        let mut x = 0usize;
+        while x < w {
+            let a = if x > 0 { indices[base + x - 1] } else { 0 };
+            let b = if y > 0 { indices[base - w + x] } else { a };
+            let c = if x > 0 && y > 0 {
+                indices[base - w + x - 1]
+            } else {
+                b
+            };
+            if y > 0
+                && a == b
+                && b == c
+                && x + 16 <= w
+                && indices[base - w + x..base - w + x + 16].iter().all(|&v| v == a)
+            {
+                let all_a = dec.decode_bit(p_run16 as u32);
+                update_p_a(&mut p_run16, all_a);
+                if all_a {
+                    indices[base + x..base + x + 16].fill(a);
+                    x += 16;
+                    continue;
+                }
+            }
+            let ctx = pal_ctx_idx(a, b, c, nc);
+            let pa = p_a[ctx];
+            if dec.decode_bit(pa as u32) {
+                indices[base + x] = a;
+                let nv = (pa as i32 + ((4096 - pa as i32) >> 3).max(1)).min(4095) as u16;
+                p_a[ctx] = nv;
+                x += 1;
+            } else {
+                update_p_a(&mut p_a[ctx], false);
+                if nc == 1 {
+                    indices[base + x] = 0;
+                    x += 1;
+                    continue;
+                }
+                let au = a as usize;
+                let row_f = &mut freqs[ctx * nc..(ctx + 1) * nc];
+                if totals[ctx] == 0 {
+                    row_f.fill(1);
+                    totals[ctx] = nc as u32;
+                }
+                let tot = totals[ctx] - row_f[au] as u32;
+                if tot == 0 {
+                    return Err("pal_ctx zero total".to_string());
+                }
+                let (r, tgt) = dec.target(tot);
+                let mut cum = 0u32;
+                let mut sym = if au == 0 { 1usize } else { 0usize };
+                loop {
+                    let f = row_f[sym] as u32;
+                    if cum + f > tgt || sym + 1 >= nc || (sym + 1 == au && sym + 2 >= nc) {
+                        break;
+                    }
+                    cum += f;
+                    sym += 1;
+                    if sym == au {
+                        sym += 1;
+                    }
+                }
+                if sym >= nc || sym == au {
+                    return Err("pal_ctx invalid sym".to_string());
+                }
+                let freq = row_f[sym] as u32;
+                dec.consume(r, cum, freq);
+                indices[base + x] = sym as u8;
+                let step = if totals[ctx] < 256 { 8 } else { 16 };
+                row_f[sym] += step;
+                let mut nt = totals[ctx] + step as u32;
+                if nt > 4096 {
+                    nt = 0;
+                    for f in row_f.iter_mut() {
+                        *f = (*f >> 1).max(1);
+                        nt += *f as u32;
+                    }
+                }
+                totals[ctx] = nt;
+                x += 1;
+            }
+        }
+    }
+
+    materialize_palette(&mut out, &l, pal, &indices);
+    if out.len() != expected_len {
+        return Err("pal_ctx size mismatch".to_string());
+    }
+    Ok(out)
+}
+
+// ---------- frame header/trailer/padding metadata ----------
+
+fn write_frame_meta(out: &mut Vec<u8>, data: &[u8], l: &Layout) {
+    let trailer = &data[l.end..];
+    write_varint(out, l.start as u64);
+    write_varint(out, l.width as u64);
+    write_varint(out, l.height as u64);
+    out.push(l.channels as u8);
+    out.push(l.is_bmp as u8);
+    write_varint(out, l.stride as u64);
+    out.extend_from_slice(&data[..l.start]);
+    // BMP row padding (typically 0..3 bytes of zeros per row).
+    let used = l.width * l.channels;
+    let pad = l.stride - used;
+    if pad > 0 {
+        let mut all_zero = true;
+        for y in 0..l.height {
+            let s = l.start + y * l.stride + used;
+            if data[s..s + pad].iter().any(|&b| b != 0) {
+                all_zero = false;
+                break;
+            }
+        }
+        if all_zero {
+            out.push(0);
+        } else {
+            out.push(1);
+            for y in 0..l.height {
+                let s = l.start + y * l.stride + used;
+                out.extend_from_slice(&data[s..s + pad]);
+            }
+        }
+    }
+    write_varint(out, trailer.len() as u64);
+    out.extend_from_slice(trailer);
+}
+
+fn read_frame_meta<'a>(
+    payload: &'a [u8],
+    expected_len: usize,
+) -> Result<(Vec<u8>, Layout, usize, &'a [u8]), String> {
+    if payload.is_empty() {
+        return Err("empty raster payload".to_string());
+    }
+    let mut pos = 1usize;
+    let start = read_len(payload, &mut pos)?;
+    let width = read_len(payload, &mut pos)?;
+    let height = read_len(payload, &mut pos)?;
+    let channels = *payload.get(pos).ok_or_else(|| "trunc channels".to_string())? as usize;
+    pos += 1;
+    let is_bmp = *payload.get(pos).ok_or_else(|| "trunc flags".to_string())?;
+    pos += 1;
+    let stride = read_len(payload, &mut pos)?;
+
+    if width == 0
+        || height == 0
+        || width > MAX_DIM
+        || height > MAX_DIM
+        || !matches!(channels, 1 | 3 | 4)
+        || is_bmp > 1
+    {
+        return Err("invalid raster geometry".to_string());
+    }
+    let used = width.checked_mul(channels).ok_or_else(|| "used overflow".to_string())?;
+    if stride < used || stride - used > 3 {
+        return Err("invalid raster stride".to_string());
+    }
+    let body = stride.checked_mul(height).ok_or_else(|| "body overflow".to_string())?;
+    let end = start.checked_add(body).ok_or_else(|| "end overflow".to_string())?;
+    if start > MAX_TRAILER_OR_HEADER || end > expected_len {
+        return Err("raster header bounds".to_string());
+    }
+    let hdr = take_slice(payload, &mut pos, start)?;
+
+    let pad = stride - used;
+    let mut pad_raw: Option<&'a [u8]> = None;
+    if pad > 0 {
+        let mode = *payload.get(pos).ok_or_else(|| "trunc pad mode".to_string())?;
+        pos += 1;
+        if mode == 1 {
+            let need = pad.checked_mul(height).ok_or_else(|| "pad overflow".to_string())?;
+            let p = take_slice(payload, &mut pos, need)?;
+            pad_raw = Some(p);
+        } else if mode != 0 {
+            return Err("bad pad mode".to_string());
+        }
+    }
+
+    let trailer_len = read_len(payload, &mut pos)?;
+    if trailer_len > MAX_TRAILER_OR_HEADER || end.checked_add(trailer_len) != Some(expected_len) {
+        return Err("raster trailer bounds".to_string());
+    }
+    let trailer = take_slice(payload, &mut pos, trailer_len)?;
+
+    let mut out = vec![0u8; expected_len];
+    out[..start].copy_from_slice(hdr);
+    if let Some(p) = pad_raw {
+        for y in 0..height {
+            let d = start + y * stride + used;
+            out[d..d + pad].copy_from_slice(&p[y * pad..(y + 1) * pad]);
+        }
+    }
+    out[end..].copy_from_slice(trailer);
+
+    Ok((
+        out,
+        Layout {
+            start,
+            end,
+            width,
+            height,
+            channels,
+            stride,
+            is_bmp: is_bmp != 0,
+        },
+        pos,
+        trailer,
+    ))
+}
+
+// ---------- fast row-filter + 4-way rANS mode (level <= 5, zero serial grad_ctx) ----------
+
+fn encode_fast_rans(data: &[u8], l: &Layout) -> Vec<u8> {
+    let (ct, mut preds) = probe_color_and_pred(data, l);
+    let ch = l.channels;
+    let w = l.width;
+    // On L3 fast path, check if horizontally independent PRED_UP is close in SAD so NEON vectorizes encode/decode.
+    if l.height >= 16 && l.width >= 32 {
+        let sample_rows = l.height.min(16);
+        let step = (l.height / sample_rows).max(1);
+        let cols = w.min(512);
+        let mut up_sad = [0u64; 4];
+        let mut best_sad = [0u64; 4];
+        for sr in 1..sample_rows {
+            let y = sr * step;
+            let r_off = l.start + y * l.stride;
+            let p_off = l.start + (y - 1) * l.stride;
+            let (mut pa0, mut pa1, mut pa2, mut pa3) = (0u8, 0u8, 0u8, 0u8);
+            let (mut pc0, mut pc1, mut pc2, mut pc3) = (0u8, 0u8, 0u8, 0u8);
+            for x in 0..cols {
+                let ro = r_off + x * ch;
+                let po = p_off + x * ch;
+                let (cur0, cur1, cur2, cur3, b0, b1, b2, b3) = if ch == 1 {
+                    (data[ro], 0, 0, 0, data[po], 0, 0, 0)
+                } else {
+                    let (c0, c1, c2) = fwd_color(data[ro], data[ro + 1], data[ro + 2], ct);
+                    let (pb0, pb1, pb2) = fwd_color(data[po], data[po + 1], data[po + 2], ct);
+                    let c3 = if ch == 4 { data[ro + 3] } else { 0 };
+                    let pb3 = if ch == 4 { data[po + 3] } else { 0 };
+                    (c0, c1, c2, c3, pb0, pb1, pb2, pb3)
+                };
+                if x > 0 {
+                    let cur = [cur0, cur1, cur2, cur3];
+                    let a = [pa0, pa1, pa2, pa3];
+                    let b = [b0, b1, b2, b3];
+                    let c = [pc0, pc1, pc2, pc3];
+                    for k in 0..ch {
+                        let du = cur[k].wrapping_sub(b[k]);
+                        up_sad[k] += (du as i8).unsigned_abs() as u64;
+                        let db = cur[k].wrapping_sub(predict_val(a[k], b[k], c[k], preds[k]));
+                        best_sad[k] += (db as i8).unsigned_abs() as u64;
+                    }
+                }
+                pa0 = cur0;
+                pa1 = cur1;
+                pa2 = cur2;
+                pa3 = cur3;
+                pc0 = b0;
+                pc1 = b1;
+                pc2 = b2;
+                pc3 = b3;
+            }
+        }
+        for k in 0..ch {
+            if up_sad[k] <= best_sad[k].saturating_mul(130) / 100 {
+                preds[k] = PRED_UP;
+            }
+        }
+    }
+    let mut prev = vec![0u8; ch * w];
+    let mut cur = vec![0u8; ch * w];
+    let mut res = vec![0u8; ch * w * l.height];
+
+    let mut ri = 0usize;
+    for y in 0..l.height {
+        let row = &data[l.start + y * l.stride..][..w * ch];
+        if ch == 1 {
+            cur.copy_from_slice(row);
+        } else if ch == 3 {
+            for (x, px) in row.chunks_exact(3).enumerate() {
+                let (c0, c1, c2) = fwd_color(px[0], px[1], px[2], ct);
+                cur[x] = c0;
+                cur[w + x] = c1;
+                cur[2 * w + x] = c2;
+            }
+        } else {
+            for (x, px) in row.chunks_exact(4).enumerate() {
+                let (c0, c1, c2) = fwd_color(px[0], px[1], px[2], ct);
+                cur[x] = c0;
+                cur[w + x] = c1;
+                cur[2 * w + x] = c2;
+                cur[3 * w + x] = px[3];
+            }
+        }
+        for k in 0..ch {
+            let pr = &prev[k * w..(k + 1) * w];
+            let cr = &cur[k * w..(k + 1) * w];
+            let rrow = &mut res[ri..ri + w];
+            ri += w;
+            if y == 0 {
+                rrow[0] = cr[0];
+                for x in 1..w {
+                    rrow[x] = cr[x].wrapping_sub(cr[x - 1]);
+                }
+            } else {
+                rrow[0] = cr[0].wrapping_sub(pr[0]);
+                match preds[k] {
+                    PRED_LEFT => {
+                        for x in 1..w {
+                            rrow[x] = cr[x].wrapping_sub(cr[x - 1]);
+                        }
+                    }
+                    PRED_UP => {
+                        for ((d, &cv), &pv) in rrow[1..].iter_mut().zip(&cr[1..]).zip(&pr[1..]) {
+                            *d = cv.wrapping_sub(pv);
+                        }
+                    }
+                    PRED_AVG => {
+                        for x in 1..w {
+                            let p = ((cr[x - 1] as u16 + pr[x] as u16) >> 1) as u8;
+                            rrow[x] = cr[x].wrapping_sub(p);
+                        }
+                    }
+                    PRED_PAETH => {
+                        for x in 1..w {
+                            rrow[x] = cr[x].wrapping_sub(paeth(cr[x - 1], pr[x], pr[x - 1]));
+                        }
+                    }
+                    _ => {
+                        for x in 1..w {
+                            rrow[x] = cr[x].wrapping_sub(med(cr[x - 1], pr[x], pr[x - 1]));
+                        }
+                    }
+                }
+            }
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+
+    let comp = rans_encode(&res);
+    let mut out = Vec::with_capacity(comp.len() + 128);
+    out.push(MODE_FAST_RANS);
+    write_frame_meta(&mut out, data, l);
+    out.push(ct);
+    out.extend_from_slice(&preds[..ch]);
+    write_varint(&mut out, comp.len() as u64);
+    out.extend_from_slice(&comp);
+    out
+}
+
+fn decode_fast_rans(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let (mut out, l, mut pos, _trailer) = read_frame_meta(payload, expected_len)?;
+    let ch = l.channels;
+    let w = l.width;
+    let ct = *payload.get(pos).ok_or_else(|| "trunc ct".to_string())?;
+    pos += 1;
+    if ct > CT_SUB_BLUE {
+        return Err("bad color transform".to_string());
+    }
+    let preds = take_slice(payload, &mut pos, ch)?;
+    for &p in preds {
+        if p > PRED_MED {
+            return Err("bad predictor".to_string());
+        }
+    }
+    let comp_len = read_len(payload, &mut pos)?;
+    let comp = take_slice(payload, &mut pos, comp_len)?;
+    if pos != payload.len() {
+        return Err("trailing bytes in fast raster frame".to_string());
+    }
+    let n_samples = ch
+        .checked_mul(w)
+        .and_then(|v| v.checked_mul(l.height))
+        .ok_or_else(|| "fast raster overflow".to_string())?;
+    let res = rans_decode(comp, n_samples)?;
+
+    let mut prev = vec![0u8; ch * w];
+    let mut cur = vec![0u8; ch * w];
+    let mut ri = 0usize;
+    for y in 0..l.height {
+        for k in 0..ch {
+            let pr = &prev[k * w..(k + 1) * w];
+            let cr = &mut cur[k * w..(k + 1) * w];
+            let rrow = &res[ri..ri + w];
+            ri += w;
+            if y == 0 {
+                cr[0] = rrow[0];
+                for x in 1..w {
+                    cr[x] = cr[x - 1].wrapping_add(rrow[x]);
+                }
+            } else {
+                cr[0] = pr[0].wrapping_add(rrow[0]);
+                match preds[k] {
+                    PRED_LEFT => {
+                        for x in 1..w {
+                            cr[x] = cr[x - 1].wrapping_add(rrow[x]);
+                        }
+                    }
+                    PRED_UP => {
+                        for ((d, &pv), &rv) in cr[1..].iter_mut().zip(&pr[1..]).zip(&rrow[1..]) {
+                            *d = pv.wrapping_add(rv);
+                        }
+                    }
+                    PRED_AVG => {
+                        for x in 1..w {
+                            let p = ((cr[x - 1] as u16 + pr[x] as u16) >> 1) as u8;
+                            cr[x] = p.wrapping_add(rrow[x]);
+                        }
+                    }
+                    PRED_PAETH => {
+                        for x in 1..w {
+                            cr[x] = paeth(cr[x - 1], pr[x], pr[x - 1]).wrapping_add(rrow[x]);
+                        }
+                    }
+                    _ => {
+                        for x in 1..w {
+                            cr[x] = med(cr[x - 1], pr[x], pr[x - 1]).wrapping_add(rrow[x]);
+                        }
+                    }
+                }
+            }
+        }
+        let row_out = &mut out[l.start + y * l.stride..][..w * ch];
+        if ch == 1 {
+            row_out.copy_from_slice(&cur);
+        } else if ch == 3 {
+            for (x, px) in row_out.chunks_exact_mut(3).enumerate() {
+                let (r, g, b) = inv_color(cur[x], cur[w + x], cur[2 * w + x], ct);
+                px[0] = r;
+                px[1] = g;
+                px[2] = b;
+            }
+        } else {
+            for (x, px) in row_out.chunks_exact_mut(4).enumerate() {
+                let (r, g, b) = inv_color(cur[x], cur[w + x], cur[2 * w + x], ct);
+                px[0] = r;
+                px[1] = g;
+                px[2] = b;
+                px[3] = cur[3 * w + x];
+            }
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    Ok(out)
+}
+
+// ---------- 4-stripe lockstep context-bucket rANS (level >= 10 archival, height >= 32) ----------
+// 16 gradient-energy contexts × 1024-entry packed u32 table = 64 KiB.
+// Branchless GRAD_LUT + branchless csel u16 refill + hoisted predictor specialization.
+
+const CTX_RANS_COUNT: usize = 16;
+const CTX_RANS_BITS: u32 = 10;
+const CTX_RANS_SCALE: u32 = 1 << CTX_RANS_BITS;
+
+const fn build_grad_lut() -> [u8; 768] {
+    let mut t = [0u8; 768];
+    let mut g = 0usize;
+    while g < 768 {
+        t[g] = if g == 0 {
+            0
+        } else if g <= 2 {
+            1
+        } else if g <= 4 {
+            2
+        } else if g <= 7 {
+            3
+        } else if g <= 11 {
+            4
+        } else if g <= 16 {
+            5
+        } else if g <= 23 {
+            6
+        } else if g <= 32 {
+            7
+        } else if g <= 44 {
+            8
+        } else if g <= 60 {
+            9
+        } else if g <= 80 {
+            10
+        } else if g <= 108 {
+            11
+        } else if g <= 144 {
+            12
+        } else if g <= 196 {
+            13
+        } else if g <= 270 {
+            14
+        } else {
+            15
+        };
+        g += 1;
+    }
+    t
+}
+
+const GRAD_LUT: [u8; 768] = build_grad_lut();
+
+#[inline]
+fn grad_ctx16(a: u8, b: u8, c: u8, d: u8) -> usize {
+    let g = (a as i32 - c as i32).abs()
+        + (b as i32 - c as i32).abs()
+        + (d as i32 - b as i32).abs();
+    GRAD_LUT[g as usize] as usize
+}
+
+#[inline]
+fn ctx_rans_enc_step(
+    st: &mut u32,
+    ctx: usize,
+    sym: usize,
+    norms: &[[u16; 256]; CTX_RANS_COUNT],
+    cums: &[[u16; 256]; CTX_RANS_COUNT],
+    rcp_m: &[[u64; 256]; CTX_RANS_COUNT],
+    rcp_sh: &[[u8; 256]; CTX_RANS_COUNT],
+    buf: &mut [u8],
+    wp: &mut usize,
+) -> bool {
+    let f = norms[ctx][sym] as u32;
+    if f == CTX_RANS_SCALE {
+        return true;
+    }
+    let x_max = ((RANS_L >> CTX_RANS_BITS) << 16) * f;
+    let mut x = *st;
+    if x >= x_max {
+        if *wp < 2 {
+            return false;
+        }
+        *wp -= 2;
+        buf[*wp..*wp + 2].copy_from_slice(&(x as u16).to_le_bytes());
+        x >>= 16;
+    }
+    let q = (((x as u128) * (rcp_m[ctx][sym] as u128)) >> rcp_sh[ctx][sym]) as u32;
+    *st = (q << CTX_RANS_BITS) + (x - q * f) + cums[ctx][sym] as u32;
+    true
+}
+
+#[inline]
+fn write_row_out(out: &mut [u8], l: &Layout, y: usize, cur: &[u8], ct: u8) {
+    let w = l.width;
+    let ch = l.channels;
+    let row_out = &mut out[l.start + y * l.stride..][..w * ch];
+    if ch == 1 {
+        row_out.copy_from_slice(cur);
+    } else if ch == 3 {
+        for (x, px) in row_out.chunks_exact_mut(3).enumerate() {
+            let (r, g, b) = inv_color(cur[x], cur[w + x], cur[2 * w + x], ct);
+            px[0] = r;
+            px[1] = g;
+            px[2] = b;
+        }
+    } else {
+        for (x, px) in row_out.chunks_exact_mut(4).enumerate() {
+            let (r, g, b) = inv_color(cur[x], cur[w + x], cur[2 * w + x], ct);
+            px[0] = r;
+            px[1] = g;
+            px[2] = b;
+            px[3] = cur[3 * w + x];
+        }
+    }
+}
+
+#[inline]
+fn load_row_cur(data: &[u8], l: &Layout, y: usize, cur: &mut [u8], ct: u8) {
+    let w = l.width;
+    let ch = l.channels;
+    let row = &data[l.start + y * l.stride..][..w * ch];
+    if ch == 1 {
+        cur.copy_from_slice(row);
+    } else if ch == 3 {
+        for (x, px) in row.chunks_exact(3).enumerate() {
+            let (c0, c1, c2) = fwd_color(px[0], px[1], px[2], ct);
+            cur[x] = c0;
+            cur[w + x] = c1;
+            cur[2 * w + x] = c2;
+        }
+    } else {
+        for (x, px) in row.chunks_exact(4).enumerate() {
+            let (c0, c1, c2) = fwd_color(px[0], px[1], px[2], ct);
+            cur[x] = c0;
+            cur[w + x] = c1;
+            cur[2 * w + x] = c2;
+            cur[3 * w + x] = px[3];
+        }
+    }
+}
+
+fn encode_cont_rans(data: &[u8], l: &Layout) -> Option<Vec<u8>> {
+    if l.height < 32 {
+        return None;
+    }
+    let (ct, preds) = probe_color_and_pred(data, l);
+    let ch = l.channels;
+    let w = l.width;
+    let h_common = l.height / 4;
+    let rem_h = l.height - 4 * h_common;
+    let n_common = h_common * ch * w;
+    let n_rem = rem_h * ch * w;
+
+    // Collect (sym, ctx) per stripe in single pass over the image.
+    let mut syms: [Vec<u8>; 4] = [
+        Vec::with_capacity(n_common),
+        Vec::with_capacity(n_common),
+        Vec::with_capacity(n_common),
+        Vec::with_capacity(n_common + n_rem),
+    ];
+    let mut ctxs: [Vec<u8>; 4] = [
+        Vec::with_capacity(n_common),
+        Vec::with_capacity(n_common),
+        Vec::with_capacity(n_common),
+        Vec::with_capacity(n_common + n_rem),
+    ];
+    let mut counts = [[0u32; 256]; CTX_RANS_COUNT];
+    let mut prev = vec![0u8; ch * w];
+    let mut cur = vec![0u8; ch * w];
+
+    for s in 0..4usize {
+        let y0 = s * h_common;
+        let sh = if s == 3 { h_common + rem_h } else { h_common };
+        prev.fill(0);
+        for ly in 0..sh {
+            load_row_cur(data, l, y0 + ly, &mut cur, ct);
+            for k in 0..ch {
+                let pr = &prev[k * w..(k + 1) * w];
+                let cr = &cur[k * w..(k + 1) * w];
+                let pred_id = preds[k];
+                for x in 0..w {
+                    let (a, b, c, d) = if ly > 0 && x > 0 && x + 1 < w {
+                        (cr[x - 1], pr[x], pr[x - 1], pr[x + 1])
+                    } else if ly == 0 {
+                        let av = if x == 0 { 0 } else { cr[x - 1] };
+                        (av, av, av, av)
+                    } else if x == 0 {
+                        let bv = pr[0];
+                        (bv, bv, bv, if w > 1 { pr[1] } else { bv })
+                    } else {
+                        (cr[x - 1], pr[x], pr[x - 1], pr[x])
+                    };
+                    let ctx = grad_ctx16(a, b, c, d);
+                    let p = if ly > 0 && x > 0 {
+                        predict_val(a, b, c, pred_id)
+                    } else if ly == 0 {
+                        a
+                    } else {
+                        b
+                    };
+                    let z = zig8(cr[x].wrapping_sub(p)) as u8;
+                    syms[s].push(z);
+                    ctxs[s].push(ctx as u8);
+                    counts[ctx][z as usize] += 1;
+                }
+            }
+            std::mem::swap(&mut prev, &mut cur);
+        }
+    }
+
+    let mut norms = [[0u16; 256]; CTX_RANS_COUNT];
+    let mut cums = [[0u16; 256]; CTX_RANS_COUNT];
+    let mut rcp_m = [[0u64; 256]; CTX_RANS_COUNT];
+    let mut rcp_sh = [[0u8; 256]; CTX_RANS_COUNT];
+    let mut actives = [0usize; CTX_RANS_COUNT];
+    for ctx in 0..CTX_RANS_COUNT {
+        if counts[ctx].iter().all(|&v| v == 0) {
+            norms[ctx][0] = CTX_RANS_SCALE as u16;
+            actives[ctx] = 1;
+            continue;
+        }
+        let (nm, act) = normalize_counts_scaled(&counts[ctx], CTX_RANS_SCALE);
+        norms[ctx] = nm;
+        actives[ctx] = act;
+        let mut acc = 0u16;
+        for sym in 0..256 {
+            cums[ctx][sym] = acc;
+            acc += nm[sym];
+            if nm[sym] > 0 && nm[sym] < CTX_RANS_SCALE as u16 {
+                let (m, sh) = make_rcp(nm[sym] as u32);
+                rcp_m[ctx][sym] = m;
+                rcp_sh[ctx][sym] = sh;
+            }
+        }
+    }
+
+    let total_samples = ch * w * l.height;
+    let mut buf = vec![0u8; total_samples.saturating_add(16)];
+    let mut wp = buf.len();
+    let mut states = [RANS_L; 4];
+
+    // Encode stripe-3 remainder rows first (decoded last on lane 3).
+    for i in (n_common..n_common + n_rem).rev() {
+        if !ctx_rans_enc_step(
+            &mut states[3],
+            ctxs[3][i] as usize,
+            syms[3][i] as usize,
+            &norms,
+            &cums,
+            &rcp_m,
+            &rcp_sh,
+            &mut buf,
+            &mut wp,
+        ) {
+            return None;
+        }
+    }
+    // Encode 4 stripes in reverse lockstep onto 1 contiguous u16 stream.
+    for i in (0..n_common).rev() {
+        let ok = ctx_rans_enc_step(&mut states[3], ctxs[3][i] as usize, syms[3][i] as usize, &norms, &cums, &rcp_m, &rcp_sh, &mut buf, &mut wp)
+            && ctx_rans_enc_step(&mut states[2], ctxs[2][i] as usize, syms[2][i] as usize, &norms, &cums, &rcp_m, &rcp_sh, &mut buf, &mut wp)
+            && ctx_rans_enc_step(&mut states[1], ctxs[1][i] as usize, syms[1][i] as usize, &norms, &cums, &rcp_m, &rcp_sh, &mut buf, &mut wp)
+            && ctx_rans_enc_step(&mut states[0], ctxs[0][i] as usize, syms[0][i] as usize, &norms, &cums, &rcp_m, &rcp_sh, &mut buf, &mut wp);
+        if !ok {
+            return None;
+        }
+    }
+
+    let rev = &buf[wp..];
+    let mut out = Vec::with_capacity(rev.len() + 1024);
+    out.push(MODE_CONT_RANS);
+    write_frame_meta(&mut out, data, l);
+    out.push(ct);
+    out.extend_from_slice(&preds[..ch]);
+    for ctx in 0..CTX_RANS_COUNT {
+        write_varint(&mut out, actives[ctx] as u64);
+        for sym in 0..256 {
+            if norms[ctx][sym] > 0 {
+                out.push(sym as u8);
+                write_varint(&mut out, norms[ctx][sym] as u64);
+            }
+        }
+    }
+    for st in states {
+        out.extend_from_slice(&st.to_le_bytes());
+    }
+    write_varint(&mut out, rev.len() as u64);
+    out.extend_from_slice(rev);
+    Some(out)
+}
+
+#[inline]
+fn ctx_rans_dec_px(
+    st: &mut u32,
+    tab: &[u32],
+    ctx: usize,
+    pred: u8,
+    src: &[u8],
+    p: &mut usize,
+) -> Result<u8, String> {
+    let x = *st;
+    let slot = x & (CTX_RANS_SCALE - 1);
+    let e = tab[(ctx << CTX_RANS_BITS) + slot as usize];
+    let sym = e as u8;
+    let f = ((e >> 8) & 0x7FF) + 1;
+    let cum = e >> 19;
+    let mut nx = f * (x >> CTX_RANS_BITS) + slot - cum;
+    if nx < RANS_L {
+        if *p + 2 > src.len() {
+            return Err("ctx_rANS underrun".to_string());
+        }
+        nx = (nx << 16) | u16::from_le_bytes([src[*p], src[*p + 1]]) as u32;
+        *p += 2;
+    }
+    *st = nx;
+    Ok(pred.wrapping_add(unzig8(sym as u32)))
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn decode_ctx_row_specialized<const PRED: u8>(
+    w: usize,
+    pr0: &[u8],
+    pr1: &[u8],
+    pr2: &[u8],
+    pr3: &[u8],
+    cr0: &mut [u8],
+    cr1: &mut [u8],
+    cr2: &mut [u8],
+    cr3: &mut [u8],
+    mut a0: u8,
+    mut a1: u8,
+    mut a2: u8,
+    mut a3: u8,
+    s0: &mut u32,
+    s1: &mut u32,
+    s2: &mut u32,
+    s3: &mut u32,
+    tab: &[u32],
+    payload: &[u8],
+    p: &mut usize,
+) -> Result<(), String> {
+    let (mut c0, mut c1, mut c2, mut c3) = (pr0[0], pr1[0], pr2[0], pr3[0]);
+    let mask = CTX_RANS_SCALE - 1;
+    let mut st0 = *s0;
+    let mut st1 = *s1;
+    let mut st2 = *s2;
+    let mut st3 = *s3;
+    let mut pos = *p;
+    let end = payload.len();
+    for x in 1..w {
+        let b0 = pr0[x];
+        let b1 = pr1[x];
+        let b2 = pr2[x];
+        let b3 = pr3[x];
+        let nd0 = if x + 1 < w { pr0[x + 1] } else { b0 };
+        let nd1 = if x + 1 < w { pr1[x + 1] } else { b1 };
+        let nd2 = if x + 1 < w { pr2[x + 1] } else { b2 };
+        let nd3 = if x + 1 < w { pr3[x + 1] } else { b3 };
+
+        let k0 = grad_ctx16(a0, b0, c0, nd0);
+        let k1 = grad_ctx16(a1, b1, c1, nd1);
+        let k2 = grad_ctx16(a2, b2, c2, nd2);
+        let k3 = grad_ctx16(a3, b3, c3, nd3);
+
+        let sl0 = st0 & mask;
+        let sl1 = st1 & mask;
+        let sl2 = st2 & mask;
+        let sl3 = st3 & mask;
+        let e0 = tab[(k0 << CTX_RANS_BITS) + sl0 as usize];
+        let e1 = tab[(k1 << CTX_RANS_BITS) + sl1 as usize];
+        let e2 = tab[(k2 << CTX_RANS_BITS) + sl2 as usize];
+        let e3 = tab[(k3 << CTX_RANS_BITS) + sl3 as usize];
+
+        let f0 = ((e0 >> 8) & 0x7FF) + 1;
+        let f1 = ((e1 >> 8) & 0x7FF) + 1;
+        let f2 = ((e2 >> 8) & 0x7FF) + 1;
+        let f3 = ((e3 >> 8) & 0x7FF) + 1;
+
+        st0 = f0 * (st0 >> CTX_RANS_BITS) + sl0 - (e0 >> 19);
+        st1 = f1 * (st1 >> CTX_RANS_BITS) + sl1 - (e1 >> 19);
+        st2 = f2 * (st2 >> CTX_RANS_BITS) + sl2 - (e2 >> 19);
+        st3 = f3 * (st3 >> CTX_RANS_BITS) + sl3 - (e3 >> 19);
+
+        if end - pos >= 8 {
+            let n0 = st0 < RANS_L;
+            let w0 = u16::from_le_bytes([payload[pos], payload[pos + 1]]) as u32;
+            st0 = if n0 { (st0 << 16) | w0 } else { st0 };
+            pos += (n0 as usize) * 2;
+
+            let n1 = st1 < RANS_L;
+            let w1 = u16::from_le_bytes([payload[pos], payload[pos + 1]]) as u32;
+            st1 = if n1 { (st1 << 16) | w1 } else { st1 };
+            pos += (n1 as usize) * 2;
+
+            let n2 = st2 < RANS_L;
+            let w2 = u16::from_le_bytes([payload[pos], payload[pos + 1]]) as u32;
+            st2 = if n2 { (st2 << 16) | w2 } else { st2 };
+            pos += (n2 as usize) * 2;
+
+            let n3 = st3 < RANS_L;
+            let w3 = u16::from_le_bytes([payload[pos], payload[pos + 1]]) as u32;
+            st3 = if n3 { (st3 << 16) | w3 } else { st3 };
+            pos += (n3 as usize) * 2;
+        } else {
+            for st in [&mut st0, &mut st1, &mut st2, &mut st3] {
+                if *st < RANS_L {
+                    if pos + 2 > end {
+                        return Err("ctx_rANS underrun".to_string());
+                    }
+                    *st = (*st << 16) | u16::from_le_bytes([payload[pos], payload[pos + 1]]) as u32;
+                    pos += 2;
+                }
+            }
+        }
+
+        a0 = predict_val(a0, b0, c0, PRED).wrapping_add(unzig8((e0 as u8) as u32));
+        a1 = predict_val(a1, b1, c1, PRED).wrapping_add(unzig8((e1 as u8) as u32));
+        a2 = predict_val(a2, b2, c2, PRED).wrapping_add(unzig8((e2 as u8) as u32));
+        a3 = predict_val(a3, b3, c3, PRED).wrapping_add(unzig8((e3 as u8) as u32));
+        cr0[x] = a0;
+        cr1[x] = a1;
+        cr2[x] = a2;
+        cr3[x] = a3;
+        c0 = b0;
+        c1 = b1;
+        c2 = b2;
+        c3 = b3;
+    }
+    *s0 = st0;
+    *s1 = st1;
+    *s2 = st2;
+    *s3 = st3;
+    *p = pos;
+    Ok(())
+}
+
+fn decode_cont_rans(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let (mut out, l, mut pos, _trailer) = read_frame_meta(payload, expected_len)?;
+    if l.height < 32 {
+        return Err("ctx_rANS height too small".to_string());
+    }
+    let ch = l.channels;
+    let w = l.width;
+    let ct = *payload.get(pos).ok_or_else(|| "trunc ct".to_string())?;
+    pos += 1;
+    if ct > CT_SUB_BLUE {
+        return Err("bad color transform".to_string());
+    }
+    let preds = take_slice(payload, &mut pos, ch)?;
+    for &pd in preds {
+        if pd > PRED_MED {
+            return Err("bad predictor".to_string());
+        }
+    }
+
+    // Packed u32 decode table (16 × 1024 × 4 B = 64 KiB): sym | ((f - 1) << 8) | (cum << 19).
+    let mut tab = vec![0u32; CTX_RANS_COUNT * (CTX_RANS_SCALE as usize)];
+    for ctx in 0..CTX_RANS_COUNT {
+        let active = read_len(payload, &mut pos)?;
+        if active == 0 || active > 256 {
+            return Err("ctx_rANS active count".to_string());
+        }
+        let mut seen = [false; 256];
+        let mut acc = 0u32;
+        let base = ctx << CTX_RANS_BITS;
+        for _ in 0..active {
+            let sym = *payload.get(pos).ok_or_else(|| "ctx_rANS trunc sym".to_string())? as usize;
+            pos += 1;
+            let f = u32::try_from(read_varint(payload, &mut pos)?)
+                .map_err(|_| "ctx_rANS freq overflow".to_string())?;
+            if f == 0 || f > CTX_RANS_SCALE || seen[sym] || f > CTX_RANS_SCALE - acc {
+                return Err("ctx_rANS invalid freq".to_string());
+            }
+            seen[sym] = true;
+            let entry = (sym as u32) | ((f - 1) << 8) | (acc << 19);
+            tab[base + acc as usize..base + (acc + f) as usize].fill(entry);
+            acc += f;
+        }
+        if acc != CTX_RANS_SCALE {
+            return Err("ctx_rANS freq sum".to_string());
+        }
+    }
+    if payload.len().saturating_sub(pos) < 16 {
+        return Err("ctx_rANS states trunc".to_string());
+    }
+    let mut s0 = u32::from_le_bytes(payload[pos..pos + 4].try_into().unwrap());
+    let mut s1 = u32::from_le_bytes(payload[pos + 4..pos + 8].try_into().unwrap());
+    let mut s2 = u32::from_le_bytes(payload[pos + 8..pos + 12].try_into().unwrap());
+    let mut s3 = u32::from_le_bytes(payload[pos + 12..pos + 16].try_into().unwrap());
+    pos += 16;
+    if s0 < RANS_L || s1 < RANS_L || s2 < RANS_L || s3 < RANS_L {
+        return Err("ctx_rANS initial state underflow".to_string());
+    }
+    let rev_len = read_len(payload, &mut pos)?;
+    if (rev_len & 1) != 0 || pos.checked_add(rev_len) != Some(payload.len()) {
+        return Err("ctx_rANS payload len".to_string());
+    }
+    let mut p = pos;
+    let end = payload.len();
+
+    let h_common = l.height / 4;
+    let rem_h = l.height - 4 * h_common;
+    let mut prev = [
+        vec![0u8; ch * w],
+        vec![0u8; ch * w],
+        vec![0u8; ch * w],
+        vec![0u8; ch * w],
+    ];
+    let mut cur = [
+        vec![0u8; ch * w],
+        vec![0u8; ch * w],
+        vec![0u8; ch * w],
+        vec![0u8; ch * w],
+    ];
+
+    for ly in 0..h_common {
+        for k in 0..ch {
+            let pred_id = preds[k];
+            let lo = k * w;
+            let hi = lo + w;
+            if ly == 0 {
+                let mut a0 = 0u8;
+                let mut a1 = 0u8;
+                let mut a2 = 0u8;
+                let mut a3 = 0u8;
+                for x in 0..w {
+                    let c0 = grad_ctx16(a0, a0, a0, a0);
+                    let c1 = grad_ctx16(a1, a1, a1, a1);
+                    let c2 = grad_ctx16(a2, a2, a2, a2);
+                    let c3 = grad_ctx16(a3, a3, a3, a3);
+                    a0 = ctx_rans_dec_px(&mut s0, &tab, c0, a0, payload, &mut p)?;
+                    a1 = ctx_rans_dec_px(&mut s1, &tab, c1, a1, payload, &mut p)?;
+                    a2 = ctx_rans_dec_px(&mut s2, &tab, c2, a2, payload, &mut p)?;
+                    a3 = ctx_rans_dec_px(&mut s3, &tab, c3, a3, payload, &mut p)?;
+                    cur[0][lo + x] = a0;
+                    cur[1][lo + x] = a1;
+                    cur[2][lo + x] = a2;
+                    cur[3][lo + x] = a3;
+                }
+            } else {
+                let [p_a, p_b, p_c, p_d] = &prev;
+                let [c_a, c_b, c_c, c_d] = &mut cur;
+                let (pr0, pr1, pr2, pr3) = (&p_a[lo..hi], &p_b[lo..hi], &p_c[lo..hi], &p_d[lo..hi]);
+                let (cr0, cr1, cr2, cr3) = (
+                    &mut c_a[lo..hi],
+                    &mut c_b[lo..hi],
+                    &mut c_c[lo..hi],
+                    &mut c_d[lo..hi],
+                );
+                let (b0, b1, b2, b3) = (pr0[0], pr1[0], pr2[0], pr3[0]);
+                let (d0, d1, d2, d3) = if w > 1 {
+                    (pr0[1], pr1[1], pr2[1], pr3[1])
+                } else {
+                    (b0, b1, b2, b3)
+                };
+                let a0 = ctx_rans_dec_px(&mut s0, &tab, grad_ctx16(b0, b0, b0, d0), b0, payload, &mut p)?;
+                let a1 = ctx_rans_dec_px(&mut s1, &tab, grad_ctx16(b1, b1, b1, d1), b1, payload, &mut p)?;
+                let a2 = ctx_rans_dec_px(&mut s2, &tab, grad_ctx16(b2, b2, b2, d2), b2, payload, &mut p)?;
+                let a3 = ctx_rans_dec_px(&mut s3, &tab, grad_ctx16(b3, b3, b3, d3), b3, payload, &mut p)?;
+                cr0[0] = a0;
+                cr1[0] = a1;
+                cr2[0] = a2;
+                cr3[0] = a3;
+                match pred_id {
+                    PRED_LEFT => decode_ctx_row_specialized::<PRED_LEFT>(w, pr0, pr1, pr2, pr3, cr0, cr1, cr2, cr3, a0, a1, a2, a3, &mut s0, &mut s1, &mut s2, &mut s3, &tab, payload, &mut p)?,
+                    PRED_UP => decode_ctx_row_specialized::<PRED_UP>(w, pr0, pr1, pr2, pr3, cr0, cr1, cr2, cr3, a0, a1, a2, a3, &mut s0, &mut s1, &mut s2, &mut s3, &tab, payload, &mut p)?,
+                    PRED_AVG => decode_ctx_row_specialized::<PRED_AVG>(w, pr0, pr1, pr2, pr3, cr0, cr1, cr2, cr3, a0, a1, a2, a3, &mut s0, &mut s1, &mut s2, &mut s3, &tab, payload, &mut p)?,
+                    PRED_PAETH => decode_ctx_row_specialized::<PRED_PAETH>(w, pr0, pr1, pr2, pr3, cr0, cr1, cr2, cr3, a0, a1, a2, a3, &mut s0, &mut s1, &mut s2, &mut s3, &tab, payload, &mut p)?,
+                    _ => decode_ctx_row_specialized::<PRED_MED>(w, pr0, pr1, pr2, pr3, cr0, cr1, cr2, cr3, a0, a1, a2, a3, &mut s0, &mut s1, &mut s2, &mut s3, &tab, payload, &mut p)?,
+                }
+            }
+        }
+        for s in 0..4usize {
+            write_row_out(&mut out, &l, s * h_common + ly, &cur[s], ct);
+            std::mem::swap(&mut prev[s], &mut cur[s]);
+        }
+    }
+
+    // Remainder rows on stripe 3.
+    for ly in h_common..h_common + rem_h {
+        for k in 0..ch {
+            let pred_id = preds[k];
+            let lo = k * w;
+            for x in 0..w {
+                let (a, b, c, d) = if x > 0 && x + 1 < w {
+                    (cur[3][lo + x - 1], prev[3][lo + x], prev[3][lo + x - 1], prev[3][lo + x + 1])
+                } else if x == 0 {
+                    let bv = prev[3][lo];
+                    (bv, bv, bv, if w > 1 { prev[3][lo + 1] } else { bv })
+                } else {
+                    (cur[3][lo + x - 1], prev[3][lo + x], prev[3][lo + x - 1], prev[3][lo + x])
+                };
+                let pd = if x > 0 { predict_val(a, b, c, pred_id) } else { b };
+                cur[3][lo + x] = ctx_rans_dec_px(&mut s3, &tab, grad_ctx16(a, b, c, d), pd, payload, &mut p)?;
+            }
+        }
+        write_row_out(&mut out, &l, 3 * h_common + ly, &cur[3], ct);
+        std::mem::swap(&mut prev[3], &mut cur[3]);
+    }
+    if p != end {
+        return Err("ctx_rANS trailing bytes".to_string());
+    }
+    Ok(out)
+}
+
+// ---------- continuous-tone single-pass LOCO-I / adaptive Golomb-Rice (fallback for h < 32) ----------
+
+#[inline]
+fn rice_k(sum_a: u32, count: u32) -> u32 {
+    let mut k = 0u32;
+    let mut thresh = count;
+    while k < 7 && thresh < sum_a {
+        thresh <<= 1;
+        k += 1;
+    }
+    k
+}
+
+#[inline]
+fn ctx_update(a_arr: &mut [u32; NUM_CTX], n_arr: &mut [u32; NUM_CTX], ctx: usize, z: u32) {
+    a_arr[ctx] += z;
+    n_arr[ctx] += 1;
+    if n_arr[ctx] >= 64 {
+        a_arr[ctx] >>= 1;
+        n_arr[ctx] = (n_arr[ctx] >> 1).max(1);
+    }
+}
+
+fn encode_continuous(data: &[u8], l: &Layout, _level: u8) -> Vec<u8> {
+    let (ct, preds) = probe_color_and_pred(data, l);
+    let ch = l.channels;
+    let w = l.width;
+    let mut bw = BitWriter::with_capacity(data.len() / 2 + 64);
+
+    let mut prev = vec![0u8; ch * w];
+    let mut cur = vec![0u8; ch * w];
+    let mut a_stat = [[2u32; NUM_CTX]; 4];
+    let mut n_stat = [[1u32; NUM_CTX]; 4];
+    let mut run_idx = [0usize; 4];
+
+    for y in 0..l.height {
+        let row = &data[l.start + y * l.stride..][..w * ch];
+        if ch == 1 {
+            cur.copy_from_slice(row);
+        } else if ch == 3 {
+            for (x, px) in row.chunks_exact(3).enumerate() {
+                let (c0, c1, c2) = fwd_color(px[0], px[1], px[2], ct);
+                cur[x] = c0;
+                cur[w + x] = c1;
+                cur[2 * w + x] = c2;
+            }
+        } else {
+            for (x, px) in row.chunks_exact(4).enumerate() {
+                let (c0, c1, c2) = fwd_color(px[0], px[1], px[2], ct);
+                cur[x] = c0;
+                cur[w + x] = c1;
+                cur[2 * w + x] = c2;
+                cur[3 * w + x] = px[3];
+            }
+        }
+
+        for k in 0..ch {
+            let pr = &prev[k * w..(k + 1) * w];
+            let cr = &cur[k * w..(k + 1) * w];
+            let pred_id = preds[k];
+            let a_s = &mut a_stat[k];
+            let n_s = &mut n_stat[k];
+            let r_i = &mut run_idx[k];
+
+            let mut x = 0usize;
+            while x < w {
+                let (a, b, c, d) = if y > 0 && x > 0 && x + 1 < w {
+                    (cr[x - 1], pr[x], pr[x - 1], pr[x + 1])
+                } else if y == 0 {
+                    let av = if x == 0 { 0 } else { cr[x - 1] };
+                    (av, av, av, av)
+                } else if x == 0 {
+                    let bv = pr[0];
+                    (bv, bv, bv, if w > 1 { pr[1] } else { bv })
+                } else {
+                    (cr[x - 1], pr[x], pr[x - 1], pr[x])
+                };
+
+                if ((a ^ b) | (b ^ c) | (c ^ d)) == 0 {
+                    let mut run = 0usize;
+                    while x + run < w && cr[x + run] == a {
+                        run += 1;
+                    }
+                    let mut rem = run;
+                    let mut pos_x = x;
+                    loop {
+                        let j = J_TABLE[*r_i] as u32;
+                        let step = 1usize << j;
+                        if pos_x + step <= w {
+                            if rem >= step {
+                                bw.write_bits(1, 1);
+                                rem -= step;
+                                pos_x += step;
+                                *r_i = (*r_i + 1).min(31);
+                                if pos_x == w {
+                                    break;
+                                }
+                            } else {
+                                bw.write_bits(rem as u64, 1 + j);
+                                *r_i = r_i.saturating_sub(1);
+                                pos_x += rem;
+                                let diff = cr[pos_x].wrapping_sub(a);
+                                let z = zig8(diff) - 1;
+                                let rk = rice_k(a_s[0], n_s[0]);
+                                bw.write_rice(z, rk);
+                                ctx_update(a_s, n_s, 0, z + 1);
+                                pos_x += 1;
+                                break;
+                            }
+                        } else if pos_x + rem == w {
+                            bw.write_bits(1, 1);
+                            pos_x = w;
+                            break;
+                        } else {
+                            bw.write_bits(rem as u64, 1 + j);
+                            *r_i = r_i.saturating_sub(1);
+                            pos_x += rem;
+                            let diff = cr[pos_x].wrapping_sub(a);
+                            let z = zig8(diff) - 1;
+                            let rk = rice_k(a_s[0], n_s[0]);
+                            bw.write_rice(z, rk);
+                            ctx_update(a_s, n_s, 0, z + 1);
+                            pos_x += 1;
+                            break;
+                        }
+                    }
+                    x = pos_x;
+                    continue;
+                }
+
+                let ctx = grad_ctx(a, b, c, d);
+                let p = if y > 0 && x > 0 {
+                    predict_val(a, b, c, pred_id)
+                } else if y == 0 {
+                    a
+                } else {
+                    b
+                };
+                let z = zig8(cr[x].wrapping_sub(p));
+                let rk = rice_k(a_s[ctx], n_s[ctx]);
+                bw.write_rice(z, rk);
+                ctx_update(a_s, n_s, ctx, z);
+                x += 1;
+            }
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+
+    let bs = bw.finish();
+    let mut out = Vec::with_capacity(bs.len() + 128);
+    out.push(MODE_CONT);
+    write_frame_meta(&mut out, data, l);
+    out.push(ct);
+    out.extend_from_slice(&preds[..ch]);
+    write_varint(&mut out, bs.len() as u64);
+    out.extend_from_slice(&bs);
+    out
+}
+
+fn decode_continuous(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let (mut out, l, mut pos, _trailer) = read_frame_meta(payload, expected_len)?;
+    let ch = l.channels;
+    let w = l.width;
+    let ct = *payload.get(pos).ok_or_else(|| "trunc ct".to_string())?;
+    pos += 1;
+    if ct > CT_SUB_BLUE {
+        return Err("bad color transform".to_string());
+    }
+    let preds = take_slice(payload, &mut pos, ch)?;
+    for &p in preds {
+        if p > PRED_MED {
+            return Err("bad predictor".to_string());
+        }
+    }
+    let bs_len = read_len(payload, &mut pos)?;
+    let bs = take_slice(payload, &mut pos, bs_len)?;
+    if pos != payload.len() {
+        return Err("trailing bytes in raster frame".to_string());
+    }
+
+    let mut br = BitReader::new(bs);
+    let mut prev = vec![0u8; ch * w];
+    let mut cur = vec![0u8; ch * w];
+    let mut a_stat = [[2u32; NUM_CTX]; 4];
+    let mut n_stat = [[1u32; NUM_CTX]; 4];
+    let mut run_idx = [0usize; 4];
+
+    for y in 0..l.height {
+        for k in 0..ch {
+            let pr = &prev[k * w..(k + 1) * w];
+            let cr = &mut cur[k * w..(k + 1) * w];
+            let pred_id = preds[k];
+            let a_s = &mut a_stat[k];
+            let n_s = &mut n_stat[k];
+            let r_i = &mut run_idx[k];
+
+            let mut x = 0usize;
+            while x < w {
+                let (a, b, c, d) = if y > 0 && x > 0 && x + 1 < w {
+                    (cr[x - 1], pr[x], pr[x - 1], pr[x + 1])
+                } else if y == 0 {
+                    let av = if x == 0 { 0 } else { cr[x - 1] };
+                    (av, av, av, av)
+                } else if x == 0 {
+                    let bv = pr[0];
+                    (bv, bv, bv, if w > 1 { pr[1] } else { bv })
+                } else {
+                    (cr[x - 1], pr[x], pr[x - 1], pr[x])
+                };
+
+                if ((a ^ b) | (b ^ c) | (c ^ d)) == 0 {
+                    loop {
+                        let j = J_TABLE[*r_i] as u32;
+                        let step = 1usize << j;
+                        let bit = br.read_bit()?;
+                        if bit == 1 {
+                            if x + step <= w {
+                                cr[x..x + step].fill(a);
+                                x += step;
+                                *r_i = (*r_i + 1).min(31);
+                                if x == w {
+                                    break;
+                                }
+                            } else {
+                                cr[x..w].fill(a);
+                                x = w;
+                                break;
+                            }
+                        } else {
+                            let rem = br.read_bits(j)? as usize;
+                            if rem >= step || x + rem >= w {
+                                return Err("invalid run remainder".to_string());
+                            }
+                            cr[x..x + rem].fill(a);
+                            x += rem;
+                            *r_i = r_i.saturating_sub(1);
+                            let rk = rice_k(a_s[0], n_s[0]);
+                            let z = br.read_rice(rk)?;
+                            let z1 = z.checked_add(1).ok_or_else(|| "rice overflow".to_string())?;
+                            if z1 > 255 {
+                                return Err("rice byte OOB".to_string());
+                            }
+                            cr[x] = a.wrapping_add(unzig8(z1));
+                            ctx_update(a_s, n_s, 0, z1);
+                            x += 1;
+                            break;
+                        }
+                    }
+                    continue;
+                }
+
+                let ctx = grad_ctx(a, b, c, d);
+                let p = if y > 0 && x > 0 {
+                    predict_val(a, b, c, pred_id)
+                } else if y == 0 {
+                    a
+                } else {
+                    b
+                };
+                let rk = rice_k(a_s[ctx], n_s[ctx]);
+                let z = br.read_rice(rk)?;
+                if z > 255 {
+                    return Err("rice byte OOB".to_string());
+                }
+                cr[x] = p.wrapping_add(unzig8(z));
+                ctx_update(a_s, n_s, ctx, z);
+                x += 1;
+            }
+        }
+
+        let row_out = &mut out[l.start + y * l.stride..][..w * ch];
+        if ch == 1 {
+            row_out.copy_from_slice(&cur);
+        } else if ch == 3 {
+            for (x, px) in row_out.chunks_exact_mut(3).enumerate() {
+                let (r, g, b) = inv_color(cur[x], cur[w + x], cur[2 * w + x], ct);
+                px[0] = r;
+                px[1] = g;
+                px[2] = b;
+            }
+        } else {
+            for (x, px) in row_out.chunks_exact_mut(4).enumerate() {
+                let (r, g, b) = inv_color(cur[x], cur[w + x], cur[2 * w + x], ct);
+                px[0] = r;
+                px[1] = g;
+                px[2] = b;
+                px[3] = cur[3 * w + x];
+            }
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+
+    if out.len() != expected_len {
+        return Err("raster decoded length mismatch".to_string());
+    }
+    Ok(out)
+}
+
+// ---------- public API ----------
+
+pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
+    let l = Layout::parse(input)?;
+    if l.width.saturating_mul(l.height) < 16 {
+        return None;
+    }
+    let use_fast = level <= 5;
+    let use_archival = level >= 10;
+    let out = if l.channels >= 3 && probe_palette_worthwhile(input, &l) {
+        if !use_fast {
+            if let Some(pc) = try_encode_palette_ctx(input, &l) {
+                pc
+            } else if let Some(p) = try_encode_palette(input, &l) {
+                if p.len() * 30 < input.len() {
+                    p
+                } else {
+                    let c = if use_archival {
+                        encode_cont_rans(input, &l).unwrap_or_else(|| encode_continuous(input, &l, level))
+                    } else {
+                        encode_fast_rans(input, &l)
+                    };
+                    if p.len() <= c.len() { p } else { c }
+                }
+            } else if use_archival {
+                encode_cont_rans(input, &l).unwrap_or_else(|| encode_continuous(input, &l, level))
+            } else {
+                encode_fast_rans(input, &l)
+            }
+        } else if let Some(p) = try_encode_palette(input, &l) {
+            p
+        } else {
+            encode_fast_rans(input, &l)
+        }
+    } else if l.channels == 1 && probe_palette_worthwhile(input, &l) && l.width * l.height >= 4096 {
+        if !use_fast {
+            if let Some(pc) = try_encode_palette_ctx(input, &l) {
+                let c = if use_archival {
+                    encode_cont_rans(input, &l).unwrap_or_else(|| encode_continuous(input, &l, level))
+                } else {
+                    encode_fast_rans(input, &l)
+                };
+                if pc.len() <= c.len() { pc } else { c }
+            } else if let Some(p) = try_encode_palette(input, &l) {
+                if p.len() < input.len() / 2 {
+                    p
+                } else {
+                    let c = if use_archival {
+                        encode_cont_rans(input, &l).unwrap_or_else(|| encode_continuous(input, &l, level))
+                    } else {
+                        encode_fast_rans(input, &l)
+                    };
+                    if p.len() <= c.len() { p } else { c }
+                }
+            } else if use_archival {
+                encode_cont_rans(input, &l).unwrap_or_else(|| encode_continuous(input, &l, level))
+            } else {
+                encode_fast_rans(input, &l)
+            }
+        } else if let Some(p) = try_encode_palette(input, &l) {
+            p
+        } else {
+            encode_fast_rans(input, &l)
+        }
+    } else if !use_archival {
+        encode_fast_rans(input, &l)
+    } else if let Some(cr) = encode_cont_rans(input, &l) {
+        cr
+    } else {
+        encode_continuous(input, &l, level)
+    };
+    (out.len() < input.len()).then_some(out)
+}
+
+pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    match payload.first().copied() {
+        Some(MODE_PALETTE) => decode_palette(payload, expected_len),
+        Some(MODE_CONT) => decode_continuous(payload, expected_len),
+        Some(MODE_FAST_RANS) => decode_fast_rans(payload, expected_len),
+        Some(MODE_PAL_CTX) => decode_palette_ctx(payload, expected_len),
+        Some(MODE_CONT_RANS) => decode_cont_rans(payload, expected_len),
+        _ => Err("unknown raster_v2 mode".to_string()),
+    }
+}

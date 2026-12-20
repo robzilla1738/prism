@@ -1,0 +1,907 @@
+//! Standalone verification + benchmark suite for `PZS\x07` core engine.
+//! Imports `src/v7/mod.rs` directly so it runs without modifying `src/lib.rs`.
+
+#[path = "../src/v7/mod.rs"]
+mod v7;
+
+use std::io::{Read, Write};
+use std::path::Path;
+use std::time::Instant;
+
+fn xorshift64(s: &mut u64) -> u64 {
+    let mut x = *s;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    *s = x;
+    x
+}
+
+fn gen_text(n: usize) -> Vec<u8> {
+    let words = [
+        "the ", "quick ", "brown ", "fox ", "jumps ", "over ", "lazy ", "dog ",
+        "<div class=\"container\">", "</div>\n", "function(", "return ", "const ",
+        "{\"id\":", ",\"value\":", "}\n",
+    ];
+    let mut s = 0xDEAD_BEEF_CAFE_BABEu64;
+    let mut out = Vec::with_capacity(n);
+    while out.len() < n {
+        let idx = (xorshift64(&mut s) as usize) % words.len();
+        out.extend_from_slice(words[idx].as_bytes());
+        if (xorshift64(&mut s) & 7) == 0 {
+            let num = (xorshift64(&mut s) % 10000).to_string();
+            out.extend_from_slice(num.as_bytes());
+        }
+    }
+    out.truncate(n);
+    out
+}
+
+fn gen_random(n: usize, seed: u64) -> Vec<u8> {
+    let mut s = seed;
+    let mut out = Vec::with_capacity(n);
+    while out.len() + 8 <= n {
+        out.extend_from_slice(&xorshift64(&mut s).to_le_bytes());
+    }
+    while out.len() < n {
+        out.push(xorshift64(&mut s) as u8);
+    }
+    out
+}
+
+#[test]
+fn debug_dense_1mb() {
+    let data = gen_text(1_048_576);
+    // Check entropy ctx-tans alone on 1MB first!
+    let ec = v7::encode_ans_stream_ctx(&data);
+    let dc = v7::decode_ans_stream_ctx(&ec, data.len()).unwrap();
+    assert_eq!(dc, data, "ctx-tans 1mb failed!");
+    // Now check dense with single-block sizes vs 1mb.
+    for &sz in &[262_144usize, 524_288, 600_000, 830_000, 1_048_576] {
+        let d = &data[..sz];
+        let z = v7::compress_with_mode(d, v7::Mode::DenseUltra);
+        let mut dec_z = z.clone();
+        dec_z[4] &= !v7::FrameFlags::HAS_CHECKSUM;
+        let end = dec_z.len() - 4;
+        dec_z.truncate(end);
+        let out = v7::frame::decompress(&dec_z).unwrap();
+        if out != *d {
+            let diff = out.iter().zip(d).position(|(a, b)| a != b).unwrap_or(out.len().min(d.len()));
+            panic!("sz={sz} first diff at {diff} (got {:02x?}, want {:02x?})",
+                &out[diff..out.len().min(diff + 16)],
+                &d[diff..d.len().min(diff + 16)]);
+        }
+    }
+}
+
+#[test]
+fn crc32c_standard_and_differential() {
+    assert_eq!(v7::crc32c_portable(b"123456789"), 0xE306_9283);
+    assert_eq!(v7::crc32c(b"123456789"), 0xE306_9283);
+    assert_eq!(v7::crc32c(b""), 0);
+    let data = gen_random(10_000, 0x1234_5678);
+    for len in (0..=2049).chain([3071, 3072, 3073, 6143, 6144, 6145, 9216, 10_000]) {
+        assert_eq!(v7::crc32c(&data[..len]), v7::crc32c_portable(&data[..len]), "len={len}");
+    }
+    let big = gen_random(1_048_576, 0xCAFE_BABE);
+    assert_eq!(v7::crc32c(&big), v7::crc32c_portable(&big));
+    assert_eq!(v7::checksum::crc32c_update(0x1234_5678, &big), v7::checksum::crc32c_update_portable(0x1234_5678, &big));
+    // Warm throughput check on 1 MiB
+    let t0 = Instant::now();
+    let mut acc = 0u32;
+    for _ in 0..64 {
+        acc ^= v7::crc32c(&big);
+    }
+    let dt = t0.elapsed().as_secs_f64();
+    println!("crc32c 3-way 64x1MiB: {:.1} GB/s (acc=0x{acc:08x})", (64.0 * big.len() as f64) / dt / 1e9);
+    for off in 0..16 {
+        let s = &data[off..off + 3100];
+        assert_eq!(v7::crc32c(s), v7::crc32c_portable(s));
+    }
+    let mut h = v7::Crc32cHasher::new();
+    for ch in data.chunks(137) {
+        h.update(ch);
+    }
+    assert_eq!(h.finish(), v7::crc32c_portable(&data));
+    let mut h2 = v7::Crc32cHasher::new();
+    for ch in big.chunks(7000) {
+        h2.update(ch);
+    }
+    assert_eq!(h2.finish(), v7::crc32c_portable(&big));
+}
+
+#[test]
+fn count_simd_matches_portable() {
+    let mut a = gen_text(2048);
+    a.extend_from_slice(&a.clone());
+    for step in [0, 1, 2, 7, 8, 15, 16, 31, 32, 63, 64, 127, 513] {
+        let mut buf = a.clone();
+        if step < 1024 {
+            buf[1024 + step] ^= 0xFF;
+        }
+        let lim = buf.len();
+        assert_eq!(
+            v7::match_finder::count_simd(&buf, 0, 1024, lim),
+            v7::match_finder::count_portable(&buf, 0, 1024, lim),
+            "step={step}"
+        );
+    }
+}
+
+#[test]
+fn entropy_roundtrip_o0_and_ctx() {
+    let cases = [
+        vec![],
+        vec![42u8],
+        vec![7u8; 5000],
+        (0..=255u8).collect::<Vec<u8>>(),
+        gen_text(200),
+        gen_text(4096),
+        gen_text(65536),
+        gen_random(8192, 99),
+    ];
+    for (i, c) in cases.iter().enumerate() {
+        let z0 = v7::encode_ans_stream(c);
+        let d0 = v7::decode_ans_stream(&z0, c.len()).unwrap_or_else(|e| panic!("o0 case {i}: {e}"));
+        assert_eq!(&d0, c, "o0 mismatch case {i}");
+
+        let z1 = v7::encode_ans_stream_ctx(c);
+        let d1 = v7::decode_ans_stream_ctx(&z1, c.len()).unwrap_or_else(|e| panic!("ctx case {i}: {e}"));
+        assert_eq!(&d1, c, "ctx mismatch case {i}");
+    }
+}
+
+#[test]
+fn v7_roundtrip_edge_cases_and_streaming() {
+    let cases = [
+        ("empty", vec![]),
+        ("1B", vec![0xAB]),
+        ("31B", gen_text(31)),
+        ("32B", gen_text(32)),
+        ("zeros_128k", vec![0u8; 131_072]),
+        ("text_1k", gen_text(1024)),
+        ("text_128k", gen_text(131_072)),
+        ("text_128k_p1", gen_text(131_073)),
+        ("text_300k", gen_text(300_000)),
+        ("rand_100", gen_random(100, 1)),
+        ("rand_64k", gen_random(65_536, 2)),
+        ("rand_200k", gen_random(200_000, 3)),
+    ];
+    for (name, data) in &cases {
+        for mode in [v7::Mode::FastAuto, v7::Mode::Level(6), v7::Mode::DenseUltra] {
+            let z = v7::compress_with_mode(data, mode);
+            assert_eq!(&z[..4], &v7::MAGIC);
+            let dec = v7::frame::decompress(&z).unwrap_or_else(|e| panic!("{name} {mode:?}: {e}"));
+            assert_eq!(&dec, data, "{name} {mode:?} mismatch");
+            if name.starts_with("rand_") {
+                assert!(z.len() <= data.len() + 64, "{name} bloat: {} vs {}", z.len(), data.len());
+            }
+        }
+        // Unknown-size streaming encode + streaming decode.
+        for dense in [false, true] {
+            let opts = v7::V7Options { level: if dense { 15 } else { 3 }, window_log: 20, checksum: true, dense };
+            let mut enc = v7::V7Encoder::new(Vec::new(), opts);
+            for ch in data.chunks(1023) {
+                enc.write_all(ch).unwrap();
+            }
+            let z = enc.finish().unwrap();
+            let mut dec = v7::V7Decoder::new(z.as_slice()).unwrap();
+            let mut out = Vec::new();
+            let mut buf = [0u8; 777];
+            loop {
+                let n = dec.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                out.extend_from_slice(&buf[..n]);
+            }
+            dec.ensure_eof().unwrap();
+            assert_eq!(&out, data, "streaming {name} dense={dense}");
+        }
+    }
+}
+
+#[test]
+fn v7_rejects_corrupt_truncated_and_fuzz() {
+    let data = gen_text(40_000);
+    let z_fast = v7::compress_with_mode(&data, v7::Mode::FastAuto);
+    let z_dense = v7::compress_with_mode(&data, v7::Mode::DenseUltra);
+
+    for z in [&z_fast, &z_dense] {
+        // Every truncation must fail cleanly.
+        for cut in (0..z.len()).step_by((z.len() / 200).max(1)) {
+            assert!(v7::frame::decompress(&z[..cut]).is_err(), "accepted truncated len={cut}/{}", z.len());
+        }
+        // Trailing byte must fail.
+        let mut t = z.clone();
+        t.push(0);
+        assert!(v7::frame::decompress(&t).is_err());
+        // Checksum bit flip must fail.
+        let mut cf = z.clone();
+        let last = cf.len() - 1;
+        cf[last] ^= 1;
+        assert!(v7::frame::decompress(&cf).is_err());
+        // Max output limit enforced before allocation.
+        assert!(v7::decompress_limited(z, 100).is_err());
+    }
+
+    // 5,000 seeded mutations across both fast and dense frames (zero panics!).
+    let mut rng = 0x9E37_79B9_7F4A_7C15u64;
+    for i in 0..5000 {
+        let base = if i & 1 == 0 { &z_fast } else { &z_dense };
+        let mut m = base.clone();
+        let ops = 1 + (xorshift64(&mut rng) as usize % 3);
+        for _ in 0..ops {
+            let idx = (xorshift64(&mut rng) as usize) % m.len();
+            match xorshift64(&mut rng) % 4 {
+                0 => m[idx] ^= 1u8 << (xorshift64(&mut rng) % 8),
+                1 => m[idx] = xorshift64(&mut rng) as u8,
+                2 => {
+                    let cut = (xorshift64(&mut rng) as usize) % (m.len() + 1);
+                    m.truncate(cut);
+                    break;
+                }
+                _ => {
+                    let val = xorshift64(&mut rng) as u8;
+                    m.insert(idx, val);
+                }
+            }
+        }
+        if let Ok(out) = v7::decompress_limited(&m, data.len() + 1024) {
+            assert_eq!(out, data, "silent corruption on mutation {i}!");
+        }
+    }
+}
+
+#[test]
+fn audit_regressions_no_oom_or_refill_bugs() {
+    // 1. Upfront-alloc DoS: tiny frame claiming content_size = 1 GiB must fail fast without OOM.
+    let mut bomb = Vec::new();
+    v7::frame::write_header(&mut bomb, v7::FrameFlags::HAS_CHECKSUM, 20, Some(1 << 30));
+    v7::frame::write_raw_block(&mut bomb, &[], true);
+    bomb.extend_from_slice(&0u32.to_le_bytes());
+    assert!(v7::decompress_limited(&bomb, 1 << 30).is_err());
+
+    // 2. Upfront-alloc DoS in decompress_inner_lz + nested transform rejection.
+    let mut ibomb = Vec::new();
+    v7::frame::write_header(&mut ibomb, 0, 20, Some(1 << 30));
+    v7::frame::write_raw_block(&mut ibomb, &[], true);
+    assert!(v7::frame::decompress_inner_lz(&ibomb, 1 << 30).is_err());
+
+    let mut nested = Vec::new();
+    v7::frame::write_header(&mut nested, 0, 10, Some(4));
+    v7::frame::write_block(&mut nested, v7::TransformId::TableV2, true, &[0, 0, 0, 0]);
+    assert!(v7::frame::decompress_inner_lz(&nested, 1024).is_err());
+
+    // 3. Upfront-alloc DoS in V7Decoder::next_block: tiny EOF stream claiming csize = 512 MiB.
+    let mut dec_bomb = Vec::new();
+    v7::frame::write_header(&mut dec_bomb, 0, 20, None);
+    let bhdr = ((512u64 << 20) << 5) | 0x10 | 0; // Raw, last, csize = 512 MiB
+    v7::frame::write_varint(&mut dec_bomb, bhdr);
+    let mut dec = v7::V7Decoder::new_limited(&dec_bomb[..], 1 << 30).unwrap();
+    let mut sink = Vec::new();
+    assert!(dec.read_to_end(&mut sink).is_err());
+
+    // 4. DenseDecoder bre.refill() bug when ll_eb + ml_eb > 32 bits in a single sequence:
+    // ~150 KiB incompressible literals followed by a ~150 KiB match (both require 17-bit extras = 34 bits!).
+    let mut rng = 0x1234_5678_9ABC_DEF0u64;
+    let mut big_seq = Vec::with_capacity(450_000);
+    // Anchor match to establish a copyable 150 KiB chunk early:
+    for _ in 0..150_000 {
+        big_seq.push(xorshift64(&mut rng) as u8);
+    }
+    // 150 KiB fresh random literals:
+    for _ in 0..150_000 {
+        big_seq.push(xorshift64(&mut rng) as u8);
+    }
+    // 150 KiB exact match back to [0..150_000]:
+    let head_copy = big_seq[..150_000].to_vec();
+    big_seq.extend_from_slice(&head_copy);
+    for lv in [3u8, 9u8] {
+        let z = v7::compress(&big_seq, lv);
+        let out = v7::decompress(&z, big_seq.len()).unwrap();
+        assert_eq!(out, big_seq, "large ll_eb+ml_eb roundtrip failed at level {lv}");
+    }
+
+    // 5. FastDecoder rejects forged log > 7 on t_ll (even though TansDec accepts up to 11).
+    let mut forged = Vec::new();
+    let mut body = Vec::new();
+    v7::frame::write_varint(&mut body, 10); // raw_len
+    v7::frame::write_varint(&mut body, 0); // nl
+    v7::frame::write_varint(&mut body, 1); // nseq
+    body.extend_from_slice(&[1, 0xFF]); // cmd = CONST 0xFF
+    let mut norm = [0u16; 256];
+    norm[0] = 255;
+    norm[1] = 1;
+    body.push(2); // mll = SEQ_TANS
+    v7::entropy::write_tans_norm(&mut body, &norm, v7::fast::LL_ALPHA, 8); // illegal log=8 (> 7)
+    body.extend_from_slice(&[1, 0, 1, 0]); // ml, of CONST
+    v7::frame::write_varint(&mut body, 1);
+    v7::frame::write_varint(&mut body, 1);
+    body.extend_from_slice(&[0x80, 0x80]);
+    v7::frame::write_header(&mut forged, 0, 10, Some(10));
+    v7::frame::write_block(&mut forged, v7::TransformId::LzFast, true, &body);
+    let err = v7::decompress(&forged, 1024).unwrap_err();
+    assert!(err.contains("ll table_log"), "unexpected error: {err}");
+
+    // 6. Multi-chunk unknown-size streaming roundtrip (> 512 KiB) at both Fast (L3) and Dense (L9),
+    // verifying `reps` stay synced across streaming chunk boundaries + ensure_eof catches trailing bytes.
+    let multi = gen_text(700_000);
+    for lv in [3u8, 9u8] {
+        let mut wire = Vec::new();
+        let mut enc = v7::V7Encoder::new(&mut wire, v7::V7Options::for_level(lv, 0));
+        enc.write_all(&multi[..200_000]).unwrap();
+        enc.write_all(&multi[200_000..450_000]).unwrap();
+        enc.write_all(&multi[450_000..]).unwrap();
+        enc.finish().unwrap();
+        let mut dec = v7::V7Decoder::new_limited(&wire[..], multi.len()).unwrap();
+        let mut got = Vec::new();
+        dec.read_to_end(&mut got).unwrap();
+        dec.ensure_eof().unwrap();
+        assert_eq!(got, multi, "multi-chunk streaming failed at level {lv}");
+        let mut wire_extra = wire.clone();
+        wire_extra.push(0xAA);
+        let mut dec2 = v7::V7Decoder::new_limited(&wire_extra[..], multi.len()).unwrap();
+        let mut got2 = Vec::new();
+        dec2.read_to_end(&mut got2).unwrap();
+        assert!(dec2.ensure_eof().is_err(), "ensure_eof missed trailing byte at level {lv}");
+    }
+}
+
+#[test]
+#[ignore = "run explicitly in release mode with -- --ignored --nocapture"]
+fn bench_v7_vs_competitors() {
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for p in [
+        "../../target/evidence/web/whatwg-html-spec.html",
+        "../../target/evidence/web/three.module.js",
+        "../../target/evidence/web/twitter.json",
+        "../../target/evidence/web/citm_catalog.json",
+        "../../target/evidence/web/bootstrap.bundle.min.js",
+        "../../target/evidence/web/bootstrap.min.css",
+        "../../target/evidence/web/bootstrap.bundle.js",
+        "../../target/evidence/web/bootstrap.css",
+        "../../target/nontable/pg1342.txt",
+        "../../target/nontable/sqlite3.exe",
+        "../../target/nontable/group.pgm",
+        "../../target/nontable/tulips.pgm",
+        "../../target/nontable/testorig.ppm",
+        "../../target/nontable/ordinary.bmp",
+        "../../target/nontable/QCIF_00.bmp",
+        "../../target/evidence/silesia.raw",
+        "../../target/gtfs/nancy.csv",
+    ] {
+        if Path::new(p).exists() {
+            if let Ok(b) = std::fs::read(p) {
+                files.push((p.to_string(), b));
+            }
+        }
+    }
+    println!("\n{:<42} {:>9} {:>9} {:>9} {:>9} {:>9}", "file/codec", "raw_B", "pack_B", "enc_MB/s", "dec_MB/s", "ratio");
+    let mut web_raw = 0usize;
+    let mut web_fast = 0usize;
+    let mut web_l6 = 0usize;
+    let mut web_dense = 0usize;
+    for (name, data) in &files {
+        let short = name.rsplit('/').next().unwrap_or(name);
+        let is_web = name.contains("/web/");
+        if is_web {
+            web_raw += data.len();
+        }
+        for (label, mode) in [
+            ("v7-fast", v7::Mode::FastAuto),
+            ("v7-L6", v7::Mode::Level(6)),
+            ("v7-dense", v7::Mode::DenseUltra),
+        ] {
+            if label == "v7-dense" && data.len() > 20_000_000 {
+                continue;
+            }
+            let reps = if label == "v7-dense" && data.len() > 2_000_000 { 2 } else { 4 };
+            let mut enc_t = Vec::new();
+            let mut dec_t = Vec::new();
+            let mut packed = Vec::new();
+            for r in 0..reps {
+                let t0 = Instant::now();
+                let z = v7::compress_with_mode(data, mode);
+                let te = t0.elapsed().as_secs_f64();
+                let t1 = Instant::now();
+                let out = v7::frame::decompress(&z).unwrap();
+                let td = t1.elapsed().as_secs_f64();
+                assert_eq!(&out, data);
+                if r > 0 || reps == 2 {
+                    enc_t.push(te);
+                    dec_t.push(td);
+                    packed = z;
+                }
+            }
+            enc_t.sort_by(|a, b| a.total_cmp(b));
+            dec_t.sort_by(|a, b| a.total_cmp(b));
+            let em = (data.len() as f64 / 1e6) / enc_t[enc_t.len() / 2].max(1e-9);
+            let dm = (data.len() as f64 / 1e6) / dec_t[dec_t.len() / 2].max(1e-9);
+            let rat = data.len() as f64 / packed.len().max(1) as f64;
+            println!("{:<42} {:>9} {:>9} {:>9.1} {:>9.1} {:>9.2}x", format!("{short}:{label}"), data.len(), packed.len(), em, dm, rat);
+            if is_web {
+                match label {
+                    "v7-fast" => web_fast += packed.len(),
+                    "v7-L6" => web_l6 += packed.len(),
+                    "v7-dense" => web_dense += packed.len(),
+                    _ => {}
+                }
+            }
+        }
+    }
+    if web_raw > 0 {
+        println!("\nWEB TOTALS (raw={web_raw}): v7-fast={web_fast}  v7-L6={web_l6}  v7-dense={web_dense}");
+        println!("(ref LZX.md: lzx-5=1831927  zstd-5=1836681  br-5=1707067  lzx-22=1452145  zstd-22=1437175  br-11=1388294)");
+    }
+}
+
+#[test]
+#[ignore]
+fn diag_v7_breakdown() {
+    for p in [
+        "../../target/evidence/web/whatwg-html-spec.html",
+        "../../target/evidence/web/bootstrap.bundle.min.js",
+        "../../target/evidence/web/twitter.json",
+        "../../target/nontable/pg1342.txt",
+    ] {
+        let data = std::fs::read(p).unwrap();
+        let name = p.rsplit('/').next().unwrap();
+        let opts = v7::V7Options::for_level(19, data.len());
+        let z = v7::compress_with_mode(&data, v7::Mode::DenseUltra);
+        let hdr = v7::frame::parse_header(&z).unwrap();
+        let mut pos = hdr.body_offset;
+        let end = z.len() - 4;
+        let (mut nb, mut tot_lit, mut tot_lsec, mut tot_nseq, mut tot_sa, mut tot_sb, mut tot_se, mut tot_shdr) =
+            (0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize, 0usize);
+        let (mut n_inline, mut n_scmd, mut n_sof1, mut n_sof2, mut n_al) = (0usize, 0usize, 0usize, 0usize, 0usize);
+        let mut t_ldec = 0.0f64;
+        let mut tdec = v7::entropy::TansDec::default();
+        let mut lbuf = vec![0u8; 2 * 1024 * 1024];
+        let mut parse_dense = |body: &[u8]| {
+            let mut bp = 0;
+            let _rl = v7::frame::read_varint(body, &mut bp).unwrap();
+            let nl = v7::frame::read_varint(body, &mut bp).unwrap() as usize;
+            tot_lit += nl;
+            if nl > 0 {
+                let lf = body[bp]; bp += 1;
+                if lf == 1 { n_inline += 1; }
+                let lsl = v7::frame::read_varint(body, &mut bp).unwrap() as usize;
+                if lf == 0 {
+                    if lbuf.len() < nl { lbuf.resize(nl, 0); }
+                    let s0 = std::time::Instant::now();
+                    v7::entropy::decode_tans4_into(&body[bp..bp + lsl], nl, &mut tdec, &mut lbuf[..nl]).unwrap();
+                    t_ldec += s0.elapsed().as_secs_f64();
+                }
+                bp += lsl;
+                tot_lsec += lsl;
+            }
+            let ns = v7::frame::read_varint(body, &mut bp).unwrap() as usize;
+            tot_nseq += ns;
+            if ns > 0 {
+                let skip_tab = |b: &[u8], q: &mut usize, alpha: usize| {
+                    let m = b[*q]; *q += 1;
+                    if m == 1 { *q += 1; }
+                    else if m == 2 {
+                        let mut norm = [0u16; 256];
+                        let _ = v7::entropy::read_tans_norm(b, q, alpha, &mut norm).unwrap();
+                    }
+                };
+                let hs = bp;
+                let cf = body[bp]; bp += 1;
+                if cf == 1 { n_scmd += 1; bp += 1; for _ in 0..2 { skip_tab(body, &mut bp, 256); } }
+                else if cf == 2 { n_scmd += 2; bp += 1; for _ in 0..4 { skip_tab(body, &mut bp, 256); } }
+                else { skip_tab(body, &mut bp, 256); }
+                skip_tab(body, &mut bp, 64);
+                skip_tab(body, &mut bp, 72);
+                let ofm = body[bp]; bp += 1;
+                if ofm == 1 { n_sof1 += 1; bp += 1; for _ in 0..4 { skip_tab(body, &mut bp, 88); } }
+                else if ofm == 2 { n_sof2 += 1; bp += 1; for _ in 0..8 { skip_tab(body, &mut bp, 88); } }
+                else { skip_tab(body, &mut bp, 88); }
+                let alf = body[bp]; bp += 1;
+                if alf != 0 { n_al += 1; skip_tab(body, &mut bp, 16); }
+                tot_shdr += bp - hs;
+                let la = v7::frame::read_varint(body, &mut bp).unwrap() as usize;
+                let lb = v7::frame::read_varint(body, &mut bp).unwrap() as usize;
+                bp += la + lb;
+                tot_sa += la;
+                tot_sb += lb;
+                tot_se += body.len() - bp;
+            }
+        };
+        while pos < end {
+            let bhdr = v7::frame::read_varint(&z, &mut pos).unwrap();
+            let tid = (bhdr & 0x0F) as u8;
+            let last = (bhdr & 0x10) != 0;
+            let cs = (bhdr >> 5) as usize;
+            let body = &z[pos..pos + cs];
+            pos += cs;
+            if tid == 2 {
+                nb += 1;
+                parse_dense(body);
+            } else if tid == 9 || tid == 8 {
+                let mut wp = 0usize;
+                let _raw_l = v7::frame::read_varint(body, &mut wp).unwrap();
+                let _mode = body[wp]; wp += 1;
+                let mlen = v7::frame::read_varint(body, &mut wp).unwrap() as usize;
+                let meta = &body[wp..wp + mlen];
+                wp += mlen;
+                let inner_len = v7::frame::read_varint(body, &mut wp).unwrap() as usize;
+                let inner = &body[wp..wp + inner_len];
+                let t0 = std::time::Instant::now();
+                let mut tmp_in = Vec::new();
+                v7::frame::decompress_into(inner, &mut tmp_in, data.len() * 2).unwrap();
+                let t_in = t0.elapsed().as_secs_f64();
+                let t1 = std::time::Instant::now();
+                let ok = if tid == 9 { v7::text_v2::inverse(&tmp_in, meta, data.len()).is_ok() } else { v7::bcj::inverse(&tmp_in, meta, data.len()).is_ok() };
+                let t_inv = t1.elapsed().as_secs_f64();
+                println!("  inner_len_raw={} inner_lz={:.2}ms ({:.0} MB/s raw) inv={:.2}ms ({:.0} MB/s raw) ok={ok}",
+                    tmp_in.len(), t_in * 1000.0, data.len() as f64 / t_in / 1e6,
+                    t_inv * 1000.0, data.len() as f64 / t_inv / 1e6);
+                let ih = v7::frame::parse_header(inner).unwrap();
+                let mut ip = ih.body_offset;
+                while ip < inner.len() {
+                    let ibh = v7::frame::read_varint(inner, &mut ip).unwrap();
+                    let itid = (ibh & 0x0F) as u8;
+                    let ilast = (ibh & 0x10) != 0;
+                    let ics = (ibh >> 5) as usize;
+                    let ibody = &inner[ip..ip + ics];
+                    ip += ics;
+                    nb += 1;
+                    if itid == 2 {
+                        parse_dense(ibody);
+                    }
+                    if ilast { break; }
+                }
+            }
+            if last { break; }
+        }
+        println!("{name:<24} raw={} z={} bl={nb} nl={tot_lit} inl={n_inline} lsec={tot_lsec} ldec={:.2}ms ns={tot_nseq} sc={n_scmd} o4={n_sof1} o8={n_sof2} al={n_al} sh={tot_shdr} sa={tot_sa} sb={tot_sb} se={tot_se} wl={}",
+            data.len(), z.len(), t_ldec * 1000.0, opts.window_log);
+    }
+}
+
+#[test]
+#[ignore]
+fn profile_fast_stages() {
+    use std::time::Instant;
+    let Ok(data) = std::fs::read("../../target/evidence/silesia.raw") else {
+        println!("missing silesia.raw");
+        return;
+    };
+    let data = &data[..];
+    let mut mf = v7::match_finder::DFast2Tables::for_level_size(3, data.len(), 21);
+    mf.prepare(data.len(), 1 << 21);
+    let mut seqs = Vec::new();
+    let mut lits = Vec::new();
+    let mut reps = [1, 4, 8];
+    let t0 = Instant::now();
+    let mut bs = 0;
+    let mut nseq = 0usize;
+    let mut matched = 0usize;
+    while bs < data.len() {
+        let be = (bs + 256 * 1024).min(data.len());
+        let (m, nr) = mf.parse(data, bs, be, 1 << 21, reps, false, &mut seqs);
+        matched += m;
+        reps = nr;
+        nseq += seqs.len();
+        let mut p = bs;
+        for s in &seqs {
+            lits.extend_from_slice(&data[p..p + s.ll as usize]);
+            p += (s.ll + s.ml) as usize;
+        }
+        if p < be { lits.extend_from_slice(&data[p..be]); }
+        bs = be;
+    }
+    let t_mf = t0.elapsed();
+    println!("silesia mf+lit_gather: {:.1} MB/s (nseq={nseq}, nl={}, matched={})",
+        data.len() as f64 / t_mf.as_secs_f64() / 1e6, lits.len(), matched);
+
+    let opts = v7::frame::V7Options::for_level(3, data.len());
+    let mut enc = v7::fast::FastEncoder::new(opts);
+    let mut frame = Vec::new();
+    let t1 = Instant::now();
+    v7::frame::write_header(&mut frame, v7::frame::FrameFlags::HAS_CHECKSUM, opts.window_log, Some(data.len() as u64));
+    enc.encode_all(data, &mut frame);
+    let crc = v7::checksum::crc32c(data);
+    frame.extend_from_slice(&crc.to_le_bytes());
+    let t_enc = t1.elapsed();
+    let mut out = Vec::with_capacity(data.len());
+    let t2 = Instant::now();
+    v7::frame::decompress_into(&frame, &mut out, data.len()).unwrap();
+    let t_dec = t2.elapsed();
+    let t3 = Instant::now();
+    let _ = v7::checksum::crc32c(&out);
+    let t_crc = t3.elapsed();
+    assert_eq!(&out[..], data);
+    println!("silesia full: sz={} enc={:.1} MB/s dec={:.1} MB/s crc_only={:.1} MB/s",
+        frame.len(),
+        data.len() as f64 / t_enc.as_secs_f64() / 1e6,
+        data.len() as f64 / t_dec.as_secs_f64() / 1e6,
+        data.len() as f64 / t_crc.as_secs_f64() / 1e6);
+
+    let mut pos = 4;
+    let flags = frame[pos]; pos += 1;
+    let _wlog = frame[pos]; pos += 1;
+    if flags & 1 != 0 { let _ = v7::frame::read_varint(&frame, &mut pos).unwrap(); }
+    let (mut nb, mut nsub, mut n_al, mut n_pf) = (0usize, 0usize, 0usize, 0usize);
+    let (mut lm_cnt, mut lm_sz) = ([0usize; 6], [0usize; 6]);
+    let (mut tot_nl, mut tot_shdr, mut tot_sa, mut tot_sb, mut tot_sc) = (0, 0, 0, 0, 0);
+    let mut t_lits = 0.0f64;
+    let mut huff_lut = Box::new([0u16; v7::entropy::HUFF_LUT_LEN]);
+    let mut huff_bits = 0u32;
+    let mut tdec = v7::entropy::TansDec::default();
+    let mut ltmp = vec![0u8; 256 * 1024];
+    loop {
+        let hdr = v7::frame::read_varint(&frame, &mut pos).unwrap();
+        let tid = (hdr & 15) as u8;
+        let last = (hdr & 16) != 0;
+        let csize = (hdr >> 5) as usize;
+        let body = &frame[pos..pos + csize]; pos += csize;
+        nb += 1;
+        if tid == 1 {
+            let mut bp = 0;
+            let _rl = v7::frame::read_varint(body, &mut bp).unwrap();
+            let nl = v7::frame::read_varint(body, &mut bp).unwrap() as usize;
+            tot_nl += nl;
+            if nl > 0 {
+                let mut lm = body[bp] as usize; bp += 1;
+                if lm == 5 { nsub += 1; lm = body[bp] as usize; bp += 1; }
+                lm_cnt[lm.min(5)] += 1;
+                let s0 = Instant::now();
+                match lm {
+                    0 => { lm_sz[0] += nl; bp += nl; }
+                    1 => { lm_sz[1] += 1; bp += 1; }
+                    2 => {
+                        let sl = v7::frame::read_varint(body, &mut bp).unwrap() as usize;
+                        lm_sz[2] += sl;
+                        let slice = &body[bp..bp + sl]; bp += sl;
+                        let mut sp = 0;
+                        let mut lens = [0u8; 256];
+                        huff_bits = v7::entropy::huff_read_lens(slice, &mut sp, &mut lens).unwrap();
+                        v7::entropy::huff_fill_lut(&lens, huff_bits, &mut huff_lut);
+                        v7::entropy::huff4_decode(&slice[sp..], nl, &huff_lut, huff_bits, &mut ltmp[..nl]).unwrap();
+                    }
+                    3 => {
+                        let sl = v7::frame::read_varint(body, &mut bp).unwrap() as usize;
+                        lm_sz[3] += sl;
+                        v7::entropy::decode_tans4_into(&body[bp..bp + sl], nl, &mut tdec, &mut ltmp[..nl]).unwrap();
+                        bp += sl;
+                    }
+                    4 => {
+                        let sl = v7::frame::read_varint(body, &mut bp).unwrap() as usize;
+                        lm_sz[4] += sl;
+                        v7::entropy::huff4_decode(&body[bp..bp + sl], nl, &huff_lut, huff_bits, &mut ltmp[..nl]).unwrap();
+                        bp += sl;
+                    }
+                    _ => {}
+                }
+                t_lits += s0.elapsed().as_secs_f64();
+            }
+            let ns = v7::frame::read_varint(body, &mut bp).unwrap() as usize;
+            if ns > 0 {
+                let tag = body[bp]; bp += 1;
+                if tag == 0 {
+                    let hf = body[bp]; bp += 1;
+                    let use_al = hf & 1 != 0;
+                    if use_al { n_al += 1; }
+                    if hf & 2 != 0 { n_pf += 1; }
+                    let hs = bp;
+                    let nt = if use_al { 5 } else { 4 };
+                    for _ in 0..nt {
+                        let m = body[bp]; bp += 1;
+                        if m == 1 { bp += 1; }
+                        else if m == 2 {
+                            let mut lens = [0u8; 256];
+                            let _ = v7::entropy::huff_read_lens_max(body, &mut bp, 10, &mut lens).unwrap();
+                        }
+                    }
+                    tot_shdr += bp - hs;
+                    let la = v7::frame::read_varint(body, &mut bp).unwrap() as usize;
+                    let lb = v7::frame::read_varint(body, &mut bp).unwrap() as usize;
+                    tot_sa += la; tot_sb += lb; tot_sc += body.len() - bp - la - lb;
+                }
+            }
+        }
+        if last { break; }
+    }
+    println!("blocks={nb} nsub={nsub} nal={n_al} npf={n_pf} lmodes={lm_cnt:?} lsz={lm_sz:?} tot_nl={tot_nl} ldec_only={:.1} MB/s(in)",
+        data.len() as f64 / t_lits / 1e6);
+    println!("shdr={tot_shdr} sa={tot_sa} sb={tot_sb} sc={tot_sc}");
+
+    // A/B: decode with PF bit cleared vs preserved (zero library changes).
+    let mut frame_nopf = frame.clone();
+    let mut p = 4usize;
+    let fl = frame_nopf[p]; p += 1;
+    p += 1;
+    if fl & 1 != 0 { let _ = v7::frame::read_varint(&frame_nopf, &mut p).unwrap(); }
+    loop {
+        let hdr = v7::frame::read_varint(&frame_nopf, &mut p).unwrap();
+        let tid = (hdr & 15) as u8;
+        let last = (hdr & 16) != 0;
+        let csize = (hdr >> 5) as usize;
+        let bs = p;
+        p += csize;
+        if tid == 1 {
+            let mut bp = bs;
+            let _ = v7::frame::read_varint(&frame_nopf, &mut bp).unwrap();
+            let nl = v7::frame::read_varint(&frame_nopf, &mut bp).unwrap() as usize;
+            if nl > 0 {
+                let mut lm = frame_nopf[bp]; bp += 1;
+                if lm == 5 { lm = frame_nopf[bp]; bp += 1; }
+                match lm {
+                    0 => bp += nl,
+                    1 => bp += 1,
+                    2 | 3 | 4 => {
+                        let sl = v7::frame::read_varint(&frame_nopf, &mut bp).unwrap() as usize;
+                        bp += sl;
+                    }
+                    _ => {}
+                }
+            }
+            let ns = v7::frame::read_varint(&frame_nopf, &mut bp).unwrap();
+            if ns > 0 && frame_nopf[bp] == 0 {
+                frame_nopf[bp + 1] &= !0x02;
+            }
+        }
+        if last { break; }
+    }
+    for (tag, buf) in [("dec_pf_on", &frame), ("dec_pf_off", &frame_nopf)] {
+        let mut best = f64::MAX;
+        for _ in 0..3 {
+            let mut o = Vec::with_capacity(data.len());
+            let t = Instant::now();
+            v7::frame::decompress_into(buf, &mut o, data.len()).unwrap();
+            best = best.min(t.elapsed().as_secs_f64());
+            assert_eq!(o.len(), data.len());
+        }
+        println!("{tag}: {:.1} MB/s ({:.1} ms)", data.len() as f64 / best / 1e6, best * 1000.0);
+    }
+
+    // A/B: encode pure DFast2Tables parse vs chunk sizes & table sizes.
+    for (hl_b, hs_b, blk) in [(16u8, 15u8, 256*1024), (17, 16, 256*1024), (17, 16, 128*1024)] {
+        let _ = (hl_b, hs_b);
+        let mut mf2 = v7::match_finder::DFast2Tables::for_level_size(3, data.len(), 21);
+        mf2.prepare(data.len(), 1 << 21);
+        let mut s2 = Vec::new();
+        let mut r2 = [1, 4, 8];
+        let mut b = 0;
+        let t = Instant::now();
+        while b < data.len() {
+            let e = (b + blk).min(data.len());
+            let (_, nr) = mf2.parse(data, b, e, 1 << 21, r2, false, &mut s2);
+            r2 = nr;
+            b = e;
+        }
+        println!("mf_only blk={}: {:.1} MB/s ({:.1} ms)", blk / 1024, data.len() as f64 / t.elapsed().as_secs_f64() / 1e6, t.elapsed().as_secs_f64() * 1000.0);
+    }
+    // Check DFast2Tables with wlog=20 (1 MiB) and streaming encode_all overhead without sub_lits
+    let mut mf20 = v7::match_finder::DFast2Tables::for_level_size(3, data.len(), 20);
+    mf20.prepare(data.len(), 1 << 20);
+    let mut s20 = Vec::new();
+    let mut r20 = [1, 4, 8];
+    let mut b = 0;
+    let mut n20 = 0usize;
+    let t = Instant::now();
+    while b < data.len() {
+        let e = (b + 256 * 1024).min(data.len());
+        let (_, nr) = mf20.parse(data, b, e, 1 << 20, r20, false, &mut s20);
+        n20 += s20.len();
+        r20 = nr;
+        b = e;
+    }
+    println!("mf_only wlog=20: {:.1} MB/s ({:.1} ms, nseq={n20})", data.len() as f64 / t.elapsed().as_secs_f64() / 1e6, t.elapsed().as_secs_f64() * 1000.0);
+}
+
+#[test]
+fn incompressible_raw_bailout_check() {
+    let mut rng = 0xDEAD_BEEF_CAFE_BABEu64;
+    let data: Vec<u8> = (0..(1 << 20)).map(|_| xorshift64(&mut rng) as u8).collect();
+    let t0 = Instant::now();
+    let z = v7::compress_with_mode(&data, v7::Mode::FastAuto);
+    let te = t0.elapsed();
+    let t1 = Instant::now();
+    let dec = v7::frame::decompress(&z).unwrap();
+    let td = t1.elapsed();
+    assert_eq!(dec, data);
+    let overhead = z.len() as isize - data.len() as isize;
+    assert!(overhead <= 64, "unexpected incompressible overhead: {overhead}");
+    println!("synth_rand_1mb: {} -> {} (+{overhead} B, {:.4}%) enc={:.1} MB/s dec={:.1} MB/s",
+        data.len(), z.len(), (overhead as f64 * 100.0) / data.len() as f64,
+        data.len() as f64 / te.as_secs_f64() / 1e6,
+        data.len() as f64 / td.as_secs_f64() / 1e6);
+}
+
+#[test]
+fn dense_split_const_preserves_state() {
+    use v7::entropy::{write_tans_norm, FwdBitWriter, TansEnc};
+    use v7::frame::write_varint;
+
+    // 3 sequences exercising `SEQ_TANS -> SEQ_CONST -> SEQ_TANS` in BOTH `cmd_mode=1` and `of_mode=1`:
+    //   s0: ll=1 ("A"), ml=3 (oc=1), dist=1 (of=0, TANS)  -> "AAAA" (r=[1,4,8,16], next cc=1)
+    //   s1: ll=0,       ml=2 (oc=0, CONST), dist=1 (of=0, CONST) -> "AAAAAA" (next cc=0)
+    //   s2: ll=2 ("ZB"),ml=3 (oc=1), dist=4 (r1 -> of=1, TANS)   -> "AAAAAAZB" + out[4..7] ("AAZ")
+    let lits = b"AZB";
+    let expected = b"AAAAAAZBAAZ".to_vec();
+    let mut scratch = v7::entropy::EntropyScratch::default();
+    let mut lsec = Vec::new();
+    let mut body = Vec::new();
+    write_varint(&mut body, expected.len() as u64);
+    write_varint(&mut body, lits.len() as u64);
+    lsec.clear();
+    v7::entropy::encode_tans4_into(lits, 6, &mut scratch, &mut lsec);
+    body.push(0);
+    write_varint(&mut body, lsec.len() as u64);
+    body.extend_from_slice(&lsec);
+    write_varint(&mut body, 3);
+
+    let log = 5u32;
+    let m = 1usize << log;
+    let mut cmd_norm = [0u16; 256];
+    cmd_norm[0x11] = 16;
+    cmd_norm[0x21] = 16;
+    let mut enc_cmd = TansEnc::default();
+    enc_cmd.build(&cmd_norm, 256, log);
+    body.push(1); // cmd_mode = 1
+    body.push(log as u8);
+    body.push(2); // cc=0: SEQ_TANS
+    write_tans_norm(&mut body, &cmd_norm, 256, log);
+    body.push(1); // cc=1: SEQ_CONST
+    body.push(0x00);
+
+    body.push(0); // ll: SEQ_EMPTY
+    body.push(0); // ml: SEQ_EMPTY
+
+    // of_mode = 1 (4 contexts: oc = (ml-2).min(3)):
+    //   s0 (ml=3 -> oc=1): dist=1 -> of=0 (TANS)
+    //   s1 (ml=2 -> oc=0): dist=1 -> of=0 (CONST)
+    //   s2 (ml=3 -> oc=1): dist=4 -> of=1 (TANS)
+    let mut of_norm = [0u16; 88];
+    of_norm[0] = 16;
+    of_norm[1] = 16;
+    let mut enc_of = TansEnc::default();
+    enc_of.build(&of_norm, 88, log);
+    body.push(1); // of_mode = 1
+    body.push(log as u8);
+    body.push(1); body.push(0); // oc=0: CONST 0
+    body.push(2); write_tans_norm(&mut body, &of_norm, 88, log); // oc=1: TANS {0:16, 1:16}
+    body.push(0); // oc=2: EMPTY
+    body.push(0); // oc=3: EMPTY
+    body.push(0); // use_al = 0
+
+    // Encode sa (reverse: s2=0x21, s1=CONST skip, s0=0x11) and sb (reverse: s2=1, s1=CONST skip, s0=0).
+    let mut sa = Vec::new();
+    let mut sb = Vec::new();
+    {
+        let mut bwa = FwdBitWriter::new(&mut sa);
+        let mut bwb = FwdBitWriter::new(&mut sb);
+        let mut st_cmd = m as u32;
+        let mut st_of = m as u32;
+        enc_cmd.encode_sym(&mut st_cmd, 0x21, &mut bwa);
+        enc_cmd.encode_sym(&mut st_cmd, 0x11, &mut bwa);
+        // Ensure flushed initial states are non-zero (pick a non-zero offset if state == m).
+        let init_cmd = st_cmd - m as u32;
+        assert_ne!(init_cmd, 0, "expected non-zero st_cmd to catch state zeroing");
+        bwa.put(init_cmd as u64, log);
+        bwa.finish_with_sentinel();
+
+        enc_of.encode_sym(&mut st_of, 1, &mut bwb);
+        enc_of.encode_sym(&mut st_of, 0, &mut bwb);
+        let init_of = st_of - m as u32;
+        assert_ne!(init_of, 0, "expected non-zero st_of to catch state zeroing");
+        bwb.put(init_of as u64, log);
+        bwb.finish_with_sentinel();
+    }
+    write_varint(&mut body, sa.len() as u64);
+    write_varint(&mut body, sb.len() as u64);
+    body.extend_from_slice(&sa);
+    body.extend_from_slice(&sb);
+
+    let mut frame = Vec::new();
+    v7::frame::write_header(&mut frame, v7::frame::FrameFlags::HAS_CHECKSUM, 12, Some(expected.len() as u64));
+    v7::frame::write_block(&mut frame, v7::frame::TransformId::LzDense, true, &body);
+    frame.extend_from_slice(&v7::checksum::crc32c(&expected).to_le_bytes());
+
+    let got = v7::frame::decompress(&frame).unwrap();
+    assert_eq!(got, expected);
+}

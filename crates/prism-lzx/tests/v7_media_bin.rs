@@ -1,0 +1,1063 @@
+#[path = "../src/v7/raster_v2.rs"]
+mod raster_v2;
+#[path = "../src/v7/audio.rs"]
+mod audio;
+#[path = "../src/v7/bcj.rs"]
+mod bcj;
+#[path = "../src/v7/text_v2.rs"]
+mod text_v2;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+// ---------- tiny deterministic PRNG (xorshift64) ----------
+
+struct Rng(u64);
+impl Rng {
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+    fn usize(&mut self, n: usize) -> usize {
+        (self.next_u64() as usize) % n
+    }
+    fn u8(&mut self) -> u8 {
+        self.next_u64() as u8
+    }
+}
+
+fn make_bmp(w: usize, h: i32, channels: u16, pixels: &[u8], pad_fill: u8, trailer: &[u8]) -> Vec<u8> {
+    let abs_h = h.unsigned_abs() as usize;
+    let ch = (channels / 8) as usize;
+    let used = w * ch;
+    let stride = (used + 3) & !3;
+    let mut out = vec![0u8; 54];
+    out[0..2].copy_from_slice(b"BM");
+    out[10..14].copy_from_slice(&54u32.to_le_bytes());
+    out[14..18].copy_from_slice(&40u32.to_le_bytes());
+    out[18..22].copy_from_slice(&(w as i32).to_le_bytes());
+    out[22..26].copy_from_slice(&h.to_le_bytes());
+    out[26..28].copy_from_slice(&1u16.to_le_bytes());
+    out[28..30].copy_from_slice(&channels.to_le_bytes());
+    for y in 0..abs_h {
+        out.extend_from_slice(&pixels[y * used..(y + 1) * used]);
+        for _ in used..stride {
+            out.push(pad_fill);
+        }
+    }
+    out.extend_from_slice(trailer);
+    let len = out.len() as u32;
+    out[2..6].copy_from_slice(&len.to_le_bytes());
+    out
+}
+
+fn make_tga(w: u16, h: u16, bpp: u8, id: &[u8], pixels: &[u8], footer: bool) -> Vec<u8> {
+    let mut out = vec![0u8; 18];
+    out[0] = id.len() as u8;
+    out[2] = if bpp == 8 { 3 } else { 2 };
+    out[12..14].copy_from_slice(&w.to_le_bytes());
+    out[14..16].copy_from_slice(&h.to_le_bytes());
+    out[16] = bpp;
+    out.extend_from_slice(id);
+    out.extend_from_slice(pixels);
+    if footer {
+        out.extend_from_slice(&[0u8; 8]);
+        out.extend_from_slice(b"TRUEVISION-XFILE.\0");
+    }
+    out
+}
+
+fn make_wav(ch: u16, bps: u16, rate: u32, pcm: &[u8], extensible: bool, extra_chunk: bool, trailer: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(b"WAVE");
+    let fmt_sz: u32 = if extensible { 40 } else { 16 };
+    body.extend_from_slice(b"fmt ");
+    body.extend_from_slice(&fmt_sz.to_le_bytes());
+    body.extend_from_slice(&(if extensible { 0xFFFEu16 } else { 1u16 }).to_le_bytes());
+    body.extend_from_slice(&ch.to_le_bytes());
+    body.extend_from_slice(&rate.to_le_bytes());
+    let align = ch * (bps / 8);
+    body.extend_from_slice(&(rate * align as u32).to_le_bytes());
+    body.extend_from_slice(&align.to_le_bytes());
+    body.extend_from_slice(&bps.to_le_bytes());
+    if extensible {
+        body.extend_from_slice(&22u16.to_le_bytes());
+        body.extend_from_slice(&bps.to_le_bytes());
+        body.extend_from_slice(&0u32.to_le_bytes());
+        body.extend_from_slice(&[
+            0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38,
+            0x9B, 0x71,
+        ]);
+    }
+    if extra_chunk {
+        body.extend_from_slice(b"JUNK");
+        body.extend_from_slice(&5u32.to_le_bytes());
+        body.extend_from_slice(b"hello\0"); // odd length padded by 1
+    }
+    body.extend_from_slice(b"data");
+    body.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+    body.extend_from_slice(pcm);
+    if pcm.len() & 1 == 1 {
+        body.push(0);
+    }
+    body.extend_from_slice(trailer);
+    let mut out = Vec::with_capacity(8 + body.len());
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    out.extend_from_slice(&body);
+    out
+}
+
+fn make_aiff(ch: u16, bps: u16, frames: u32, ssnd_off: u32, pcm: &[u8], trailer: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(b"AIFF");
+    body.extend_from_slice(b"COMM");
+    body.extend_from_slice(&18u32.to_be_bytes());
+    body.extend_from_slice(&ch.to_be_bytes());
+    body.extend_from_slice(&frames.to_be_bytes());
+    body.extend_from_slice(&bps.to_be_bytes());
+    body.extend_from_slice(&[0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0]);
+    body.extend_from_slice(b"SSND");
+    let sz = 8 + ssnd_off + pcm.len() as u32;
+    body.extend_from_slice(&sz.to_be_bytes());
+    body.extend_from_slice(&ssnd_off.to_be_bytes());
+    body.extend_from_slice(&0u32.to_be_bytes());
+    body.resize(body.len() + ssnd_off as usize, 0x5A);
+    body.extend_from_slice(pcm);
+    if sz & 1 == 1 {
+        body.push(0);
+    }
+    body.extend_from_slice(trailer);
+    let mut out = Vec::with_capacity(8 + body.len());
+    out.extend_from_slice(b"FORM");
+    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    out.extend_from_slice(&body);
+    out
+}
+
+fn make_au(enc: u32, ch: u32, explicit_size: bool, pcm: &[u8], trailer: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(b".snd");
+    out.extend_from_slice(&28u32.to_be_bytes());
+    out.extend_from_slice(&(if explicit_size { pcm.len() as u32 } else { u32::MAX }).to_be_bytes());
+    out.extend_from_slice(&enc.to_be_bytes());
+    out.extend_from_slice(&44100u32.to_be_bytes());
+    out.extend_from_slice(&ch.to_be_bytes());
+    out.extend_from_slice(b"info");
+    out.extend_from_slice(pcm);
+    if explicit_size {
+        out.extend_from_slice(trailer);
+    }
+    out
+}
+
+fn write_leb(out: &mut Vec<u8>, mut v: u32) {
+    while v >= 0x80 {
+        out.push((v as u8) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+fn make_synth_wasm(include_simd_func: bool) -> Vec<u8> {
+    let mut code = Vec::new();
+    let nfuncs = if include_simd_func { 41u32 } else { 40u32 };
+    write_leb(&mut code, nfuncs);
+    for f in 0..40u32 {
+        let mut body = Vec::new();
+        write_leb(&mut body, 1); // 1 local decl
+        write_leb(&mut body, 2); // 2 locals
+        body.push(0x7F); // i32
+        for k in 0..16u32 {
+            body.push(0x20); // local.get
+            write_leb(&mut body, k & 1);
+            body.push(0x41); // i32.const
+            write_leb(&mut body, (f + k) & 0x3F);
+            body.push(0x6A); // i32.add
+            body.push(0x28); // i32.load
+            write_leb(&mut body, 2);
+            write_leb(&mut body, k * 4);
+            body.push(0x10); // call
+            write_leb(&mut body, (f + 1) % 40);
+            body.push(0x1A); // drop
+        }
+        body.push(0x0B); // end
+        write_leb(&mut code, body.len() as u32);
+        code.extend_from_slice(&body);
+    }
+    if include_simd_func {
+        let body = [0u8, 0xFD, 0x0C, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0B];
+        write_leb(&mut code, body.len() as u32);
+        code.extend_from_slice(&body);
+    }
+    let mut out = b"\0asm\x01\0\0\0".to_vec();
+    // Dummy type section (id=1)
+    out.push(1);
+    write_leb(&mut out, 4);
+    out.extend_from_slice(&[1, 0x60, 0, 0]);
+    // Code section (id=10)
+    out.push(10);
+    write_leb(&mut out, code.len() as u32);
+    out.extend_from_slice(&code);
+    // Custom tail section (id=0)
+    out.push(0);
+    write_leb(&mut out, 6);
+    out.extend_from_slice(b"\x01aTail");
+    out
+}
+
+fn make_synth_pe(machine: u16, code: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; 0x200];
+    out[0..2].copy_from_slice(b"MZ");
+    out[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+    out[0x80..0x84].copy_from_slice(b"PE\0\0");
+    out[0x84..0x86].copy_from_slice(&machine.to_le_bytes());
+    out[0x86..0x88].copy_from_slice(&1u16.to_le_bytes()); // 1 section
+    out[0x94..0x96].copy_from_slice(&0x60u16.to_le_bytes()); // opt hdr size
+    let sh = 0x80 + 24 + 0x60;
+    out[sh..sh + 8].copy_from_slice(b".text\0\0\0");
+    out[sh + 16..sh + 20].copy_from_slice(&(code.len() as u32).to_le_bytes());
+    out[sh + 20..sh + 24].copy_from_slice(&0x200u32.to_le_bytes());
+    out[sh + 36..sh + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+    out.extend_from_slice(code);
+    out.extend_from_slice(&vec![0xAA; 256]);
+    out
+}
+
+fn make_synth_elf64(machine: u16, code: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; 0x200];
+    out[0..4].copy_from_slice(b"\x7fELF");
+    out[4] = 2; // ELF64
+    out[5] = 1; // LE
+    out[18..20].copy_from_slice(&machine.to_le_bytes());
+    out[40..48].copy_from_slice(&0x80u64.to_le_bytes()); // shoff
+    out[58..60].copy_from_slice(&64u16.to_le_bytes()); // shentsize
+    out[60..62].copy_from_slice(&1u16.to_le_bytes()); // shnum
+    let sh = 0x80;
+    out[sh + 4..sh + 8].copy_from_slice(&1u32.to_le_bytes()); // SHT_PROGBITS
+    out[sh + 8..sh + 16].copy_from_slice(&6u64.to_le_bytes()); // ALLOC|EXEC
+    out[sh + 24..sh + 32].copy_from_slice(&0x200u64.to_le_bytes());
+    out[sh + 32..sh + 40].copy_from_slice(&(code.len() as u64).to_le_bytes());
+    out.extend_from_slice(code);
+    out.extend_from_slice(&[0x55; 128]);
+    out
+}
+
+fn make_synth_macho64(cputype: u32, code: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; 0x200];
+    out[0..4].copy_from_slice(&0xFEED_FACFu32.to_le_bytes());
+    out[4..8].copy_from_slice(&cputype.to_le_bytes());
+    out[16..20].copy_from_slice(&1u32.to_le_bytes()); // ncmds
+    out[20..24].copy_from_slice(&152u32.to_le_bytes()); // sizeofcmds = 72 + 80
+    let lc = 32;
+    out[lc..lc + 4].copy_from_slice(&0x19u32.to_le_bytes()); // LC_SEGMENT_64
+    out[lc + 4..lc + 8].copy_from_slice(&152u32.to_le_bytes());
+    out[lc + 64..lc + 68].copy_from_slice(&1u32.to_le_bytes()); // nsects
+    let sc = lc + 72;
+    out[sc + 40..sc + 48].copy_from_slice(&(code.len() as u64).to_le_bytes());
+    out[sc + 48..sc + 52].copy_from_slice(&0x200u32.to_le_bytes());
+    out[sc + 64..sc + 68].copy_from_slice(&0x8000_0400u32.to_le_bytes());
+    out.extend_from_slice(code);
+    out.extend_from_slice(&[0x33; 128]);
+    out
+}
+
+// ---------- correctness & edge-case tests ----------
+
+#[test]
+fn raster_v2_roundtrips_and_edges() {
+    let mut rng = Rng(0x1234_5678_9ABC_DEF0);
+
+    // PGM with comments, CRLF, whitespace pixels.
+    let mut pgm = b"P5\n# hello\n64 32\n255\n".to_vec();
+    for y in 0..32u8 {
+        for x in 0..64u8 {
+            pgm.push(x.wrapping_mul(3).wrapping_add(y.wrapping_mul(5)));
+        }
+    }
+    assert!(raster_v2::probe(&pgm));
+    let c = raster_v2::compress(&pgm, 6).expect("pgm should compress");
+    assert_eq!(raster_v2::decompress(&c, pgm.len()).unwrap(), pgm);
+    assert!(raster_v2::decompress(&c, pgm.len() - 1).is_err());
+    let cf = raster_v2::compress(&pgm, 3).expect("pgm fast should compress");
+    assert_eq!(raster_v2::decompress(&cf, pgm.len()).unwrap(), pgm);
+
+    // PGM flat + solid breaks (exercises run-mode extensively).
+    let mut flat = b"P5\r\n128 64\r\n255\r\n".to_vec();
+    for y in 0..64 {
+        for x in 0..128 {
+            flat.push(if (x / 16 + y / 8) % 2 == 0 { 10 } else { 200 });
+        }
+    }
+    let c = raster_v2::compress(&flat, 6).unwrap();
+    assert!(c.len() < flat.len() / 10, "flat pattern should crush: {}", c.len());
+    assert_eq!(raster_v2::decompress(&c, flat.len()).unwrap(), flat);
+
+    // BMP 8/24/32-bit, top-down & bottom-up, odd width padding (zero & non-zero) + trailer.
+    for ch in [1u16, 3, 4] {
+        for h in [37i32, -37i32] {
+            for pad_fill in [0u8, 0xAB] {
+                let w = 41usize;
+                let mut px = Vec::with_capacity(w * 37 * ch as usize);
+                for y in 0..37 {
+                    for x in 0..w {
+                        // Palette-like stripes so palette mode triggers on RGB/RGBA too.
+                        let v = ((x / 5 + y / 4) % 7) as u8 * 30;
+                        for k in 0..ch {
+                            px.push(v.wrapping_add((k as u8) * 17));
+                        }
+                    }
+                }
+                let bmp = make_bmp(w, h, ch * 8, &px, pad_fill, b"TAIL!");
+                assert!(raster_v2::probe(&bmp));
+                let c = raster_v2::compress(&bmp, 6).expect("bmp should compress");
+                assert_eq!(raster_v2::decompress(&c, bmp.len()).unwrap(), bmp);
+            }
+        }
+    }
+
+    // Continuous-tone 24-bit PPM with >256 colors (exercises CT + predictor + Rice).
+    let mut ppm = b"P6\n64 64\n255\n".to_vec();
+    for y in 0..64u8 {
+        for x in 0..64u8 {
+            let r = x.wrapping_mul(4).wrapping_add(y);
+            let g = r.wrapping_add((rng.u8() & 3).wrapping_sub(1));
+            let b = g.wrapping_add(y >> 2);
+            ppm.extend_from_slice(&[r, g, b]);
+        }
+    }
+    let c = raster_v2::compress(&ppm, 6).unwrap();
+    assert_eq!(raster_v2::decompress(&c, ppm.len()).unwrap(), ppm);
+
+    // TGA 8/24/32-bit with ID field and footer.
+    for bpp in [8u8, 24, 32] {
+        let ch = (bpp / 8) as usize;
+        let mut px = Vec::with_capacity(48 * 32 * ch);
+        for y in 0..32u8 {
+            for x in 0..48u8 {
+                let v = x.wrapping_mul(5).wrapping_add(y.wrapping_mul(7));
+                for k in 0..ch {
+                    px.push(v.wrapping_add((k as u8) * 23));
+                }
+            }
+        }
+        let tga = make_tga(48, 32, bpp, b"id123", &px, true);
+        assert!(raster_v2::probe(&tga));
+        let c = raster_v2::compress(&tga, 6).unwrap();
+        assert_eq!(raster_v2::decompress(&c, tga.len()).unwrap(), tga);
+    }
+
+    // Tiny & non-image must cleanly decline.
+    assert!(!raster_v2::probe(b""));
+    assert!(!raster_v2::probe(b"P5\n2 2\n255\n1234"));
+    assert!(!raster_v2::probe(b"not an image at all"));
+    // Random noise should return None (does not expand).
+    let mut noise = b"P5\n64 64\n255\n".to_vec();
+    for _ in 0..64 * 64 {
+        noise.push(rng.u8());
+    }
+    assert!(raster_v2::compress(&noise, 6).is_none());
+}
+
+#[test]
+fn audio_roundtrips_and_edges() {
+    let mut rng = Rng(0xDEAD_BEEF_CAFE_BABE);
+
+    // 16-bit stereo smooth wave + silence + extremes + extra chunk + extensible + trailer.
+    for (ext, extra) in [(false, false), (true, true)] {
+        let frames = 5000usize;
+        let mut pcm = Vec::with_capacity(frames * 4);
+        for i in 0..frames {
+            let (l, r): (i16, i16) = if i < 1000 {
+                (0, 0)
+            } else if i == 1000 {
+                (i16::MIN, i16::MAX)
+            } else if i == 1001 {
+                (i16::MAX, i16::MIN)
+            } else {
+                let s = (((i as f64) * 0.05).sin() * 20000.0) as i16;
+                (s, s.wrapping_add(((i as f64) * 0.01).cos() as i16))
+            };
+            pcm.extend_from_slice(&l.to_le_bytes());
+            pcm.extend_from_slice(&r.to_le_bytes());
+        }
+        let wav = make_wav(2, 16, 44100, &pcm, ext, extra, b"EOF!");
+        assert!(audio::probe(&wav));
+        let c = audio::compress(&wav, 6).expect("wav16 should compress");
+        assert_eq!(audio::decompress(&c, wav.len()).unwrap(), wav);
+    }
+
+    // 8/24/32-bit mono & 4-channel WAV (including wasted LSBs and i32::MIN/MAX!).
+    for bps in [8u16, 24, 32] {
+        let ch = if bps == 24 { 2u16 } else { 4u16 };
+        let frames = 2048usize;
+        let mut pcm = Vec::new();
+        for i in 0..frames {
+            for c in 0..ch {
+                let base = (i as i32) * 16 + (c as i32) * 32;
+                match bps {
+                    8 => pcm.push((base & 0xFF) as u8),
+                    24 => {
+                        let v = if i == 5 { -(1 << 23) } else { (base << 4) & 0x7F_FFFF };
+                        pcm.extend_from_slice(&v.to_le_bytes()[..3]);
+                    }
+                    _ => {
+                        let v = if i == 0 {
+                            i32::MIN
+                        } else if i == 1 {
+                            i32::MAX
+                        } else {
+                            base << 8
+                        };
+                        pcm.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+            }
+        }
+        let wav = make_wav(ch, bps, 48000, &pcm, false, false, b"tr");
+        let c = audio::compress(&wav, 6).expect("multich wav should compress");
+        assert_eq!(audio::decompress(&c, wav.len()).unwrap(), wav);
+    }
+
+    // AIFF 16-bit & 24-bit with non-zero SSND offset + trailer.
+    let mut aiff_pcm = Vec::new();
+    for i in 0..1024i16 {
+        let s = i.wrapping_mul(20);
+        aiff_pcm.extend_from_slice(&s.to_be_bytes());
+        aiff_pcm.extend_from_slice(&s.wrapping_sub(3).to_be_bytes());
+    }
+    let aiff = make_aiff(2, 16, 1024, 7, &aiff_pcm, b"aiff_end");
+    assert!(audio::probe(&aiff));
+    let c = audio::compress(&aiff, 6).unwrap();
+    assert_eq!(audio::decompress(&c, aiff.len()).unwrap(), aiff);
+
+    // .au explicit & unspecified size.
+    for explicit in [true, false] {
+        let au = make_au(3, 2, explicit, &aiff_pcm, b"au_tail");
+        assert!(audio::probe(&au));
+        let c = audio::compress(&au, 6).unwrap();
+        assert_eq!(audio::decompress(&c, au.len()).unwrap(), au);
+    }
+
+    // White-noise WAV should cleanly fall back (None) or roundtrip without corruption.
+    let mut noise = Vec::with_capacity(4096 * 2);
+    for _ in 0..4096 * 2 {
+        noise.push(rng.u8());
+    }
+    let nwav = make_wav(1, 16, 44100, &noise, false, false, b"");
+    if let Some(c) = audio::compress(&nwav, 6) {
+        assert_eq!(audio::decompress(&c, nwav.len()).unwrap(), nwav);
+    }
+}
+
+#[test]
+fn bcj_roundtrips_and_edges() {
+    // Synthetic x86-64 code with E8, E9, 0F 84, and 48 8D 05 (RIP-rel LEA).
+    let mut x86_code = Vec::new();
+    for i in 0..120u32 {
+        x86_code.push(0xE8);
+        x86_code.extend_from_slice(&(0x1000u32.wrapping_sub(i * 19)).to_le_bytes());
+        x86_code.push(0xE9);
+        x86_code.extend_from_slice(&(0x2000u32.wrapping_sub(i * 19)).to_le_bytes());
+        x86_code.extend_from_slice(&[0x0F, 0x84]);
+        x86_code.extend_from_slice(&(0x400u32.wrapping_sub(i * 19)).to_le_bytes());
+        x86_code.extend_from_slice(&[0x48, 0x8D, 0x05]);
+        x86_code.extend_from_slice(&(0x8000u32.wrapping_sub(i * 19)).to_le_bytes());
+    }
+    for bin in [
+        make_synth_pe(0x8664, &x86_code),
+        make_synth_elf64(62, &x86_code),
+        make_synth_macho64(0x0100_0007, &x86_code),
+    ] {
+        assert_eq!(bcj::probe(&bin), Some(bcj::MODE_X86));
+        let (tr, meta) = bcj::forward(&bin, bcj::MODE_X86).unwrap();
+        assert_ne!(tr, bin);
+        assert_eq!(bcj::inverse(&tr, &meta, bin.len()).unwrap(), bin);
+    }
+
+    // Synthetic ARM64 code with BL, B, ADRP, ADR.
+    let mut arm_code = Vec::new();
+    for i in 0..120u32 {
+        let bl = 0x9400_0000u32 | (0x1000u32.wrapping_sub(i * 4) & 0x03FF_FFFF);
+        let b = 0x1400_0000u32 | (0x2000u32.wrapping_sub(i * 4) & 0x03FF_FFFF);
+        let adrp = 0x9000_0001u32 | (((i & 3) << 29) | (((0x10u32.wrapping_add(i)) & 0x7FFFF) << 5));
+        let adr = 0x1000_0002u32 | (((i & 3) << 29) | (((0x40u32.wrapping_add(i)) & 0x7FFFF) << 5));
+        for w in [bl, b, adrp, adr] {
+            arm_code.extend_from_slice(&w.to_le_bytes());
+        }
+    }
+    for bin in [
+        make_synth_pe(0xAA64, &arm_code),
+        make_synth_elf64(183, &arm_code),
+        make_synth_macho64(0x0100_000C, &arm_code),
+    ] {
+        assert_eq!(bcj::probe(&bin), Some(bcj::MODE_ARM64));
+        let (tr, meta) = bcj::forward(&bin, bcj::MODE_ARM64).unwrap();
+        assert_ne!(tr, bin);
+        assert_eq!(bcj::inverse(&tr, &meta, bin.len()).unwrap(), bin);
+    }
+
+    // Synthetic WASM (pure MVP & mixed with SIMD fallback function!).
+    // probe() intentionally returns None until multi-stream entropy coding is wired.
+    for with_simd in [false, true] {
+        let wasm = make_synth_wasm(with_simd);
+        assert_eq!(bcj::probe(&wasm), None);
+        let (tr, meta) = bcj::forward(&wasm, bcj::MODE_WASM).unwrap();
+        assert_eq!(bcj::inverse(&tr, &meta, wasm.len()).unwrap(), wasm);
+    }
+
+    assert_eq!(bcj::probe(b"plain text not an executable"), None);
+}
+
+#[test]
+fn text_v2_roundtrips_and_edges() {
+    // Multilingual UTF-8 JSON (Japanese + Cyrillic + Arabic + Emoji).
+    let mut utf8 = Vec::new();
+    for i in 0..400 {
+        utf8.extend_from_slice(
+            format!(
+                "{{\"id\":{i},\"ja\":\"こんにちは世界テストデータ\",\"ru\":\"Привет мир тест\",\"ar\":\"مرحبا بالعالم\"}}\n"
+            )
+            .as_bytes(),
+        );
+    }
+    assert_eq!(text_v2::probe(&utf8), Some(text_v2::MODE_UTF8));
+    let (tr, meta) = text_v2::forward(&utf8, text_v2::MODE_UTF8).unwrap();
+    assert_eq!(text_v2::inverse(&tr, &meta, utf8.len()).unwrap(), utf8);
+
+    // Indented soft-wrapped LF prose & CRLF prose & tab-indented code.
+    for (indent, eol) in [("    ", "\n"), ("    ", "\r\n"), ("\t\t", "\n")] {
+        let mut s = String::new();
+        for i in 0..600 {
+            s.push_str(&format!(
+                "{indent}The quick brown fox jumps over the lazy dog number {i:04} in sectionalpha.{eol}"
+            ));
+        }
+        let data = s.as_bytes();
+        let mode = text_v2::probe(data).expect("should detect fold/dict");
+        if let Some((tr, meta)) = text_v2::forward(data, mode) {
+            assert_eq!(text_v2::inverse(&tr, &meta, data.len()).unwrap(), data);
+        }
+        if let Some((tr, meta)) = text_v2::forward(data, text_v2::MODE_FOLD) {
+            assert_eq!(text_v2::inverse(&tr, &meta, data.len()).unwrap(), data);
+        }
+        if let Some((tr, meta)) = text_v2::forward(data, text_v2::MODE_WORD_DICT) {
+            assert_eq!(text_v2::inverse(&tr, &meta, data.len()).unwrap(), data);
+        }
+    }
+
+    // All 256 byte values present: MODE_WORD_DICT must safely return None.
+    let mut all256 = Vec::with_capacity(20_000);
+    for i in 0..20_000 {
+        all256.push((i % 256) as u8);
+    }
+    assert!(text_v2::forward(&all256, text_v2::MODE_WORD_DICT).is_none());
+    assert_eq!(text_v2::probe(&all256), None);
+}
+
+// ---------- 5,000+ seeded mutation fuzz checks ----------
+
+#[test]
+fn fuzz_5000_plus_mutations_no_panics() {
+    let mut rng = Rng(0xF00D_1234_5678_0001);
+
+    let mut pgm = b"P5\n32 32\n255\n".to_vec();
+    for i in 0..1024 {
+        pgm.push((i % 256) as u8);
+    }
+    let ras_c = raster_v2::compress(&pgm, 10).unwrap();
+    let ras_f = raster_v2::compress(&pgm, 3).unwrap();
+    let mut pgm67 = b"P5\n35 67\n255\n".to_vec();
+    for y in 0..67 {
+        for x in 0..35 {
+            pgm67.push(((x * 3 + y * 2) & 0xFF) as u8);
+        }
+    }
+    let ras_rem = raster_v2::compress(&pgm67, 10).unwrap();
+    assert_eq!(raster_v2::decompress(&ras_rem, pgm67.len()).unwrap(), pgm67);
+
+    let mut bmp_px = Vec::with_capacity(32 * 32 * 3);
+    for y in 0..32 {
+        for x in 0..32 {
+            let v = ((x / 8 + y / 8) % 4) as u8 * 50;
+            bmp_px.extend_from_slice(&[v, v + 1, v + 2]);
+        }
+    }
+    let bmp = make_bmp(32, 32, 24, &bmp_px, 0, b"");
+    let pal_c = raster_v2::compress(&bmp, 3).unwrap();
+    let pal_ctx = raster_v2::compress(&bmp, 6).unwrap();
+
+    let mut wav_pcm = Vec::new();
+    for i in 0..512i16 {
+        wav_pcm.extend_from_slice(&i.wrapping_mul(11).to_le_bytes());
+        wav_pcm.extend_from_slice(&i.wrapping_mul(9).to_le_bytes());
+    }
+    let wav = make_wav(2, 16, 44100, &wav_pcm, false, false, b"");
+    let aud_c = audio::compress(&wav, 6).unwrap();
+
+    let mut x86 = Vec::new();
+    for i in 0..64u32 {
+        x86.push(0xE8);
+        x86.extend_from_slice(&i.to_le_bytes());
+        x86.extend_from_slice(&[0x90; 12]);
+    }
+    let pe = make_synth_pe(0x8664, &x86);
+    let (bcj_tr, bcj_meta) = bcj::forward(&pe, bcj::MODE_X86).unwrap();
+
+    let wasm = make_synth_wasm(false);
+    let (wasm_tr, wasm_meta) = bcj::forward(&wasm, bcj::MODE_WASM).unwrap();
+
+    let mut txt = Vec::new();
+    for i in 0..400 {
+        txt.extend_from_slice(
+            format!("    function_alpha beta_gamma delta_epsilon item_{i:04} <div>hello</div>\n")
+                .as_bytes(),
+        );
+    }
+    let (txt_tr, txt_meta) = text_v2::forward(&txt, text_v2::MODE_FOLD_DICT).unwrap();
+    let mut utf8 = Vec::new();
+    for _ in 0..600 {
+        utf8.extend_from_slice("{\"t\":\"こんにちは世界Привет\"}\n".as_bytes());
+    }
+    let (u_tr, u_meta) = text_v2::forward(&utf8, text_v2::MODE_UTF8).unwrap();
+
+    let mutate = |rng: &mut Rng, src: &[u8]| -> Vec<u8> {
+        let mode = rng.usize(5);
+        match mode {
+            0 => src[..rng.usize(src.len() + 1)].to_vec(),
+            1 => {
+                let mut v = src.to_vec();
+                if !v.is_empty() {
+                    let flips = 1 + rng.usize(4);
+                    for _ in 0..flips {
+                        let i = rng.usize(v.len());
+                        v[i] ^= 1 << rng.usize(8);
+                    }
+                }
+                v
+            }
+            2 => {
+                let mut v = src.to_vec();
+                v.push(rng.u8());
+                v
+            }
+            3 => {
+                let n = rng.usize(src.len().min(64) + 1);
+                (0..n).map(|_| rng.u8()).collect()
+            }
+            _ => {
+                let mut v = src.to_vec();
+                if v.len() >= 4 {
+                    let i = rng.usize(v.len() - 1);
+                    v[i] = 0xFF;
+                    v[i + 1] = 0xFF;
+                }
+                v
+            }
+        }
+    };
+
+    // 7 targets × 800 mutations = 5,600 mutation fuzz iterations (plus truncations).
+    for _ in 0..800 {
+        let m = mutate(&mut rng, &ras_c);
+        if let Ok(out) = raster_v2::decompress(&m, pgm.len()) {
+            assert_eq!(out.len(), pgm.len());
+        }
+        let m = mutate(&mut rng, &ras_f);
+        if let Ok(out) = raster_v2::decompress(&m, pgm.len()) {
+            assert_eq!(out.len(), pgm.len());
+        }
+        let m = mutate(&mut rng, &pal_c);
+        if let Ok(out) = raster_v2::decompress(&m, bmp.len()) {
+            assert_eq!(out.len(), bmp.len());
+        }
+        let m = mutate(&mut rng, &pal_ctx);
+        if let Ok(out) = raster_v2::decompress(&m, bmp.len()) {
+            assert_eq!(out.len(), bmp.len());
+        }
+        let m = mutate(&mut rng, &aud_c);
+        if let Ok(out) = audio::decompress(&m, wav.len()) {
+            assert_eq!(out.len(), wav.len());
+        }
+        let mt = mutate(&mut rng, &bcj_tr);
+        let mm = mutate(&mut rng, &bcj_meta);
+        if let Ok(out) = bcj::inverse(&mt, &mm, pe.len()) {
+            assert_eq!(out.len(), pe.len());
+        }
+        let mt = mutate(&mut rng, &wasm_tr);
+        let mm = mutate(&mut rng, &wasm_meta);
+        if let Ok(out) = bcj::inverse(&mt, &mm, wasm.len()) {
+            assert_eq!(out.len(), wasm.len());
+        }
+        let mt = mutate(&mut rng, &txt_tr);
+        let mm = mutate(&mut rng, &txt_meta);
+        if let Ok(out) = text_v2::inverse(&mt, &mm, txt.len()) {
+            assert_eq!(out.len(), txt.len());
+        }
+        let mt = mutate(&mut rng, &u_tr);
+        let mm = mutate(&mut rng, &u_meta);
+        if let Ok(out) = text_v2::inverse(&mt, &mm, utf8.len()) {
+            assert_eq!(out.len(), utf8.len());
+        }
+    }
+    // Exhaustive prefix truncations on each artifact.
+    for n in 0..ras_c.len() {
+        assert!(raster_v2::decompress(&ras_c[..n], pgm.len()).is_err());
+    }
+    for n in 0..ras_f.len() {
+        assert!(raster_v2::decompress(&ras_f[..n], pgm.len()).is_err());
+    }
+    for n in 0..pal_c.len() {
+        assert!(raster_v2::decompress(&pal_c[..n], bmp.len()).is_err());
+    }
+    for n in 0..pal_ctx.len() {
+        assert!(raster_v2::decompress(&pal_ctx[..n], bmp.len()).is_err());
+    }
+    for n in 0..aud_c.len() {
+        assert!(audio::decompress(&aud_c[..n], wav.len()).is_err());
+    }
+    for n in 0..bcj_meta.len() {
+        let _ = bcj::inverse(&bcj_tr, &bcj_meta[..n], pe.len());
+    }
+    for n in 0..wasm_meta.len() {
+        let _ = bcj::inverse(&wasm_tr, &wasm_meta[..n], wasm.len());
+    }
+    for n in 0..txt_meta.len() {
+        let _ = text_v2::inverse(&txt_tr, &txt_meta[..n], txt.len());
+    }
+    for n in 0..u_meta.len() {
+        let _ = text_v2::inverse(&u_tr, &u_meta[..n], utf8.len());
+    }
+}
+
+#[test]
+fn adversarial_headers_and_u64_max_no_panics() {
+    // Regression 1: verifier #33 bcj::inverse short-range OOB panic (len < 5).
+    assert_eq!(bcj::inverse(&[0xE8], &[1, 0, 1, 0, 1], 1).unwrap(), vec![0xE8]);
+    assert_eq!(bcj::inverse(&[0xE9, 1, 2], &[1, 0, 1, 0, 3], 3).unwrap(), vec![0xE9, 1, 2]);
+    assert!(bcj::inverse(&[], &[1, 0, 1, 0, 0], 0).is_err());
+
+    // u64::MAX varint bytes: [0xFF; 9] + [0x01].
+    let umax: [u8; 10] = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01];
+    // Non-canonical overlong varint: [0x80, 0x00].
+    let noncanon: [u8; 2] = [0x80, 0x00];
+
+    // Regression 2: bcj wasm_inverse u64::MAX & upfront alloc DoS.
+    let mut w_meta = vec![bcj::MODE_WASM, 0, 4, 1, 1];
+    w_meta.extend_from_slice(&[0xFF, 0xFF, 0x0F]); // huge count (262,143) in 3 bytes
+    assert!(bcj::inverse(&[0; 4], &w_meta, 4).unwrap_err().contains("wasm func count too large"));
+    let mut w_umax = vec![bcj::MODE_WASM, 0, 4];
+    w_umax.extend_from_slice(&umax);
+    assert!(bcj::inverse(&[0; 4], &w_umax, 4).is_err());
+    let mut w_nc = vec![bcj::MODE_WASM];
+    w_nc.extend_from_slice(&noncanon);
+    assert!(bcj::inverse(&[0; 4], &w_nc, 4).unwrap_err().contains("invalid varint"));
+
+    // Regression 3: raster_v2 u64::MAX lengths across all 5 modes & non-canonical varint.
+    for mode in [1u8, 2, 3, 4, 5] {
+        let mut p = vec![mode, 0, 4, 4, 1, 0, 4, 0];
+        p.extend_from_slice(&umax);
+        assert!(raster_v2::decompress(&p, 16).is_err());
+        let mut p2 = vec![mode];
+        p2.extend_from_slice(&noncanon);
+        assert!(raster_v2::decompress(&p2, 16).unwrap_err().contains("invalid varint"));
+    }
+    // raster_v2 palette extras_n amplification cap (must reject 8x alloc).
+    let mut pal_amp = vec![1u8, 0, 4, 4, 1, 0, 4, 0, 0, 0];
+    pal_amp.extend_from_slice(&[0, 0, 0x80, 0x01]); // ops_n=0, lits_n=0, extras_n=128 > 16/8+16=18
+    assert!(
+        raster_v2::decompress(&pal_amp, 16)
+            .unwrap_err()
+            .contains("palette stream counts too large")
+    );
+    // raster_v2 rANS acc + f u32 overflow check (sym0 freq=128, sym1 freq=u32::MAX / u64::MAX).
+    let u32max_varint: [u8; 5] = [0xFF, 0xFF, 0xFF, 0xFF, 0x0F];
+    for f_bytes in [&u32max_varint[..], &umax[..]] {
+        let mut comp = vec![2u8, 2, 0, 0x80, 0x01, 1];
+        comp.extend_from_slice(f_bytes);
+        let mut r_ovf = vec![3u8, 0, 4, 4, 1, 0, 4, 0, 0, 0];
+        r_ovf.push(comp.len() as u8);
+        r_ovf.extend_from_slice(&comp);
+        let err = raster_v2::decompress(&r_ovf, 16).unwrap_err();
+        assert!(err.contains("rANS invalid freq") || err.contains("rANS freq overflow"), "{err}");
+    }
+
+    // Regression 4: audio u64::MAX bs_len overflow.
+    let mut a_umax = vec![2u8, 1, 1, 0, 0]; // fmt=i16_le, ch=1, frames=1, hdr_len=0, trailer_len=0
+    a_umax.extend_from_slice(&umax);
+    assert!(audio::decompress(&a_umax, 2).is_err());
+    let mut a_nc = vec![2u8, 1];
+    a_nc.extend_from_slice(&noncanon);
+    assert!(audio::decompress(&a_nc, 2).unwrap_err().contains("invalid varint"));
+
+    // Regression 5: text_v2 u64::MAX & non-canonical varints across modes 1..=4.
+    for mode in [1u8, 2, 3, 4] {
+        let mut t_umax = vec![mode];
+        t_umax.extend_from_slice(&umax);
+        assert!(text_v2::inverse(&[b'a'; 8], &t_umax, 8).is_err());
+        let mut t_nc = vec![mode];
+        t_nc.extend_from_slice(&noncanon);
+        assert!(text_v2::inverse(&[b'a'; 8], &t_nc, 8).unwrap_err().contains("invalid varint"));
+    }
+}
+
+// ---------- release benchmarks against local realworld files ----------
+
+fn find_dir(rel: &str) -> Option<PathBuf> {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let p = manifest.join("../..").join(rel);
+    p.is_dir().then_some(p)
+}
+
+fn cli_size(tool: &str, args: &[&str], data: &[u8]) -> Option<usize> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(tool)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    let buf = data.to_vec();
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(&buf);
+    });
+    let out = child.wait_with_output().ok()?;
+    let _ = writer.join();
+    (out.status.success()).then_some(out.stdout.len())
+}
+
+fn bench_ms<T>(rounds: usize, mut f: impl FnMut() -> T) -> (T, f64) {
+    let _ = f(); // warmup
+    let mut times = Vec::with_capacity(rounds);
+    let mut last = None;
+    for _ in 0..rounds {
+        let t0 = Instant::now();
+        last = Some(f());
+        times.push(t0.elapsed().as_secs_f64());
+    }
+    times.sort_by(|a, b| a.total_cmp(b));
+    (last.unwrap(), times[rounds / 2])
+}
+
+fn mbps(bytes: usize, secs: f64) -> f64 {
+    (bytes as f64) / 1_000_000.0 / secs.max(1e-9)
+}
+
+#[test]
+fn benchmark_media_bin_local_realworld() {
+    println!("\n=== RASTER_V2 BENCHMARK (target/nontable: fast=L3 vs ultra=L6) ===");
+    if let Some(dir) = find_dir("target/nontable") {
+        for name in ["tulips.pgm", "group.pgm", "testorig.ppm", "ordinary.bmp", "QCIF_00.bmp"] {
+            let p = dir.join(name);
+            let Ok(data) = std::fs::read(&p) else { continue };
+            let (fast_opt, t_fenc) = bench_ms(5, || raster_v2::compress(&data, 3));
+            let fast = fast_opt.unwrap();
+            let (fdec, t_fdec) = bench_ms(5, || raster_v2::decompress(&fast, data.len()).unwrap());
+            assert_eq!(fdec, data, "raster_v2 L3 mismatch on {name}");
+            let (enc_opt, t_enc) = bench_ms(5, || raster_v2::compress(&data, 6));
+            let enc = enc_opt.unwrap();
+            let (dec, t_dec) = bench_ms(5, || raster_v2::decompress(&enc, data.len()).unwrap());
+            assert_eq!(dec, data, "raster_v2 L6 mismatch on {name}");
+            let (arch_opt, t_aenc) = bench_ms(3, || raster_v2::compress(&data, 10));
+            let arch = arch_opt.unwrap();
+            let (adec, t_adec) = bench_ms(3, || raster_v2::decompress(&arch, data.len()).unwrap());
+            assert_eq!(adec, data, "raster_v2 L10 mismatch on {name}");
+            let (leg, t_lenc) = bench_ms(3, || prism_lzx::raster::compress(&data));
+            let (ldec, t_ldec) = bench_ms(3, || prism_lzx::raster::decompress(&leg, data.len()).unwrap());
+            assert_eq!(ldec, data);
+            let z3 = cli_size("zstd", &["-3", "-c"], &data).unwrap_or(0);
+            let z22 = cli_size("zstd", &["-22", "--ultra", "-c"], &data).unwrap_or(0);
+            let br11 = cli_size("brotli", &["-q", "11", "-c"], &data).unwrap_or(0);
+            println!(
+                "  {name:13} raw={:7} | L3={:6} m={} ({:6.1}/{:6.1}) | L6={:6} m={} ({:5.1}/{:6.1}) | L10={:6} m={} ({:5.1}/{:5.1}) | v6={:6} | z3={:6} br11={:6}",
+                data.len(),
+                fast.len(),
+                fast[0],
+                mbps(data.len(), t_fenc),
+                mbps(data.len(), t_fdec),
+                enc.len(),
+                enc[0],
+                mbps(data.len(), t_enc),
+                mbps(data.len(), t_dec),
+                arch.len(),
+                arch[0],
+                mbps(data.len(), t_aenc),
+                mbps(data.len(), t_adec),
+                leg.len(),
+                z3,
+                br11,
+            );
+            let _ = (z22, t_lenc, t_ldec);
+        }
+    } else {
+        println!("  (target/nontable not found)");
+    }
+
+    println!("\n=== AUDIO BENCHMARK (synthetic 16-bit & 24-bit stereo WAV, labeled synthetic) ===");
+    let frames = 131_072usize; // ~3 sec @ 44.1kHz
+    for (label, bps) in [("synth_harmonic_16b.wav", 16u16), ("synth_quiet_24b.wav", 24u16)] {
+        let mut pcm = Vec::with_capacity(frames * 2 * (bps as usize / 8));
+        for i in 0..frames {
+            let t = i as f64 / 44100.0;
+            let amp = if bps == 16 { 12000.0 } else { 400_000.0 };
+            let m = ((t * 440.0 * 6.28318).sin() * 0.6 + (t * 880.0 * 6.28318).sin() * 0.3) * amp;
+            let s = (t * 110.0 * 6.28318).sin() * amp * 0.08;
+            let l = (m + s) as i32;
+            let r = (m - s) as i32;
+            if bps == 16 {
+                pcm.extend_from_slice(&(l as i16).to_le_bytes());
+                pcm.extend_from_slice(&(r as i16).to_le_bytes());
+            } else {
+                pcm.extend_from_slice(&l.to_le_bytes()[..3]);
+                pcm.extend_from_slice(&r.to_le_bytes()[..3]);
+            }
+        }
+        let wav = make_wav(2, bps, 44100, &pcm, false, false, b"");
+        let (enc_opt, t_enc) = bench_ms(5, || audio::compress(&wav, 6));
+        let enc = enc_opt.unwrap();
+        let (dec, t_dec) = bench_ms(5, || audio::decompress(&enc, wav.len()).unwrap());
+        assert_eq!(dec, wav);
+        let z3 = cli_size("zstd", &["-3", "-c"], &wav).unwrap_or(0);
+        let z22 = cli_size("zstd", &["-22", "--ultra", "-c"], &wav).unwrap_or(0);
+        let br11 = cli_size("brotli", &["-q", "11", "-c"], &wav).unwrap_or(0);
+        println!(
+            "  {label:24} raw={:7} | aud={:6} ({:6.1}/{:6.1} MB/s) | z3={:6} z22={:6} br11={:6}",
+            wav.len(),
+            enc.len(),
+            mbps(wav.len(), t_enc),
+            mbps(wav.len(), t_dec),
+            z3,
+            z22,
+            br11,
+        );
+    }
+
+    println!("\n=== BCJ BENCHMARK (sqlite3.exe x86-64 + current_exe Mach-O ARM64 + synth WASM) ===");
+    let mut bins: Vec<(String, Vec<u8>)> = Vec::new();
+    if let Some(dir) = find_dir("target/nontable") {
+        if let Ok(d) = std::fs::read(dir.join("sqlite3.exe")) {
+            bins.push(("sqlite3.exe".to_string(), d));
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Ok(d) = std::fs::read(&exe) {
+            bins.push(("self_arm64".to_string(), d));
+        }
+    }
+    bins.push(("synth.wasm".to_string(), make_synth_wasm(false)));
+    if let Some(dir) = find_dir("target/doc-verify/wasm32-unknown-unknown/release") {
+        if let Ok(d) = std::fs::read(dir.join("prism_wasm.wasm")) {
+            bins.push(("prism.wasm".to_string(), d));
+        }
+    }
+    for (name, data) in bins {
+        let mode = bcj::probe(&data).or_else(|| {
+            data.starts_with(b"\0asm\x01\0\0\0").then_some(bcj::MODE_WASM)
+        });
+        let raw_l6 = prism_lzx::compress(&data, 6).len();
+        let raw_z3 = cli_size("zstd", &["-3", "-c"], &data).unwrap_or(0);
+        let raw_br11 = if data.len() <= 4_000_000 {
+            cli_size("brotli", &["-q", "11", "-c"], &data).unwrap_or(0)
+        } else {
+            0
+        };
+        if let Some(m) = mode {
+            let ((tr, meta), t_fwd) = bench_ms(5, || bcj::forward(&data, m).unwrap());
+            let (inv, t_inv) = bench_ms(5, || bcj::inverse(&tr, &meta, data.len()).unwrap());
+            assert_eq!(inv, data);
+            let tr_l6 = prism_lzx::compress(&tr, 6).len() + meta.len();
+            let tr_z3 = cli_size("zstd", &["-3", "-c"], &tr).unwrap_or(0) + meta.len();
+            println!(
+                "  {name:12} m={m} raw={:7} | fwd={:7.1} inv={:7.1} MB/s | l6: {raw_l6:7} -> {tr_l6:7} ({:+.1}%) | z3: {raw_z3:7} -> {tr_z3:7} ({:+.1}%) | br11={raw_br11:7}",
+                data.len(),
+                mbps(data.len(), t_fwd),
+                mbps(data.len(), t_inv),
+                100.0 * (tr_l6 as f64 - raw_l6 as f64) / raw_l6 as f64,
+                100.0 * (tr_z3 as f64 - raw_z3 as f64) / raw_z3 as f64,
+            );
+        } else {
+            println!("  {name:12} probe=None");
+        }
+    }
+
+    println!("\n=== TEXT_V2 BENCHMARK (target/text.uZhazno8/{{web,hold}} + pg1342.txt) ===");
+    let mut texts: Vec<(String, Vec<u8>)> = Vec::new();
+    for rel in ["target/text.uZhazno8/web", "target/text.uZhazno8/hold"] {
+        if let Some(dir) = find_dir(rel) {
+            let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().collect();
+            entries.sort_by_key(|e| e.file_name());
+            for e in entries {
+                if let Ok(d) = std::fs::read(e.path()) {
+                    texts.push((e.file_name().to_string_lossy().to_string(), d));
+                }
+            }
+        }
+    }
+    if let Some(dir) = find_dir("target/nontable") {
+        if let Ok(d) = std::fs::read(dir.join("pg1342.txt")) {
+            texts.push(("pg1342.txt".to_string(), d));
+        }
+    }
+    // Also test synthetic multilingual UTF-8 prose/JSON!
+    let mut multi = Vec::new();
+    for i in 0..400 {
+        multi.extend_from_slice(
+            format!("{{\"id\":{i},\"ja\":\"今日はとても良い天気です。圧縮テストを実行しています。\",\"ru\":\"Привет мир, проверка сжатия UTF-8 данных!\",\"ar\":\"مرحبا بالعالم اختبار ضغط البيانات\"}}\n").as_bytes(),
+        );
+    }
+    texts.push(("synth_utf8_multi.jsonl".to_string(), multi));
+    for (name, data) in texts {
+        let mode = text_v2::probe(&data);
+        let raw_l22 = prism_lzx::compress(&data, 22).len();
+        let (leg_v4, t_v4) = bench_ms(1, || prism_lzx::text::compress(&data));
+        let br11 = cli_size("brotli", &["-q", "11", "-c"], &data).unwrap_or(0);
+        if let Some(m) = mode {
+            let t0 = Instant::now();
+            let res = text_v2::forward(&data, m);
+            let fwd_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            if let Some((tr, meta)) = res {
+                let (inv, t_inv) = bench_ms(3, || text_v2::inverse(&tr, &meta, data.len()).unwrap());
+                assert_eq!(inv, data);
+                let tr_l22 = prism_lzx::compress(&tr, 22).len() + meta.len();
+                println!(
+                    "  {name:24} m={m} raw={:7} | tr={:7} meta={:4} (fwd {:5.2}ms inv {:6.0} MB/s) | v2+l22={:7} v4={:7}({:4.1} MB/s) l22={:7} br11={:7}",
+                    data.len(),
+                    tr.len(),
+                    meta.len(),
+                    fwd_ms,
+                    mbps(data.len(), t_inv),
+                    tr_l22,
+                    leg_v4.len(),
+                    mbps(data.len(), t_v4),
+                    raw_l22,
+                    br11,
+                );
+            } else {
+                println!(
+                    "  {name:24} m={m} raw={:7} | skipped (None, {:4.2}ms) | v4={:7} l22={:7} br11={:7}",
+                    data.len(),
+                    fwd_ms,
+                    leg_v4.len(),
+                    raw_l22,
+                    br11,
+                );
+            }
+        } else {
+            println!(
+                "  {name:24} m=- raw={:7} | probe=None | v4={:7} l22={:7} br11={:7}",
+                data.len(),
+                leg_v4.len(),
+                raw_l22,
+                br11,
+            );
+        }
+    }
+}

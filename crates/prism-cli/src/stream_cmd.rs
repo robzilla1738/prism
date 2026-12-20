@@ -14,6 +14,7 @@ use crate::{usage_error, EXIT_DATA_ERROR};
 enum Codec {
     Stream,
     Lzx,
+    V7,
     Text,
     Table,
     Raster,
@@ -50,17 +51,21 @@ fn parse(cmd: &str, args: &[String], compress: bool) -> Args {
             }
             "-c" | "--stdout" => a.to_stdout = true,
             "-f" | "--force" => a.force = true,
-            "--lzx" | "--text" | "--table" | "--raster" if compress => {
+            "--lzx" | "--v7" | "--ultra" | "--text" | "--table" | "--raster" if compress => {
                 let codec = match s {
                     "--lzx" => Codec::Lzx,
+                    "--v7" | "--ultra" => Codec::V7,
                     "--text" => Codec::Text,
                     "--table" => Codec::Table,
                     _ => Codec::Raster,
                 };
                 if a.codec != Codec::Stream && a.codec != codec {
-                    usage_error("choose only one of --lzx, --text, --table or --raster");
+                    usage_error("choose only one of --lzx, --v7, --text, --table or --raster");
                 }
                 a.codec = codec;
+                if s == "--ultra" && level.is_none() {
+                    level = Some(9);
+                }
             }
             "--level" | "-l" if compress => {
                 level = Some(value(i, s).parse().unwrap_or_else(|_| usage_error("--level must be a number")));
@@ -92,13 +97,17 @@ fn parse(cmd: &str, args: &[String], compress: bool) -> Args {
     {
         usage_error("--text, --table and --raster use fixed presets and cannot take a level, --threads or --block-log");
     }
-    a.level = level.unwrap_or(a.level);
-    let max_level = if a.codec == Codec::Lzx { 22 } else { 9 };
+    if a.codec == Codec::V7 && level.is_none() {
+        a.level = 3;
+    } else {
+        a.level = level.unwrap_or(a.level);
+    }
+    let max_level = if matches!(a.codec, Codec::Lzx | Codec::V7) { 22 } else { 9 };
     if !(1..=max_level).contains(&a.level) {
         usage_error(&format!("--level must be 1..{max_level}"));
     }
-    if a.codec == Codec::Lzx && a.block_log.is_some() {
-        usage_error("--block-log cannot be used with --lzx");
+    if matches!(a.codec, Codec::Lzx | Codec::V7) && a.block_log.is_some() {
+        usage_error("--block-log cannot be used with --lzx or --v7");
     }
     match positional.len() {
         0 => {}
@@ -235,6 +244,16 @@ pub fn cmd_compress(args: &[String]) {
             Codec::Text => prism_lzx::text::compress(&read_frame_input(input, LZX_MAX_RAW)?),
             Codec::Table => prism_lzx::table::compress(&read_frame_input(input, LZX_MAX_RAW)?),
             Codec::Raster => prism_lzx::raster::compress(&read_frame_input(input, LZX_MAX_RAW)?),
+            Codec::V7 => {
+                if matches!(a.input.as_deref(), None | Some("-")) {
+                    let opts = prism_lzx::v7::V7Options::for_level(a.level, 0);
+                    let mut enc = prism_lzx::v7::V7Encoder::new(out, opts);
+                    io::copy(&mut input, &mut enc)?;
+                    return enc.finish()?.flush();
+                }
+                let bytes = read_frame_input(input, LZX_MAX_RAW)?;
+                prism_lzx::v7::compress(&bytes, a.level)
+            }
             Codec::Lzx => {
                 let bytes = read_frame_input(input, LZX_MAX_RAW)?;
                 let threads = lzx_threads(a.threads.unwrap_or(1));
@@ -273,6 +292,13 @@ pub fn cmd_decompress(args: &[String]) {
             let decoded = decode(frame.as_slice(), LZX_MAX_RAW)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             out.write_all(&decoded)?;
+            return out.flush();
+        }
+        if magic == prism_lzx::v7::MAGIC {
+            let mut dec = prism_lzx::v7::V7Decoder::new_limited(stream, LZX_MAX_RAW)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            io::copy(&mut dec, &mut out)?;
+            dec.ensure_eof()?;
             return out.flush();
         }
         if magic == prism_lzx::MAGIC {
