@@ -2,7 +2,7 @@
 
 use crate::huff::{self, DecTable};
 use crate::seq::{self, MIN_MATCH};
-use crate::{read_varint, Error, BLOCK_MAX, MAGIC, MAX_WINDOW_LOG, MIN_WINDOW_LOG};
+use crate::{hint_huge_pages, read_varint, Error, BLOCK_MAX, FLAG_SEGMENTED, MAGIC, MAX_WINDOW_LOG, MIN_WINDOW_LOG, SEG_LOG_MAX, SEG_LOG_MIN};
 
 const SLACK: usize = 64;
 const LONG_OFF: u32 = 1 << 16;
@@ -24,6 +24,13 @@ pub fn decompress(data: &[u8]) -> Result<Vec<u8>, Error> {
 /// and reusing its capacity, so a caller decoding many frames can avoid a
 /// fresh allocation for each. On error `out` is left empty.
 pub fn decompress_into(data: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
+    decompress_into_mt(data, out, 1)
+}
+
+/// Decodes like `decompress_into`, using up to `threads` threads when the
+/// frame is segmented (see `compress_mt`). A frame that is not segmented
+/// decodes on one thread whatever `threads` is.
+pub fn decompress_into_mt(data: &[u8], out: &mut Vec<u8>, threads: usize) -> Result<(), Error> {
     out.clear();
     if data.len() < 6 || data[..4] != MAGIC {
         return Err(Error::Corrupt("bad magic"));
@@ -33,7 +40,7 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
         return Err(Error::Corrupt("window log"));
     }
     let flags = data[5];
-    if flags != 0 {
+    if flags & !FLAG_SEGMENTED != 0 {
         return Err(Error::Corrupt("flags"));
     }
     let mut pos = 6;
@@ -43,19 +50,36 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
         return Err(Error::TooLarge);
     }
     let total = total as usize;
+    let window = 1usize << wlog;
+    if flags & FLAG_SEGMENTED != 0 {
+        return decode_segmented(data, pos, total, window, out, threads);
+    }
+    let _ = threads;
     // The output is written through raw pointers and never read before it
     // is written (every match source lies below the write position), so it
     // need not be zeroed; its length is set once all of it is written.
+    reserve_out(out, total);
+    // SAFETY: out has room for total + SLACK bytes
+    let end = unsafe { decode_body(data, pos, out.as_mut_ptr(), total, total, window)? };
+    if end != data.len() {
+        return Err(Error::Corrupt("length mismatch"));
+    }
+    // SAFETY: decode_body wrote bytes 0..total
+    unsafe { out.set_len(total) };
+    Ok(())
+}
+
+fn reserve_out(out: &mut Vec<u8>, total: usize) {
     if out.capacity() < total + SLACK {
         *out = Vec::with_capacity(total + SLACK);
         hint_huge_pages(out.as_mut_ptr(), total + SLACK);
     }
-    let outp = out.as_mut_ptr();
-    let mut op = 0usize;
-    let window = 1usize << wlog;
-    let mut st = State {
+}
+
+fn new_state() -> State {
+    State {
         reps: [1, 4, 8],
-        lits: vec![0u8; BLOCK_MAX + SLACK],
+        lits: Vec::new(),
         sbuf: Vec::new(),
         ll_base: seq::code_table(seq::LL_DIRECT, seq::LL_ALPHA),
         ml_base: seq::code_table(seq::ML_DIRECT, seq::ML_ALPHA),
@@ -67,11 +91,25 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
         lit_tab: None,
         tab: Box::new(SeqTab { cmd: [0; TN], of: [Fused::default(); TN], al: [0; TN] }),
         has_cmd: false,
+        prev_lens: Default::default(),
         c_ll: None,
         c_ml: None,
         of_pf: None,
         al: None,
-    };
+    }
+}
+
+/// Decodes blocks from `data[pos..]` up to and including the last one into
+/// `outp[..total]` and returns the input position after them. Matches can
+/// reach no further back than `outp`. A compressed block must end at or
+/// before `comp_lim`; its decoding may write up to SLACK bytes past its end.
+///
+/// # Safety
+/// `outp` must have room for `comp_lim + SLACK` bytes and for `total` bytes,
+/// and no other thread may touch `outp[..max(total, comp_lim + SLACK)]`.
+unsafe fn decode_body(data: &[u8], mut pos: usize, outp: *mut u8, total: usize, comp_lim: usize, window: usize) -> Result<usize, Error> {
+    let mut op = 0usize;
+    let mut st = new_state();
     loop {
         let hdr = read_varint(data, &mut pos)?;
         let ty = hdr & 3;
@@ -83,7 +121,8 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
                 if size > BLOCK_MAX || body_end > data.len() || op + size > total {
                     return Err(Error::Corrupt("raw block"));
                 }
-                // SAFETY: op + size <= total <= capacity; the source is in bounds
+                // SAFETY: op + size <= total, within the room the caller gave;
+                // the source is in bounds
                 unsafe { core::ptr::copy_nonoverlapping(data.as_ptr().add(pos), outp.add(op), size) };
                 op += size;
                 pos = body_end;
@@ -93,7 +132,7 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
                     return Err(Error::Corrupt("rle block"));
                 }
                 let b = data[pos];
-                // SAFETY: op + size <= total <= capacity
+                // SAFETY: op + size <= total
                 unsafe { core::ptr::write_bytes(outp.add(op), b, size) };
                 op += size;
                 pos += 1;
@@ -102,9 +141,11 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
                 if body_end > data.len() {
                     return Err(Error::Corrupt("block size"));
                 }
-                // SAFETY: outp has room for total + SLACK bytes and every byte
-                // below op has been written
-                let n = unsafe { decode_block(data, pos, body_end, outp, op, total, window, &mut st) }?;
+                // decode_block rejects a block that would end past comp_lim,
+                // so its slack writes stay below comp_lim + SLACK
+                // SAFETY: outp has room for comp_lim + SLACK bytes and every
+                // byte below op has been written
+                let n = unsafe { decode_block(data, pos, body_end, outp, op, comp_lim.min(total), window, &mut st) }?;
                 op += n;
                 pos = body_end;
             }
@@ -114,10 +155,103 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
             break;
         }
     }
-    if op != total || pos != data.len() {
+    if op != total {
         return Err(Error::Corrupt("length mismatch"));
     }
-    // SAFETY: bytes 0..total have all been written (op == total)
+    Ok(pos)
+}
+
+/// An output pointer that worker threads share; each writes only its own
+/// segment (see decode_segmented).
+#[derive(Clone, Copy)]
+struct OutPtr(*mut u8);
+// SAFETY: the threads write disjoint ranges of the buffer (see below)
+unsafe impl Send for OutPtr {}
+unsafe impl Sync for OutPtr {}
+
+/// Segmented frame: `seg_log:u8`, then each segment's compressed size as a
+/// varint, then the segments. Segment k holds output bytes
+/// `k << seg_log ..` and is decoded on its own, so segments decode in
+/// parallel. Every segment but the last must keep its compressed blocks
+/// SLACK bytes clear of its end (the encoder ends it with a raw block), so
+/// no thread writes into another's segment.
+fn decode_segmented(data: &[u8], mut pos: usize, total: usize, window: usize, out: &mut Vec<u8>, threads: usize) -> Result<(), Error> {
+    let seg_log = *data.get(pos).ok_or(Error::Corrupt("segment header"))? as u32;
+    pos += 1;
+    if !(SEG_LOG_MIN..=SEG_LOG_MAX).contains(&seg_log) {
+        return Err(Error::Corrupt("segment size"));
+    }
+    let seg = 1usize << seg_log;
+    let nseg = total.div_ceil(seg).max(1);
+    // each segment costs at least one byte of size and two of block header
+    if nseg > data.len() {
+        return Err(Error::Corrupt("segment count"));
+    }
+    let mut spans = Vec::with_capacity(nseg);
+    let mut sizes = Vec::with_capacity(nseg);
+    for _ in 0..nseg {
+        sizes.push(read_varint(data, &mut pos)?);
+    }
+    for (k, &c) in sizes.iter().enumerate() {
+        let c = usize::try_from(c).map_err(|_| Error::Corrupt("segment size"))?;
+        let e = pos.checked_add(c).filter(|&e| e <= data.len()).ok_or(Error::Corrupt("segment size"))?;
+        let o = k * seg;
+        spans.push((pos, e, o, (total - o).min(seg)));
+        pos = e;
+    }
+    if pos != data.len() {
+        return Err(Error::Corrupt("length mismatch"));
+    }
+    reserve_out(out, total);
+    let base = OutPtr(out.as_mut_ptr());
+    let run = |k: usize| -> Result<(), Error> {
+        let (s, e, o, len) = spans[k];
+        let last = k + 1 == nseg;
+        // segments other than the last keep compressed blocks SLACK clear
+        // of their end; the last may use the buffer's own SLACK
+        let comp_lim = if last { len } else { len.saturating_sub(SLACK) };
+        let b = base;
+        // SAFETY: the buffer holds total + SLACK bytes; this segment is
+        // out[o..o + len] and, with comp_lim as above, its writes stay
+        // inside it (or inside the trailing SLACK for the last), so no two
+        // threads write the same byte
+        let end = unsafe { decode_body(&data[..e], s, b.0.add(o), len, comp_lim, window)? };
+        if end != e {
+            return Err(Error::Corrupt("segment length"));
+        }
+        Ok(())
+    };
+    let threads = threads.clamp(1, nseg);
+    if threads == 1 {
+        for k in 0..nseg {
+            run(k)?;
+        }
+    } else {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let next = AtomicUsize::new(0);
+        let err = std::sync::Mutex::new(None);
+        std::thread::scope(|sc| {
+            for _ in 0..threads {
+                sc.spawn(|| loop {
+                    let k = next.fetch_add(1, Ordering::Relaxed);
+                    if k >= nseg {
+                        break;
+                    }
+                    if let Err(e) = run(k) {
+                        // stop handing out segments
+                        next.store(nseg, Ordering::Relaxed);
+                        *err.lock().unwrap() = Some(e);
+                        break;
+                    }
+                });
+            }
+        });
+        if let Some(e) = err.into_inner().unwrap() {
+            return Err(e);
+        }
+    }
+    // SAFETY: every segment decoded without error wrote all of its bytes,
+    // and the segments cover 0..total
     unsafe { out.set_len(total) };
     Ok(())
 }
@@ -133,6 +267,9 @@ struct State {
     lit_tab: Option<DecTable>,
     tab: Box<SeqTab>,
     has_cmd: bool,
+    /// lengths of each sequence table as last sent in full (mode 0 or 4),
+    /// which a delta table (mode 4) is relative to
+    prev_lens: [Option<Vec<u8>>; 5],
     c_ll: Option<(Vec<Fused>, u32)>,
     c_ml: Option<(Vec<Fused>, u32)>,
     /// whether the offset table calls for the prefetch pipeline
@@ -183,13 +320,14 @@ fn esc_table(c: &Code, bases: &[(u32, u8)], add: u32) -> (Vec<Fused>, u32) {
     (v, c.max)
 }
 
-fn read_table(body: &[u8], pos: &mut usize, alpha: usize) -> Result<Option<Code>, Error> {
+fn read_table(body: &[u8], pos: &mut usize, alpha: usize, prev: &mut Option<Vec<u8>>) -> Result<Option<Code>, Error> {
     let mode = *body.get(*pos).ok_or(Error::Corrupt("table mode"))?;
     *pos += 1;
     match mode {
         0 => {
             let lens = huff::read_lengths(body, pos, alpha)?;
             let max = huff::check_lengths(&lens)?;
+            *prev = Some(lens.clone());
             Ok(Some(Code { lens, max }))
         }
         1 => {
@@ -198,10 +336,26 @@ fn read_table(body: &[u8], pos: &mut usize, alpha: usize) -> Result<Option<Code>
             if s >= alpha {
                 return Err(Error::Corrupt("table symbol"));
             }
+            *prev = None;
             Ok(Some(Code::single(s)))
         }
-        2 => Ok(Some(Code::single(0))),
+        2 => {
+            *prev = None;
+            Ok(Some(Code::single(0)))
+        }
         3 => Ok(None),
+        4 => {
+            // each length is the previous table's plus a delta, mod 12
+            let dl = huff::read_lengths(body, pos, alpha)?;
+            let p = prev.as_ref().ok_or(Error::Corrupt("delta table without a base"))?;
+            if p.len() != alpha {
+                return Err(Error::Corrupt("delta table base"));
+            }
+            let lens: Vec<u8> = p.iter().zip(&dl).map(|(&a, &b)| (a + b) % 12).collect();
+            let max = huff::check_lengths(&lens)?;
+            *prev = Some(lens.clone());
+            Ok(Some(Code { lens, max }))
+        }
         _ => Err(Error::Corrupt("table mode")),
     }
 }
@@ -367,7 +521,7 @@ unsafe fn seqs_base<const SUB: bool, const PF: bool, const AL: bool>(r: &mut Seq
 /// # Safety
 /// The tables, literals and streams in `r` must be valid for the block, the
 /// streams padded with PAD readable bytes, the literal buffer must hold
-/// BLOCK_MAX + 32 bytes, and `outp` must have SLACK bytes of room past
+/// the block's raw size + 32 bytes, and `outp` must have SLACK bytes of room past
 /// `block_end` with everything below `op` written.
 ///
 /// Literal positions are not checked per sequence: `lp` never exceeds the
@@ -630,6 +784,11 @@ unsafe fn decode_block_impl<const BMI: bool>(data: &[u8], start: usize, end: usi
         return Err(Error::Corrupt("block raw size"));
     }
     let block_end = op0 + raw_size;
+    // the literal buffer holds the block's literals plus SLACK bytes that
+    // wild copies may read
+    if st.lits.len() < raw_size + SLACK {
+        st.lits.resize(raw_size + SLACK, 0);
+    }
     // literals
     let lmode = *body.get(pos).ok_or(Error::Corrupt("lit mode"))?;
     pos += 1;
@@ -675,7 +834,7 @@ unsafe fn decode_block_impl<const BMI: bool>(data: &[u8], start: usize, end: usi
         // tables: cmd, offset and align are expanded to a fixed 2^11 entries
         // in one arena, so the hot loop indexes them with a constant mask off
         // one base pointer; the rarely used ll/ml escape tables stay as is.
-        if let Some(c) = read_table(body, &mut pos, seq::CMD_ALPHA)? {
+        if let Some(c) = read_table(body, &mut pos, seq::CMD_ALPHA, &mut st.prev_lens[0])? {
             huff::fill_table(&c.lens, c.max, &mut st.tab.cmd[..], |sym, len| {
                 let (lb, le) = seq::LL_CLASS.get(sym >> 4).copied().unwrap_or((0xff, 0));
                 let (mb, me) = seq::ML_CLASS.get(sym & 15).copied().unwrap_or((0xff, 0));
@@ -687,15 +846,15 @@ unsafe fn decode_block_impl<const BMI: bool>(data: &[u8], start: usize, end: usi
         if !st.has_cmd {
             return Err(Error::Corrupt("repeated table missing"));
         }
-        if let Some(c) = read_table(body, &mut pos, seq::LL_ALPHA)? {
+        if let Some(c) = read_table(body, &mut pos, seq::LL_ALPHA, &mut st.prev_lens[1])? {
             st.c_ll = Some(esc_table(&c, &st.ll_base, 0));
         }
         let (fll, ll_bits) = st.c_ll.as_ref().ok_or(Error::Corrupt("repeated table missing"))?;
-        if let Some(c) = read_table(body, &mut pos, seq::ML_ALPHA)? {
+        if let Some(c) = read_table(body, &mut pos, seq::ML_ALPHA, &mut st.prev_lens[2])? {
             st.c_ml = Some(esc_table(&c, &st.ml_base, MIN_MATCH));
         }
         let (fml, ml_bits) = st.c_ml.as_ref().ok_or(Error::Corrupt("repeated table missing"))?;
-        if let Some(c) = read_table(body, &mut pos, seq::OF_ALPHA)? {
+        if let Some(c) = read_table(body, &mut pos, seq::OF_ALPHA, &mut st.prev_lens[3])? {
             // prefetch pipeline only pays when many matches reach far back:
             // weigh each far code by its share of the table
             let mut far = 0usize;
@@ -711,7 +870,7 @@ unsafe fn decode_block_impl<const BMI: bool>(data: &[u8], start: usize, end: usi
         let pf = st.of_pf.ok_or(Error::Corrupt("repeated table missing"))?;
         // an empty align table means offsets carry their low bits raw
         let tal_empty = body.get(pos) == Some(&2);
-        if let Some(c) = read_table(body, &mut pos, 16)? {
+        if let Some(c) = read_table(body, &mut pos, 16, &mut st.prev_lens[4])? {
             huff::fill_table(&c.lens, c.max, &mut st.tab.al[..], |sym, len| sym as u16 | (len as u16) << 8);
             st.al = Some(!tal_empty);
         }
@@ -789,42 +948,3 @@ unsafe fn decode_block_impl<const BMI: bool>(data: &[u8], start: usize, end: usi
     Ok(raw_size)
 }
 
-/// Asks Linux to back a large output buffer with 2 MiB pages where the
-/// system allows it (transparent huge pages in "madvise" mode, the default
-/// on many distributions). A fresh buffer is otherwise filled one 4 KiB
-/// page fault at a time, which costs a large share of the decode time for
-/// big outputs. Only a hint: any error is ignored and nothing else changes.
-#[inline]
-fn hint_huge_pages(p: *mut u8, len: usize) {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    {
-        const MIN: usize = 8 << 20;
-        const HUGE: usize = 2 << 20;
-        if len < MIN {
-            return;
-        }
-        let start = (p as usize + HUGE - 1) & !(HUGE - 1);
-        let end = (p as usize + len) & !(HUGE - 1);
-        if end <= start {
-            return;
-        }
-        const SYS_MADVISE: usize = 28;
-        const MADV_HUGEPAGE: usize = 14;
-        // SAFETY: madvise only changes how the kernel backs these pages,
-        // which lie inside the buffer we own; it reads or writes no memory
-        unsafe {
-            core::arch::asm!(
-                "syscall",
-                inlateout("rax") SYS_MADVISE => _,
-                in("rdi") start,
-                in("rsi") end - start,
-                in("rdx") MADV_HUGEPAGE,
-                lateout("rcx") _,
-                lateout("r11") _,
-                options(nostack),
-            );
-        }
-    }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-    let _ = (p, len);
-}

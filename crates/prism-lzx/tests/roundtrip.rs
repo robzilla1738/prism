@@ -67,3 +67,84 @@ fn rejects_garbage() {
         let _ = decompress(&c[..cut]);
     }
 }
+
+#[test]
+fn segmented_roundtrip() {
+    use prism_lzx::{compress_segmented, decompress_into_mt, Params};
+    let mut cases = samples();
+    // sizes around segment boundaries (segments of 128 KiB below)
+    let mut s = 0x9e37_79b9_7f4a_7c15u64;
+    for n in [131_072usize, 131_073, 131_072 * 3 - 1, 131_072 * 3, 131_072 * 3 + 64, 131_072 * 2 + 65] {
+        let mut t = Vec::with_capacity(n);
+        while t.len() < n {
+            if t.len() > 64 && rng(&mut s) % 2 == 0 {
+                let d = 1 + (rng(&mut s) as usize % t.len().min(200_000));
+                for _ in 0..(4 + rng(&mut s) % 100) {
+                    if t.len() == n {
+                        break;
+                    }
+                    let b = t[t.len() - d];
+                    t.push(b);
+                }
+            } else {
+                t.push((rng(&mut s) % 7) as u8);
+            }
+        }
+        cases.push(t);
+    }
+    for d in &cases {
+        for level in [1, 3, 5, 9, 13] {
+            let p = Params::for_level(level, d.len());
+            for threads in [1, 3] {
+                let c = compress_segmented(d, p, 17, threads);
+                for dt in [1, 2, 4] {
+                    let mut out = Vec::new();
+                    decompress_into_mt(&c, &mut out, dt).unwrap();
+                    assert!(out == *d, "len {} level {level} threads {threads}/{dt}", d.len());
+                }
+                // the single-threaded entry point decodes it too
+                assert!(decompress(&c).unwrap() == *d);
+                // and truncations are rejected, not mis-decoded
+                for cut in [1usize, 7, c.len() / 2] {
+                    if cut < c.len() {
+                        let mut out = Vec::new();
+                        assert!(decompress_into_mt(&c[..c.len() - cut], &mut out, 3).is_err());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Highly repetitive records with small changes: chunks code to a few
+/// hundred bytes each, so the encoder merges them into blocks larger than
+/// a chunk, and tables are sent as deltas.
+#[test]
+fn merged_blocks_roundtrip() {
+    let mut s = 0x9e37_79b9_7f4a_7c15u64;
+    let mut d = Vec::new();
+    let mut id = 1000u64;
+    while d.len() < 2_500_000 {
+        id += 1 + rng(&mut s) % 3;
+        let rec = format!(
+            "{{\n  \"id\": {},\n  \"name\": null,\n  \"logo\": \"/images/{:08X}\",\n  \"prices\": [{{\"amount\": {}, \"zone\": {}}}],\n  \"tags\": [\"a\", \"b\"]\n}},\n",
+            id,
+            id * 3,
+            (rng(&mut s) % 8) * 250,
+            rng(&mut s) % 3
+        );
+        d.extend_from_slice(rec.as_bytes());
+    }
+    for level in [1, 3, 5, 9, 12, 13, 19] {
+        let c = compress(&d, level);
+        assert!(c.len() * 6 < d.len(), "level {level}: {} bytes", c.len());
+        assert_eq!(decompress(&c).unwrap(), d, "level {level}");
+        let m = prism_lzx::compress_mt(&d, level, 3);
+        let mut out = Vec::new();
+        prism_lzx::decompress_into_mt(&m, &mut out, 2).unwrap();
+        assert_eq!(out, d, "segmented level {level}");
+        for cut in [c.len() / 3, c.len() - 1] {
+            assert!(decompress(&c[..cut]).is_err());
+        }
+    }
+}
