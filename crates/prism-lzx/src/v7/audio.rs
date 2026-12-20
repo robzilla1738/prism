@@ -10,6 +10,8 @@ const BLOCK_FRAMES: usize = 4096;
 const MAX_CHANNELS: usize = 8;
 const MAX_HEADER_OR_TRAILER: usize = 16 << 20;
 
+const CH_HDR_RLE_FLAG: u8 = 0x80;
+
 const VER_V1: u8 = 0x00;
 const VER_V2_LPC: u8 = 0x10;
 const VER_V2_FAST: u8 = 0x20;
@@ -57,7 +59,9 @@ impl AudioLayout {
             return None;
         }
         if &data[0..4] == b"RIFF" && &data[8..12] == b"WAVE" {
-            Self::wav(data)
+            Self::wav_endian(data, false)
+        } else if &data[0..4] == b"RIFX" && &data[8..12] == b"WAVE" {
+            Self::wav_endian(data, true)
         } else if &data[0..4] == b"FORM" && &data[8..12] == b"AIFF" {
             Self::aiff(data)
         } else if &data[0..4] == b".snd" {
@@ -67,38 +71,56 @@ impl AudioLayout {
         }
     }
 
-    fn wav(data: &[u8]) -> Option<Self> {
+    fn wav_endian(data: &[u8], be: bool) -> Option<Self> {
         let mut pos = 12usize;
         let mut fmt_info: Option<(usize, u8)> = None;
         let mut data_span: Option<(usize, usize)> = None;
         let mut chunks = 0usize;
+        let ru16 = |o: usize| -> u16 {
+            if be {
+                u16::from_be_bytes([data[o], data[o + 1]])
+            } else {
+                u16::from_le_bytes([data[o], data[o + 1]])
+            }
+        };
+        let ru32 = |o: usize| -> u32 {
+            let b: [u8; 4] = data[o..o + 4].try_into().unwrap();
+            if be { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) }
+        };
+        let mut guid_pcm_be = KSDATAFORMAT_SUBTYPE_PCM;
+        guid_pcm_be[0..4].reverse();
+        guid_pcm_be[4..6].reverse();
+        guid_pcm_be[6..8].reverse();
         while pos + 8 <= data.len() && chunks < 1024 {
             chunks += 1;
             let id = &data[pos..pos + 4];
-            let sz = u32::from_le_bytes(data[pos + 4..pos + 8].try_into().unwrap()) as usize;
+            let sz = ru32(pos + 4) as usize;
             let body_start = pos + 8;
             let body_end = body_start.checked_add(sz)?;
             if body_end > data.len() {
                 return None;
             }
             if id == b"fmt " && sz >= 16 {
-                let tag = u16::from_le_bytes([data[body_start], data[body_start + 1]]);
-                let ch = u16::from_le_bytes([data[body_start + 2], data[body_start + 3]]) as usize;
-                let block_align =
-                    u16::from_le_bytes([data[body_start + 12], data[body_start + 13]]) as usize;
-                let bps = u16::from_le_bytes([data[body_start + 14], data[body_start + 15]]);
+                let tag = ru16(body_start);
+                let ch = ru16(body_start + 2) as usize;
+                let block_align = ru16(body_start + 12) as usize;
+                let bps = ru16(body_start + 14);
                 let is_pcm = tag == 1
                     || (tag == 0xFFFE
                         && sz >= 40
-                        && data[body_start + 24..body_start + 40] == KSDATAFORMAT_SUBTYPE_PCM);
+                        && (data[body_start + 24..body_start + 40] == KSDATAFORMAT_SUBTYPE_PCM
+                            || (be && data[body_start + 24..body_start + 40] == guid_pcm_be)));
                 if !is_pcm || ch == 0 || ch > MAX_CHANNELS {
                     return None;
                 }
-                let fmt = match bps {
-                    8 => PCM_U8,
-                    16 => PCM_I16_LE,
-                    24 => PCM_I24_LE,
-                    32 => PCM_I32_LE,
+                let fmt = match (bps, be) {
+                    (8, _) => PCM_U8,
+                    (16, false) => PCM_I16_LE,
+                    (16, true) => PCM_I16_BE,
+                    (24, false) => PCM_I24_LE,
+                    (24, true) => PCM_I24_BE,
+                    (32, false) => PCM_I32_LE,
+                    (32, true) => PCM_I32_BE,
                     _ => return None,
                 };
                 if block_align != ch * (bps as usize / 8) {
@@ -2489,17 +2511,15 @@ fn encode_fast_v4_pfor(input: &[u8], l: &AudioLayout) -> Option<Vec<u8>> {
         frame_off += count;
     }
 
-    let mut out = Vec::with_capacity(bs.len() + l.data_start + trailer.len() + 32);
-    out.push(l.fmt | VER_V4_PFOR);
-    out.push(ch as u8);
-    write_varint(&mut out, l.frames as u64);
-    write_varint(&mut out, l.data_start as u64);
-    out.extend_from_slice(&input[..l.data_start]);
-    write_varint(&mut out, trailer.len() as u64);
-    out.extend_from_slice(trailer);
-    write_varint(&mut out, bs.len() as u64);
-    out.extend_from_slice(&bs);
-    (out.len() < input.len()).then_some(out)
+    write_audio_envelope(
+        l.fmt | VER_V4_PFOR,
+        ch,
+        l.frames,
+        &input[..l.data_start],
+        trailer,
+        &bs,
+        input.len(),
+    )
 }
 
 #[allow(dead_code)]
@@ -2645,6 +2665,151 @@ fn write_i32_sample(v: i32, fmt: u8, dst: &mut [u8]) -> Result<(), String> {
     Ok(())
 }
 
+// ---------- header/trailer zero-RLE & exact-period bailout ----------
+
+/// Zero/literal PackBits-style RLE for WAV FLLR/padding chunks:
+/// tag 0..=127 => (tag + 1) literal bytes; tag 128..=255 => (tag - 126) zero bytes (2..=129).
+fn zero_rle_encode(src: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(src.len().min(512));
+    let mut i = 0usize;
+    while i < src.len() {
+        if src[i] == 0 {
+            let mut j = i;
+            while j < src.len() && src[j] == 0 && j - i < 129 {
+                j += 1;
+            }
+            let zlen = j - i;
+            if zlen >= 2 {
+                out.push((zlen as u8) + 126);
+                i = j;
+                continue;
+            }
+        }
+        let lit_start = i;
+        while i < src.len() && i - lit_start < 128 {
+            if i + 1 < src.len() && src[i] == 0 && src[i + 1] == 0 {
+                break;
+            }
+            i += 1;
+        }
+        let llen = i - lit_start;
+        out.push((llen - 1) as u8);
+        out.extend_from_slice(&src[lit_start..i]);
+    }
+    out
+}
+
+fn zero_rle_decode(src: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(expected_len);
+    let mut p = 0usize;
+    while p < src.len() {
+        let tag = src[p];
+        p += 1;
+        if tag < 128 {
+            let n = tag as usize + 1;
+            let s = take_slice(src, &mut p, n)?;
+            if out.len().checked_add(n).is_none_or(|e| e > expected_len) {
+                return Err("audio rle lit overflow".to_string());
+            }
+            out.extend_from_slice(s);
+        } else {
+            let n = tag as usize - 126;
+            if out.len().checked_add(n).is_none_or(|e| e > expected_len) {
+                return Err("audio rle zero overflow".to_string());
+            }
+            out.resize(out.len() + n, 0);
+        }
+    }
+    if out.len() != expected_len {
+        return Err("audio rle len mismatch".to_string());
+    }
+    Ok(out)
+}
+
+fn write_audio_envelope(tag: u8, ch: usize, frames: usize, hdr: &[u8], trailer: &[u8], bs: &[u8], raw_len: usize) -> Option<Vec<u8>> {
+    let try_rle = hdr.len() >= 128 || trailer.len() >= 128;
+    let (use_rle, h_rle, t_rle) = if try_rle {
+        let hr = zero_rle_encode(hdr);
+        let tr = zero_rle_encode(trailer);
+        if hr.len() + tr.len() + 16 < hdr.len() + trailer.len() {
+            (true, hr, tr)
+        } else {
+            (false, Vec::new(), Vec::new())
+        }
+    } else {
+        (false, Vec::new(), Vec::new())
+    };
+    let mut out = Vec::with_capacity(bs.len() + if use_rle { h_rle.len() + t_rle.len() } else { hdr.len() + trailer.len() } + 40);
+    out.push(tag);
+    out.push((ch as u8) | if use_rle { CH_HDR_RLE_FLAG } else { 0 });
+    write_varint(&mut out, frames as u64);
+    write_varint(&mut out, hdr.len() as u64);
+    if use_rle {
+        write_varint(&mut out, h_rle.len() as u64);
+        out.extend_from_slice(&h_rle);
+    } else {
+        out.extend_from_slice(hdr);
+    }
+    write_varint(&mut out, trailer.len() as u64);
+    if use_rle {
+        write_varint(&mut out, t_rle.len() as u64);
+        out.extend_from_slice(&t_rle);
+    } else {
+        out.extend_from_slice(trailer);
+    }
+    write_varint(&mut out, bs.len() as u64);
+    out.extend_from_slice(bs);
+    (out.len() < raw_len).then_some(out)
+}
+
+/// Detects exact multi-byte frame periodicity (e.g., synthesized test tones repeating verbatim
+/// every N frames like 44.1 kHz / 1 kHz => lag=441) so LZ/BWT handles them instead of LPC/PFor.
+fn has_exact_period(input: &[u8], l: &AudioLayout) -> bool {
+    let fb = l.channels * l.bytes_per_sample;
+    if fb < 2 || fb > 8 || l.frames < 128 {
+        return false;
+    }
+    let sample_frames = l.frames.min(4096);
+    let mut seen = [u16::MAX; 512];
+    let mut matches = 0usize;
+    let mut best_cnt = 0usize;
+    let mut cand_lag = 0usize;
+    let mut cand_cnt = 0usize;
+    for i in 0..sample_frames {
+        let off = l.data_start + i * fb;
+        let sl = &input[off..off + fb];
+        let mut h = 0x811c_9dc5u32;
+        for &b in sl {
+            h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+        }
+        let slot = (h >> 23) as usize;
+        let prev = seen[slot];
+        seen[slot] = i as u16;
+        if prev != u16::MAX {
+            let p = prev as usize;
+            let lag = i - p;
+            if (8..=2048).contains(&lag) && &input[l.data_start + p * fb..][..fb] == sl {
+                // Skip exact silence runs.
+                if sl.iter().any(|&b| b != 0) {
+                    matches += 1;
+                    if lag == cand_lag {
+                        cand_cnt += 1;
+                    } else if cand_cnt == 0 {
+                        cand_lag = lag;
+                        cand_cnt = 1;
+                    } else {
+                        cand_cnt -= 1;
+                    }
+                    if cand_cnt > best_cnt {
+                        best_cnt = cand_cnt;
+                    }
+                }
+            }
+        }
+    }
+    matches * 100 >= sample_frames * 20 && best_cnt >= 32
+}
+
 // ---------- public API ----------
 
 pub fn probe(input: &[u8]) -> bool {
@@ -2660,7 +2825,14 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
         return None;
     }
     if level <= 5 && matches!(l.fmt, PCM_I16_LE | PCM_I24_LE) && matches!(l.channels, 1 | 2) {
-        return encode_fast_v4_pfor(input, &l);
+        let res = encode_fast_v4_pfor(input, &l)?;
+        if res.len() * 100 > input.len() * 50 && has_exact_period(input, &l) {
+            return None;
+        }
+        return Some(res);
+    }
+    if l.bytes_per_sample >= 3 && has_exact_period(input, &l) {
+        return None;
     }
     let use_lpc = level >= 6;
     let ch = l.channels;
@@ -2758,17 +2930,15 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     }
 
     let bs = bw.finish();
-    let mut out = Vec::with_capacity(bs.len() + l.data_start + trailer.len() + 32);
-    out.push(l.fmt | if use_lpc { VER_V2_LPC } else { VER_V1 });
-    out.push(ch as u8);
-    write_varint(&mut out, l.frames as u64);
-    write_varint(&mut out, l.data_start as u64);
-    out.extend_from_slice(&input[..l.data_start]);
-    write_varint(&mut out, trailer.len() as u64);
-    out.extend_from_slice(trailer);
-    write_varint(&mut out, bs.len() as u64);
-    out.extend_from_slice(&bs);
-    (out.len() < input.len()).then_some(out)
+    write_audio_envelope(
+        l.fmt | if use_lpc { VER_V2_LPC } else { VER_V1 },
+        ch,
+        l.frames,
+        &input[..l.data_start],
+        trailer,
+        &bs,
+        input.len(),
+    )
 }
 
 pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
@@ -2780,8 +2950,10 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
     pos += 1;
     let ver = tag & VER_MASK;
     let fmt = tag & 0x0F;
-    let ch = payload[pos] as usize;
+    let ch_raw = payload[pos];
     pos += 1;
+    let hdr_rle = (ch_raw & CH_HDR_RLE_FLAG) != 0;
+    let ch = (ch_raw & !CH_HDR_RLE_FLAG) as usize;
     if !matches!(ver, VER_V1 | VER_V2_LPC | VER_V2_FAST | VER_V4_PFOR)
         || fmt > PCM_I32_BE
         || ch == 0
@@ -2801,12 +2973,28 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
     if hdr_len > MAX_HEADER_OR_TRAILER {
         return Err("audio header bounds".to_string());
     }
-    let hdr = take_slice(payload, &mut pos, hdr_len)?;
+    let hdr_owned: Vec<u8>;
+    let hdr: &[u8] = if hdr_rle {
+        let hrl = read_len(payload, &mut pos)?;
+        let hs = take_slice(payload, &mut pos, hrl)?;
+        hdr_owned = zero_rle_decode(hs, hdr_len)?;
+        &hdr_owned
+    } else {
+        take_slice(payload, &mut pos, hdr_len)?
+    };
     let trailer_len = read_len(payload, &mut pos)?;
     if trailer_len > MAX_HEADER_OR_TRAILER {
         return Err("audio trailer bounds".to_string());
     }
-    let trailer = take_slice(payload, &mut pos, trailer_len)?;
+    let tr_owned: Vec<u8>;
+    let trailer: &[u8] = if hdr_rle {
+        let trl = read_len(payload, &mut pos)?;
+        let ts = take_slice(payload, &mut pos, trl)?;
+        tr_owned = zero_rle_decode(ts, trailer_len)?;
+        &tr_owned
+    } else {
+        take_slice(payload, &mut pos, trailer_len)?
+    };
     let frame_bytes = ch.checked_mul(bps).ok_or_else(|| "frame bytes overflow".to_string())?;
     let data_bytes = frames
         .checked_mul(frame_bytes)

@@ -11,7 +11,7 @@ This document is the single entry point for all Prism binary formats. Compatibil
 | `PZS\x01` default stream | [`docs/STREAMS.md`](STREAMS.md) | CRC32 (IEEE) | Preview |
 | `PZS\x03–v6` legacy frames | [`crates/prism-lzx/src/`](../crates/prism-lzx/src) (`lib`, `text`, `table`, `raster`) | None (verify externally) | Experimental / legacy |
 | **`PZS\x07` unified stream** | This document + [`crates/prism-lzx/src/v7/frame.rs`](../crates/prism-lzx/src/v7/frame.rs) | Optional CRC32C footer (`HAS_CHECKSUM`, default ON) | Active development |
-| `PV7P\x01` / `PVSC\x01` Vault | [`crates/prism-vault/src/v7_pack.rs`](../crates/prism-vault/src/v7_pack.rs), `stat_cache.rs` | CRC32C on pack/cache records | Active development |
+| `PV7P\x01` / `PVSC\x01` / `PVM3` / `PVAE\x01` Vault | [`crates/prism-vault/src/v7_pack.rs`](../crates/prism-vault/src/v7_pack.rs), `metadata_v3.rs`, `crypto.rs` | CRC32C + optional RFC 8439 ChaCha20-Poly1305 (`PVAE\x01`, `PVKM\x01` `vault.keymeta`, per-object AAD) | Active development |
 
 ## `PZS\x07` Frame Layout
 
@@ -51,12 +51,12 @@ Segmented payload (flags & SEGMENTED != 0):
 | `2` | `LzDense` | `raw_len:varint` + optimal-parse LZ + context-tANS payload | Yes |
 | `3` | `TableV2` | `raw_len:varint` + standalone typed columnar CSV/TSV payload (`MAX_COLUMNS=255`) | No |
 | `4` | `Records` | `raw_len:varint` + standalone schema-grouped JSONL/log payload | No |
-| `5` | `NumericVec` | `raw_len:varint` + standalone IEEE float/int array / ALP / `FMT_TENSOR = 0x90` (`PTN\x01`) payload | No |
-| `6` | `RasterV2` | `raw_len:varint` + standalone PGM/PPM/BMP payload (`MODE_FAST_UP=9`, `MODE_PNM16_FAST=10` + dense) | No |
-| `7` | `Audio` | `raw_len:varint` + standalone PCM WAV payload (`VER_V4_PFOR=0x40` L3 + LPC dense) | No |
-| `8` | `BcjLz` | `mode:u8` (`MODE_WASM_V2=5` at `L6+`) + `meta_len:varint` + `meta` + `inner_tid:u8` + inner LZ block | Inner only |
-| `9` | `TextV2Lz` | `mode:u8` + `meta_len:varint` + `meta` + `inner_tid:u8` + inner LZ block | Inner only |
-| `10` | `BwtCm` | `raw_len:varint` + `bwt_cm` **v5** payload (`WRAP_UTF8_CP`/`WRAP_REPAIR`, `BLK_LZRC=4`, 4-way alias `rANS`/`EMA16`; rejects v1–v4) | No |
+| `5` | `NumericVec` | `raw_len:varint` + standalone IEEE float/int array / ALP / `FMT_TENSOR = 0x90` (`PTN\x01`: `PLANE_TANS4F=3`, `PLANE_HUFF8=4`, `PLANE_PACK_PAL=5`) payload | No |
+| `6` | `RasterV2` | `raw_len:varint` + standalone PGM/PPM/BMP (incl. OS/2 `dib=12`, `BI_BITFIELDS` 32-bit)/PFM (`MODE_FAST_UP=9`, `MODE_PNM16_FAST=10`, `MODE_PFM=11` `submode=0|1`) | No |
+| `7` | `Audio` | `raw_len:varint` + standalone `RIFF`/`RIFX` PCM WAV (`VER_V4_PFOR=0x40` L3 + LPC dense; `CH_HDR_RLE_FLAG=0x80` header/trailer zero-RLE) | No |
+| `8` | `BcjLz` | `mode:u8` (`MODE_WASM_V2=5` at `L6+`; `INNER_BWT_FLAG=0x80` enables non-recursive `bwt_cm` inner stream on `mode==5` at `L9+`) + `meta_len:varint` + `meta` + inner payload | Inner only |
+| `9` | `TextV2Lz` | `mode:u8` + `meta_len:varint` + `meta` + inner LZ block (`INNER_BWT_FLAG` rejected) | Inner only |
+| `10` | `BwtCm` | `raw_len:varint` + `bwt_cm` **v5** payload (`WRAP_UTF8_CP`/`WRAP_REPAIR`, `BLK_LZRC=4` via BT4 + `LzrcPriceCache`, 4-way alias `rANS`/`EMA16`; rejects v1–v4) | No |
 | `15` | `Rle` | `raw_len:varint` + `byte:u8` | No |
 | `11..=14` | — | Unknown; decoders reject | — |
 
@@ -68,7 +68,7 @@ Segmented payload (flags & SEGMENTED != 0):
 - `DEFAULT_MAX_OUTPUT`: `1 GiB` convenience cap (`decompress_limited` and `V7Decoder::new_limited` accept caller-specified caps).
 - `MAX_SEGMENTS`: `65,536` maximum segments per `SEGMENTED` frame.
 - Trailing bytes after the end of a frame (or after CRC32C) are rejected by both slice (`decompress`) and streaming (`V7Decoder::ensure_eof`) decoders.
-- Wrapper tags (`BcjLz`, `TextV2Lz`) accept only non-recursive inner LZ block types via `decompress_inner_lz`.
+- Wrapper tags (`BcjLz`, `TextV2Lz`) accept only non-recursive inner LZ block types via `decompress_inner_lz`, plus non-recursive `bwt_cm::decompress` strictly when `tid == BcjLz && mode == (0x80 | 5)` with `t_len <= inner_cap`.
 - `table_v2` rejects chained `EqMask`/`Map` references (`"chained eq_mask/map reference rejected"`); `records` copies `CopyPrev` from `row_ranges` with monotonic bounds checks (rejecting direct re-dispatch with `"copy_prev dispatch"`).
 
 ### Compatibility & Determinism Rules

@@ -237,7 +237,168 @@ fn all_seed_frames() -> Vec<(&'static str, Vec<u8>, Vec<u8>)> {
     // Legacy empty input
     seeds.push(("empty_l3", router::compress(&[], 3), Vec::new()));
 
+    // Phase 9 synthetic seeds: RIFX BE WAV, periodic i32 WAV, FLLR zero-padded WAV,
+    // PFM float raster (submode=0/1), OS/2 dib=12 4-bit BMP, synthetic safetensors
+    // (PLANE_PACK_PAL / PLANE_HUFF8), and 48K random + repeated copy (DFast2 step cap + nseq==1).
+    let rifx_wav = make_rifx_wav(1024);
+    seeds.push(("rifx_wav_l3", router::compress(&rifx_wav, 3), rifx_wav.clone()));
+    seeds.push(("rifx_wav_l6", router::compress(&rifx_wav, 6), rifx_wav));
+
+    let fllr_wav = make_fllr_wav(512);
+    seeds.push(("fllr_wav_l3", router::compress(&fllr_wav, 3), fllr_wav));
+
+    let periodic_i32 = make_periodic_i32_wav(2048);
+    seeds.push(("periodic_i32_l3", router::compress(&periodic_i32, 3), periodic_i32));
+
+    let pfm_dedup = make_pfm_dedup(64, 32);
+    seeds.push(("pfm_dedup_l3", router::compress(&pfm_dedup, 3), pfm_dedup.clone()));
+    seeds.push(("pfm_dedup_l9", router::compress(&pfm_dedup, 9), pfm_dedup));
+
+    let os2_bmp4 = make_os2_bmp4(64, 32);
+    seeds.push(("os2_bmp4_l6", router::compress(&os2_bmp4, 6), os2_bmp4));
+
+    let st_f32 = make_safetensors_f32_pal(4096);
+    seeds.push(("safetensors_pal_l3", router::compress(&st_f32, 3), st_f32));
+
+    let mixed_copy = make_random_then_repeat();
+    seeds.push(("mixed_copy_l3", router::compress(&mixed_copy, 3), mixed_copy));
+
     seeds
+}
+
+fn make_rifx_wav(samples: usize) -> Vec<u8> {
+    let data_bytes = (samples * 4) as u32;
+    let mut v = Vec::with_capacity(44 + data_bytes as usize);
+    v.extend_from_slice(b"RIFX");
+    v.extend_from_slice(&(36 + data_bytes).to_be_bytes());
+    v.extend_from_slice(b"WAVEfmt ");
+    v.extend_from_slice(&16u32.to_be_bytes());
+    v.extend_from_slice(&1u16.to_be_bytes());
+    v.extend_from_slice(&2u16.to_be_bytes());
+    v.extend_from_slice(&44100u32.to_be_bytes());
+    v.extend_from_slice(&(44100u32 * 4).to_be_bytes());
+    v.extend_from_slice(&4u16.to_be_bytes());
+    v.extend_from_slice(&16u16.to_be_bytes());
+    v.extend_from_slice(b"data");
+    v.extend_from_slice(&data_bytes.to_be_bytes());
+    for i in 0..samples {
+        let t = i as f64 * 0.04;
+        v.extend_from_slice(&((t.sin() * 9000.0) as i16).to_be_bytes());
+        v.extend_from_slice(&((t.cos() * 8500.0) as i16).to_be_bytes());
+    }
+    v
+}
+
+fn make_fllr_wav(samples: usize) -> Vec<u8> {
+    let fllr_sz = 512u32;
+    let data_bytes = (samples * 2) as u32;
+    let mut v = Vec::with_capacity(52 + fllr_sz as usize + data_bytes as usize);
+    v.extend_from_slice(b"RIFF");
+    v.extend_from_slice(&(44 + fllr_sz + data_bytes).to_le_bytes());
+    v.extend_from_slice(b"WAVEfmt ");
+    v.extend_from_slice(&16u32.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&44100u32.to_le_bytes());
+    v.extend_from_slice(&(44100u32 * 2).to_le_bytes());
+    v.extend_from_slice(&2u16.to_le_bytes());
+    v.extend_from_slice(&16u16.to_le_bytes());
+    v.extend_from_slice(b"FLLR");
+    v.extend_from_slice(&fllr_sz.to_le_bytes());
+    v.resize(v.len() + fllr_sz as usize, 0);
+    v.extend_from_slice(b"data");
+    v.extend_from_slice(&data_bytes.to_le_bytes());
+    for i in 0..samples {
+        v.extend_from_slice(&(((i as f64 * 0.05).sin() * 10000.0) as i16).to_le_bytes());
+    }
+    v
+}
+
+fn make_periodic_i32_wav(samples: usize) -> Vec<u8> {
+    let data_bytes = (samples * 4) as u32;
+    let mut v = Vec::with_capacity(44 + data_bytes as usize);
+    v.extend_from_slice(b"RIFF");
+    v.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    v.extend_from_slice(b"WAVEfmt ");
+    v.extend_from_slice(&16u32.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&44100u32.to_le_bytes());
+    v.extend_from_slice(&(44100u32 * 4).to_le_bytes());
+    v.extend_from_slice(&4u16.to_le_bytes());
+    v.extend_from_slice(&32u16.to_le_bytes());
+    v.extend_from_slice(b"data");
+    v.extend_from_slice(&data_bytes.to_le_bytes());
+    for i in 0..samples {
+        let s = (((i % 64) as f64 * std::f64::consts::TAU / 64.0).sin() * 1_000_000.0) as i32;
+        v.extend_from_slice(&s.to_le_bytes());
+    }
+    v
+}
+
+fn make_pfm_dedup(w: usize, h: usize) -> Vec<u8> {
+    let mut v = format!("Pf\n{w} {h}\n-1.0\n").into_bytes();
+    for y in 0..h {
+        let row_val = ((y % 4) as f32) * 0.25 + 0.1;
+        for x in 0..w {
+            let px = if x % 8 == 0 { row_val + 0.5 } else { row_val };
+            v.extend_from_slice(&px.to_le_bytes());
+        }
+    }
+    v
+}
+
+fn make_os2_bmp4(w: usize, h: usize) -> Vec<u8> {
+    let stride = ((w + 1) / 2 + 3) & !3;
+    let start = 26u32 + 48; // OS/2 header + 16*3 RGB palette
+    let fsz = start + (stride * h) as u32;
+    let mut v = vec![0u8; fsz as usize];
+    v[..2].copy_from_slice(b"BM");
+    v[2..6].copy_from_slice(&fsz.to_le_bytes());
+    v[10..14].copy_from_slice(&start.to_le_bytes());
+    v[14..18].copy_from_slice(&12u32.to_le_bytes());
+    v[18..20].copy_from_slice(&(w as u16).to_le_bytes());
+    v[20..22].copy_from_slice(&(h as u16).to_le_bytes());
+    v[22..24].copy_from_slice(&1u16.to_le_bytes());
+    v[24..26].copy_from_slice(&4u16.to_le_bytes());
+    for y in 0..h {
+        for x in 0..stride {
+            v[start as usize + y * stride + x] = (((x + y) & 0x0F) << 4 | ((x ^ y) & 0x0F)) as u8;
+        }
+    }
+    v
+}
+
+fn make_safetensors_f32_pal(count: usize) -> Vec<u8> {
+    let nbytes = count * 4;
+    let hdr = format!(r#"{{"w":{{"dtype":"F32","shape":[{count}],"data_offsets":[0,{nbytes}]}}}}"#);
+    let mut v = Vec::with_capacity(8 + hdr.len() + nbytes);
+    v.extend_from_slice(&(hdr.len() as u64).to_le_bytes());
+    v.extend_from_slice(hdr.as_bytes());
+    let mut rng = Rng(0x7361_6665_5439_0001);
+    for i in 0..count {
+        // Low-cardinality p0={0,1}, p1={0,64,128,192}, skewed exponents (exercises PACK_PAL + HUFF8).
+        let b0 = (i & 1) as u8;
+        let b1 = ((i >> 1) & 3) as u8 * 64;
+        let b2 = (rng.next_u64() as u8) & 0x7F;
+        let b3 = if (i & 7) == 0 { 0x3E } else { 0x3F };
+        v.extend_from_slice(&[b0, b1, b2, b3]);
+    }
+    v
+}
+
+fn make_random_then_repeat() -> Vec<u8> {
+    let mut rng = Rng(0xD457_0002_CAFE_BABE);
+    let mut v = vec![0u8; 48 * 1024];
+    rng.fill_bytes(&mut v);
+    let mut blk = vec![0u8; 4096];
+    for (i, b) in blk.iter_mut().enumerate() {
+        *b = (i.wrapping_mul(31) ^ (i >> 3)) as u8;
+    }
+    for _ in 0..8 {
+        v.extend_from_slice(&blk);
+    }
+    v
 }
 
 #[test]
@@ -400,6 +561,24 @@ fn crafted_bombs_varints_and_direct_module_rejection() {
     inner.extend_from_slice(&[0, 0, TransformId::BcjLz as u8, 0x10, 0, 0]);
     frame::write_block(&mut nested_bcj, TransformId::BcjLz, true, &inner);
     cases.push(nested_bcj);
+
+    // Invalid INNER_BWT_FLAG (0x80) on TextV2Lz and non-WASM_V2 BcjLz mode.
+    for (tid, mode) in [
+        (TransformId::TextV2Lz, 0x80u8),
+        (TransformId::BcjLz, 0x81u8),
+        (TransformId::BcjLz, 0x84u8),
+    ] {
+        let mut body = Vec::new();
+        frame::write_varint(&mut body, 64);
+        body.push(mode);
+        frame::write_varint(&mut body, 0);
+        frame::write_varint(&mut body, 4);
+        body.extend_from_slice(&[64, 0, 0, 0]);
+        let mut f = Vec::new();
+        frame::write_header(&mut f, 0, 18, None);
+        frame::write_block(&mut f, tid, true, &body);
+        cases.push(f);
+    }
 
     // Invalid SEGMENTED counts (0, MAX_SEGMENTS + 1, u64::MAX)
     for seg_cnt in [0u64, (frame::MAX_SEGMENTS as u64) + 1, u64::MAX] {

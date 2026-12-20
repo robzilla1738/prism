@@ -647,33 +647,63 @@ pub(crate) fn materialize_pvm3_base(
 // Generic CRC32C-framed append-only WAL helper
 // ---------------------------------------------------------------------------
 
-fn append_wal_record(path: &Path, magic: &[u8; 8], payload: &[u8], do_sync: bool) -> Result<u64> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+fn append_wal_record_mode(
+    path: &Path,
+    magic: &[u8; 8],
+    payload: &[u8],
+    mode: Option<crate::crypto::DurabilityMode>,
+) -> Result<u64> {
     let len = u32::try_from(payload.len())
         .map_err(|_| VaultError::InvalidManifest("WAL record exceeds u32".to_string()))?;
     let crc = crc32c(payload);
-    let existed = path.exists();
-    let mut f = OpenOptions::new().create(true).append(true).open(path)?;
+    let mut f = match OpenOptions::new().create(true).append(true).open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            OpenOptions::new().create(true).append(true).open(path)?
+        }
+        Err(e) => return Err(e.into()),
+    };
     let cur_len = f.metadata()?.len();
-    let mut buf = Vec::with_capacity(if cur_len == 0 { 8 } else { 0 } + 4 + payload.len() + 4);
-    if cur_len == 0 {
+    let created = cur_len == 0;
+    let mut buf = Vec::with_capacity(if created { 8 } else { 0 } + 4 + payload.len() + 4);
+    if created {
         buf.extend_from_slice(magic);
     }
     buf.extend_from_slice(&len.to_le_bytes());
     buf.extend_from_slice(payload);
     buf.extend_from_slice(&crc.to_le_bytes());
     f.write_all(&buf)?;
-    if do_sync {
-        f.sync_all()?;
-        if !existed {
-            if let Some(parent) = path.parent() {
-                sync_dir(parent);
+    match mode {
+        Some(crate::crypto::DurabilityMode::FullFsync) => {
+            f.sync_all()?;
+            if created {
+                if let Some(parent) = path.parent() {
+                    sync_dir(parent);
+                }
             }
         }
+        Some(crate::crypto::DurabilityMode::SyncData) => {
+            f.sync_data()?;
+        }
+        None => {}
     }
     Ok(cur_len + buf.len() as u64)
+}
+
+fn append_wal_record(path: &Path, magic: &[u8; 8], payload: &[u8], do_sync: bool) -> Result<u64> {
+    append_wal_record_mode(
+        path,
+        magic,
+        payload,
+        if do_sync {
+            Some(crate::crypto::DurabilityMode::FullFsync)
+        } else {
+            None
+        },
+    )
 }
 
 /// Read all valid CRC32C-verified records from a WAL file. Returns
@@ -1020,10 +1050,19 @@ pub(crate) fn decode_commit_record(payload: &[u8]) -> std::result::Result<Commit
     })
 }
 
-/// Persist one atomic transaction record in `commit.wal` with a single `sync_all()`.
-pub(crate) fn append_commit_wal(vault_root: &Path, rec: &CommitRecord) -> Result<u64> {
+/// Persist one atomic transaction record in `commit.wal` with a single barrier.
+pub(crate) fn append_commit_wal_mode(
+    vault_root: &Path,
+    rec: &CommitRecord,
+    durability: crate::crypto::DurabilityMode,
+) -> Result<u64> {
     let payload = encode_commit_record(rec)?;
-    append_wal_record(&commit_wal_path(vault_root), COMMIT_WAL_MAGIC, &payload, true)
+    append_wal_record_mode(
+        &commit_wal_path(vault_root),
+        COMMIT_WAL_MAGIC,
+        &payload,
+        Some(durability),
+    )
 }
 
 pub(crate) fn write_torn_commit_wal(vault_root: &Path, rec: &CommitRecord) -> Result<()> {
@@ -1094,17 +1133,22 @@ pub(crate) fn materialize_commit_record(vault_root: &Path, rec: &CommitRecord) -
 /// `commit.wal` has already been durably synced, or for strictly-derived caches).
 pub(crate) fn write_fast_atomic(dest: &Path, bytes: &[u8], tag: &str) -> Result<()> {
     let parent = dest.parent().unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)?;
     let name = dest
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "file".to_string());
     let tmp = parent.join(format!("{name}.tmp-{}-{tag}", std::process::id()));
-    {
-        let mut f = File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.flush()?;
-    }
+    let mut f = match File::create(&tmp) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(parent)?;
+            File::create(&tmp)?
+        }
+        Err(e) => return Err(e.into()),
+    };
+    f.write_all(bytes)?;
+    f.flush()?;
+    drop(f);
     fs::rename(&tmp, dest)?;
     Ok(())
 }
@@ -1202,14 +1246,18 @@ pub(crate) fn recover_commit_wal(vault_root: &Path) -> Result<bool> {
     };
 
     for rec in &decoded_records[start_idx..] {
-        // Guard against replaying a record whose manifest bytes fail id integrity.
-        let plain_man = match unwrap_pvm3(rec.manifest_bytes.clone()) {
-            Ok(b) => b,
-            Err(_) => break,
-        };
-        let recomputed_id = crate::manifest::compute_snapshot_id(&rec.parent_id, &plain_man);
-        if recomputed_id != rec.snapshot_id {
-            break;
+        // Guard against replaying a record whose manifest bytes fail id integrity
+        // (for PVAE-encrypted manifests, skip the plaintext id check during unkeyed open;
+        // authentication + id check happen on load_manifest_any_depth with the key).
+        if !crate::crypto::is_encrypted(&rec.manifest_bytes) {
+            let plain_man = match unwrap_pvm3(rec.manifest_bytes.clone()) {
+                Ok(b) => b,
+                Err(_) => break,
+            };
+            let recomputed_id = crate::manifest::compute_snapshot_id(&rec.parent_id, &plain_man);
+            if recomputed_id != rec.snapshot_id {
+                break;
+            }
         }
         materialize_commit_record(vault_root, rec)?;
         replayed = true;

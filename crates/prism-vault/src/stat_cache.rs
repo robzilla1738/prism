@@ -106,6 +106,10 @@ impl StatCache {
         self.entries.insert(rel_path, entry);
     }
 
+    pub(crate) fn remove(&mut self, rel_path: &str) {
+        self.entries.remove(rel_path);
+    }
+
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.entries.len()

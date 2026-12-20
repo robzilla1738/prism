@@ -398,7 +398,12 @@ pub fn route_streaming_chunk(
             }
         }
     }
-    let user_level = opts.level;
+    let user_level = match opts.level {
+        15 => 7,
+        17 => 8,
+        19 => 9,
+        l => l,
+    };
     if raster_v2::probe(chunk) {
         if let Some(p) = raster_v2::compress(chunk, user_level) {
             if let Some(b) = pack_standalone(chunk.len(), &p) {
@@ -428,7 +433,7 @@ pub fn route_streaming_chunk(
                 bcj::forward(chunk, m)
             };
             if let Some((transformed, meta)) = fwd {
-                if let Some(wrapped) = wrap_inner_block(m, chunk, &transformed, &meta, opts) {
+                if let Some(wrapped) = wrap_inner_block(TransformId::BcjLz, m, chunk, &transformed, &meta, opts, user_level) {
                     return StreamChunkAction::Block(TransformId::BcjLz, wrapped);
                 }
             }
@@ -452,7 +457,7 @@ pub fn route_streaming_chunk(
         if let Some(m) = text_v2::probe(chunk) {
             if let Some((transformed, meta)) = text_v2::forward(chunk, m) {
                 if transformed.len() <= chunk.len() {
-                    if let Some(wrapped) = wrap_inner_block(m, chunk, &transformed, &meta, opts) {
+                    if let Some(wrapped) = wrap_inner_block(TransformId::TextV2Lz, m, chunk, &transformed, &meta, opts, user_level) {
                         return StreamChunkAction::Block(TransformId::TextV2Lz, wrapped);
                     }
                 }
@@ -480,7 +485,7 @@ pub fn route_streaming_chunk(
         if let Some(m) = text_v2::probe(chunk) {
             if let Some((transformed, meta)) = text_v2::forward(chunk, m) {
                 if transformed.len() <= chunk.len() {
-                    if let Some(wrapped) = wrap_inner_block(m, chunk, &transformed, &meta, opts) {
+                    if let Some(wrapped) = wrap_inner_block(TransformId::TextV2Lz, m, chunk, &transformed, &meta, opts, user_level) {
                         return StreamChunkAction::Block(TransformId::TextV2Lz, wrapped);
                     }
                 }
@@ -508,22 +513,51 @@ fn pack_standalone(raw_len: usize, payload: &[u8]) -> Option<Vec<u8>> {
     if body.len() < raw_len { Some(body) } else { None }
 }
 
+const INNER_BWT_FLAG: u8 = 0x80;
+const BCJ_MODE_WASM_V2: u8 = 5;
+
 fn wrap_inner_block(
+    tid: TransformId,
     mode: u8,
     raw: &[u8],
     transformed: &[u8],
     meta: &[u8],
     opts: V7Options,
+    user_level: u8,
 ) -> Option<Vec<u8>> {
-    let inner_t = encode_inner_lz(transformed, opts);
+    let (inner_mode, inner_t) = encode_transform_inner(tid, mode, transformed, opts, user_level);
     let mut wrapped = Vec::with_capacity(inner_t.len() + meta.len() + 24);
     write_varint(&mut wrapped, raw.len() as u64);
-    wrapped.push(mode);
+    wrapped.push(inner_mode);
     write_varint(&mut wrapped, meta.len() as u64);
     wrapped.extend_from_slice(meta);
     write_varint(&mut wrapped, inner_t.len() as u64);
     wrapped.extend_from_slice(&inner_t);
     if wrapped.len() + 2 < raw.len() { Some(wrapped) } else { None }
+}
+
+fn encode_transform_inner(
+    tid: TransformId,
+    mode: u8,
+    transformed: &[u8],
+    opts: V7Options,
+    user_level: u8,
+) -> (u8, Vec<u8>) {
+    if tid == TransformId::BcjLz && mode == BCJ_MODE_WASM_V2 && opts.dense && user_level >= 9 {
+        if let Some(bwt_bytes) = bwt_cm::compress(transformed, user_level) {
+            let mut bwt_wrapped = Vec::with_capacity(bwt_bytes.len() + 10);
+            write_varint(&mut bwt_wrapped, transformed.len() as u64);
+            bwt_wrapped.extend_from_slice(&bwt_bytes);
+            if bwt_wrapped.len() < transformed.len() {
+                let inner_lz = encode_inner_lz(transformed, opts);
+                if bwt_wrapped.len() < inner_lz.len() {
+                    return (mode | INNER_BWT_FLAG, bwt_wrapped);
+                }
+                return (mode, inner_lz);
+            }
+        }
+    }
+    (mode, encode_inner_lz(transformed, opts))
 }
 
 fn compress_inner(input: &[u8], user_level: u8, checksum: bool) -> Vec<u8> {
@@ -592,7 +626,7 @@ fn compress_inner(input: &[u8], user_level: u8, checksum: bool) -> Vec<u8> {
                     bcj::forward(input, m)
                 };
                 if let Some((transformed, meta)) = fwd {
-                    emit_wrapped_or_raw(TransformId::BcjLz, m, input, &transformed, &meta, opts, &mut out);
+                    emit_wrapped_or_raw(TransformId::BcjLz, m, input, &transformed, &meta, opts, user_level, &mut out);
                     handled = true;
                 }
             }
@@ -600,7 +634,7 @@ fn compress_inner(input: &[u8], user_level: u8, checksum: bool) -> Vec<u8> {
         RouteDecision::TextV2Lz => {
             if let Some(m) = text_v2::probe(input) {
                 if let Some((transformed, meta)) = text_v2::forward(input, m) {
-                    emit_wrapped_or_raw(TransformId::TextV2Lz, m, input, &transformed, &meta, opts, &mut out);
+                    emit_wrapped_or_raw(TransformId::TextV2Lz, m, input, &transformed, &meta, opts, user_level, &mut out);
                     handled = true;
                 }
             }
@@ -632,6 +666,7 @@ fn compress_inner(input: &[u8], user_level: u8, checksum: bool) -> Vec<u8> {
                             &transformed,
                             &meta,
                             opts,
+                            user_level,
                             &mut out,
                         );
                         handled = true;
@@ -700,12 +735,13 @@ fn emit_wrapped_or_raw(
     transformed: &[u8],
     meta: &[u8],
     opts: V7Options,
+    user_level: u8,
     out: &mut Vec<u8>,
 ) {
-    let inner_t = encode_inner_lz(transformed, opts);
+    let (inner_mode, inner_t) = encode_transform_inner(tid, mode, transformed, opts, user_level);
     let mut wrapped = Vec::with_capacity(inner_t.len() + meta.len() + 24);
     write_varint(&mut wrapped, raw.len() as u64);
-    wrapped.push(mode);
+    wrapped.push(inner_mode);
     write_varint(&mut wrapped, meta.len() as u64);
     wrapped.extend_from_slice(meta);
     write_varint(&mut wrapped, inner_t.len() as u64);
@@ -784,7 +820,7 @@ pub fn decode_transform_block(
         TransformId::RasterV2 => raster_v2::decompress(&body[bp..], raw_len)?,
         TransformId::Audio => audio::decompress(&body[bp..], raw_len)?,
         TransformId::BcjLz | TransformId::TextV2Lz => {
-            let _mode = *body.get(bp).ok_or_else(|| "truncated transform mode".to_string())?;
+            let mode = *body.get(bp).ok_or_else(|| "truncated transform mode".to_string())?;
             bp += 1;
             let meta_len = usize::try_from(read_varint(body, &mut bp)?)
                 .map_err(|_| "transform meta_len overflow".to_string())?;
@@ -802,7 +838,20 @@ pub fn decode_transform_block(
                 .ok_or_else(|| "truncated transform inner frame".to_string())?;
             let inner = &body[bp..inner_end];
             let inner_cap = raw_len.saturating_mul(2).saturating_add(4096).min(DEFAULT_MAX_OUTPUT);
-            let transformed = decompress_inner_lz(inner, inner_cap)?;
+            let transformed = if (mode & INNER_BWT_FLAG) != 0 {
+                if tid != TransformId::BcjLz || (mode & !INNER_BWT_FLAG) != BCJ_MODE_WASM_V2 {
+                    return Err(format!("invalid bwt-wrapped transform mode {mode:#x}"));
+                }
+                let mut ip = 0usize;
+                let t_len = usize::try_from(read_varint(inner, &mut ip)?)
+                    .map_err(|_| "transform bwt len overflow".to_string())?;
+                if t_len > inner_cap {
+                    return Err("transform bwt len exceeds budget".to_string());
+                }
+                bwt_cm::decompress(&inner[ip..], t_len)?
+            } else {
+                decompress_inner_lz(inner, inner_cap)?
+            };
             match tid {
                 TransformId::BcjLz => bcj::inverse(&transformed, meta, raw_len)?,
                 TransformId::TextV2Lz => text_v2::inverse(&transformed, meta, raw_len)?,

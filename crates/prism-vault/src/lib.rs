@@ -64,6 +64,7 @@
 //!   retained; pack compaction/repacking is not yet implemented.
 
 pub mod cdc;
+pub mod crypto;
 mod delta;
 pub mod drive;
 mod index;
@@ -72,6 +73,7 @@ mod manifest;
 pub mod metadata_v3;
 mod peel;
 mod pins;
+pub mod session;
 mod similarity;
 mod stat_cache;
 mod stored;
@@ -90,6 +92,7 @@ use prism_archive::{
 use prism_isa::{hex_sha256, sha256, Sha256};
 
 pub use cdc::{CdcConfig, CDC_ALGO_ID, DEFAULT_AVG_CHUNK, DEFAULT_MAX_CHUNK, DEFAULT_MIN_CHUNK};
+pub use crypto::{DurabilityMode, VaultKey, DEFAULT_PBKDF2_ITERS};
 pub use drive::{
     DriveConfig, DriveEntry, DriveFaultPoint, DriveSpaceReport, EntryKind, PrismDrive,
     SparseExtent,
@@ -102,6 +105,7 @@ pub use inspector::{
 pub use manifest::{ChunkRef, FileRepr, ManifestV2, ManifestV2Entry};
 pub use metadata_v3::{FaultPoint, MetadataFormat};
 pub use pins::PinEntry;
+pub use session::VaultSession;
 pub use v7_pack::PackCodec;
 
 use index::{
@@ -294,8 +298,9 @@ pub struct DetailedGcReport {
     pub orphan_pack_bytes: u64,
 }
 
-/// Configuration for a [`Vault`] instance's v2 chunking and peeling behavior.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Configuration for a [`Vault`] instance's v2/v3 chunking, durability,
+/// encryption, and peeling behavior.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VaultConfig {
     pub cdc: CdcConfig,
     /// Attempt bit-exact container peeling before CDC chunking.
@@ -315,6 +320,10 @@ pub struct VaultConfig {
     /// Override manifest/WAL metadata format. `None` picks `LegacyTextV2` for
     /// `LegacyPzm` and `BinaryDeltaV3` for `V7Auto`/`V7Ultra`.
     pub metadata_format: Option<MetadataFormat>,
+    /// Commit durability barrier (`FullFsync` = hardware `F_FULLFSYNC` by default).
+    pub durability: DurabilityMode,
+    /// Optional RFC 8439 ChaCha20-Poly1305 key protecting packs & manifests.
+    pub encryption_key: Option<VaultKey>,
 }
 
 impl Default for VaultConfig {
@@ -328,6 +337,8 @@ impl Default for VaultConfig {
             pack_codec: PackCodec::LegacyPzm,
             use_stat_cache: true,
             metadata_format: None,
+            durability: DurabilityMode::FullFsync,
+            encryption_key: None,
         }
     }
 }
@@ -575,10 +586,11 @@ struct PackReaderCache {
     /// Reconstructed chunks that are bases of delta chains (bounded memo).
     base_memo: HashMap<[u8; 32], Vec<u8>>,
     base_memo_bytes: usize,
+    encryption_key: Option<VaultKey>,
 }
 
 impl PackReaderCache {
-    fn new(packs_dir: PathBuf, max_open: usize) -> Self {
+    fn new_with_key(packs_dir: PathBuf, max_open: usize, encryption_key: Option<VaultKey>) -> Self {
         Self {
             packs_dir,
             readers: HashMap::new(),
@@ -588,6 +600,7 @@ impl PackReaderCache {
             cached_v7_bytes: 0,
             base_memo: HashMap::new(),
             base_memo_bytes: 0,
+            encryption_key,
         }
     }
 
@@ -617,34 +630,65 @@ impl PackReaderCache {
         if !p.exists() {
             return Err(VaultError::MissingPack(pack_id.to_string()));
         }
-        let (open_pack, map) = if v7_pack::is_v7_pack_path(&p) {
-            let reader = V7PackReader::open(&p).map_err(|err| {
-                VaultError::Pack(format!("opening v7 pack {pack_id}: {err}"))
-            })?;
-            let mut map = HashMap::with_capacity(reader.entries.len());
-            for (idx, fe) in reader.entries.iter().enumerate() {
-                if map.insert(fe.path.clone(), idx).is_some() {
-                    return Err(VaultError::Pack(format!(
-                        "duplicate path {:?} inside pack {pack_id}",
-                        fe.path
+        let (open_pack, map) = {
+            let mut prefix = [0u8; 8];
+            let has_magic = File::open(&p).and_then(|mut f| f.read_exact(&mut prefix)).is_ok();
+            if has_magic && &prefix == crypto::PVAE_MAGIC {
+                let key = self.encryption_key.as_ref().ok_or_else(|| {
+                    VaultError::ChecksumMismatch(format!(
+                        "pack {pack_id} is encrypted (PVAE); open vault with encryption_key"
+                    ))
+                })?;
+                let sealed = fs::read(&p)?;
+                let plain = crypto::open(key, &crypto::pack_aad(pack_id), &sealed)?;
+                if plain.len() >= 8 && &plain[..8] == v7_pack::V7_PACK_MAGIC {
+                    let reader = V7PackReader::from_bytes(&plain).map_err(|err| {
+                        VaultError::Pack(format!("opening encrypted v7 pack {pack_id}: {err}"))
+                    })?;
+                    let mut map = HashMap::with_capacity(reader.entries.len());
+                    for (idx, fe) in reader.entries.iter().enumerate() {
+                        if map.insert(fe.path.clone(), idx).is_some() {
+                            return Err(VaultError::Pack(format!(
+                                "duplicate path {:?} inside pack {pack_id}",
+                                fe.path
+                            )));
+                        }
+                    }
+                    (OpenPack::V7(reader), map)
+                } else {
+                    return Err(VaultError::Unsupported(format!(
+                        "unsupported encrypted legacy pack {pack_id}"
                     )));
                 }
-            }
-            (OpenPack::V7(reader), map)
-        } else {
-            let reader = StreamArchiveReader::open(&p).map_err(|err| {
-                VaultError::Pack(format!("opening pack {pack_id}: {err}"))
-            })?;
-            let mut map = HashMap::with_capacity(reader.index.files.len());
-            for (idx, fe) in reader.index.files.iter().enumerate() {
-                if map.insert(fe.path.clone(), idx).is_some() {
-                    return Err(VaultError::Pack(format!(
-                        "duplicate path {:?} inside pack {pack_id}",
-                        fe.path
-                    )));
+            } else if v7_pack::is_v7_pack_path(&p) {
+                let reader = V7PackReader::open(&p).map_err(|err| {
+                    VaultError::Pack(format!("opening v7 pack {pack_id}: {err}"))
+                })?;
+                let mut map = HashMap::with_capacity(reader.entries.len());
+                for (idx, fe) in reader.entries.iter().enumerate() {
+                    if map.insert(fe.path.clone(), idx).is_some() {
+                        return Err(VaultError::Pack(format!(
+                            "duplicate path {:?} inside pack {pack_id}",
+                            fe.path
+                        )));
+                    }
                 }
+                (OpenPack::V7(reader), map)
+            } else {
+                let reader = StreamArchiveReader::open(&p).map_err(|err| {
+                    VaultError::Pack(format!("opening pack {pack_id}: {err}"))
+                })?;
+                let mut map = HashMap::with_capacity(reader.index.files.len());
+                for (idx, fe) in reader.index.files.iter().enumerate() {
+                    if map.insert(fe.path.clone(), idx).is_some() {
+                        return Err(VaultError::Pack(format!(
+                            "duplicate path {:?} inside pack {pack_id}",
+                            fe.path
+                        )));
+                    }
+                }
+                (OpenPack::Pzm(reader), map)
             }
-            (OpenPack::Pzm(reader), map)
         };
         let added_bytes = open_pack.cached_v7_bytes();
         while !self.readers.is_empty()
@@ -819,7 +863,7 @@ fn entry_chunks_present(pe: &ManifestV2Entry, chunk_index: &ChunkIndex) -> bool 
 fn scan_tree_with_cache(
     src_dir: &Path,
     stat_cache: Option<&StatCache>,
-    parent_v2_by_path: &HashMap<String, ManifestV2Entry>,
+    parent_v2_by_path: &HashMap<&str, &ManifestV2Entry>,
     chunk_index: &ChunkIndex,
 ) -> Result<Vec<ScannedFile>> {
     if !src_dir.is_dir() {
@@ -831,12 +875,8 @@ fn scan_tree_with_cache(
     let mut found: Vec<(PathBuf, PathBuf, FileStatKey)> = Vec::new();
     let mut stack: Vec<PathBuf> = vec![src_dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let mut rd: Vec<PathBuf> = Vec::new();
         for ent in fs::read_dir(&dir)? {
-            rd.push(ent?.path());
-        }
-        rd.sort();
-        for p in rd {
+            let p = ent?.path();
             let meta = fs::symlink_metadata(&p)?;
             let ft = meta.file_type();
             if ft.is_symlink() {
@@ -860,10 +900,9 @@ fn scan_tree_with_cache(
             }
         }
     }
-    found.sort_by(|a, b| a.1.cmp(&b.1));
 
     let mut out = Vec::with_capacity(found.len());
-    let mut read_buf = vec![0u8; 256 * 1024];
+    let mut read_buf: Vec<u8> = Vec::new();
     for (abs, rel, stat) in found {
         let rel_utf8 = rel
             .to_str()
@@ -893,7 +932,9 @@ fn scan_tree_with_cache(
             .to_ascii_lowercase();
 
         if let Some(cache) = stat_cache {
-            if let (Some(ce), Some(pe)) = (cache.get(&rel_path), parent_v2_by_path.get(&rel_path)) {
+            if let (Some(ce), Some(pe)) =
+                (cache.get(&rel_path), parent_v2_by_path.get(rel_path.as_str()))
+            {
                 if ce.stat == stat
                     && pe.size == stat.size
                     && pe.sha256 == hex_sha256(&ce.file_sha256)
@@ -912,6 +953,10 @@ fn scan_tree_with_cache(
                     continue;
                 }
             }
+        }
+
+        if read_buf.is_empty() {
+            read_buf.resize(256 * 1024, 0);
         }
 
         let mut hasher = Sha256::new();
@@ -1241,6 +1286,72 @@ impl Vault {
         fs::create_dir_all(path.join("manifests"))?;
         fs::create_dir_all(path.join("packs"))?;
         fs::create_dir_all(path.join(index::INDEX_REL_DIR))?;
+        // Persist/verify vault key metadata BEFORE WAL replay so a missing or
+        // wrong key never mutates the vault directory.
+        let keymeta_path = path.join("vault.keymeta");
+        if keymeta_path.exists() {
+            let km = fs::read(&keymeta_path)?;
+            if km.len() != 64 || &km[..8] != b"PVKM\x01\0\0\0" {
+                return Err(VaultError::ChecksumMismatch(
+                    "corrupt vault.keymeta header".to_string(),
+                ));
+            }
+            let want_crc = u32::from_le_bytes(km[60..64].try_into().unwrap());
+            if prism_lzx::v7::crc32c(&km[..60]) != want_crc {
+                return Err(VaultError::ChecksumMismatch(
+                    "vault.keymeta CRC32C mismatch".to_string(),
+                ));
+            }
+            if km[9..12] != [0u8; 3] {
+                return Err(VaultError::ChecksumMismatch(
+                    "non-zero reserved bytes in vault.keymeta".to_string(),
+                ));
+            }
+            let mut salt = [0u8; 16];
+            salt.copy_from_slice(&km[12..28]);
+            let mut want_tag = [0u8; 32];
+            want_tag.copy_from_slice(&km[28..60]);
+            let key = config.encryption_key.as_ref().ok_or_else(|| {
+                VaultError::ChecksumMismatch(
+                    "vault is encrypted (vault.keymeta present); supply encryption_key".to_string(),
+                )
+            })?;
+            let got_tag = key.key_check_tag(&salt);
+            let mut diff = 0u8;
+            for i in 0..32 {
+                diff |= got_tag[i] ^ want_tag[i];
+            }
+            if diff != 0 {
+                return Err(VaultError::ChecksumMismatch(
+                    "wrong encryption key for vault (vault.keymeta check failed)".to_string(),
+                ));
+            }
+        } else if let Some(ref key) = config.encryption_key {
+            let has_existing_data = fs::read_dir(path.join("manifests"))?
+                .next()
+                .is_some()
+                || fs::read_dir(path.join("packs"))?.next().is_some()
+                || path.join("HEAD").exists()
+                || metadata_v3::commit_wal_path(path).exists();
+            if has_existing_data {
+                return Err(VaultError::Unsupported(
+                    "cannot enable encryption on an existing non-empty unencrypted vault"
+                        .to_string(),
+                ));
+            }
+            let mut salt = [0u8; 16];
+            crypto::fill_csprng(&mut salt)?;
+            let tag = key.key_check_tag(&salt);
+            let mut km = Vec::with_capacity(64);
+            km.extend_from_slice(b"PVKM\x01\0\0\0");
+            km.push(key.kdf_id());
+            km.extend_from_slice(&[0u8; 3]);
+            km.extend_from_slice(&salt);
+            km.extend_from_slice(&tag);
+            let crc = prism_lzx::v7::crc32c(&km);
+            km.extend_from_slice(&crc.to_le_bytes());
+            write_atomic(&keymeta_path, &km, "keymeta")?;
+        }
         if metadata_v3::commit_wal_path(path).exists() {
             let _ = metadata_v3::recover_commit_wal(path)?;
         }
@@ -1257,7 +1368,15 @@ impl Vault {
     }
 
     pub fn config(&self) -> VaultConfig {
-        self.config
+        self.config.clone()
+    }
+
+    fn open_pack_cache(&self) -> PackReaderCache {
+        PackReaderCache::new_with_key(
+            self.packs_dir(),
+            MAX_OPEN_PACK_READERS,
+            self.config.encryption_key.clone(),
+        )
     }
 
     fn manifests_dir(&self) -> PathBuf {
@@ -1303,7 +1422,7 @@ impl Vault {
         Ok((pm, len))
     }
 
-    fn load_manifest_any_depth(
+    pub(crate) fn load_manifest_any_depth(
         &self,
         id: &SnapshotId,
         depth: usize,
@@ -1314,14 +1433,24 @@ impl Vault {
             )));
         }
         let p = self.manifest_path(id);
-        let bytes = fs::read(&p).map_err(|e| {
+        let raw_bytes = fs::read(&p).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 VaultError::MissingSnapshot(id.to_string())
             } else {
                 VaultError::Io(e)
             }
         })?;
-        let len = bytes.len() as u64;
+        let len = raw_bytes.len() as u64;
+        let bytes = if crypto::is_encrypted(&raw_bytes) {
+            let key = self.config.encryption_key.as_ref().ok_or_else(|| {
+                VaultError::ChecksumMismatch(format!(
+                    "manifest {id} is encrypted (PVAE); supply encryption_key"
+                ))
+            })?;
+            crypto::open(key, &crypto::manifest_aad(id.as_str()), &raw_bytes)?
+        } else {
+            raw_bytes
+        };
         if metadata_v3::is_pvm3(&bytes) {
             let plain = metadata_v3::unwrap_pvm3(bytes)?;
             let hdr_parent = metadata_v3::parse_pvm3_header_parent(&plain)?;
@@ -1400,8 +1529,23 @@ impl Vault {
             if !is_hex64(stem) {
                 continue;
             }
-            let Ok(bytes) = fs::read(&p) else {
+            let Ok(raw_bytes) = fs::read(&p) else {
                 continue;
+            };
+            let bytes = if crypto::is_encrypted(&raw_bytes) {
+                let Some(key) = self.config.encryption_key.as_ref() else {
+                    continue;
+                };
+                let Ok(plain) = crypto::open(
+                    key,
+                    &crypto::manifest_aad(&stem.to_ascii_lowercase()),
+                    &raw_bytes,
+                ) else {
+                    continue;
+                };
+                plain
+            } else {
+                raw_bytes
             };
             if metadata_v3::is_pvm3(&bytes) {
                 if let Ok(plain) = metadata_v3::unwrap_pvm3(bytes) {
@@ -1440,19 +1584,40 @@ impl Vault {
     /// Recovers completely if `index/` was deleted or `chunks.idx` was corrupted.
     pub fn rebuild_index(&self) -> Result<RebuildStats> {
         let preferred = self.best_effort_retained_pack_ids();
-        let (_idx, stats) = rebuild_index_from_packs(&self.root, &preferred)?;
+        let (_idx, stats) = rebuild_index_from_packs(
+            &self.root,
+            &preferred,
+            self.config.encryption_key.as_ref(),
+        )?;
         Ok(stats)
+    }
+
+    /// Create a new immutable snapshot on top of HEAD, inspecting only the
+    /// listed changed relative paths when possible (falling back safely to a
+    /// full directory walk otherwise).
+    pub fn snapshot_paths(
+        &self,
+        src_dir: &Path,
+        changed_rel_paths: &[String],
+        label: &str,
+    ) -> Result<(SnapshotId, SnapshotCreateStats)> {
+        let mut sess = VaultSession::open(self)?;
+        sess.snapshot_changed(src_dir, changed_rel_paths, label)
     }
 
     /// Load `index/chunks.idx`. If the file is missing (e.g., deleted or
     /// opening a pre-v2 vault), rebuild it from `packs/*.pzm`. If the file
     /// exists but is corrupted, return [`VaultError::CorruptIndex`] loudly.
-    fn load_or_init_index(&self) -> Result<ChunkIndex> {
+    pub(crate) fn load_or_init_index(&self) -> Result<ChunkIndex> {
         match try_load_index(&self.root)? {
             Some(idx) => Ok(idx),
             None => {
                 let preferred = self.best_effort_retained_pack_ids();
-                let (idx, _) = rebuild_index_from_packs(&self.root, &preferred)?;
+                let (idx, _) = rebuild_index_from_packs(
+                    &self.root,
+                    &preferred,
+                    self.config.encryption_key.as_ref(),
+                )?;
                 Ok(idx)
             }
         }
@@ -1541,18 +1706,20 @@ impl Vault {
         let mut chunk_index = self.load_or_init_index()?;
         let index_existed = index::index_path(&self.root).exists();
 
-        // Whole-file fast reuse maps from a v2/v3 parent snapshot.
-        let mut parent_v2_by_hash: HashMap<String, ManifestV2Entry> = HashMap::new();
-        let mut parent_v2_by_path: HashMap<String, ManifestV2Entry> = HashMap::new();
+        // Zero-clone whole-file reuse maps from a v2/v3 parent snapshot.
+        let mut parent_v2_by_hash: HashMap<&str, &ManifestV2Entry> = HashMap::new();
+        let mut parent_v2_by_path: HashMap<&str, &ManifestV2Entry> = HashMap::new();
         if let Some(ParsedManifest::V2(pm)) = &parent_manifest {
+            parent_v2_by_path.reserve(pm.entries.len());
             for e in &pm.entries {
-                parent_v2_by_hash
-                    .entry(e.sha256.clone())
-                    .or_insert_with(|| e.clone());
-                parent_v2_by_path.insert(e.path.clone(), e.clone());
+                parent_v2_by_path.insert(e.path.as_str(), e);
             }
         }
-        let mut base_readers = PackReaderCache::new(self.packs_dir(), MAX_OPEN_PACK_READERS);
+        let mut base_readers = PackReaderCache::new_with_key(
+            self.packs_dir(),
+            MAX_OPEN_PACK_READERS,
+            self.config.encryption_key.clone(),
+        );
         let mut sim_index: Option<similarity::SimilarityIndex> = None;
         let mut sim_dirty = false;
         let root_ref = &self.root;
@@ -1615,9 +1782,17 @@ impl Vault {
             // Fast path: unchanged or renamed file from a v2 parent, provided
             // all its chunks (and recipe, if peeled) exist in the chunk index.
             let reuse_candidate = if f.stat_cache_hit {
-                parent_v2_by_path.get(&f.rel_path)
+                parent_v2_by_path.get(f.rel_path.as_str()).copied()
             } else {
-                parent_v2_by_hash.get(&file_hex)
+                if parent_v2_by_hash.is_empty() {
+                    if let Some(ParsedManifest::V2(pm)) = &parent_manifest {
+                        parent_v2_by_hash.reserve(pm.entries.len());
+                        for e in &pm.entries {
+                            parent_v2_by_hash.entry(e.sha256.as_str()).or_insert(e);
+                        }
+                    }
+                }
+                parent_v2_by_hash.get(file_hex.as_str()).copied()
             };
             if let Some(pe) = reuse_candidate {
                 if entry_chunks_present(pe, &chunk_index) {
@@ -1661,7 +1836,7 @@ impl Vault {
             // as delta bases for chunks that changed.
             let bases: Vec<DeltaBase> = if self.config.enable_delta {
                 parent_v2_by_path
-                    .get(&f.rel_path)
+                    .get(f.rel_path.as_str())
                     .map(|pe| load_delta_bases(pe, &chunk_index, &mut base_readers))
                     .unwrap_or_default()
             } else {
@@ -1923,7 +2098,35 @@ impl Vault {
         let reused_chunks = total_chunk_refs.saturating_sub(packed_chunks);
 
         // 1) Pack (possibly empty), sync, verify, and rename into packs/.
-        let pack_bytes_vec = match self.config.pack_codec {
+        let verify_pack_in_mem = |bytes: &[u8]| -> Result<()> {
+            let mut expected: HashMap<String, [u8; 32]> = HashMap::with_capacity(packed_chunks);
+            for (path, digest) in &pending.keys {
+                expected.insert(path.clone(), *digest);
+            }
+            let reader = V7PackReader::from_bytes(bytes)
+                .map_err(|e| VaultError::Pack(format!("new v7 pack does not open: {e}")))?;
+            reader.verify_all_hashes()?;
+            if reader.entries.len() != packed_chunks {
+                return Err(VaultError::Pack(format!(
+                    "new v7 pack entry count {} != expected {packed_chunks}",
+                    reader.entries.len()
+                )));
+            }
+            for fe in &reader.entries {
+                match expected.get(&fe.path) {
+                    Some(want) if *want == fe.sha256 => {}
+                    _ => {
+                        return Err(VaultError::Pack(format!(
+                            "packed v7 chunk {:?} hash mismatch against snapshot plan",
+                            fe.path
+                        )))
+                    }
+                }
+            }
+            Ok(())
+        };
+
+        let raw_pack_bytes_vec = match self.config.pack_codec {
             PackCodec::LegacyPzm => {
                 let (bytes, _pstats) = pack_files_to_vec_with_options(
                     &pending.inputs,
@@ -1938,8 +2141,21 @@ impl Vault {
                 bytes
             }
             codec @ (PackCodec::V7Auto | PackCodec::V7Ultra) => {
-                v7_pack::encode_pack(&pending.inputs, codec)?
+                let bytes = v7_pack::encode_pack(&pending.inputs, codec)?;
+                verify_pack_in_mem(&bytes)?;
+                bytes
             }
+        };
+        let pack_bytes_vec = match &self.config.encryption_key {
+            Some(key) if !matches!(self.config.pack_codec, PackCodec::LegacyPzm) => {
+                crypto::seal(key, &crypto::pack_aad(&pack_id), &raw_pack_bytes_vec)?
+            }
+            Some(_) => {
+                return Err(VaultError::Unsupported(
+                    "vault encryption requires V7Auto or V7Ultra pack codec".to_string(),
+                ))
+            }
+            None => raw_pack_bytes_vec,
         };
         let pack_bytes_len = pack_bytes_vec.len() as u64;
 
@@ -1957,7 +2173,7 @@ impl Vault {
             raw_files: raw_chunked_files,
             entries,
         };
-        let (snapshot_id, stored_manifest) = match meta_fmt {
+        let (snapshot_id, plain_manifest) = match meta_fmt {
             MetadataFormat::LegacyTextV2 => {
                 let manifest_bytes = serialize_manifest_v2(&manifest);
                 let sid = compute_snapshot_id(&parent_id, &manifest_bytes);
@@ -1975,6 +2191,12 @@ impl Vault {
                 let stored = metadata_v3::wrap_pvm3(bytes);
                 (sid, stored)
             }
+        };
+        let stored_manifest = match &self.config.encryption_key {
+            Some(key) => {
+                crypto::seal(key, &crypto::manifest_aad(snapshot_id.as_str()), &plain_manifest)?
+            }
+            None => plain_manifest,
         };
 
         let mut new_index_entries: Vec<([u8; 32], ChunkLoc)> =
@@ -2006,34 +2228,6 @@ impl Vault {
             }
         };
 
-        let verify_pack_in_mem = |bytes: &[u8]| -> Result<()> {
-            let mut expected: HashMap<String, [u8; 32]> = HashMap::with_capacity(packed_chunks);
-            for (path, digest) in &pending.keys {
-                expected.insert(path.clone(), *digest);
-            }
-            let reader = V7PackReader::from_bytes(bytes)
-                .map_err(|e| VaultError::Pack(format!("new v7 pack does not open: {e}")))?;
-            reader.verify_all_hashes()?;
-            if reader.entries.len() != packed_chunks {
-                return Err(VaultError::Pack(format!(
-                    "new v7 pack entry count {} != expected {packed_chunks}",
-                    reader.entries.len()
-                )));
-            }
-            for fe in &reader.entries {
-                match expected.get(&fe.path) {
-                    Some(want) if *want == fe.sha256 => {}
-                    _ => {
-                        return Err(VaultError::Pack(format!(
-                            "packed v7 chunk {:?} hash mismatch against snapshot plan",
-                            fe.path
-                        )))
-                    }
-                }
-            }
-            Ok(())
-        };
-
         let use_single_fsync_wal = meta_fmt == MetadataFormat::BinaryDeltaV3
             && index_existed
             && matches!(self.config.pack_codec, PackCodec::V7Auto | PackCodec::V7Ultra)
@@ -2041,8 +2235,6 @@ impl Vault {
                 <= metadata_v3::COMMIT_WAL_MAX_RECORD_BYTES;
 
         if use_single_fsync_wal {
-            // Verify pack completely in memory before hitting the commit journal.
-            verify_pack_in_mem(&pack_bytes_vec)?;
             let rec = metadata_v3::CommitRecord {
                 snapshot_id: snapshot_id.clone(),
                 parent_id: parent_id.clone(),
@@ -2059,8 +2251,12 @@ impl Vault {
                     "injected fault: TornCommitWalAppend",
                 )));
             }
-            // Single atomic commit sync_all() (F_FULLFSYNC on macOS).
-            let wal_total = metadata_v3::append_commit_wal(&self.root, &rec)?;
+            // Single atomic commit barrier (FullFsync or SyncData per config).
+            let wal_total = metadata_v3::append_commit_wal_mode(
+                &self.root,
+                &rec,
+                self.config.durability,
+            )?;
             injected(FaultPoint::AfterCommitWalSync, "AfterCommitWalSync")?;
 
             // Materialize immutable artifacts + derived WALs without extra fsyncs.
@@ -2206,7 +2402,7 @@ impl Vault {
                             }
                         }
                         PackCodec::V7Auto | PackCodec::V7Ultra => {
-                            verify_pack_in_mem(&pack_bytes_vec)?;
+                            // Already verified in memory immediately after encoding.
                         }
                     }
                     Ok(())
@@ -2441,7 +2637,7 @@ impl Vault {
 
         let result = (|| -> Result<usize> {
             fs::create_dir_all(&staging)?;
-            let mut readers = PackReaderCache::new(self.packs_dir(), MAX_OPEN_PACK_READERS);
+            let mut readers = self.open_pack_cache();
 
             match &parsed {
                 ParsedManifest::V1(m) => {
@@ -2527,7 +2723,7 @@ impl Vault {
 
         let mut packs_checked_set: HashSet<String> = HashSet::new();
         packs_checked_set.insert(own_pack);
-        let mut readers = PackReaderCache::new(self.packs_dir(), MAX_OPEN_PACK_READERS);
+        let mut readers = self.open_pack_cache();
         let mut checked = 0usize;
         let mut logical_bytes = 0u64;
 
@@ -2569,7 +2765,7 @@ impl Vault {
 
     fn load_logical_files(&self, id: &SnapshotId) -> Result<Vec<(ManifestEntry, Vec<u8>)>> {
         let (parsed, _) = self.load_manifest_any(id)?;
-        let mut readers = PackReaderCache::new(self.packs_dir(), MAX_OPEN_PACK_READERS);
+        let mut readers = self.open_pack_cache();
         let mut out = Vec::new();
         match &parsed {
             ParsedManifest::V1(m) => {
@@ -2598,7 +2794,7 @@ impl Vault {
     pub fn read_file(&self, id: &SnapshotId, rel_path: &str) -> Result<Vec<u8>> {
         safe_rel_path(rel_path)?;
         let (parsed, _) = self.load_manifest_any(id)?;
-        let mut readers = PackReaderCache::new(self.packs_dir(), MAX_OPEN_PACK_READERS);
+        let mut readers = self.open_pack_cache();
         match &parsed {
             ParsedManifest::V1(m) => {
                 let e = m
@@ -2637,7 +2833,7 @@ impl Vault {
     ) -> Result<Vec<u8>> {
         safe_rel_path(rel_path)?;
         let (parsed, _) = self.load_manifest_any(id)?;
-        let mut readers = PackReaderCache::new(self.packs_dir(), MAX_OPEN_PACK_READERS);
+        let mut readers = self.open_pack_cache();
         match &parsed {
             ParsedManifest::V2(m) => {
                 let e = m
@@ -3111,7 +3307,7 @@ impl Vault {
             .collect();
         to_repack.sort_by_key(|(d, _)| *d);
 
-        let mut readers = PackReaderCache::new(self.packs_dir(), MAX_OPEN_PACK_READERS);
+        let mut readers = self.open_pack_cache();
         let mut inputs = Vec::with_capacity(to_repack.len());
         let mut keys = Vec::with_capacity(to_repack.len());
         let mut new_locs = Vec::with_capacity(to_repack.len());
@@ -3141,15 +3337,19 @@ impl Vault {
             PackCodec::LegacyPzm => PackCodec::V7Auto,
             other => other,
         };
-        let pack_bytes = v7_pack::encode_pack(&inputs, compact_codec)?;
-        let (level, _) = compact_codec.v7_level_and_flags().unwrap_or((3, 0));
-        let new_pack_id = compute_pack_id_v7(&None, &keys, level);
-        let new_pack_dest = self.pack_path(&new_pack_id);
-        let tmp = write_temp_sibling(&new_pack_dest, &pack_bytes, "compact")?;
+        let raw_pack_bytes = v7_pack::encode_pack(&inputs, compact_codec)?;
         {
-            let r = V7PackReader::open(&tmp)?;
+            let r = V7PackReader::from_bytes(&raw_pack_bytes)?;
             r.verify_all_hashes()?;
         }
+        let (level, _) = compact_codec.v7_level_and_flags().unwrap_or((3, 0));
+        let new_pack_id = compute_pack_id_v7(&None, &keys, level);
+        let pack_bytes = match &self.config.encryption_key {
+            Some(key) => crypto::seal(key, &crypto::pack_aad(&new_pack_id), &raw_pack_bytes)?,
+            None => raw_pack_bytes,
+        };
+        let new_pack_dest = self.pack_path(&new_pack_id);
+        let tmp = write_temp_sibling(&new_pack_dest, &pack_bytes, "compact")?;
         publish_temp(&tmp, &new_pack_dest)?;
 
         // Update chunk index atomically to point repacked chunks at `new_pack_id`.
@@ -3169,7 +3369,7 @@ impl Vault {
         chunk_index = updated_idx;
         let _ = chunk_index;
 
-        let empty_stub = v7_pack::encode_pack(&[], compact_codec)?;
+        let raw_empty_stub = v7_pack::encode_pack(&[], compact_codec)?;
         let mut packs_removed = 0usize;
         let mut packs_stubbed = 0usize;
         let mut bytes_after = pack_bytes.len() as u64;
@@ -3181,9 +3381,13 @@ impl Vault {
             }
             let p = self.pack_path(&old_pid);
             if own_packs.contains(&old_pid) {
-                write_atomic(&p, &empty_stub, "stub")?;
+                let stub = match &self.config.encryption_key {
+                    Some(key) => crypto::seal(key, &crypto::pack_aad(&old_pid), &raw_empty_stub)?,
+                    None => raw_empty_stub.clone(),
+                };
+                write_atomic(&p, &stub, "stub")?;
                 packs_stubbed += 1;
-                bytes_after = bytes_after.saturating_add(empty_stub.len() as u64);
+                bytes_after = bytes_after.saturating_add(stub.len() as u64);
             } else {
                 let _ = fs::remove_file(&p);
                 packs_removed += 1;
@@ -3246,6 +3450,9 @@ impl Vault {
         let stat_cache_bytes = stat_cache::stat_cache_total_bytes(&self.root);
         let wal_bytes = metadata_v3::commit_wal_size(&self.root);
         let pins_bytes = pins_file_size(&self.root);
+        let keymeta_bytes = fs::metadata(self.root.join("vault.keymeta"))
+            .map(|m| m.len())
+            .unwrap_or(0);
         let head_bytes = fs::metadata(self.root.join("HEAD"))
             .map(|m| m.len())
             .unwrap_or(0);
@@ -3256,6 +3463,7 @@ impl Vault {
             .saturating_add(stat_cache_bytes)
             .saturating_add(wal_bytes)
             .saturating_add(pins_bytes)
+            .saturating_add(keymeta_bytes)
             .saturating_add(head_bytes);
 
         let mut total_logical_bytes = 0u64;

@@ -1961,7 +1961,8 @@ fn try_encode_relation(
     let cq3 = col.cell(input, q3);
     let c_q = c0.len() >= 2 && c0[0] == b'"' && c0[c0.len() - 1] == b'"';
     let c0_in = if c_q { &c0[1..c0.len() - 1] } else { c0 };
-    for src_idx in 0..idx {
+    let start_src = if level <= 3 { idx.saturating_sub(16) } else { 0 };
+    for src_idx in start_src..idx {
         let src = &cols[src_idx];
         if src.is_const() || is_derived_col[src_idx] {
             continue;
@@ -2208,7 +2209,7 @@ fn encode_raw_or_best_inner(
         }
     }
     if !best.is_empty() {
-        if allow_split && best.len() > 1024 {
+        if allow_split && level >= 5 && best.len() > 1024 {
             let mut split = Vec::new();
             if try_encode_split_col(input, col, level, sc, &mut split) && split.len() < best.len() {
                 out.extend_from_slice(&split);

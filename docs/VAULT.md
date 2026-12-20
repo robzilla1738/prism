@@ -1,22 +1,27 @@
 # Prism Vault & Prism Inspector
 
-> **Status (Phase 8B.2):** Pure Rust (`#![forbid(unsafe_code)]`, zero external
+> **Status (Phase 9B.2):** Pure Rust (`#![forbid(unsafe_code)]`, zero external
 > crates), backward-compatible with all prior `PRISM_VAULT_MANIFEST_V1`,
 > `PRISM_VAULT_MANIFEST_V2` (`PVZ\x01`), `PZM\x01`, `PV7P\x01`, `PVCI\x01`,
-> `PVDL\x01`, and `PVSC\x01` formats. Clean uncontended Phase 8B.2 measurements
+> `PVDL\x01`, `PVSC\x01`, and `PVM3\x01` formats. Clean uncontended measurements
 > are archived in
-> [`lab/realworld/v7_bench/evidence/phase8/vault/`](../lab/realworld/v7_bench/evidence/phase8/vault/).
+> [`lab/realworld/v7_bench/evidence/phase8/vault/`](../lab/realworld/v7_bench/evidence/phase8/vault/)
+> and
+> [`lab/realworld/v7_bench/evidence/phase9/vault/`](../lab/realworld/v7_bench/evidence/phase9/vault/).
 
 ## 1. Architecture & On-Disk Layout
 
 ```text
 vault_dir/
   HEAD                          # current snapshot id (64-char hex + '\n')
+  vault.keymeta                 # optional 64 B PVKM\x01 key-check metadata (present iff encrypted; CRC32C)
   pins.manifest                 # durable legal holds / GC roots
   commit.wal                    # PVCJ\x01 single-inode atomic commit journal (auto-checkpointed at 64 KiB)
   manifests/<snapshot-id>.manifest
-                                # V1 text, V2 text (PVZ\x01), or V3 binary Base/Delta (PVM3\x01 / PV3Z\x01)
-  packs/<pack-id>.pzm           # immutable PZM\x01 or PV7P\x01 (PZS\x07) content-addressed chunk packs
+                                # V1 text, V2 text (PVZ\x01), or V3 binary Base/Delta (PVM3\x01 / PV3Z\x01),
+                                # optionally wrapped in PVAE\x01 (RFC 8439 ChaCha20-Poly1305)
+  packs/<pack-id>.pzm           # immutable PZM\x01 or PV7P\x01 (PZS\x07) content-addressed chunk packs,
+                                # optionally wrapped in PVAE\x01 (requires V7Auto or V7Ultra)
   index/
     chunks.idx                  # PVCI\x01 rebuildable chunk location index (CRC32 + SHA-256)
     chunks.wal                  # PVCW\x01 append-only chunk location delta WAL (compacts at 64 KiB / 256 entries)
@@ -71,7 +76,62 @@ vault_dir/
 5. **Zero Excluded Metadata**
    - `VaultStats::physical_bytes` sums `packs + manifests + chunks.idx +
      chunks.wal + stat_cache.bin + stat_cache.wal + sim.idx + commit.wal +
-     pins.manifest + HEAD`.
+     pins.manifest + vault.keymeta + HEAD`.
+
+### Key Phase 9A Upgrades
+
+1. **Optional Authenticated Encryption (`PVAE\x01` / `PVKM\x01`, `crates/prism-vault/src/crypto.rs`)**
+   - Pure-safe RFC 8439 ChaCha20-Poly1305 AEAD & PBKDF2-HMAC-SHA256 reusing
+     `prism_isa::crypto` directly (zero duplicated crypto primitives,
+     `#![forbid(unsafe_code)]`, zero external crates).
+   - Wire header (28 B LE): `magic[8]=PVAE\x01\0\0\0`, `kdf_id[1]`
+     (`0=raw`, `1=PBKDF2`), `flags=0`, `reserved[2]=0`, `nonce[12]` (96-bit OS
+     CSPRNG from `/dev/urandom`, failing closed), `ct_len: u32 LE`, followed by
+     `ciphertext || poly1305_tag[16]`.
+   - Binds the full 28 B header plus object identity in AAD:
+     `b"PV-PACK-V1\0" || pack_id` for packs and `b"PV-MAN-V1\0" || snapshot_id`
+     for manifests. Swapping ciphertexts across packs/snapshots, flipping any
+     byte in header/nonce/ciphertext/tag, truncating/extending blobs, or
+     opening with a missing/wrong key fails loudly before returning plaintext.
+   - `vault.keymeta` (`PVKM\x01\0\0\0`, 64 B, CRC32C-protected) rejects non-zero
+     reserved bytes (`km[9..12] != [0; 3]`), refuses to enable encryption on an
+     existing non-empty/HEAD/WAL unencrypted vault, stores a random 16-byte salt
+     and HMAC-SHA256 key-check tag, and is verified **before**
+     `recover_commit_wal` so wrong/missing keys never mutate the vault.
+   - `VaultKey` uses constant-time `PartialEq`, redacted `Debug`, and
+     best-effort safe-Rust `Drop` zeroization (`std::hint::black_box`). Note:
+     safe Rust cannot guarantee the compiler never leaves copies in temporary
+     stack/register frames; decrypted plaintext buffers are also not mlocked.
+   - Plaintext packs are verified in memory and then sealed **before** entering
+     `commit.wal` (zero plaintext leak in WAL). Works end-to-end across
+     `init`, `snapshot`, `--changed`, `list`, `stats`, `verify`, `restore`,
+     `restore-file`, `pin`, `unpin`, `pins`, `gc`, `compact` (seals repacked
+     packs & 36 B empty stubs with per-`pack_id` AAD), and `rebuild-index`.
+   - Verified against official RFC 8439 test vectors: Sec. 2.3.2 ChaCha20
+     block, Sec. 2.5.2 Poly1305 MAC, Sec. 2.8.2 AEAD seal/open, every-byte-flip
+     tamper loop, AAD-swap, wrong-key, truncation/trailing, and 256-nonce
+     uniqueness.
+2. **Resident `VaultSession`, `--changed` / `--changed-paths`, and `DurabilityMode` (`crates/prism-vault/src/session.rs`)**
+   - `VaultSession<'a>` caches the parent entry table, `ChunkIndex`,
+     `StatCache`, and incremental chunk refcounts in memory for **`O(changed)`**
+     updates (zero full-tree walk, zero parent-table clone, zero full-table
+     chunk re-hash). Mutates `ChunkIndex` only after the WAL commit barrier
+     succeeds; falls back cleanly to a full reconciled snapshot on invalid
+     path, directory/symlink/special file, missing parent/index, `PVM3` depth
+     cap (`32`), or pack `> COMMIT_WAL_MAX_RECORD_BYTES`.
+   - `DurabilityMode::{FullFsync, SyncData}` (`--sync-data` on CLI) separates
+     hardware write-cache flush (`File::sync_all()`) from data-barrier flush
+     (`File::sync_data()`). **Honest macOS note:** on macOS, Rust std's
+     `File::sync_data()` still invokes `fcntl(F_FULLFSYNC)` (`4.04 ms` med vs
+     `sync_all()` `4.11 ms` med, measured directly on this Mac). Because
+     `prism-vault` keeps `#![forbid(unsafe_code)]` crate-wide (zero `extern "C"`
+     FFI), `SyncData` delegates to `File::sync_data()` — using `fdatasync()` on
+     Linux while remaining bound by `F_FULLFSYNC` (~4 ms) on macOS.
+   - `Vault::create_snapshot_with_fault` now uses zero-clone `&str` parent maps
+     (building `parent_v2_by_hash` lazily on stat-cache miss), removes the
+     redundant unencrypted pack clone, skips unnecessary directory sorting /
+     256 KiB read buffer alloc on cache hits, and `metadata_v3` skips
+     redundant `create_dir_all`/`exists` syscalls on hot appends.
 
 ## 2. Phase 8B.2 Uncontended Benchmark (`lab/realworld/v7_bench/vault_bench.py`)
 
@@ -110,22 +170,66 @@ Breakdown:
   watcher/index (avoiding full-tree `lstat`) and POSIX `fsync` mode are needed
   to cross `<15 ms` / `<2 ms` on large working trees.
 
-## 3. Crash-Recovery & Integrity Verification
+## 2A. Phase 9B.2 Uncontended Benchmark (`lab/realworld/v7_bench/vault_bench.py`)
+
+Workload: 15 commits (`dd12725 .. a42bc4b`), `83,762,645 B` (`79.88 MiB`) total
+logical, `14,861,994 B` incremental bytes changed. Platform: macOS 27.2.1 arm64,
+`target/w-verifier/release/prism`, zero competing `rustc`/`cargo` builds (load
+`3.17 → 4.43`; `restic`/`borg`/`kopia` not installed). Full raw JSON & log:
+[`lab/realworld/v7_bench/evidence/phase9/vault/`](../lab/realworld/v7_bench/evidence/phase9/vault/).
+
+| Mode | Total Physical (ALL meta) | Packs Only | StAmp | WrAmp | Med Inc ms | 1-File ms (CLI full) | Noop ms | Restore ms | RSS | Verified |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `prism vault` (legacy PZM, no-cache) | 2,965,463 B | 2,374,143 B | 0.24× | 0.14× | 262.5 | 186.0 | 181.2 | 399.8 | 62.0 MiB | 15/15 |
+| `prism vault --v7` (`PVM3+WAL`) | 3,003,922 B | 2,681,852 B | 0.25× | 0.13× | **174.8** | 40.4 | 32.7 | **353.8** | **34.1 MiB** | 15/15 |
+| `prism vault --v7` (`PVAE` encrypted) | 3,005,335 B | 2,682,512 B | 0.25× | 0.13× | 185.4 | 52.8 | 34.2 | 362.3 | 35.5 MiB | 15/15 |
+| **`prism vault --ultra` (`PVM3+WAL`)** | **2,488,551 B** | **2,143,822 B** | **0.20×** | **0.10×** | 249.0 | **39.3** | **28.0** | 364.3 | 146.1 MiB | 15/15 |
+| `git gc` (total `.git/`) | 2,982,003 B | 2,849,440 B | 0.24× | 0.19× | 250.6 | 74.7 | n/a | 208.7 | 11.0 MiB | 15/15 |
+| `tar+zstd -3` | 20,316,883 B | 20,316,883 B | 1.66× | 1.31× | 659.7 | n/a | n/a | 3,252.8 | 22.2 MiB | 15/15 |
+| `tar+zstd -19` | 15,754,620 B | 15,754,620 B | 1.29× | 1.02× | 1,679.1 | n/a | n/a | 3,327.9 | 100.7 MiB | 15/15 |
+
+Key Phase 9B.2 measurements:
+- **Encryption overhead (`PVAE` + `PVKM` vs unencrypted `--v7`):**
+  **`+1,413 B` (`+0.047%`)** total across 15 commits (`keymeta=64 B`,
+  `1-file pack=321 B` vs `277 B`, `1-file man=468 B` vs `424 B`),
+  `sel_restore=50.4 ms` vs `47.9 ms`.
+- **`--ultra` vs `git gc` total `.git/`:** **`-493,452 B` (`-16.5%`)**
+  including all manifests, indexes, `sim.idx`, `stat_cache`, and `HEAD`;
+  packs-only **`-24.8%`**.
+- **600-file uncontended latency matrix (separating durability & cold CLI vs warm session):**
+  - Cold CLI `--version`: `5.42 ms` med (`min 5.18 ms`)
+  - Cold CLI `full-walk` (`FullFsync` / `SyncData`): `20.87 ms` / `20.33 ms` med
+  - Cold CLI `--changed` (`FullFsync` / `SyncData`): **`17.09 ms` (`min 15.73 ms`)** / `24.94 ms` (`min 17.30 ms`) med
+  - In-process `full_walk` (`FullFsync` / `SyncData`): **`14.24 ms`** / **`14.62 ms`** med (`< 15 ms`!)
+  - Warm `VaultSession::snapshot_changed` (`FullFsync` / `SyncData`): **`9.12 ms` (`min 6.22 ms`)** / **`7.67 ms` (`min 5.63 ms`)** med
+  - *Honest gap vs `< 2 ms`:* on macOS, `~4.04 ms` of warm `VaultSession` is the
+    kernel `F_FULLFSYNC` barrier (since Rust std `sync_data()` also calls
+    `F_FULLFSYNC` on macOS); the remaining `~1.6–5 ms` covers packing, CRC32C
+    WAL append, and 3 materialized buffered atomic renames (`packs/`,
+    `manifests/`, `HEAD`) plus `chunks.wal` / `stat_cache.wal`.
+- **15-commit repo (~811+ files) `--changed`:** `--v7` `36.9 ms` (`FullFsync`) /
+  `35.5 ms` (`SyncData`) vs `40.4 ms` full-walk vs `74.7 ms` `git add + commit`
+  (`2.0×` faster than Git).
+
+## 3. Crash-Recovery, Crypto & Integrity Verification
 
 All `prism-vault` tests (`cargo test --release --locked --offline -p prism-vault`)
-pass with **zero warnings** in `prism-vault`:
-- `vault_crash_recovery` (4/4): injects crashes across **11 `PVM3+WAL` fault
-  points** (`BeforeCommitWalAppend`, `TornCommitWalAppend`,
-  `AfterCommitWalSync`, `BeforeIndexWalAppend`, `TornIndexWalAppend`,
-  `AfterIndexWalAppend`, `BeforeHeadWrite`, `TornHeadWrite`,
-  `AfterHeadPublish`, `BeforeStatCacheWrite`, `TornStatCacheWrite`) and **13
-  legacy direct-publish fault points** — **100% committed-state recovery, zero
-  silent corruption** — plus cross-file rename+edit similarity delta, 35-commit
-  `PVM3` delta compaction at depth 32, and mixed-pack compaction GC.
+pass (**82/82**, **0 compiler warnings** in `prism-vault` and `vault_cmd.rs`):
+- `vault_phase9` (2/2) + `crypto::tests` (5/5): RFC 8439 Sec. 2.3.2 / 2.5.2 /
+  2.8.2 vectors, every-byte-flip tamper, AAD-swap, wrong-key, truncation,
+  256-nonce uniqueness, PBKDF2 key-check tag, encrypted `rebuild_index`,
+  unkeyed open/rebuild rejection, and warm `VaultSession` add/modify/delete/fallback.
+- CLI encrypted E2E script: `init`, `snapshot`, `--changed`, `list`, `stats`,
+  `verify`, `restore`, `restore-file`, `pin`, `unpin`, `pins`, `gc`, `compact`,
+  `rebuild-index` + wrong/missing-key rejection all passed.
+- `vault_crash_recovery` (4/4): **11 `PVM3+WAL` fault points** + **13 legacy
+  direct-publish fault points** — **100% committed-state recovery, zero silent
+  corruption** — plus cross-file rename+edit similarity delta, 35-commit `PVM3`
+  delta compaction at depth 32, and mixed-pack compaction GC.
 - `vault_attacks` (17/17), `vault_v2_durability` (7/7), `vault_v2_canonical`
   (4/4), `vault_v2_chunking` (4/4), `vault_delta` (3/3), `vault_demo` (4/4),
   `vault_v7` (3/3), `vault_inspector` (1/1), `vault_drive` (3/3), lib unit tests
-  (25/25).
+  (30/30).
 
 ## 4. Prism Inspector (`crates/prism-vault/src/inspector.rs`)
 
@@ -146,8 +250,8 @@ Read-only OS-aware storage accounting engine (`prism vault inspect <dir>
 
 Already dispatched via `"vault"` in `crates/prism-cli/src/main.rs` (no `main.rs`
 logic change required; usage text update optional):
-- `prism vault snapshot <vault> <src> [--v7 | --ultra] [--legacy-meta] [--no-stat-cache] [--label <l>] [--json]`
-- `prism vault restore-file <vault> <snapshot_id|HEAD> <rel_path> <dest_file>`
-- `prism vault compact <vault> [--apply] [--json]`
+- `prism vault init <vault> [--chunk-kb <avg>] [--key-file <path>]`
+- `prism vault snapshot <vault> <src> [--v7 | --ultra] [--legacy-meta] [--no-stat-cache] [--sync-data] [--key-file <path>] [--changed <rel> | --changed-paths <file>] [--label <l>] [--json]`
+- `prism vault <list|stats|restore|restore-file|verify|export|pin|unpin|pins|gc|compact|rebuild-index> ... [--key-file <path>]`
 - `prism vault inspect <dir> [--vault <vault>] [--json]`
 - `prism vault drive <init|write|read|stat|ls|rename|rm|checkpoint|evict|restore-version|status> ...`

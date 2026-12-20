@@ -1051,6 +1051,34 @@ fn tensor_lossless_roundtrip_and_fuzz() {
         .collect();
     assert!(!tensor::probe(&smooth_u16));
 
+    // FP32 widened-FP16-like tensor exercises PLANE_PACK_PAL (1-bit p0, 2-bit p1) AND PLANE_HUFF8 (p3).
+    let mut f32_pal = Vec::with_capacity(65_536 * 4);
+    for _ in 0..65_536usize {
+        let r = rng.next_u64();
+        let sign = ((r & 1) as u32) << 31;
+        let exp = 119u32 + ((r >> 1) % 9) as u32;
+        let mant_top = (((r >> 8) & 3) as u32) << 21; // 4-value p1 plane after rotl(1)
+        let mant_hi = (((r >> 16) & 0xFF) as u32) << 13;
+        f32_pal.extend_from_slice(&(sign | (exp << 23) | mant_top | mant_hi).to_le_bytes());
+    }
+    assert!(tensor::probe(&f32_pal));
+    let pp = tensor::compress(&f32_pal).expect("compress f32_pal");
+    assert_eq!(tensor::decompress(&pp, f32_pal.len()).unwrap(), f32_pal);
+    // Mutation fuzz over PACK_PAL + HUFF8 stream (1,000 cases).
+    for _ in 0..1000 {
+        let mut bad = pp.clone();
+        let idx = rng.usize(bad.len());
+        bad[idx] ^= (1 + rng.usize(255)) as u8;
+        let _ = tensor::decompress(&bad, f32_pal.len());
+    }
+    // Crafted invalid PACK_PAL (k=3 with idx==3) and invalid HUFF8 (bad Kraft sum) must return Err.
+    let mut bad_pal = b"PTN\x01\x01".to_vec(); // BF16
+    bad_pal.extend_from_slice(&[5, 6, 2, 3, 0, 1, 2, 0xFF]); // PLANE_PACK_PAL, len=6, bits=2, k=3, pal=[0,1,2], byte=0xFF (idx=3 OOB!)
+    assert!(tensor::decompress(&bad_pal, 8).is_err());
+    let mut bad_huff = b"PTN\x01\x01".to_vec();
+    bad_huff.extend_from_slice(&[4, 5, 1, 0, 1, 1, 1]); // PLANE_HUFF8, invalid Kraft sum
+    assert!(tensor::decompress(&bad_huff, 2048).is_err());
+
     // Truncation + 1,000-case mutation fuzz (zero panics!).
     for cut in 0..hp.len().min(120) {
         assert!(tensor::decompress(&hp[..cut], fp16.len()).is_err());

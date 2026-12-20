@@ -1135,7 +1135,8 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
                     rows: 0,
                 });
                 // Early bail-out on heterogeneous free-form logs / schema explosion.
-                if (total <= 16 && schemas.len() >= 10)
+                if (mode == MODE_LOG && schemas.len() > 8)
+                    || (total <= 16 && schemas.len() >= 10)
                     || (total <= 32 && schemas.len() >= 12)
                     || (total <= 64 && schemas.len() > 16)
                     || (total < 128 && schemas.len() >= MAX_SCHEMAS)
@@ -1176,7 +1177,7 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     if total < MIN_LINES || schemas.is_empty() || matched * 10 < total * 7 {
         return None;
     }
-    if mode == MODE_LOG && level >= 7 && schemas.len() > 8 {
+    if mode == MODE_LOG && schemas.len() > 8 {
         return None;
     }
 

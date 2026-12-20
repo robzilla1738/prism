@@ -194,6 +194,31 @@ fn bwt_cm_edges_and_multiblock() {
     assert_eq!(bwt_cm::decompress_mt(&packed10, big.len(), 3).unwrap(), big);
     assert_eq!(bwt_cm::decompress_mt(&packed10, big.len(), 4).unwrap(), big);
 
+    // Coordinate/polygon-like payload (~90 KiB <= 128 KiB and ~200 KiB > 128 KiB) exercising
+    // BT4, PriceCache spec_p[slot - 4][rem], both d3_cap branches, and L9/L10 parity.
+    let mut poly = Vec::with_capacity(200_000);
+    let mut r_p = Rng(0x55AA_1234_9988_7766);
+    let mut x = -730_000i32;
+    let mut y = 407_000i32;
+    while poly.len() < 200_000 {
+        x = x.wrapping_add((r_p.usize(19) as i32) - 9);
+        y = y.wrapping_add((r_p.usize(19) as i32) - 9);
+        poly.extend_from_slice(
+            format!("[{}.{:04},{}.{:04}],", x / 10000, (x % 10000).abs(), y / 10000, (y % 10000).abs())
+                .as_bytes(),
+        );
+        if r_p.usize(32) == 0 {
+            poly.extend_from_slice(b"{\"type\":\"Polygon\",\"coordinates\":[[");
+        }
+    }
+    for &sz in &[90_000usize, 200_000usize] {
+        let sl = &poly[..sz];
+        for lvl in [9u8, 10u8] {
+            let p = bwt_cm::compress(sl, lvl).unwrap();
+            assert_eq!(bwt_cm::decompress(&p, sl.len()).unwrap(), sl);
+        }
+    }
+
     // High-entropy ~2 MiB block exercising u64 Viterbi DP (would overflow u32 on >4.29e9 Q8 cost).
     let mut he = Vec::with_capacity(2 * 1024 * 1024 - 1021);
     let mut r_he = Rng(0xA1B2_C3D4_E5F6_0718);

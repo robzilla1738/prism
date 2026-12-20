@@ -1,0 +1,54 @@
+=== Phase 9B.2 start ===
+2026-12-20T22:42:49Z
+16:42  up 3 days, 21:40, 2 users, load averages: 3.17 3.27 4.39
+a42bc4b
+active_rustc_cargo: 1
+=== vault_phase9 (uncontended) ===
+
+running 2 tests
+test encrypted_vault_roundtrip_wrong_key_aad_swap_and_tamper_rejected ... ok
+VaultSession 1-file edit (FullFsync, 600 files): open=6.09 ms, warm=9.117 ms (min 6.215, all ["6.21", "8.77", "9.12", "9.20", "9.82"]), full_walk=14.236 ms (all ["11.47", "14.24", "20.14"])
+VaultSession 1-file edit (SyncData, 600 files): open=5.71 ms, warm=7.666 ms (min 5.626, all ["5.63", "7.58", "7.67", "8.17", "8.94"]), full_walk=14.622 ms (all ["14.10", "14.62", "22.75"])
+test warm_vault_session_changed_paths_and_latency_probe ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+
+=== vault_drive (uncontended) ===
+
+running 3 tests
+PrismDrive hot 256KiB read: raw=24.0 us, drive=40.8 us, overhead=+69.5%
+test hot_file_read_overhead_measurement ... ok
+test hot_cold_tiering_rename_sparse_symlink_and_version_restore ... ok
+test drive_crash_recovery_and_concurrent_access ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+
+=== cold CLI 600-file matrix (uncontended) ===
+cli_version: med=5.42 ms, min=5.18 ms, all=[10.35, 5.69, 5.3, 5.84, 5.42, 5.18, 5.4]
+full_walk_FullFsync: med=20.87 ms, min=19.80 ms, all=[23.14, 19.8, 20.8, 23.13, 19.99, 20.87, 23.63]
+full_walk_SyncData: med=20.33 ms, min=17.78 ms, all=[25.55, 23.5, 21.9, 19.58, 17.94, 17.78, 20.33]
+changed_FullFsync: med=17.09 ms, min=15.73 ms, all=[18.05, 15.73, 17.97, 15.77, 17.09, 16.63, 17.96]
+changed_SyncData: med=24.94 ms, min=17.30 ms, all=[24.94, 17.3, 22.34, 27.46, 30.3, 27.97, 20.65]
+=== vault_bench.py (uncontended) ===
+Benchmarking 15 commits: dd12725 .. a42bc4b
+Platform: macOS-27.2.1-arm64-arm-64bit-Mach-O / arm64 | prism: /Users/rcourson/Documents/Vibe/Prism/pzm-review/target/w-verifier/release/prism
+Optional dedup tools: {'restic': 'not installed', 'borg': 'not installed', 'kopia': 'not installed'}
+Total logical: 83,762,645 B (79.88 MiB) | Incremental bytes changed: 14,861,994 B
+
+Mode                                   Total Phys      Packs  StAmp  WrAmp MedInc ms 1-File ms  Noop ms   Restore      RSS   Ver
+--------------------------------------------------------------------------------------------------------------------------------
+prism vault (legacy PZM, no-cache)    2,965,463 B 2,374,143 B  0.24x  0.14x     262.5     186.0    181.2    399.8m   62.0M 15/15
+prism vault --v7 (PVM3+WAL)           3,003,922 B 2,681,852 B  0.25x  0.13x     174.8      40.4     32.7    353.8m   34.1M 15/15
+prism vault --v7 (PVAE encrypted)     3,005,335 B 2,682,512 B  0.25x  0.13x     185.4      52.8     34.2    362.3m   35.5M 15/15
+prism vault --ultra (PVM3+WAL)        2,488,551 B 2,143,822 B  0.20x  0.10x     249.0      39.3     28.0    364.3m  146.1M 15/15
+tar+zstd -3                          20,316,883 B 20,316,883 B  1.66x  1.31x     659.7       n/a      n/a   3252.8m   22.2M 15/15
+tar+zstd -19                         15,754,620 B 15,754,620 B  1.29x  1.02x    1679.1       n/a      n/a   3327.9m  100.7M 15/15
+git gc (total .git/)                  2,982,003 B 2,849,440 B  0.24x  0.19x     250.6      74.7      n/a    208.7m   11.0M 15/15
+
+  prism vault (legacy PZM, no-cache): packs=2,374,143 B, manifests=472,294 B, index_dir=118,961 B, wal=0 B, keymeta=0 B, 1-file pack=298 B / man=54983 B, sel_restore=43.1 ms
+  prism vault --v7 (PVM3+WAL): packs=2,681,852 B, manifests=82,437 B, index_dir=239,568 B, wal=0 B, keymeta=0 B, 1-file pack=277 B / man=424 B, sel_restore=47.9 ms, 1-file full/SyncData=50.9 ms, --changed/FullFsync=36.9 ms, --changed/SyncData=35.5 ms
+  prism vault --v7 (PVAE encrypted): packs=2,682,512 B, manifests=83,080 B, index_dir=239,614 B, wal=0 B, keymeta=64 B, 1-file pack=321 B / man=468 B, sel_restore=50.4 ms, 1-file full/SyncData=60.3 ms, --changed/FullFsync=43.2 ms, --changed/SyncData=39.7 ms
+  prism vault --ultra (PVM3+WAL): packs=2,143,822 B, manifests=82,497 B, index_dir=262,167 B, wal=0 B, keymeta=0 B, 1-file pack=277 B / man=424 B, sel_restore=40.8 ms, 1-file full/SyncData=47.8 ms, --changed/FullFsync=42.8 ms, --changed/SyncData=40.5 ms
+=== Phase 9B.2 end ===
+2026-12-20T22:47:22Z
+16:47  up 3 days, 21:45, 2 users, load averages: 4.43 3.83 4.32

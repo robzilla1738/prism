@@ -77,3 +77,20 @@ hot read, 200 iterations, uncontended macOS 27.2.1 arm64, `buffered` hot tier):
 - Raw `std::fs::read`: **`31.1 us`**
 - `PrismDrive::read_file`: **`27.5 us`** (`-11.8%` delta, within jitter;
   comfortably below `<5%` overhead target).
+
+## 6. Phase 9B.2 Uncontended Notes
+
+- Warm `VaultSession` integration target: `PrismDrive::checkpoint` and
+  `FSEvents` / `inotify` / `ReadDirectoryChangesW` watchers can drive
+  `VaultSession::snapshot_changed` (`9.12 ms` `FullFsync` / `7.67 ms` `SyncData`
+  med, `5.63–6.22 ms` min on 600 files; `O(changed)` metadata updates) and
+  optional `PVAE\x01` RFC 8439 ChaCha20-Poly1305 encryption (`--key-file`,
+  `+0.047%` footprint overhead on 15 commits) without full-tree walks.
+- Phase 9B.2 `vault_drive::hot_file_read_overhead_measurement` (`target/w-verifier`,
+  isolated 3× single-test runs): `raw=25.9/24.3/28.6 us`,
+  `drive=27.5/24.7/23.5 us`, **median `raw=25.9 us`, `drive=24.7 us` (`+1.8%`
+  overhead, `<5%` target)**. (An initial parallel test-binary run alongside
+  `drive_crash_recovery_and_concurrent_access` recorded a `24.0 vs 40.8 us`
+  contention outlier in `run_log.txt`.)
+- `PrismDrive` itself still keeps `#![forbid(unsafe_code)]`, zero external
+  crates, and runs exclusively on disposable fixtures under `target/w-vault/tmp/`.

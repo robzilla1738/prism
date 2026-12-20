@@ -283,9 +283,15 @@ def bench_prism_vault(
     manifests_bytes = dir_size_bytes(vault_dir / "manifests")
     index_dir_bytes = dir_size_bytes(vault_dir / "index")
     wal_bytes = (vault_dir / "commit.wal").stat().st_size if (vault_dir / "commit.wal").exists() else 0
+    keymeta_bytes = (vault_dir / "vault.keymeta").stat().st_size if (vault_dir / "vault.keymeta").exists() else 0
+
+    key_flags: List[str] = []
+    if "--key-file" in extra_snap_flags:
+        kidx = extra_snap_flags.index("--key-file")
+        key_flags = extra_snap_flags[kidx:kidx + 2]
 
     # Verify HEAD explicitly via CLI (full decompress + SHA-256).
-    run_checked([str(prism_bin), "vault", "verify", str(vault_dir), "HEAD"])
+    run_checked([str(prism_bin), "vault", "verify", str(vault_dir), "HEAD"] + key_flags)
 
     # Restore and verify all 15 revisions byte-exact against expected SHA-256.
     verified = 0
@@ -294,7 +300,7 @@ def bench_prism_vault(
         if restore_dir.exists():
             shutil.rmtree(restore_dir)
         ms, rss, _ = run_timed_rss(
-            [str(prism_bin), "vault", "restore", str(vault_dir), sid, str(restore_dir)]
+            [str(prism_bin), "vault", "restore", str(vault_dir), sid, str(restore_dir)] + key_flags
         )
         peak_rss = max(peak_rss, rss)
         if idx == len(snap_ids) - 1:
@@ -308,12 +314,14 @@ def bench_prism_vault(
     sample_rel, sample_size = pick_sample_file(work_dir)
     single_out = base_dir / f"{slug}_single.bin"
     sel_ms, _, _ = run_timed_rss(
-        [str(prism_bin), "vault", "restore-file", str(vault_dir), snap_ids[-1], sample_rel, str(single_out)]
+        [str(prism_bin), "vault", "restore-file", str(vault_dir), snap_ids[-1], sample_rel, str(single_out)] + key_flags
     )
     assert single_out.read_bytes() == (work_dir / sample_rel).read_bytes()
     single_out.unlink()
 
-    # 0-file noop & 1-file edit latency (best-of-3 / median of 3 runs on HEAD).
+    # 0-file noop & 1-file edit latency (median of 3 runs on HEAD).
+    # Durability tiers (FullFsync vs SyncData) and full-walk vs --changed are
+    # ALWAYS measured and reported separately.
     noop_ms_runs = []
     for i in range(3):
         ms, _, out = run_timed_rss([
@@ -336,6 +344,38 @@ def bench_prism_vault(
         one_edit_ms_runs.append(ms)
         one_edit_pack_bytes = int(d.get("pack_bytes", 0))
         one_edit_manifest_bytes = int(d.get("manifest_bytes", 0))
+
+    one_edit_sync_data_ms = None
+    one_edit_changed_full_ms = None
+    one_edit_changed_sync_ms = None
+    if "--v7" in extra_snap_flags or "--ultra" in extra_snap_flags:
+        sd_runs = []
+        ch_full_runs = []
+        ch_sd_runs = []
+        for i in range(3):
+            one_file.write_bytes(orig_bytes + f"\n# sd-{i}\n".encode("utf-8"))
+            ms, _, _ = run_timed_rss([
+                str(prism_bin), "vault", "snapshot", str(vault_dir), str(work_dir),
+                "--label", f"one-sd-{i}", "--sync-data", "--json",
+            ] + extra_snap_flags)
+            sd_runs.append(ms)
+        for i in range(3):
+            one_file.write_bytes(orig_bytes + f"\n# chf-{i}\n".encode("utf-8"))
+            ms, _, _ = run_timed_rss([
+                str(prism_bin), "vault", "snapshot", str(vault_dir), str(work_dir),
+                "--label", f"one-chf-{i}", "--changed", sample_rel, "--json",
+            ] + extra_snap_flags)
+            ch_full_runs.append(ms)
+        for i in range(3):
+            one_file.write_bytes(orig_bytes + f"\n# chs-{i}\n".encode("utf-8"))
+            ms, _, _ = run_timed_rss([
+                str(prism_bin), "vault", "snapshot", str(vault_dir), str(work_dir),
+                "--label", f"one-chs-{i}", "--changed", sample_rel, "--sync-data", "--json",
+            ] + extra_snap_flags)
+            ch_sd_runs.append(ms)
+        one_edit_sync_data_ms = statistics.median(sd_runs)
+        one_edit_changed_full_ms = statistics.median(ch_full_runs)
+        one_edit_changed_sync_ms = statistics.median(ch_sd_runs)
     one_file.write_bytes(orig_bytes)
 
     total_logical = sum(e[2] for e in expected)
@@ -353,6 +393,7 @@ def bench_prism_vault(
         "manifests_bytes": manifests_bytes,
         "index_dir_bytes": index_dir_bytes,
         "wal_bytes": wal_bytes,
+        "keymeta_bytes": keymeta_bytes,
         "total_logical_bytes": total_logical,
         "latest_logical_bytes": latest_logical,
         "dedup_ratio": total_logical / physical_bytes if physical_bytes else 0.0,
@@ -363,6 +404,9 @@ def bench_prism_vault(
         "total_snap_ms": sum(snap_ms),
         "noop_med_ms": statistics.median(noop_ms_runs),
         "one_file_edit_med_ms": statistics.median(one_edit_ms_runs),
+        "one_file_sync_data_med_ms": one_edit_sync_data_ms,
+        "one_file_changed_full_fsync_med_ms": one_edit_changed_full_ms,
+        "one_file_changed_sync_data_med_ms": one_edit_changed_sync_ms,
         "one_file_edit_pack_bytes": one_edit_pack_bytes,
         "one_file_edit_manifest_bytes": one_edit_manifest_bytes,
         "latest_restore_ms": latest_restore_ms,
@@ -618,6 +662,9 @@ def main() -> int:
         f"Incremental bytes changed: {total_changed_bytes:,} B"
     )
 
+    key_path = work_dir / "bench_vault.key"
+    key_path.write_text("0123456789abcdef" * 4 + "\n", encoding="utf-8")
+
     results = [
         bench_prism_vault(
             "legacy", "prism vault (legacy PZM, no-cache)", prism_bin, repo,
@@ -626,6 +673,10 @@ def main() -> int:
         bench_prism_vault(
             "v7", "prism vault --v7 (PVM3+WAL)", prism_bin, repo,
             commits, expected, total_changed_bytes, work_dir, ["--v7"],
+        ),
+        bench_prism_vault(
+            "v7-enc", "prism vault --v7 (PVAE encrypted)", prism_bin, repo,
+            commits, expected, total_changed_bytes, work_dir, ["--v7", "--key-file", str(key_path)],
         ),
         bench_prism_vault(
             "ultra", "prism vault --ultra (PVM3+WAL)", prism_bin, repo,
@@ -656,11 +707,19 @@ def main() -> int:
     print()
     for r in results:
         if r["mode"].startswith("prism vault"):
+            extra_ms = ""
+            if r.get("one_file_changed_full_fsync_med_ms") is not None:
+                extra_ms = (
+                    f", 1-file full/SyncData={r['one_file_sync_data_med_ms']:.1f} ms"
+                    f", --changed/FullFsync={r['one_file_changed_full_fsync_med_ms']:.1f} ms"
+                    f", --changed/SyncData={r['one_file_changed_sync_data_med_ms']:.1f} ms"
+                )
             print(
                 f"  {r['mode']}: packs={r['packs_bytes']:,} B, manifests={r['manifests_bytes']:,} B, "
                 f"index_dir={r['index_dir_bytes']:,} B, wal={r['wal_bytes']:,} B, "
+                f"keymeta={r['keymeta_bytes']} B, "
                 f"1-file pack={r['one_file_edit_pack_bytes']} B / man={r['one_file_edit_manifest_bytes']} B, "
-                f"sel_restore={r['selective_restore_ms']:.1f} ms"
+                f"sel_restore={r['selective_restore_ms']:.1f} ms{extra_ms}"
             )
 
     if args.json_out:
@@ -668,7 +727,7 @@ def main() -> int:
         args.json_out.write_text(
             json.dumps(
                 {
-                    "note": "Directional Phase 8A timings unless run uncontended in Phase 8B.",
+                    "note": "Directional Phase 9A timings unless run uncontended in Phase 9B.",
                     "commits": commits,
                     "platform": platform.platform(),
                     "machine": platform.machine(),

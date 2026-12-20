@@ -2660,39 +2660,88 @@ fn lzrc_dec_rtree(rc: &mut RcDec<'_>, probs: &mut [u16], nbits: u32, sh: u32) ->
     v
 }
 
-#[inline(always)]
-fn lzrc_price_len(pr: &LzrcProbs, is_r: usize, ps: usize, len: usize) -> u32 {
-    let l = len - 2;
-    if l < 8 {
-        lzrc_price_bit(pr.mc[is_r * 2], false)
-            + lzrc_p_tree(&pr.ml[(is_r * 4 + ps) * 8..][..8], l, 3)
-    } else if l < 16 {
-        lzrc_price_bit(pr.mc[is_r * 2], true)
-            + lzrc_price_bit(pr.mc[is_r * 2 + 1], false)
-            + lzrc_p_tree(&pr.mm[(is_r * 4 + ps) * 8..][..8], l - 8, 3)
-    } else {
-        lzrc_price_bit(pr.mc[is_r * 2], true)
-            + lzrc_price_bit(pr.mc[is_r * 2 + 1], true)
-            + lzrc_p_tree(&pr.mh[is_r * 256..][..256], l - 16, 8)
+struct LzrcPriceCache {
+    len_rel: [[u32; LZRC_MAX_LEN + 1]; 8],
+    slot_p: [[u32; 64]; 4],
+    align_p: [u32; 16],
+    // Indexed by [slot - 4][rem] to avoid overlap between adjacent slots' (base - slot) offsets.
+    spec_p: [[u32; 32]; 10],
+}
+
+impl LzrcPriceCache {
+    fn new() -> Self {
+        Self {
+            len_rel: [[0; LZRC_MAX_LEN + 1]; 8],
+            slot_p: [[0; 64]; 4],
+            align_p: [0; 16],
+            spec_p: [[0; 32]; 10],
+        }
+    }
+
+    fn refresh(&mut self, pr: &LzrcProbs) {
+        for ir in 0..2 {
+            let p_lo = lzrc_price_bit(pr.mc[ir * 2], false);
+            let p_mid = lzrc_price_bit(pr.mc[ir * 2], true) + lzrc_price_bit(pr.mc[ir * 2 + 1], false);
+            let p_hi = lzrc_price_bit(pr.mc[ir * 2], true) + lzrc_price_bit(pr.mc[ir * 2 + 1], true);
+            let mut hi = [0u32; 256];
+            let mh = &pr.mh[ir * 256..][..256];
+            for (l, slot) in hi.iter_mut().enumerate() {
+                *slot = p_hi + lzrc_p_tree(mh, l, 8);
+            }
+            for ps in 0..4 {
+                let row = &mut self.len_rel[ir * 4 + ps];
+                let ml = &pr.ml[(ir * 4 + ps) * 8..][..8];
+                let mm = &pr.mm[(ir * 4 + ps) * 8..][..8];
+                for l in 0..8 {
+                    row[l + 2] = p_lo + lzrc_p_tree(ml, l, 3);
+                    row[l + 10] = p_mid + lzrc_p_tree(mm, l, 3);
+                }
+                row[18..=LZRC_MAX_LEN].copy_from_slice(&hi);
+            }
+        }
+        for lctx in 0..4 {
+            let tab = pr.ps_tbl(lctx);
+            for s in 0..64 {
+                self.slot_p[lctx][s] = lzrc_p_tree(tab, s, 6);
+            }
+        }
+        for (r, slot) in self.align_p.iter_mut().enumerate() {
+            *slot = lzrc_p_rtree(&pr.align, r, 4);
+        }
+        for s in 4..14usize {
+            let fbits = (s >> 1) - 1;
+            let base = (2 | (s & 1)) << fbits;
+            let sp = &pr.spec[(base - s)..];
+            for rem in 0..(1usize << fbits) {
+                self.spec_p[s - 4][rem] = lzrc_p_rtree(sp, rem, fbits as u32);
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn price_dist(&self, dist: usize, lctx: usize) -> u32 {
+        let d0 = dist - 1;
+        let slot = lzrc_pos_slot(d0);
+        let mut c = self.slot_p[lctx][slot];
+        if slot >= 4 {
+            let fbits = (slot >> 1) - 1;
+            let base = (2 | (slot & 1)) << fbits;
+            let rem = d0 - base;
+            if slot < 14 {
+                c += self.spec_p[slot - 4][rem];
+            } else {
+                c += ((fbits - 4) as u32) * 64 + self.align_p[rem & 15];
+            }
+        }
+        c
     }
 }
 
-#[inline(always)]
-fn lzrc_price_dist_ctx(pr: &LzrcProbs, dist: usize, lctx: usize) -> u32 {
-    let d0 = dist - 1;
-    let slot = lzrc_pos_slot(d0);
-    let mut c = lzrc_p_tree(&pr.pos_slot[lctx * 64..][..64], slot, 6);
-    if slot >= 4 {
-        let fbits = (slot >> 1) - 1;
-        let base = (2 | (slot & 1)) << fbits;
-        let rem = d0 - base;
-        if slot < 14 {
-            c += lzrc_p_rtree(&pr.spec[(base - slot)..], rem, fbits as u32);
-        } else {
-            c += ((fbits - 4) as u32) * 64 + lzrc_p_rtree(&pr.align, rem & 15, 4);
-        }
+impl LzrcProbs {
+    #[inline(always)]
+    fn ps_tbl(&self, lctx: usize) -> &[u16] {
+        &self.pos_slot[lctx * 64..][..64]
     }
-    c
 }
 
 #[inline(always)]
@@ -2858,45 +2907,44 @@ fn lzrc_emit_op(
     }
 }
 
-fn lzrc_encode(input: &[u8], depth: usize) -> Vec<u8> {
+#[inline(always)]
+fn lzrc_match_len(inp: &[u8], a: usize, b: usize, lim: usize) -> usize {
+    let mut m = 0usize;
+    while m + 8 <= lim {
+        let wa = u64::from_le_bytes(inp[a + m..a + m + 8].try_into().unwrap());
+        let wb = u64::from_le_bytes(inp[b + m..b + m + 8].try_into().unwrap());
+        if wa != wb {
+            return m + ((wa ^ wb).trailing_zeros() >> 3) as usize;
+        }
+        m += 8;
+    }
+    while m < lim && inp[a + m] == inp[b + m] {
+        m += 1;
+    }
+    m
+}
+
+fn lzrc_encode(input: &[u8], depth: usize, fast_mode: bool) -> Vec<u8> {
     let n = input.len();
     let sh = if n < 128 * 1024 { 4u32 } else { 5u32 };
-    let depth3 = (depth / 3).max(8);
-    let mut head4 = vec![u32::MAX; 1 << 19];
-    let mut head3 = vec![u32::MAX; 1 << 17];
-    let mut head2 = vec![u32::MAX; 1 << 16];
-    let mut chain4 = vec![u32::MAX; n];
+    let fast_skip = if fast_mode { 48usize } else { 64usize };
+    let depth3 = if n <= 128 * 1024 { (depth / 3).max(8) } else { 6 };
+    let d3_cap = if n <= 128 * 1024 { 24usize } else { 12usize };
+    let h4_bits = ((usize::BITS - n.max(256).leading_zeros()) + 2).clamp(10, 20);
+    let h3_bits = ((usize::BITS - n.max(256).leading_zeros()) + 1).clamp(10, 17);
+    let h4_sh = 32 - h4_bits;
+    let h3_sh = 32 - h3_bits;
+    let mut head4 = vec![u32::MAX; 1 << h4_bits];
+    let mut head3 = vec![u32::MAX; 1 << h3_bits];
     let mut chain3 = vec![u32::MAX; n];
+    let mut head2 = vec![u32::MAX; 1 << 16];
+    // Binary-tree match finder (BT4): left = son[pos * 2], right = son[pos * 2 + 1].
+    let mut son = vec![u32::MAX; n * 2];
     let mut pr = LzrcProbs::new();
+    let mut pc = LzrcPriceCache::new();
     let mut rc = RcEnc::with_capacity(n / 3 + 64);
     let mut rep = [1usize; 4];
     let mut state = 0usize;
-
-    let ins = |pos: usize,
-               h4: &mut [u32],
-               h3: &mut [u32],
-               h2: &mut [u32],
-               c4: &mut [u32],
-               c3: &mut [u32]| {
-        if pos + 4 <= n {
-            let w = u32::from_le_bytes(input[pos..pos + 4].try_into().unwrap());
-            let h = (w.wrapping_mul(0x9E37_79B1) >> 13) as usize;
-            c4[pos] = h4[h];
-            h4[h] = pos as u32;
-        }
-        if pos + 3 <= n {
-            let w = (input[pos] as u32)
-                | ((input[pos + 1] as u32) << 8)
-                | ((input[pos + 2] as u32) << 16);
-            let h = (w.wrapping_mul(0x9E37_79B1) >> 15) as usize;
-            c3[pos] = h3[h];
-            h3[h] = pos as u32;
-        }
-        if pos + 2 <= n {
-            let hh = u16::from_le_bytes([input[pos], input[pos + 1]]) as usize;
-            h2[hh] = pos as u32;
-        }
-    };
 
     #[derive(Clone, Copy)]
     struct Node {
@@ -2918,12 +2966,13 @@ fn lzrc_encode(input: &[u8], depth: usize) -> Vec<u8> {
         };
         LZRC_OPT + LZRC_MAX_LEN + 4
     ];
-    let mut matches: Vec<(usize, usize)> = Vec::with_capacity(32);
+    let mut matches: Vec<(usize, usize)> = Vec::with_capacity(64);
     let mut ops: Vec<(u16, u32, i8)> = Vec::with_capacity(LZRC_OPT);
     let mut pos = 0usize;
     let mut last_ins = 0usize;
 
     while pos < n {
+        pc.refresh(&pr);
         let lim_blk = (n - pos).min(LZRC_OPT);
         for d in &mut dp[..=lim_blk] {
             d.price = u32::MAX / 2;
@@ -2946,14 +2995,18 @@ fn lzrc_encode(input: &[u8], depth: usize) -> Vec<u8> {
             }
             let gp = pos + p;
             while last_ins < gp {
-                ins(
-                    last_ins,
-                    &mut head4,
-                    &mut head3,
-                    &mut head2,
-                    &mut chain4,
-                    &mut chain3,
-                );
+                if last_ins + 3 <= n {
+                    let w = (input[last_ins] as u32)
+                        | ((input[last_ins + 1] as u32) << 8)
+                        | ((input[last_ins + 2] as u32) << 16);
+                    let h = (w.wrapping_mul(0x9E37_79B1) >> h3_sh) as usize;
+                    chain3[last_ins] = head3[h];
+                    head3[h] = last_ins as u32;
+                }
+                if last_ins + 2 <= n {
+                    let hh = u16::from_le_bytes([input[last_ins], input[last_ins + 1]]) as usize;
+                    head2[hh] = last_ins as u32;
+                }
                 last_ins += 1;
             }
             let st = dp[p].state as usize;
@@ -2999,22 +3052,20 @@ fn lzrc_encode(input: &[u8], depth: usize) -> Vec<u8> {
             }
             let mlim = (n - gp).min(LZRC_MAX_LEN);
             let mut max_rep = 0usize;
+            let rep_lp = &pc.len_rel[4 + ps];
             for (ri, &d_u32) in reps.iter().enumerate() {
                 let d = d_u32 as usize;
                 if d > gp {
                     continue;
                 }
-                let mut m = 0usize;
-                while m < mlim && input[gp - d + m] == input[gp + m] {
-                    m += 1;
-                }
+                let m = lzrc_match_len(input, gp - d, gp, mlim);
                 if m < 2 {
                     continue;
                 }
                 if m > max_rep {
                     max_rep = m;
                 }
-                if m >= 64 && p == 0 {
+                if m >= fast_skip && p == 0 {
                     dp_end = 0;
                     tail_op = Some((m, d, ri as i8));
                     break;
@@ -3056,7 +3107,10 @@ fn lzrc_encode(input: &[u8], depth: usize) -> Vec<u8> {
                 let nst = lzrc_ns_rep(st) as u8;
                 let max_t = m.min(dp_end - p);
                 for l in 2..=max_t {
-                    let c = base_p + rh + lzrc_price_len(&pr, 1, ps, l);
+                    if fast_mode && max_t > 24 && l > 18 && l + 1 < max_t {
+                        continue;
+                    }
+                    let c = base_p + rh + rep_lp[l];
                     if c < dp[p + l].price {
                         dp[p + l] = Node {
                             price: c,
@@ -3072,27 +3126,24 @@ fn lzrc_encode(input: &[u8], depth: usize) -> Vec<u8> {
             if tail_op.is_some() {
                 break;
             }
-            if max_rep < 64 && mlim >= 2 {
+            if max_rep < fast_skip && mlim >= 2 {
                 matches.clear();
                 let mut best_l = 1usize;
                 let hh2 = u16::from_le_bytes([input[gp], input[gp + 1]]) as usize;
                 let c2 = head2[hh2];
                 if c2 != u32::MAX && gp - c2 as usize <= 65536 {
                     let cu = c2 as usize;
-                    let mut m = 2usize;
-                    while m < mlim && input[cu + m] == input[gp + m] {
-                        m += 1;
-                    }
+                    let m = lzrc_match_len(input, cu, gp, mlim);
                     if m > best_l {
                         matches.push((m, gp - cu));
                         best_l = m;
                     }
                 }
-                if mlim >= 3 && best_l < LZRC_MAX_LEN {
+                if mlim >= 3 && best_l < d3_cap {
                     let w3 = (input[gp] as u32)
                         | ((input[gp + 1] as u32) << 8)
                         | ((input[gp + 2] as u32) << 16);
-                    let h = (w3.wrapping_mul(0x9E37_79B1) >> 15) as usize;
+                    let h = (w3.wrapping_mul(0x9E37_79B1) >> h3_sh) as usize;
                     let mut cur = head3[h];
                     let mut stp = 0usize;
                     while cur != u32::MAX && stp < depth3 {
@@ -3101,38 +3152,9 @@ fn lzrc_encode(input: &[u8], depth: usize) -> Vec<u8> {
                         if d > 262_144 {
                             break;
                         }
-                        let mut m = 0usize;
-                        while m < mlim && input[c + m] == input[gp + m] {
-                            m += 1;
-                        }
-                        if m > best_l {
-                            matches.push((m, d));
-                            best_l = m;
-                            if m >= LZRC_MAX_LEN {
-                                break;
-                            }
-                        }
-                        cur = chain3[c];
-                        stp += 1;
-                    }
-                }
-                if mlim >= 4 && best_l < LZRC_MAX_LEN {
-                    let w4 = u32::from_le_bytes(input[gp..gp + 4].try_into().unwrap());
-                    let h = (w4.wrapping_mul(0x9E37_79B1) >> 13) as usize;
-                    let mut cur = head4[h];
-                    let mut stp = 0usize;
-                    while cur != u32::MAX && stp < depth {
-                        let c = cur as usize;
-                        let d = gp - c;
-                        if d > LZRC_WIN {
-                            break;
-                        }
                         let chk = best_l.min(mlim - 1);
                         if input[c + chk] == input[gp + chk] {
-                            let mut m = 0usize;
-                            while m < mlim && input[c + m] == input[gp + m] {
-                                m += 1;
-                            }
+                            let m = lzrc_match_len(input, c, gp, mlim);
                             if m > best_l {
                                 matches.push((m, d));
                                 best_l = m;
@@ -3141,45 +3163,101 @@ fn lzrc_encode(input: &[u8], depth: usize) -> Vec<u8> {
                                 }
                             }
                         }
-                        cur = chain4[c];
+                        cur = chain3[c];
                         stp += 1;
                     }
                 }
-                if p == 0 && best_l >= 64 {
+                if mlim >= 4 && best_l < mlim && last_ins == gp {
+                    let w4 = u32::from_le_bytes(input[gp..gp + 4].try_into().unwrap());
+                    let h = (w4.wrapping_mul(0x9E37_79B1) >> h4_sh) as usize;
+                    let mut cur = head4[h];
+                    head4[h] = gp as u32;
+                    let mut ptr0 = gp * 2;
+                    let mut ptr1 = gp * 2 + 1;
+                    let mut len0 = 0usize;
+                    let mut len1 = 0usize;
+                    let mut rem_d = depth;
+                    loop {
+                        if cur == u32::MAX || rem_d == 0 || gp - (cur as usize) > LZRC_WIN {
+                            son[ptr0] = u32::MAX;
+                            son[ptr1] = u32::MAX;
+                            break;
+                        }
+                        rem_d -= 1;
+                        let cu = cur as usize;
+                        let mut l = len0.min(len1);
+                        l += lzrc_match_len(input, cu + l, gp + l, mlim - l);
+                        if l > best_l {
+                            matches.push((l, gp - cu));
+                            best_l = l;
+                            if l >= mlim {
+                                son[ptr1] = son[cu * 2 + 1];
+                                son[ptr0] = son[cu * 2];
+                                break;
+                            }
+                        }
+                        if input[cu + l] < input[gp + l] {
+                            son[ptr0] = cur;
+                            ptr0 = cu * 2 + 1;
+                            cur = son[ptr0];
+                            len0 = l;
+                        } else {
+                            son[ptr1] = cur;
+                            ptr1 = cu * 2;
+                            cur = son[ptr1];
+                            len1 = l;
+                        }
+                    }
+                    let w3 = (input[gp] as u32)
+                        | ((input[gp + 1] as u32) << 8)
+                        | ((input[gp + 2] as u32) << 16);
+                    let h = (w3.wrapping_mul(0x9E37_79B1) >> h3_sh) as usize;
+                    chain3[gp] = head3[h];
+                    head3[h] = gp as u32;
+                    head2[hh2] = gp as u32;
+                    last_ins = gp + 1;
+                }
+                if p == 0 && best_l >= fast_skip {
                     if let Some(&(ml, md)) = matches.last() {
                         dp_end = 0;
                         tail_op = Some((ml, md, -1));
                         break;
                     }
                 }
-                let mh = p_m + lzrc_price_bit(pr.is_rep[st], false);
-                let nst = lzrc_ns_match(st) as u8;
-                let base_r = [0u32, reps[0], reps[1], reps[2]];
-                let mut prev_l = 1usize;
-                for &(mlen, md) in &matches {
-                    let mut nrr = base_r;
-                    nrr[0] = md as u32;
-                    let max_t = mlen.min(dp_end - p);
-                    let d_price_3 = lzrc_price_dist_ctx(&pr, md, 3);
-                    for l in (prev_l + 1).max(2)..=max_t {
-                        let d_price = if l < 5 {
-                            lzrc_price_dist_ctx(&pr, md, l - 2)
-                        } else {
-                            d_price_3
-                        };
-                        let c = base_p + mh + lzrc_price_len(&pr, 0, ps, l) + d_price;
-                        if c < dp[p + l].price {
-                            dp[p + l] = Node {
-                                price: c,
-                                prev: p as u16,
-                                dist: md as u32,
-                                rep_i: -1,
-                                state: nst,
-                                reps: nrr,
+                if !matches.is_empty() {
+                    let mh = p_m + lzrc_price_bit(pr.is_rep[st], false);
+                    let m_lp = &pc.len_rel[ps];
+                    let nst = lzrc_ns_match(st) as u8;
+                    let base_r = [0u32, reps[0], reps[1], reps[2]];
+                    let mut prev_l = 1usize;
+                    for &(mlen, md) in &matches {
+                        let mut nrr = base_r;
+                        nrr[0] = md as u32;
+                        let max_t = mlen.min(dp_end - p);
+                        let d_price_3 = mh + pc.price_dist(md, 3);
+                        for l in (prev_l + 1).max(2)..=max_t {
+                            if fast_mode && max_t > 24 && l > 18 && l + 1 < max_t {
+                                continue;
+                            }
+                            let d_price = if l < 5 {
+                                mh + pc.price_dist(md, l - 2)
+                            } else {
+                                d_price_3
                             };
+                            let c = base_p + m_lp[l] + d_price;
+                            if c < dp[p + l].price {
+                                dp[p + l] = Node {
+                                    price: c,
+                                    prev: p as u16,
+                                    dist: md as u32,
+                                    rep_i: -1,
+                                    state: nst,
+                                    reps: nrr,
+                                };
+                            }
                         }
+                        prev_l = mlen;
                     }
-                    prev_l = mlen;
                 }
             }
             p += 1;
@@ -3451,7 +3529,12 @@ fn encode_bwt_stage(
 
     let (bwt, pid, ckpts) = bwt_forward(stage);
     let rans_bytes = rans_encode_bwt(&bwt, &present, alpha);
-    let (kind, body) = if try_ema {
+    // Evaluate continuous 7-context EMA16 at L10+, on small/medium stages (beats rANS header
+    // and static 1/1024-floor cost on CSS/JSON/logs/code), and on strongly collapsed stages.
+    let run_ema = try_ema
+        || stage.len() <= 512 * 1024
+        || rans_bytes.len() * 8 < raw_len;
+    let (kind, body) = if run_ema {
         let ema_bytes = ema_encode_bwt(&bwt, &present, alpha);
         if ema_bytes.len() < rans_bytes.len() {
             (BLK_BWT_EMA, ema_bytes)
@@ -3477,19 +3560,19 @@ fn encode_bwt_stage(
     blk
 }
 
-fn encode_block(block: &[u8], level: u8, allow_lzrc: bool, out: &mut Vec<u8>) {
+fn encode_block(block: &[u8], level: u8, allow_lzrc: bool, prev_lzrc: bool, out: &mut Vec<u8>) -> bool {
     if block.len() <= 64 {
         out.push(BLK_RAW);
         write_varint(out, block.len() as u64);
         out.extend_from_slice(block);
-        return;
+        return false;
     }
     let hist = hist256(block);
     if hist.iter().filter(|&&c| c > 0).count() == 1 {
         out.push(BLK_RLE);
         write_varint(out, block.len() as u64);
         out.push(block[0]);
-        return;
+        return false;
     }
 
     let try_ema = level >= 10;
@@ -3509,12 +3592,16 @@ fn encode_block(block: &[u8], level: u8, allow_lzrc: bool, out: &mut Vec<u8>) {
         None => encode_bwt_stage(block.len(), false, 0, block, &hist, try_ema),
     };
 
+    let mut chose_lzrc = false;
     if allow_lzrc
         && level >= 9
-        && (level >= 10 || (block.len() <= 3 * 1024 * 1024 && has_mid_lz_density(block)))
+        && (level >= 10
+            || prev_lzrc
+            || block.len() <= 32 * 1024
+            || (block.len() <= MAX_BLOCK_SIZE && has_mid_lz_density(block)))
     {
         let depth = if level >= 10 { 64 } else { 32 };
-        let lz_body = lzrc_encode(block, depth);
+        let lz_body = lzrc_encode(block, depth, level < 10);
         let mut lz_blk = Vec::with_capacity(lz_body.len() + 16);
         lz_blk.push(BLK_LZRC);
         write_varint(&mut lz_blk, block.len() as u64);
@@ -3522,15 +3609,18 @@ fn encode_block(block: &[u8], level: u8, allow_lzrc: bool, out: &mut Vec<u8>) {
         lz_blk.extend_from_slice(&lz_body);
         if lz_blk.len() < best.len() {
             best = lz_blk;
+            chose_lzrc = true;
         }
     }
 
     if best.len() < block.len() {
         out.append(&mut best);
+        chose_lzrc
     } else {
         out.push(BLK_RAW);
         write_varint(out, block.len() as u64);
         out.extend_from_slice(block);
+        false
     }
 }
 
@@ -3546,9 +3636,9 @@ fn block_size_for_level(level: u8) -> usize {
 fn encode_stream(input: &[u8], level: u8, wrap: u8, meta: &[u8], allow_lzrc: bool) -> Vec<u8> {
     let bsize = if level >= 9
         && input.len() > 2 * 1024 * 1024 - 1021
-        && input.len() <= MAX_BLOCK_SIZE - 1021
+        && (input.len() <= MAX_BLOCK_SIZE - 1021 || (allow_lzrc && has_mid_lz_density(input)))
     {
-        // Keep ~2.1-4.0 MiB single-file assets in one block so the full window is shared.
+        // Keep ~2.1-4.0 MiB single-file assets and LZ-dense multi-MB streams (e.g. GeoJSON) in 4 MiB blocks.
         MAX_BLOCK_SIZE - 1021
     } else {
         block_size_for_level(level)
@@ -3562,8 +3652,9 @@ fn encode_stream(input: &[u8], level: u8, wrap: u8, meta: &[u8], allow_lzrc: boo
         write_varint(&mut out, input.len() as u64);
     }
     write_varint(&mut out, input.len().div_ceil(bsize) as u64);
+    let mut prev_lzrc = false;
     for chunk in input.chunks(bsize) {
-        encode_block(chunk, level, allow_lzrc, &mut out);
+        prev_lzrc = encode_block(chunk, level, allow_lzrc, prev_lzrc, &mut out);
     }
     out
 }
@@ -3589,7 +3680,7 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
         }
     }
 
-    let need_raw = best.is_none() || input.len() <= 1024 * 1024 || level >= 10;
+    let need_raw = best.is_none() || input.len() <= 1024 * 1024 || level >= 10 || has_mid_lz_density(input);
     if need_raw {
         let cand = encode_stream(input, level, WRAP_NONE, &[], true);
         if best.as_ref().is_none_or(|b| cand.len() < b.len()) {
@@ -3598,7 +3689,7 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     }
 
     if level >= 9 && input.len() >= 128 * 1024 && !utf8_wrapped {
-        if let Some((tr, meta)) = super::grammar::repair_forward(input, if level >= 10 { 180 } else { 140 }) {
+        if let Some((tr, meta)) = super::grammar::repair_forward(input, 180) {
             if tr.len() * 100 <= input.len() * 68 {
                 let cand = encode_stream(&tr, level, WRAP_REPAIR, &meta, false);
                 if best.as_ref().is_none_or(|b| cand.len() < b.len()) {

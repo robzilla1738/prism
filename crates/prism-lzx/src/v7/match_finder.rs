@@ -148,14 +148,27 @@ fn r64(d: &[u8], p: usize) -> u64 {
     unsafe { core::ptr::read_unaligned(d.as_ptr().add(p) as *const u64) }.to_le()
 }
 
+const DF_STAMP_BITS: u32 = 24;
+const DF_STAMP_MASK: u32 = (1u32 << DF_STAMP_BITS) - 1;
+const DF_TAG_MASK: u32 = !DF_STAMP_MASK;
+const DF_MAX_WIN: usize = 1usize << 22; // 4 MiB max search window for tagged u32 DFast2
+
 #[inline(always)]
-fn hash8(v: u64, bits: u32) -> usize {
-    (v.wrapping_mul(0xCF1B_BCDC_BBA5_AA63) >> (64 - bits)) as usize
+fn hash8_tag(v: u64, bits: u32) -> (usize, u32) {
+    let h = v.wrapping_mul(0xCF1B_BCDC_BBA5_AA63);
+    ((h >> (64 - bits)) as usize, ((h >> 12) as u32) & DF_TAG_MASK)
 }
 
 #[inline(always)]
-fn hash5(v: u64, bits: u32) -> usize {
-    ((v << 24).wrapping_mul(0x9E37_79B1_85EB_CA87) >> (64 - bits)) as usize
+fn hash5_tag(v: u64, bits: u32) -> (usize, u32) {
+    // Mask low 40 bits so bits 32..63 all mix bytes 0..4; index (bits 46..64) and tag (bits 32..40) are disjoint.
+    let h = (v & 0x0000_00FF_FFFF_FFFF).wrapping_mul(0x9E37_79B1_85EB_CA87);
+    ((h >> (64 - bits)) as usize, ((h >> 8) as u32) & DF_TAG_MASK)
+}
+
+#[inline(always)]
+fn hash8(v: u64, bits: u32) -> usize {
+    (v.wrapping_mul(0xCF1B_BCDC_BBA5_AA63) >> (64 - bits)) as usize
 }
 
 #[inline(always)]
@@ -218,6 +231,8 @@ pub struct DFast2Tables {
     hl_bits: u32,
     hs_bits: u32,
     base: u32,
+    end_st: u32,
+    frame_min_st: u32,
 }
 
 impl DFast2Tables {
@@ -232,8 +247,10 @@ impl DFast2Tables {
             (15, 14)
         } else if input_len <= 512 << 10 {
             (16, 15)
-        } else if level <= 3 {
+        } else if level <= 2 {
             (17, 16)
+        } else if level <= 3 {
+            (18, 16)
         } else {
             let hl = (window_log as u32).clamp(17, 19);
             (hl, hl.saturating_sub(1).max(16))
@@ -248,6 +265,8 @@ impl DFast2Tables {
             hl_bits,
             hs_bits,
             base: 1,
+            end_st: 1,
+            frame_min_st: 1,
         }
     }
 
@@ -270,43 +289,99 @@ impl DFast2Tables {
         self.long.len() >= (1 << 17) && self.short.len() >= (1 << 16)
     }
 
-    pub fn prepare(&mut self, data_len: usize, window: usize) -> u32 {
-        let min_base = (window as u32).saturating_add(1);
-        if self.base < min_base {
-            self.base = min_base;
+    #[inline]
+    fn rebase_tagged(&mut self, drop: u32, floor: u32) {
+        let hl_len = 1usize << self.hl_bits;
+        let hs_len = 1usize << self.hs_bits;
+        for e in &mut self.long[..hl_len] {
+            let p = *e & DF_STAMP_MASK;
+            *e = if p < floor { 0 } else { (*e & DF_TAG_MASK) | (p - drop) };
         }
-        let need = data_len.saturating_add(window).saturating_add(64);
-        if (self.base as usize).saturating_add(need) >= (1usize << 31) {
-            self.long.fill(0);
-            self.short.fill(0);
-            self.base = min_base;
+        for e in &mut self.short[..hs_len] {
+            let p = *e & DF_STAMP_MASK;
+            *e = if p < floor { 0 } else { (*e & DF_TAG_MASK) | (p - drop) };
         }
-        let b = self.base;
-        self.base = self.base.wrapping_add(data_len as u32 + 64);
-        b
+        self.frame_min_st = self.frame_min_st.saturating_sub(drop).max(1);
     }
 
-    /// Ensures `self.base + buf_len + 64 < 2^31` for sliding-window streaming without wiping valid entries.
-    pub fn ensure_stream(&mut self, buf_len: usize, window: usize) {
-        let min_base = (window as u32).saturating_add(1);
-        if self.base < min_base || (self.base as usize).saturating_add(buf_len).saturating_add(64) >= (1usize << 31) {
+    pub fn prepare(&mut self, data_len: usize, window: usize) -> u32 {
+        let win_eff = window.min(DF_MAX_WIN);
+        let min_st = self.end_st.max((win_eff as u32).saturating_add(1));
+        let first_need = data_len.min(256 * 1024).saturating_add(64);
+        if (min_st as usize).saturating_add(first_need) > DF_STAMP_MASK as usize {
             self.long.fill(0);
             self.short.fill(0);
-            self.base = min_base;
+            let b = (win_eff as u32).saturating_add(1);
+            self.base = b;
+            self.frame_min_st = b;
+            self.end_st = b.saturating_add(data_len.min(DF_STAMP_MASK as usize) as u32);
+            return b;
+        }
+        self.base = min_st;
+        self.frame_min_st = min_st;
+        self.end_st = min_st.saturating_add(data_len as u32 + 64).min(DF_STAMP_MASK);
+        min_st
+    }
+
+    /// Returns the `wrapping_add` stamp base for contiguous block `[bs..be]` in `encode_all`,
+    /// rebasing tagged entries in place (preserving `window` history and 8-bit tags) near `2^24`.
+    pub fn prepare_block(&mut self, bs: usize, be: usize, window: usize) -> u32 {
+        let win_eff = window.min(DF_MAX_WIN);
+        let cur_st = self.base.wrapping_add(bs as u32);
+        let blen = be - bs;
+        if (cur_st as usize).saturating_add(blen).saturating_add(64) > DF_STAMP_MASK as usize {
+            let keep_min = (win_eff as u32).saturating_add(1);
+            let drop = cur_st.saturating_sub(keep_min);
+            let floor = self.frame_min_st.max(cur_st.saturating_sub(win_eff as u32));
+            self.rebase_tagged(drop, floor);
+            self.base = keep_min.wrapping_sub(bs as u32);
+            self.end_st = keep_min.saturating_add(blen as u32).saturating_add(64);
+        } else {
+            let next_end = cur_st.saturating_add(blen as u32).saturating_add(64);
+            if next_end > self.end_st {
+                self.end_st = next_end;
+            }
+        }
+        self.base
+    }
+
+    /// Ensures `self.base + buf_len + 64 <= 2^24 - 1` for sliding-window streaming while keeping live tags.
+    pub fn ensure_stream(&mut self, buf_len: usize, window: usize) {
+        let win_eff = window.min(DF_MAX_WIN);
+        let keep_min = (win_eff as u32).saturating_add(1);
+        if self.base < keep_min {
+            self.reset_stream(win_eff);
+            return;
+        }
+        if (self.base as usize).saturating_add(buf_len).saturating_add(64) > DF_STAMP_MASK as usize {
+            let drop = self.base.saturating_sub(keep_min);
+            let floor = self.frame_min_st.max(self.base);
+            self.rebase_tagged(drop, floor);
+            self.base = keep_min;
+            self.end_st = keep_min.saturating_add(buf_len as u32).saturating_add(64);
+        } else {
+            let next_end = self.base.saturating_add(buf_len as u32).saturating_add(64);
+            if next_end > self.end_st {
+                self.end_st = next_end;
+            }
         }
     }
 
     /// Advances the local-index origin by `drop` bytes after draining `win_buf[..drop]`.
-    /// Entries older than `drop` automatically fall below `min_st = self.base` and are evicted in O(1).
+    /// Entries older than `drop` automatically fall below `self.base` and are evicted in O(1).
     pub fn advance_origin(&mut self, drop: usize) {
         self.base = self.base.wrapping_add(drop as u32);
     }
 
     /// Resets stamped tables on a non-LZ history barrier.
     pub fn reset_stream(&mut self, window: usize) {
+        let win_eff = window.min(DF_MAX_WIN);
         self.long.fill(0);
         self.short.fill(0);
-        self.base = (window as u32).saturating_add(1);
+        let b = (win_eff as u32).saturating_add(1);
+        self.base = b;
+        self.frame_min_st = b;
+        self.end_st = b;
     }
 
     /// Returns the base stamp corresponding to `local_idx == 0` when `stream_mode` is active.
@@ -335,7 +410,7 @@ impl DFast2Tables {
             return (0, 0, reps_in, bs);
         }
         debug_assert!(lits.len() >= (be - bs) + 32);
-        let win_u32 = window as u32;
+        let win_eff = window.min(DF_MAX_WIN);
         let hl_bits = self.hl_bits;
         let hs_bits = self.hs_bits;
         let hl = self.long.as_mut_ptr();
@@ -352,10 +427,13 @@ impl DFast2Tables {
         let mut batch = [RawSeq::default(); 64];
         let mut bn = 0usize;
 
-        let ok = |st_ip: u32, stamped: u32| -> Option<usize> {
-            let min_st = base.max(st_ip.saturating_sub(win_u32));
-            if stamped >= min_st && stamped < st_ip {
-                Some(stamped.wrapping_sub(base) as usize)
+        let ok_tag = |pos: usize, tag: u32, entry: u32| -> Option<usize> {
+            let st_pos = base.wrapping_add(pos as u32);
+            debug_assert!(st_pos >= 1 && st_pos <= DF_STAMP_MASK);
+            let max_dist = pos.min(win_eff) as u32;
+            let diff = (tag | st_pos).wrapping_sub(entry);
+            if diff.wrapping_sub(1) < max_dist {
+                Some(pos - diff as usize)
             } else {
                 None
             }
@@ -366,22 +444,23 @@ impl DFast2Tables {
             let mut step = 1usize;
             let mut ip1 = ip + step;
             let mut w = r64(d, ip);
-            let mut h_l = hash8(w, hl_bits);
-            // SAFETY: `hash8`/`hash5` mask to `hl_bits`/`hs_bits`, bounded by `self.long`/`self.short`.
+            let (mut h_l, mut tag_l) = hash8_tag(w, hl_bits);
+            // SAFETY: `hash8_tag`/`hash5_tag` mask to `hl_bits`/`hs_bits`, bounded by `self.long`/`self.short`.
             let mut il = unsafe { *hl.add(h_l) };
-            let mut h_s = hash5(w, hs_bits);
+            let (mut h_s, mut tag_s) = hash5_tag(w, hs_bits);
             let mut is = unsafe { *hs.add(h_s) };
             let (mut ms, mut src, mut l);
             loop {
                 let w1 = r64(d, ip1);
-                let h_l1 = hash8(w1, hl_bits);
+                let (h_l1, tag_l1) = hash8_tag(w1, hl_bits);
                 let il1 = unsafe { *hl.add(h_l1) };
-                let h_s1 = hash5(w1, hs_bits);
+                let (h_s1, tag_s1) = hash5_tag(w1, hs_bits);
                 let is1 = unsafe { *hs.add(h_s1) };
                 let st = base.wrapping_add(ip as u32);
+                debug_assert!(st >= 1 && st <= DF_STAMP_MASK);
                 unsafe {
-                    *hl.add(h_l) = st;
-                    *hs.add(h_s) = st;
+                    *hl.add(h_l) = st | tag_l;
+                    *hs.add(h_s) = st | tag_s;
                 }
                 if step == 1 && rep0 > 0 && rep0 <= ip + 1 && r32(d, ip + 1 - rep0) == w1 as u32 {
                     ms = ip + 1;
@@ -389,18 +468,18 @@ impl DFast2Tables {
                     l = 4 + count_simd(d, src + 4, ms + 4, be);
                     break;
                 }
-                if let Some(c) = ok(st, il) {
+                if let Some(c) = ok_tag(ip, tag_l, il) {
                     if r64(d, c) == w {
                         ms = ip;
                         src = c;
                         l = 8 + count_simd(d, c + 8, ip + 8, be);
                         if l < 16 && step == 1 {
-                            let st1 = base.wrapping_add((ip + 1) as u32);
-                            if let Some(c3) = ok(st1, il1) {
+                            if let Some(c3) = ok_tag(ip + 1, tag_l1, il1) {
                                 if r64(d, c3) == w1 {
                                     let l3 = 8 + count_simd(d, c3 + 8, ip + 9, be);
                                     if l3 >= l + 2 {
-                                        unsafe { *hl.add(h_l1) = st1 };
+                                        let st1 = base.wrapping_add((ip + 1) as u32);
+                                        unsafe { *hl.add(h_l1) = st1 | tag_l1 };
                                         ms = ip + 1;
                                         src = c3;
                                         l = l3;
@@ -411,7 +490,7 @@ impl DFast2Tables {
                         break;
                     }
                 }
-                if let Some(c) = ok(st, is) {
+                if let Some(c) = ok_tag(ip, tag_s, is) {
                     let dist = ip - c;
                     if r32(d, c) == w as u32
                         && (dist <= 131_072 || unsafe { *dp.add(c + 4) } == (w >> 32) as u8)
@@ -419,15 +498,15 @@ impl DFast2Tables {
                         let cand_l = 4 + count_simd(d, c + 4, ip + 4, be);
                         if cand_l >= 5 || (cand_l == 4 && dist <= 131_072) {
                             if cand_l < 12 {
-                                let (h3, m3) = if ip1 == ip + 1 {
-                                    (h_l1, il1)
+                                let (h3, t3, m3) = if ip1 == ip + 1 {
+                                    (h_l1, tag_l1, il1)
                                 } else {
-                                    let hn = hash8(r64(d, ip + 1), hl_bits);
-                                    (hn, unsafe { *hl.add(hn) })
+                                    let (hn, tn) = hash8_tag(r64(d, ip + 1), hl_bits);
+                                    (hn, tn, unsafe { *hl.add(hn) })
                                 };
                                 let st1 = base.wrapping_add((ip + 1) as u32);
-                                unsafe { *hl.add(h3) = st1 };
-                                if let Some(c3) = ok(st1, m3) {
+                                unsafe { *hl.add(h3) = st1 | t3 };
+                                if let Some(c3) = ok_tag(ip + 1, t3, m3) {
                                     if r64(d, c3) == r64(d, ip + 1) {
                                         ms = ip + 1;
                                         src = c3;
@@ -443,13 +522,15 @@ impl DFast2Tables {
                         }
                     }
                 }
-                step = 1 + ((ip - anchor) >> 6);
+                step = (1 + ((ip - anchor) >> 7)).min(16);
                 ip = ip1;
                 ip1 += step;
                 w = w1;
                 h_l = h_l1;
+                tag_l = tag_l1;
                 il = il1;
                 h_s = h_s1;
+                tag_s = tag_s1;
                 is = is1;
                 if ip1 >= ilimit {
                     break 'outer;
@@ -495,32 +576,51 @@ impl DFast2Tables {
 
             let mut next_ip = ms + l;
             anchor = next_ip;
+            if l >= 128 {
+                let end_m = next_ip.min(ilimit);
+                let mut mp = (ms + 32) & !31usize;
+                while mp + 8 < end_m {
+                    let wm = r64(d, mp);
+                    let mv = base.wrapping_add(mp as u32);
+                    let (mhl, mtl) = hash8_tag(wm, hl_bits);
+                    unsafe { *hl.add(mhl) = mv | mtl };
+                    mp += 32;
+                }
+            }
             if next_ip < ilimit {
-                let p = ms + 2;
-                let wp = r64(d, p);
-                let pv = base.wrapping_add(p as u32);
-                unsafe {
-                    *hl.add(hash8(wp, hl_bits)) = pv;
-                    *hs.add(hash5(wp, hs_bits)) = pv;
+                if l >= 5 {
+                    let p = ms + 2;
+                    let wp = r64(d, p);
+                    let pv = base.wrapping_add(p as u32);
+                    let (phl, ptl) = hash8_tag(wp, hl_bits);
+                    let (phs, pts) = hash5_tag(wp, hs_bits);
+                    unsafe {
+                        *hl.add(phl) = pv | ptl;
+                        *hs.add(phs) = pv | pts;
+                    }
                 }
                 let q = next_ip - 2;
                 let wq = r64(d, q);
                 let qv = base.wrapping_add(q as u32);
+                let (qhl, qtl) = hash8_tag(wq, hl_bits);
                 let q1 = next_ip - 1;
                 let wq1 = r64(d, q1);
                 let q1v = base.wrapping_add(q1 as u32);
+                let (q1hs, q1ts) = hash5_tag(wq1, hs_bits);
                 unsafe {
-                    *hl.add(hash8(wq, hl_bits)) = qv;
-                    *hs.add(hash5(wq1, hs_bits)) = q1v;
+                    *hl.add(qhl) = qv | qtl;
+                    *hs.add(q1hs) = q1v | q1ts;
                 }
                 while next_ip < ilimit && rep1 > 0 && rep1 <= next_ip && r32(d, next_ip) == r32(d, next_ip - rep1) {
                     let rl = 4 + count_simd(d, next_ip - rep1 + 4, next_ip + 4, be);
                     core::mem::swap(&mut rep0, &mut rep1);
                     let wn = r64(d, next_ip);
                     let nv = base.wrapping_add(next_ip as u32);
+                    let (nhl, ntl) = hash8_tag(wn, hl_bits);
+                    let (nhs, nts) = hash5_tag(wn, hs_bits);
                     unsafe {
-                        *hl.add(hash8(wn, hl_bits)) = nv;
-                        *hs.add(hash5(wn, hs_bits)) = nv;
+                        *hl.add(nhl) = nv | ntl;
+                        *hs.add(nhs) = nv | nts;
                     }
                     matched += rl;
                     if rl < u16::MAX as usize {
@@ -565,7 +665,8 @@ impl DFast2Tables {
         if ilimit < bs + 8 {
             return (0, reps_in);
         }
-        let base = self.base.wrapping_sub((d.len() + 64) as u32);
+        let win_eff = window.min(DF_MAX_WIN);
+        let base = self.prepare_block(bs, be, win_eff);
         let hl_bits = self.hl_bits;
         let hs_bits = self.hs_bits;
         let hl = &mut self.long;
@@ -576,10 +677,12 @@ impl DFast2Tables {
         let mut anchor = bs;
         let mut matched = 0usize;
 
-        let ok = |p: usize, stamped: u32| -> Option<usize> {
-            let abs = stamped.wrapping_sub(base) as usize;
-            if stamped != 0 && abs < p && p - abs <= window {
-                Some(abs)
+        let ok_tag = |pos: usize, tag: u32, entry: u32| -> Option<usize> {
+            let st_pos = base.wrapping_add(pos as u32);
+            let max_dist = pos.min(win_eff) as u32;
+            let diff = (tag | st_pos).wrapping_sub(entry);
+            if diff.wrapping_sub(1) < max_dist {
+                Some(pos - diff as usize)
             } else {
                 None
             }
@@ -590,27 +693,27 @@ impl DFast2Tables {
             let mut step = 1usize;
             let mut ip1 = ip + step;
             let mut w = r64(d, ip);
-            let mut h_l = hash8(w, hl_bits);
+            let (mut h_l, mut tag_l) = hash8_tag(w, hl_bits);
             let mut il = unsafe { *hl.get_unchecked(h_l) };
             let (mut ms, mut src, mut l);
             loop {
                 let w1 = r64(d, ip1);
-                let h_l1 = hash8(w1, hl_bits);
+                let (h_l1, tag_l1) = hash8_tag(w1, hl_bits);
                 let il1 = unsafe { *hl.get_unchecked(h_l1) };
                 let st = base.wrapping_add(ip as u32);
                 unsafe {
-                    *hl.get_unchecked_mut(h_l) = st;
+                    *hl.get_unchecked_mut(h_l) = st | tag_l;
                 }
-                let h_s = hash5(w, hs_bits);
+                let (h_s, tag_s) = hash5_tag(w, hs_bits);
                 let is = unsafe { *hs.get_unchecked(h_s) };
-                unsafe { *hs.get_unchecked_mut(h_s) = st };
+                unsafe { *hs.get_unchecked_mut(h_s) = st | tag_s };
                 if rep0 > 0 && rep0 <= ip + 1 && r32(d, ip + 1 - rep0) == r32(d, ip + 1) {
                     ms = ip + 1;
                     src = ms - rep0;
                     l = 4 + count_simd(d, src + 4, ms + 4, be);
                     break;
                 }
-                if let Some(c) = ok(ip, il) {
+                if let Some(c) = ok_tag(ip, tag_l, il) {
                     if r64(d, c) == w {
                         ms = ip;
                         src = c;
@@ -618,19 +721,19 @@ impl DFast2Tables {
                         break;
                     }
                 }
-                if let Some(c) = ok(ip, is) {
+                if let Some(c) = ok_tag(ip, tag_s, is) {
                     if r32(d, c) == w as u32 {
                         let cand_l = 4 + count_simd(d, c + 4, ip + 4, be);
                         let dist = ip - c;
                         if cand_l >= 5 || (cand_l == 4 && dist <= 131_072) {
-                            let (h3, m3) = if ip1 == ip + 1 {
-                                (h_l1, il1)
+                            let (h3, t3, m3) = if ip1 == ip + 1 {
+                                (h_l1, tag_l1, il1)
                             } else {
-                                let hn = hash8(r64(d, ip + 1), hl_bits);
-                                (hn, unsafe { *hl.get_unchecked(hn) })
+                                let (hn, tn) = hash8_tag(r64(d, ip + 1), hl_bits);
+                                (hn, tn, unsafe { *hl.get_unchecked(hn) })
                             };
-                            unsafe { *hl.get_unchecked_mut(h3) = base.wrapping_add((ip + 1) as u32) };
-                            if let Some(c3) = ok(ip + 1, m3) {
+                            unsafe { *hl.get_unchecked_mut(h3) = base.wrapping_add((ip + 1) as u32) | t3 };
+                            if let Some(c3) = ok_tag(ip + 1, t3, m3) {
                                 if r64(d, c3) == r64(d, ip + 1) {
                                     ms = ip + 1;
                                     src = c3;
@@ -645,11 +748,12 @@ impl DFast2Tables {
                         }
                     }
                 }
-                step = 1 + ((ip - anchor) >> 6);
+                step = (1 + ((ip - anchor) >> 7)).min(16);
                 ip = ip1;
                 ip1 += step;
                 w = w1;
                 h_l = h_l1;
+                tag_l = tag_l1;
                 il = il1;
                 if ip1 >= ilimit {
                     break 'outer;
@@ -670,31 +774,48 @@ impl DFast2Tables {
             let mut next_ip = ms + l;
             anchor = next_ip;
             if next_ip < ilimit {
+                if l >= 128 {
+                    let end_m = next_ip.min(ilimit);
+                    let mut mp = (ms + 32) & !31usize;
+                    while mp + 8 < end_m {
+                        let wm = r64(d, mp);
+                        let mv = base.wrapping_add(mp as u32);
+                        let (mhl, mtl) = hash8_tag(wm, hl_bits);
+                        unsafe { *hl.get_unchecked_mut(mhl) = mv | mtl };
+                        mp += 32;
+                    }
+                }
                 let p = ms + 2;
                 let wp = r64(d, p);
                 let pv = base.wrapping_add(p as u32);
+                let (phl, ptl) = hash8_tag(wp, hl_bits);
+                let (phs, pts) = hash5_tag(wp, hs_bits);
                 unsafe {
-                    *hl.get_unchecked_mut(hash8(wp, hl_bits)) = pv;
-                    *hs.get_unchecked_mut(hash5(wp, hs_bits)) = pv;
+                    *hl.get_unchecked_mut(phl) = pv | ptl;
+                    *hs.get_unchecked_mut(phs) = pv | pts;
                 }
                 let q = next_ip - 2;
                 let wq = r64(d, q);
                 let qv = base.wrapping_add(q as u32);
+                let (qhl, qtl) = hash8_tag(wq, hl_bits);
                 let q1 = next_ip - 1;
                 let wq1 = r64(d, q1);
                 let q1v = base.wrapping_add(q1 as u32);
+                let (q1hs, q1ts) = hash5_tag(wq1, hs_bits);
                 unsafe {
-                    *hl.get_unchecked_mut(hash8(wq, hl_bits)) = qv;
-                    *hs.get_unchecked_mut(hash5(wq1, hs_bits)) = q1v;
+                    *hl.get_unchecked_mut(qhl) = qv | qtl;
+                    *hs.get_unchecked_mut(q1hs) = q1v | q1ts;
                 }
                 while next_ip < ilimit && rep1 > 0 && rep1 <= next_ip && r32(d, next_ip) == r32(d, next_ip - rep1) {
                     let rl = 4 + count_simd(d, next_ip - rep1 + 4, next_ip + 4, be);
                     core::mem::swap(&mut rep0, &mut rep1);
                     let wn = r64(d, next_ip);
                     let nv = base.wrapping_add(next_ip as u32);
+                    let (nhl, ntl) = hash8_tag(wn, hl_bits);
+                    let (nhs, nts) = hash5_tag(wn, hs_bits);
                     unsafe {
-                        *hl.get_unchecked_mut(hash8(wn, hl_bits)) = nv;
-                        *hs.get_unchecked_mut(hash5(wn, hs_bits)) = nv;
+                        *hl.get_unchecked_mut(nhl) = nv | ntl;
+                        *hs.get_unchecked_mut(nhs) = nv | nts;
                     }
                     matched += rl;
                     on_seq(next_ip, 0, rl as u32, rep0 as u32);

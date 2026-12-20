@@ -1527,3 +1527,250 @@ fn make_x86_pe_like() -> Vec<u8> {
     }
     v
 }
+
+#[test]
+fn phase9_rifx_hdr_rle_period_pfm_os2_bmp_and_adversarial() {
+    let mut seed = 0x9A9A_2026_CAFE_1337u64;
+    let mut next_u64 = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed
+    };
+
+    // 1. Audio: FLLR zero-padded header & trailer RLE roundtrip (CH_HDR_RLE_FLAG = 0x80).
+    let mut fllr_wav = Vec::new();
+    let mut pcm_16 = Vec::new();
+    for i in 0..4200i32 {
+        let s = (((i as f64) * 0.04).sin() * 14000.0) as i16;
+        pcm_16.extend_from_slice(&s.to_le_bytes());
+    }
+    let fllr_size = 4044usize;
+    let riff_size = 4 + (8 + 16) + (8 + fllr_size) + (8 + pcm_16.len()) + (8 + 512);
+    fllr_wav.extend_from_slice(b"RIFF");
+    fllr_wav.extend_from_slice(&(riff_size as u32).to_le_bytes());
+    fllr_wav.extend_from_slice(b"WAVE");
+    fllr_wav.extend_from_slice(b"fmt ");
+    fllr_wav.extend_from_slice(&16u32.to_le_bytes());
+    fllr_wav.extend_from_slice(&1u16.to_le_bytes());
+    fllr_wav.extend_from_slice(&1u16.to_le_bytes());
+    fllr_wav.extend_from_slice(&44100u32.to_le_bytes());
+    fllr_wav.extend_from_slice(&88200u32.to_le_bytes());
+    fllr_wav.extend_from_slice(&2u16.to_le_bytes());
+    fllr_wav.extend_from_slice(&16u16.to_le_bytes());
+    fllr_wav.extend_from_slice(b"FLLR");
+    fllr_wav.extend_from_slice(&(fllr_size as u32).to_le_bytes());
+    fllr_wav.resize(fllr_wav.len() + fllr_size, 0);
+    fllr_wav.extend_from_slice(b"data");
+    fllr_wav.extend_from_slice(&(pcm_16.len() as u32).to_le_bytes());
+    fllr_wav.extend_from_slice(&pcm_16);
+    fllr_wav.extend_from_slice(b"PAD ");
+    fllr_wav.extend_from_slice(&512u32.to_le_bytes());
+    fllr_wav.resize(fllr_wav.len() + 512, 0);
+    assert!(audio::probe(&fllr_wav));
+    for lvl in [3u8, 6] {
+        let c = audio::compress(&fllr_wav, lvl).expect("fllr wav must compress");
+        assert_ne!(c[2] & 0x80, 0, "expected CH_HDR_RLE_FLAG on L{lvl}");
+        assert_eq!(audio::decompress(&c, fllr_wav.len()).unwrap(), fllr_wav);
+        for _ in 0..400 {
+            let mut m = c.clone();
+            let idx = (next_u64() as usize) % m.len();
+            m[idx] ^= (next_u64() as u8).max(1);
+            let _ = audio::decompress(&m, fllr_wav.len());
+        }
+        for n in 0..c.len().min(64) {
+            assert!(audio::decompress(&c[..n], fllr_wav.len()).is_err());
+        }
+    }
+
+    // 2. Audio: RIFX big-endian WAV (non-periodic smooth ramp roundtrips; periodic sine bails out).
+    let make_rifx_i32 = |pcm: &[u8]| {
+        let mut v = Vec::with_capacity(44 + pcm.len());
+        v.extend_from_slice(b"RIFX");
+        v.extend_from_slice(&((36 + pcm.len()) as u32).to_be_bytes());
+        v.extend_from_slice(b"WAVE");
+        v.extend_from_slice(b"fmt ");
+        v.extend_from_slice(&16u32.to_be_bytes());
+        v.extend_from_slice(&1u16.to_be_bytes());
+        v.extend_from_slice(&1u16.to_be_bytes());
+        v.extend_from_slice(&44100u32.to_be_bytes());
+        v.extend_from_slice(&(44100u32 * 4).to_be_bytes());
+        v.extend_from_slice(&4u16.to_be_bytes());
+        v.extend_from_slice(&32u16.to_be_bytes());
+        v.extend_from_slice(b"data");
+        v.extend_from_slice(&(pcm.len() as u32).to_be_bytes());
+        v.extend_from_slice(pcm);
+        v
+    };
+    let mut smooth_be = Vec::with_capacity(2048 * 4);
+    for i in 0..2048i32 {
+        smooth_be.extend_from_slice(&(i * 1024).to_be_bytes());
+    }
+    let rifx_smooth = make_rifx_i32(&smooth_be);
+    assert!(audio::probe(&rifx_smooth));
+    let rc = audio::compress(&rifx_smooth, 6).expect("smooth rifx i32 should compress");
+    assert_eq!(audio::decompress(&rc, rifx_smooth.len()).unwrap(), rifx_smooth);
+
+    // Periodic 1 kHz / 44.1 kHz (period 441) i32 BE & LE WAVs must bail out cleanly (None).
+    let mut per_be = Vec::with_capacity(4410 * 4);
+    let mut per_le = Vec::with_capacity(4410 * 4);
+    for i in 0..4410usize {
+        let s = (((i % 441) as f64) * std::f64::consts::TAU / 441.0).sin() * 1_000_000_000.0;
+        let v = s as i32;
+        per_be.extend_from_slice(&v.to_be_bytes());
+        per_le.extend_from_slice(&v.to_le_bytes());
+    }
+    let rifx_per = make_rifx_i32(&per_be);
+    let riff_per = make_wav(1, 32, 44100, &per_le, false, false, b"");
+    assert!(audio::compress(&rifx_per, 3).is_none());
+    assert!(audio::compress(&rifx_per, 6).is_none());
+    assert!(audio::compress(&riff_per, 3).is_none());
+    assert!(audio::compress(&riff_per, 6).is_none());
+
+    // Float WAVs must not match PCM audio::probe.
+    let mut fwav = make_wav(1, 32, 44100, &per_le, false, false, b"");
+    fwav[20..22].copy_from_slice(&3u16.to_le_bytes()); // WAVE_FORMAT_IEEE_FLOAT
+    assert!(!audio::probe(&fwav));
+
+    // Reject corrupt RLE header flag & overflowed zero_rle_decode.
+    let mut bad_rle = vec![0x42u8, 1, 0x81, 1, 4, 0x80, 0x05, 0];
+    bad_rle.extend_from_slice(&[0; 8]);
+    assert!(audio::decompress(&bad_rle, 16).is_err());
+
+    // 3. Raster: PFM submode=1 (dedup + gray + lane) & submode=0 (continuous noisy HDR) & Pf grayscale.
+    let mut pfm_dedup = b"PF\n64 64\n-1.0\n".to_vec();
+    for y in 0..64usize {
+        for x in 0..64usize {
+            let v: f32 = if y == 17 && x >= 10 && x < 22 {
+                // Non-gray exception pixels.
+                pfm_dedup.extend_from_slice(&((x as f32) * 0.013).to_le_bytes());
+                pfm_dedup.extend_from_slice(&(0.2f32).to_le_bytes());
+                pfm_dedup.extend_from_slice(&(-(x as f32) * 0.007).to_le_bytes());
+                continue;
+            } else if (y / 8 + x / 16) % 2 == 0 {
+                35.0 / 255.0
+            } else {
+                0.0
+            };
+            let vb = v.to_le_bytes();
+            pfm_dedup.extend_from_slice(&vb);
+            pfm_dedup.extend_from_slice(&vb);
+            pfm_dedup.extend_from_slice(&vb);
+        }
+    }
+    assert!(raster_v2::probe(&pfm_dedup));
+    for lvl in [3u8, 6, 10] {
+        let c = raster_v2::compress(&pfm_dedup, lvl).expect("pfm dedup must compress");
+        assert_eq!(c[0], 11);
+        assert_eq!(raster_v2::decompress(&c, pfm_dedup.len()).unwrap(), pfm_dedup);
+        for _ in 0..600 {
+            let mut m = c.clone();
+            let idx = (next_u64() as usize) % m.len();
+            m[idx] ^= (next_u64() as u8).max(1);
+            let _ = raster_v2::decompress(&m, pfm_dedup.len());
+        }
+        for n in 0..c.len().min(64) {
+            assert!(raster_v2::decompress(&c[..n], pfm_dedup.len()).is_err());
+        }
+    }
+
+    // Grayscale Pf PFM with big-endian scale (+1.0) and smooth gradient (submode 0 or 1).
+    let mut pf_grad = b"Pf\n32 32\n1.0\n".to_vec();
+    for y in 0..32usize {
+        for x in 0..32usize {
+            let v = ((y * 32 + x) as f32) * 0.001 + (((y ^ x) & 7) as f32) * 0.1;
+            pf_grad.extend_from_slice(&v.to_be_bytes());
+        }
+    }
+    assert!(raster_v2::probe(&pf_grad));
+    for lvl in [3u8, 6] {
+        let c = raster_v2::compress(&pf_grad, lvl).expect("pf_grad must compress");
+        assert_eq!(c[0], 11);
+        assert_eq!(raster_v2::decompress(&c, pf_grad.len()).unwrap(), pf_grad);
+    }
+
+    // Invalid PFM headers (zero scale, NaN scale, bad length) must be rejected.
+    assert!(!raster_v2::probe(b"PF\n4 4\n0.0\n01234567890123456789"));
+    assert!(!raster_v2::probe(b"PF\n4 4\nnan\n01234567890123456789"));
+    assert!(!raster_v2::probe(b"PF\n4 4\n-1.0\nshort"));
+    assert!(raster_v2::decompress(&[11, 14, 64, 64, 3], 64 * 64 * 12 + 14).is_err());
+    assert!(raster_v2::decompress(&[11, 0xFF, 0xFF, 0xFF], 64).is_err());
+
+    // 4. Raster: OS/2 BITMAPCOREHEADER (dib=12) 4-bit (L3=None, L6=MODE_PAL_CTX), 24-bit, and BI_BITFIELDS 32-bit RGBA.
+    let make_os2_bmp = |w: u16, h: u16, bpp: u16, pal_len: usize, body: &[u8]| {
+        let start = 26 + pal_len;
+        let mut v = Vec::with_capacity(start + body.len());
+        v.extend_from_slice(b"BM");
+        v.extend_from_slice(&((start + body.len()) as u32).to_le_bytes());
+        v.extend_from_slice(&[0; 4]);
+        v.extend_from_slice(&(start as u32).to_le_bytes());
+        v.extend_from_slice(&12u32.to_le_bytes());
+        v.extend_from_slice(&w.to_le_bytes());
+        v.extend_from_slice(&h.to_le_bytes());
+        v.extend_from_slice(&1u16.to_le_bytes());
+        v.extend_from_slice(&bpp.to_le_bytes());
+        v.resize(start, 0x11);
+        v.extend_from_slice(body);
+        v
+    };
+    let st4 = (((64 + 1) / 2) + 3) & !3;
+    let mut b4_body = vec![0u8; st4 * 64];
+    for y in 0..64usize {
+        for x in 0..32usize {
+            b4_body[y * st4 + x] = (((y / 8) & 15) * 17) as u8;
+        }
+    }
+    let os2_4 = make_os2_bmp(64, 64, 4, 16 * 3, &b4_body);
+    assert!(raster_v2::probe(&os2_4));
+    assert!(raster_v2::compress(&os2_4, 3).is_none());
+    let os2_4_c = raster_v2::compress(&os2_4, 6).expect("os2 4-bit L6 should compress");
+    assert_eq!(os2_4_c[0], 4);
+    assert_eq!(raster_v2::decompress(&os2_4_c, os2_4.len()).unwrap(), os2_4);
+
+    let os2_1 = make_os2_bmp(64, 64, 1, 2 * 3, &vec![0u8; 8 * 64]);
+    assert!(!raster_v2::probe(&os2_1));
+    let os2_8 = make_os2_bmp(64, 64, 8, 256 * 3, &vec![0u8; 64 * 64]);
+    assert!(!raster_v2::probe(&os2_8));
+
+    let st24 = (32 * 3 + 3) & !3;
+    let mut b24_body = vec![0u8; st24 * 32];
+    for y in 0..32usize {
+        for x in 0..32usize {
+            let o = y * st24 + x * 3;
+            b24_body[o] = (x * 8) as u8;
+            b24_body[o + 1] = (y * 8) as u8;
+            b24_body[o + 2] = ((x + y) * 4) as u8;
+        }
+    }
+    let os2_24 = make_os2_bmp(32, 32, 24, 0, &b24_body);
+    assert!(raster_v2::probe(&os2_24));
+    for lvl in [3u8, 6] {
+        let c = raster_v2::compress(&os2_24, lvl).expect("os2 24-bit should compress");
+        assert_eq!(raster_v2::decompress(&c, os2_24.len()).unwrap(), os2_24);
+    }
+
+    // BI_BITFIELDS (comp=3) 32-bit RGBA BMP.
+    let mut bf32 = vec![0u8; 138 + 32 * 32 * 4];
+    bf32[0..2].copy_from_slice(b"BM");
+    let blen = bf32.len() as u32;
+    bf32[2..6].copy_from_slice(&blen.to_le_bytes());
+    bf32[10..14].copy_from_slice(&138u32.to_le_bytes());
+    bf32[14..18].copy_from_slice(&124u32.to_le_bytes());
+    bf32[18..22].copy_from_slice(&32i32.to_le_bytes());
+    bf32[22..26].copy_from_slice(&32i32.to_le_bytes());
+    bf32[26..28].copy_from_slice(&1u16.to_le_bytes());
+    bf32[28..30].copy_from_slice(&32u16.to_le_bytes());
+    bf32[30..34].copy_from_slice(&3u32.to_le_bytes()); // BI_BITFIELDS
+    for y in 0..32usize {
+        for x in 0..32usize {
+            let o = 138 + (y * 32 + x) * 4;
+            bf32[o] = (x * 7) as u8;
+            bf32[o + 1] = (y * 7) as u8;
+            bf32[o + 2] = (x * 3 + y * 5) as u8;
+            bf32[o + 3] = 255;
+        }
+    }
+    assert!(raster_v2::probe(&bf32));
+    for lvl in [3u8, 6, 10] {
+        let c = raster_v2::compress(&bf32, lvl).expect("bf32 should compress");
+        assert_eq!(raster_v2::decompress(&c, bf32.len()).unwrap(), bf32);
+    }
+}

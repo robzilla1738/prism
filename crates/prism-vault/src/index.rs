@@ -281,6 +281,7 @@ pub(crate) fn save_index(vault_root: &Path, idx: &ChunkIndex) -> Result<()> {
 pub(crate) fn rebuild_index_from_packs(
     vault_root: &Path,
     preferred_packs: &HashSet<String>,
+    encryption_key: Option<&crate::crypto::VaultKey>,
 ) -> Result<(ChunkIndex, RebuildStats)> {
     let packs_dir = vault_root.join("packs");
     let mut pack_files: Vec<(bool, String, PathBuf)> = Vec::new();
@@ -312,7 +313,44 @@ pub(crate) fn rebuild_index_from_packs(
     };
 
     for (is_unpreferred, pack_id, path) in pack_files {
-        let pack_entries: Vec<(String, [u8; 32], u64)> = if crate::v7_pack::is_v7_pack_path(&path) {
+        let mut prefix = [0u8; 8];
+        let is_enc = std::fs::File::open(&path)
+            .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut prefix))
+            .is_ok()
+            && &prefix == crate::crypto::PVAE_MAGIC;
+        let pack_entries: Vec<(String, [u8; 32], u64)> = if is_enc {
+            let res = (|| -> Result<Vec<(String, [u8; 32], u64)>> {
+                let key = encryption_key.ok_or_else(|| {
+                    VaultError::ChecksumMismatch(format!(
+                        "pack {pack_id} is encrypted (PVAE); supply encryption_key"
+                    ))
+                })?;
+                let sealed = fs::read(&path)?;
+                let plain =
+                    crate::crypto::open(key, &crate::crypto::pack_aad(&pack_id), &sealed)?;
+                if plain.len() < 8 || &plain[..8] != crate::v7_pack::V7_PACK_MAGIC {
+                    return Err(VaultError::Unsupported(format!(
+                        "unsupported encrypted legacy pack {pack_id}"
+                    )));
+                }
+                let r = crate::v7_pack::V7PackReader::from_bytes(&plain)?;
+                r.verify_all_hashes()?;
+                Ok(r.entries
+                    .into_iter()
+                    .map(|e| (e.path, e.sha256, e.original_size))
+                    .collect())
+            })();
+            match res {
+                Ok(entries) => entries,
+                Err(err) => {
+                    if !is_unpreferred {
+                        return Err(err);
+                    }
+                    stats.packs_skipped += 1;
+                    continue;
+                }
+            }
+        } else if crate::v7_pack::is_v7_pack_path(&path) {
             let res = crate::v7_pack::V7PackReader::open(&path).and_then(|r| {
                 r.verify_all_hashes()?;
                 Ok(r.entries

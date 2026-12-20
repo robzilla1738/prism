@@ -1,6 +1,7 @@
 //! Standalone verification + benchmark suite for `PZS\x07` core engine.
 //! Imports `src/v7/mod.rs` directly so it runs without modifying `src/lib.rs`.
 
+#[allow(dead_code)]
 #[path = "../src/v7/mod.rs"]
 mod v7;
 
@@ -1348,4 +1349,181 @@ fn phase8_sep_al_delta_lmode6_and_streaming_barrier() {
         zf9.len(),
         zs9.len()
     );
+}
+
+#[test]
+fn phase9_tagged_dfast2_step_cap_nseq1_and_wasm_bwt() {
+    use std::io::Cursor;
+    use v7::frame::{write_varint, TransformId, V7Options};
+    use v7::router::decode_transform_block;
+    use v7::fast::FastDecoder;
+    use v7::dense::DenseDecoder;
+
+    // 1. Tagged DFast2 rebase across > 16 MiB (`STAMP_BITS = 24`) preserving cross-block match + CRC32C.
+    let mut big = gen_random(18 * 1024 * 1024, 0xCAFE_1234_5678_9ABCu64);
+    // Insert a repeating 128 KiB pattern straddling the 16 MiB rebase boundary.
+    let pat = gen_text(128 * 1024);
+    big[15 * 1024 * 1024..15 * 1024 * 1024 + pat.len()].copy_from_slice(&pat);
+    big[16 * 1024 * 1024 + 512 * 1024..16 * 1024 * 1024 + 512 * 1024 + pat.len()].copy_from_slice(&pat);
+    let zb = v7::compress(&big, 3);
+    assert_eq!(v7::decompress(&zb, big.len() + 64).unwrap(), big);
+    // Verify streaming `V7Encoder` also handles > 16 MiB tagged rebase cleanly.
+    let mut enc = v7::V7Encoder::new(Vec::new(), V7Options::for_level(3, 0));
+    for ch in big.chunks(256 * 1024) {
+        enc.write_all(ch).unwrap();
+    }
+    let zbs = enc.finish().unwrap();
+    let mut dec = v7::V7Decoder::new(Cursor::new(&zbs)).unwrap();
+    let mut back = Vec::new();
+    dec.read_to_end(&mut back).unwrap();
+    assert_eq!(back, big);
+
+    // 2. Regression for `nseq == 1` whole-block match (262,136 / 262,144 B must NOT be discarded as low_match!).
+    let mut dup = Vec::with_capacity(512 * 1024);
+    let mut unit = Vec::with_capacity(262_144);
+    let mut s = 0x55AA_1234_9988_7766u64;
+    let alpha = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for _ in 0..262_144 {
+        unit.push(alpha[(xorshift64(&mut s) & 63) as usize]);
+    }
+    dup.extend_from_slice(&unit);
+    dup.extend_from_slice(&unit);
+    let zd = v7::compress(&dup, 3);
+    assert_eq!(v7::decompress(&zd, dup.len() + 64).unwrap(), dup);
+    assert!(zd.len() < 220_000, "nseq==1 whole-block match was discarded: {} bytes", zd.len());
+
+    // 3. Regression for uncapped `step`: 48 KiB random prefix followed by 160 KiB compressible tail.
+    let mut pq = gen_random(48 * 1024, 0x1111_2222_3333_4444u64);
+    pq.extend_from_slice(&gen_text(160 * 1024));
+    let zpq = v7::compress(&pq, 3);
+    assert_eq!(v7::decompress(&zpq, pq.len() + 64).unwrap(), pq);
+    assert!(zpq.len() < 140_000, "step escalation skipped compressible tail: {} bytes", zpq.len());
+
+    // 4. Reject malformed `INNER_BWT_FLAG` (`0x80`) wrappers in `decode_transform_block`.
+    let mut fast_dec = FastDecoder::default();
+    let mut dense_dec = DenseDecoder::default();
+    for (tid, bad_mode, inner_payload) in [
+        (TransformId::BcjLz, 0x81u8, vec![4u8, 0u8]), // non-WASM mode with BWT flag
+        (TransformId::TextV2Lz, 0x85u8, vec![4u8, 0u8]), // TextV2Lz with BWT flag
+        (TransformId::BcjLz, 0x85u8, vec![0x80u8]), // truncated t_len varint
+        (TransformId::BcjLz, 0x85u8, vec![0xFFu8, 0xFF, 0x0F]), // t_len > inner_cap
+    ] {
+        let mut body = Vec::new();
+        write_varint(&mut body, 64);
+        body.push(bad_mode);
+        write_varint(&mut body, 0); // meta_len
+        write_varint(&mut body, inner_payload.len() as u64);
+        body.extend_from_slice(&inner_payload);
+        let mut out = Vec::new();
+        assert!(
+            decode_transform_block(tid, &body, &mut out, 1 << 16, 1024, &mut fast_dec, &mut dense_dec).is_err(),
+            "accepted malformed INNER_BWT_FLAG block tid={tid:?} mode={bad_mode:#x}"
+        );
+    }
+
+    // 5. Verify `INNER_BWT_FLAG` (`0x85`) decode path roundtrips a real `bwt_cm` payload + `bcj::forward(wasm)` meta.
+    let mut wasm_raw = b"\x00asm\x01\x00\x00\x00".to_vec();
+    wasm_raw.extend_from_slice(&[0x0A, 0x80, 0x80, 0x80, 0x00]); // minimal non-matching code section header
+    wasm_raw.extend(std::iter::repeat_n(0x41u8, 256));
+    let bwt_p = v7::bwt_cm::compress(&wasm_raw, 9).unwrap();
+    let mut inner = Vec::new();
+    write_varint(&mut inner, wasm_raw.len() as u64);
+    inner.extend_from_slice(&bwt_p);
+    let mut body = Vec::new();
+    write_varint(&mut body, wasm_raw.len() as u64);
+    body.push(0x85);
+    write_varint(&mut body, 0); // empty meta falls back cleanly in bcj::inverse? check error handling:
+    write_varint(&mut body, inner.len() as u64);
+    body.extend_from_slice(&inner);
+    let mut out = Vec::new();
+    // Empty meta with non-empty transformed must be rejected by `bcj::inverse` after `bwt_cm::decompress`.
+    assert!(
+        decode_transform_block(TransformId::BcjLz, &body, &mut out, 1 << 16, 4096, &mut fast_dec, &mut dense_dec).is_err()
+    );
+    // 6. Regression for `V7Options::for_level(8)` (`opts.level == 17`): L8 WASM must NOT emit `INNER_BWT_FLAG` (`0x80`).
+    let mut w_code = Vec::new();
+    let nfuncs = 200u32;
+    write_varint(&mut w_code, nfuncs as u64);
+    for f in 0..nfuncs {
+        let mut body = Vec::new();
+        write_varint(&mut body, 1);
+        write_varint(&mut body, 2);
+        body.push(0x7F);
+        for k in 0..16u32 {
+            body.push(0x20);
+            write_varint(&mut body, (k & 1) as u64);
+            body.push(0x41);
+            write_varint(&mut body, ((f + k) & 0x3F) as u64);
+            body.push(0x6A);
+            body.push(0x28);
+            write_varint(&mut body, 2);
+            write_varint(&mut body, (k * 4) as u64);
+            body.push(0x10);
+            write_varint(&mut body, ((f + 1) % nfuncs) as u64);
+            body.push(0x1A);
+        }
+        body.push(0x0B);
+        write_varint(&mut w_code, body.len() as u64);
+        w_code.extend_from_slice(&body);
+    }
+    let mut wasm = b"\0asm\x01\0\0\0".to_vec();
+    wasm.push(1);
+    write_varint(&mut wasm, 4);
+    wasm.extend_from_slice(&[1, 0x60, 0, 0]);
+    wasm.push(10);
+    write_varint(&mut wasm, w_code.len() as u64);
+    wasm.extend_from_slice(&w_code);
+    assert_eq!(v7::bcj::probe(&wasm), Some(5));
+    let zw8 = v7::compress(&wasm, 8);
+    assert_eq!(v7::decompress(&zw8, wasm.len() + 64).unwrap(), wasm);
+    let zw9 = v7::compress(&wasm, 9);
+    assert_eq!(v7::decompress(&zw9, wasm.len() + 64).unwrap(), wasm);
+    let mut pos = 6usize;
+    if (zw8[4] & v7::frame::FrameFlags::HAS_CONTENT_SIZE) != 0 {
+        let _ = v7::frame::read_varint(&zw8, &mut pos).unwrap();
+    }
+    let mut saw_bcj8 = false;
+    while pos < zw8.len().saturating_sub(4) {
+        let bhdr = v7::frame::read_varint(&zw8, &mut pos).unwrap();
+        let tid = TransformId::from_u8((bhdr & 0x0F) as u8).unwrap();
+        let last = ((bhdr >> 4) & 1) != 0;
+        let clen = (bhdr >> 5) as usize;
+        let blk = &zw8[pos..pos + clen];
+        if tid == TransformId::BcjLz {
+            saw_bcj8 = true;
+            let mut bp = 0usize;
+            let _ = v7::frame::read_varint(blk, &mut bp).unwrap();
+            let mode = blk[bp];
+            assert_eq!(mode & 0x80, 0, "L8 WASM must NOT emit INNER_BWT_FLAG (got {mode:#x})");
+        }
+        pos += clen;
+        if last { break; }
+    }
+    assert!(saw_bcj8, "expected synthetic WASM to route through BcjLz at L8");
+    // Also verify L8 streaming stays off INNER_BWT_FLAG.
+    let mut s_enc8 = v7::V7Encoder::new(Vec::new(), V7Options::for_level(8, 0));
+    s_enc8.write_all(&wasm).unwrap();
+    let sw8 = s_enc8.finish().unwrap();
+    let mut s_dec8 = v7::V7Decoder::new(Cursor::new(&sw8)).unwrap();
+    let mut sw8_back = Vec::new();
+    s_dec8.read_to_end(&mut sw8_back).unwrap();
+    assert_eq!(sw8_back, wasm);
+    let mut sp = 6usize;
+    if (sw8[4] & v7::frame::FrameFlags::HAS_CONTENT_SIZE) != 0 {
+        let _ = v7::frame::read_varint(&sw8, &mut sp).unwrap();
+    }
+    while sp < sw8.len().saturating_sub(4) {
+        let bhdr = v7::frame::read_varint(&sw8, &mut sp).unwrap();
+        let tid = TransformId::from_u8((bhdr & 0x0F) as u8).unwrap();
+        let last = ((bhdr >> 4) & 1) != 0;
+        let clen = (bhdr >> 5) as usize;
+        let blk = &sw8[sp..sp + clen];
+        if tid == TransformId::BcjLz {
+            let mut bp = 0usize;
+            let _ = v7::frame::read_varint(blk, &mut bp).unwrap();
+            assert_eq!(blk[bp] & 0x80, 0, "streaming L8 WASM must NOT emit INNER_BWT_FLAG");
+        }
+        sp += clen;
+        if last { break; }
+    }
 }

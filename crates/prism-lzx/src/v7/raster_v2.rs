@@ -13,6 +13,7 @@ const MODE_FAST_HUFF: u8 = 7;
 const MODE_CONT_RAW: u8 = 8;
 const MODE_FAST_UP: u8 = 9;
 const MODE_PNM16_FAST: u8 = 10;
+const MODE_PFM: u8 = 11;
 
 const CT_NONE: u8 = 0;
 const CT_SUB_GREEN: u8 = 1;
@@ -110,7 +111,7 @@ impl Layout {
         if data.len() >= 10 && matches!(&data[..2], b"P5" | b"P6") {
             return Self::pnm(data);
         }
-        if data.len() >= 54 && &data[..2] == b"BM" {
+        if data.len() >= 26 && &data[..2] == b"BM" {
             return Self::bmp(data);
         }
         if data.len() >= 18 {
@@ -149,39 +150,64 @@ impl Layout {
     }
 
     fn bmp(data: &[u8]) -> Option<Self> {
-        let h = &data[..54];
-        let u32_le = |i: usize| u32::from_le_bytes(h[i..i + 4].try_into().unwrap());
+        let u32_le = |i: usize| u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
         let start = u32_le(10) as usize;
         let dib = u32_le(14) as usize;
-        if dib < 40 || start < dib.checked_add(14)? || h[26..28] != [1, 0] || u32_le(30) != 0 {
+        if dib == 12 {
+            // OS/2 BITMAPCOREHEADER (12 bytes): total header >= 26.
+            if data.len() < 26 || start < 26 || data[22..24] != [1, 0] {
+                return None;
+            }
+            let w_px = u16::from_le_bytes([data[18], data[19]]) as usize;
+            let height = u16::from_le_bytes([data[20], data[21]]) as usize;
+            let bpp = u16::from_le_bytes([data[24], data[25]]);
+            if w_px == 0 || height == 0 || w_px > MAX_DIM || height > MAX_DIM {
+                return None;
+            }
+            let (width, channels, stride) = match bpp {
+                4 => {
+                    let rb = (w_px + 1) / 2;
+                    let st = (rb + 3) & !3;
+                    (st, 1, st)
+                }
+                24 => (w_px, 3, (w_px.checked_mul(3)?.checked_add(3)?) & !3),
+                _ => return None,
+            };
+            let end = start.checked_add(stride.checked_mul(height)?)?;
+            if end > data.len() {
+                return None;
+            }
+            return Some(Layout { start, end, width, height, channels, stride, is_bmp: true });
+        }
+        if data.len() < 54 || dib < 40 || start < dib.checked_add(14)? || data[26..28] != [1, 0] {
             return None;
         }
-        let width = usize::try_from(u32_le(18) as i32).ok()?;
+        let comp = u32_le(30);
+        let bpp = u16::from_le_bytes([data[28], data[29]]);
+        // Support BI_RGB (0) and BI_BITFIELDS (3) for 32-bit uncompressed RGBA.
+        if !(comp == 0 || (comp == 3 && bpp == 32)) {
+            return None;
+        }
+        let w_px = usize::try_from(u32_le(18) as i32).ok()?;
         let height = (u32_le(22) as i32).unsigned_abs() as usize;
-        if width == 0 || height == 0 || width > MAX_DIM || height > MAX_DIM {
+        if w_px == 0 || height == 0 || w_px > MAX_DIM || height > MAX_DIM {
             return None;
         }
-        let channels = match u16::from_le_bytes([h[28], h[29]]) {
-            8 => 1,
-            24 => 3,
-            32 => 4,
+        let (width, channels, stride) = match bpp {
+            4 => {
+                let st = (((w_px + 1) / 2) + 3) & !3;
+                (st, 1, st)
+            }
+            8 => (w_px, 1, (w_px + 3) & !3),
+            24 => (w_px, 3, (w_px.checked_mul(3)?.checked_add(3)?) & !3),
+            32 => (w_px, 4, w_px.checked_mul(4)?),
             _ => return None,
         };
-        let stride = width.checked_mul(channels)?.checked_add(3)? & !3;
-        let body = stride.checked_mul(height)?;
-        let end = start.checked_add(body)?;
+        let end = start.checked_add(stride.checked_mul(height)?)?;
         if end > data.len() {
             return None;
         }
-        Some(Self {
-            start,
-            end,
-            width,
-            height,
-            channels,
-            stride,
-            is_bmp: true,
-        })
+        Some(Layout { start, end, width, height, channels, stride, is_bmp: true })
     }
 
     fn tga(data: &[u8]) -> Option<Self> {
@@ -238,12 +264,86 @@ impl Layout {
     }
 }
 
+#[derive(Clone, Copy)]
+struct PfmLayout {
+    start: usize,
+    width: usize,
+    height: usize,
+    channels: usize, // 1 = Pf (grayscale f32), 3 = PF (RGB f32)
+}
+
+impl PfmLayout {
+    fn parse(data: &[u8]) -> Option<Self> {
+        if data.len() < 12 || data[0] != b'P' || !matches!(data[1], b'f' | b'F') {
+            return None;
+        }
+        if !matches!(data[2], b'\n' | b'\r' | b' ' | b'\t') {
+            return None;
+        }
+        let channels = if data[1] == b'f' { 1 } else { 3 };
+        let mut pos = 2usize;
+        let lim = data.len().min(512);
+        let mut next_tok = || -> Option<&[u8]> {
+            while pos < lim {
+                let b = data[pos];
+                if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
+                    pos += 1;
+                } else if b == b'#' {
+                    while pos < lim && data[pos] != b'\n' {
+                        pos += 1;
+                    }
+                } else {
+                    break;
+                }
+            }
+            let s = pos;
+            while pos < lim && !matches!(data[pos], b' ' | b'\t' | b'\r' | b'\n' | b'#') {
+                pos += 1;
+            }
+            (pos > s).then_some(&data[s..pos])
+        };
+        let w_tok = next_tok()?;
+        let h_tok = next_tok()?;
+        let sc_tok = next_tok()?;
+        if pos >= lim || !matches!(data[pos], b'\n' | b'\r' | b' ' | b'\t') {
+            return None;
+        }
+        // PFM ends header with a single whitespace byte (usually '\n').
+        let start = pos + 1;
+        let width: usize = std::str::from_utf8(w_tok).ok()?.parse().ok()?;
+        let height: usize = std::str::from_utf8(h_tok).ok()?.parse().ok()?;
+        let scale: f64 = std::str::from_utf8(sc_tok).ok()?.parse().ok()?;
+        if width == 0
+            || height == 0
+            || width > MAX_DIM
+            || height > MAX_DIM
+            || !scale.is_finite()
+            || scale == 0.0
+        {
+            return None;
+        }
+        let body = width
+            .checked_mul(height)?
+            .checked_mul(channels)?
+            .checked_mul(4)?;
+        if start.checked_add(body)? != data.len() {
+            return None;
+        }
+        Some(Self { start, width, height, channels })
+    }
+}
+
 /// Fast O(1) header probe (zero heap allocations).
 pub fn probe(input: &[u8]) -> bool {
     if let Some(l) = Layout::parse(input) {
         return l.width.saturating_mul(l.height) >= 16;
     }
-    Pnm16Layout::parse(input)
+    if Pnm16Layout::parse(input)
+        .is_some_and(|p| p.width.saturating_mul(p.height).saturating_mul(p.channels) >= 16)
+    {
+        return true;
+    }
+    PfmLayout::parse(input)
         .is_some_and(|p| p.width.saturating_mul(p.height).saturating_mul(p.channels) >= 16)
 }
 
@@ -4798,6 +4898,752 @@ fn decode_pnm16_fast(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, Str
     Ok(out)
 }
 
+fn pfm_split_zrle(res: &[u8]) -> (Vec<u8>, Vec<u8>, [u32; 256], [u32; 256]) {
+    let n = res.len();
+    let mut zruns = Vec::with_capacity(n / 3 + 16);
+    let mut lits = Vec::with_capacity(n / 3 + 16);
+    let mut zcounts = [0u32; 256];
+    let mut lcounts = [0u32; 256];
+    let mut z = 0usize;
+    let mut idx = 0usize;
+    while idx < n {
+        while idx + 8 <= n {
+            let w = u64::from_le_bytes(res[idx..idx + 8].try_into().unwrap());
+            if w == 0 {
+                z += 8;
+                idx += 8;
+            } else {
+                let tz = (w.trailing_zeros() >> 3) as usize;
+                z += tz;
+                idx += tz;
+                break;
+            }
+        }
+        if idx >= n {
+            break;
+        }
+        let b = res[idx];
+        idx += 1;
+        if b == 0 {
+            z += 1;
+        } else {
+            while z >= 256 {
+                zruns.push(255);
+                lits.push(0);
+                zcounts[255] += 1;
+                lcounts[0] += 1;
+                z -= 256;
+            }
+            let zu = z as u8;
+            zruns.push(zu);
+            lits.push(b);
+            zcounts[zu as usize] += 1;
+            lcounts[b as usize] += 1;
+            z = 0;
+        }
+    }
+    (zruns, lits, zcounts, lcounts)
+}
+
+fn pfm_unzrle(zruns: &[u8], lits: &[u8], n: usize) -> Result<Vec<u8>, String> {
+    if zruns.len() != lits.len() {
+        return Err("pfm zrle mismatch".to_string());
+    }
+    let mut r = vec![0u8; n];
+    let mut op = 0usize;
+    for (&z, &lit) in zruns.iter().zip(lits) {
+        op = op.checked_add(z as usize).ok_or_else(|| "pfm zrle ovf".to_string())?;
+        if op >= n {
+            return Err("pfm zrle OOB".to_string());
+        }
+        r[op] = lit;
+        op += 1;
+    }
+    Ok(r)
+}
+
+#[inline]
+fn is_packed_4bit_bmp(data: &[u8]) -> bool {
+    if data.len() < 30 || &data[..2] != b"BM" {
+        return false;
+    }
+    let dib = u32::from_le_bytes(data[14..18].try_into().unwrap());
+    let bpp = if dib == 12 {
+        u16::from_le_bytes([data[24], data[25]])
+    } else {
+        u16::from_le_bytes([data[28], data[29]])
+    };
+    bpp == 4
+}
+
+#[inline]
+fn pfm_ent_encode(out: &mut Vec<u8>, data: &[u8], use_rans: bool) {
+    let comp = if use_rans {
+        rans_encode(data)
+    } else {
+        let mut counts = [0u32; 256];
+        for &b in data {
+            counts[b as usize] += 1;
+        }
+        huff11_encode_8way(data, &counts)
+    };
+    write_varint(out, comp.len() as u64);
+    out.extend_from_slice(&comp);
+}
+
+#[inline]
+fn pfm_ent_decode(
+    payload: &[u8],
+    pos: &mut usize,
+    expected_len: usize,
+    use_rans: bool,
+) -> Result<Vec<u8>, String> {
+    let len = read_len(payload, pos)?;
+    let comp = take_slice(payload, pos, len)?;
+    if use_rans {
+        rans_decode(comp, expected_len)
+    } else {
+        huff11_decode_8way(comp, expected_len)
+    }
+}
+
+fn pfm_probe_dedup(data: &[u8], l: &PfmLayout) -> (bool, bool) {
+    // Returns (use_dedup, use_gray). Checks up to 1024 sampled pixels and row repeats.
+    let row_bytes = l.width * l.channels * 4;
+    let mut gray_hits = 0usize;
+    let mut gray_tot = 0usize;
+    let mut eq_hits = 0usize;
+    let mut eq_tot = 0usize;
+    let step_y = (l.height / 16).max(1);
+    let step_x = (l.width / 32).max(1);
+    let mut y = 0usize;
+    while y < l.height {
+        let ro = l.start + y * row_bytes;
+        let mut x = 0usize;
+        while x < l.width {
+            let po = ro + x * l.channels * 4;
+            let g0 = u32::from_le_bytes(data[po..po + 4].try_into().unwrap());
+            if l.channels == 3 {
+                let g1 = u32::from_le_bytes(data[po + 4..po + 8].try_into().unwrap());
+                let g2 = u32::from_le_bytes(data[po + 8..po + 12].try_into().unwrap());
+                gray_tot += 1;
+                if g0 == g1 && g1 == g2 {
+                    gray_hits += 1;
+                }
+            }
+            if y > 0 {
+                let up = u32::from_le_bytes(data[po - row_bytes..po - row_bytes + 4].try_into().unwrap());
+                eq_tot += 1;
+                if g0 == up {
+                    eq_hits += 1;
+                }
+            } else if x > 0 {
+                let lt = u32::from_le_bytes(data[po - l.channels * 4..po - l.channels * 4 + 4].try_into().unwrap());
+                eq_tot += 1;
+                if g0 == lt {
+                    eq_hits += 1;
+                }
+            }
+            x += step_x;
+        }
+        y += step_y;
+    }
+    let use_gray = l.channels == 3 && gray_tot > 0 && gray_hits * 2 >= gray_tot;
+    let use_dedup = use_gray || (eq_tot > 0 && eq_hits * 4 >= eq_tot);
+    (use_dedup, use_gray)
+}
+
+fn pfm_encode_dedup(data: &[u8], l: &PfmLayout, use_gray: bool, use_rans: bool) -> Option<Vec<u8>> {
+    use std::collections::HashMap;
+    let row_bytes = l.width.checked_mul(l.channels)?.checked_mul(4)?;
+    let mut row_map: HashMap<u64, Vec<usize>> = HashMap::with_capacity(l.height);
+    let mut urow_offsets: Vec<usize> = Vec::with_capacity(l.height);
+    let mut row_ops = Vec::with_capacity(l.height * 2);
+    for y in 0..l.height {
+        let off = l.start + y * row_bytes;
+        let row = &data[off..off + row_bytes];
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for chunk in row.chunks(8) {
+            let mut buf = [0u8; 8];
+            buf[..chunk.len()].copy_from_slice(chunk);
+            h ^= u64::from_le_bytes(buf);
+            h = h.wrapping_mul(0x100_0000_01b3);
+        }
+        let mut matched: Option<usize> = None;
+        if let Some(cands) = row_map.get(&h) {
+            for &prev_y in cands.iter().rev().take(8) {
+                let po = l.start + prev_y * row_bytes;
+                if &data[po..po + row_bytes] == row {
+                    matched = Some(y - prev_y);
+                    break;
+                }
+            }
+        }
+        if let Some(back) = matched {
+            write_varint(&mut row_ops, back as u64);
+        } else {
+            write_varint(&mut row_ops, 0);
+            urow_offsets.push(off);
+        }
+        row_map.entry(h).or_default().push(y);
+    }
+
+    let n_urows = urow_offsets.len();
+    let stride_u32 = if use_gray { l.width } else { l.width.checked_mul(l.channels)? };
+    let total_u32 = n_urows.checked_mul(stride_u32)?;
+    let mut prev_u32 = vec![0u32; stride_u32];
+    let mut cur_u32 = vec![0u32; stride_u32];
+    let mut htab = [0u32; 128];
+    let mut hval = [false; 128];
+    let mut ops_rle = Vec::with_capacity(total_u32 / 2 + 64);
+    let mut g_lits: Vec<u32> = Vec::with_capacity(total_u32 / 8 + 16);
+    let mut exc_pos_buf = Vec::new();
+    let mut exc_r: [Vec<u8>; 4] = Default::default();
+    let mut exc_b: [Vec<u8>; 4] = Default::default();
+    let mut n_exc = 0usize;
+    let mut prev_exc_pos = 0usize;
+    let mut up_run = 0usize;
+
+    let flush_up = |run: &mut usize, out: &mut Vec<u8>| {
+        while *run >= 126 {
+            out.push(255);
+            *run -= 126;
+        }
+        if *run > 0 {
+            out.push(129 + *run as u8);
+            *run = 0;
+        }
+    };
+
+    for (uy, &off) in urow_offsets.iter().enumerate() {
+        let row = &data[off..off + row_bytes];
+        if use_gray {
+            for x in 0..l.width {
+                let po = x * 12;
+                let r = u32::from_le_bytes(row[po..po + 4].try_into().unwrap());
+                let g = u32::from_le_bytes(row[po + 4..po + 8].try_into().unwrap());
+                let b = u32::from_le_bytes(row[po + 8..po + 12].try_into().unwrap());
+                cur_u32[x] = g;
+                if r != g || b != g {
+                    let pos = uy * l.width + x;
+                    write_varint(&mut exc_pos_buf, (pos - prev_exc_pos) as u64);
+                    prev_exc_pos = pos;
+                    n_exc += 1;
+                    let rb = r.to_le_bytes();
+                    let bb = b.to_le_bytes();
+                    for k in 0..4 {
+                        exc_r[k].push(rb[k]);
+                        exc_b[k].push(bb[k]);
+                    }
+                }
+            }
+        } else {
+            for (i, ch4) in row.chunks_exact(4).enumerate() {
+                cur_u32[i] = u32::from_le_bytes(ch4.try_into().unwrap());
+            }
+        }
+        for i in 0..stride_u32 {
+            let v = cur_u32[i];
+            let up = if uy > 0 { prev_u32[i] } else { 0 };
+            if v == up {
+                up_run += 1;
+                continue;
+            }
+            flush_up(&mut up_run, &mut ops_rle);
+            let lt = if i > 0 { cur_u32[i - 1] } else { 0 };
+            if v == lt {
+                ops_rle.push(128);
+            } else {
+                let slot = ((v.wrapping_mul(0x9E37_79B1)) >> 25) as usize;
+                if hval[slot] && htab[slot] == v {
+                    ops_rle.push(slot as u8);
+                } else {
+                    ops_rle.push(129);
+                    g_lits.push(v);
+                    htab[slot] = v;
+                    hval[slot] = true;
+                }
+            }
+        }
+        std::mem::swap(&mut prev_u32, &mut cur_u32);
+    }
+    flush_up(&mut up_run, &mut ops_rle);
+
+    let nl = g_lits.len();
+    let mut raw_p = [vec![0u8; nl], vec![0u8; nl], vec![0u8; nl], vec![0u8; nl]];
+    let mut lane_p = [vec![0u8; nl], vec![0u8; nl], vec![0u8; nl], vec![0u8; nl]];
+    let mut raw_diff_eq = 0usize;
+    for (i, &v) in g_lits.iter().enumerate() {
+        let bs = v.to_le_bytes();
+        raw_p[0][i] = bs[0];
+        raw_p[1][i] = bs[1];
+        raw_p[2][i] = bs[2];
+        raw_p[3][i] = bs[3];
+        let d0 = bs[0].wrapping_sub(bs[1]);
+        let d2 = bs[2].wrapping_sub(bs[1]);
+        lane_p[0][i] = d0;
+        lane_p[1][i] = bs[1];
+        lane_p[2][i] = d2;
+        lane_p[3][i] = bs[3];
+        if d0.wrapping_add(2) <= 4 && (d2 & 0x7F).wrapping_add(2) <= 4 {
+            raw_diff_eq += 1;
+        }
+    }
+    let use_lane = nl >= 64 && raw_diff_eq * 4 >= nl;
+    let lit_planes = if use_lane { &lane_p } else { &raw_p };
+
+    let mut flags = 0u8;
+    if use_gray { flags |= 1; }
+    if use_lane { flags |= 2; }
+    if use_rans { flags |= 4; }
+
+    let mut out = Vec::with_capacity(l.start + ops_rle.len() + nl * 4 + 128);
+    out.push(MODE_PFM);
+    write_varint(&mut out, l.start as u64);
+    write_varint(&mut out, l.width as u64);
+    write_varint(&mut out, l.height as u64);
+    out.push(l.channels as u8);
+    out.extend_from_slice(&data[..l.start]);
+    out.push(1); // submode 1: row/gray/op dedup
+    out.push(flags);
+    write_varint(&mut out, n_urows as u64);
+    write_varint(&mut out, row_ops.len() as u64);
+    pfm_ent_encode(&mut out, &row_ops, use_rans);
+    write_varint(&mut out, ops_rle.len() as u64);
+    pfm_ent_encode(&mut out, &ops_rle, use_rans);
+    write_varint(&mut out, nl as u64);
+    for plane in lit_planes {
+        pfm_ent_encode(&mut out, plane, use_rans);
+    }
+    if use_gray {
+        write_varint(&mut out, n_exc as u64);
+        write_varint(&mut out, exc_pos_buf.len() as u64);
+        pfm_ent_encode(&mut out, &exc_pos_buf, use_rans);
+        for k in 0..4 {
+            pfm_ent_encode(&mut out, &exc_r[k], use_rans);
+        }
+        for k in 0..4 {
+            pfm_ent_encode(&mut out, &exc_b[k], use_rans);
+        }
+    }
+    (out.len() < data.len()).then_some(out)
+}
+
+fn pfm_decode_dedup(
+    payload: &[u8],
+    mut pos: usize,
+    start: usize,
+    width: usize,
+    height: usize,
+    ch: usize,
+    row_bytes: usize,
+    hdr: &[u8],
+    expected_len: usize,
+) -> Result<Vec<u8>, String> {
+    let flags = *payload.get(pos).ok_or_else(|| "trunc pfm flags".to_string())?;
+    pos += 1;
+    let use_gray = (flags & 1) != 0;
+    let use_lane = (flags & 2) != 0;
+    let use_rans = (flags & 4) != 0;
+    if flags > 7 || (use_gray && ch != 3) {
+        return Err("invalid pfm dedup flags".to_string());
+    }
+    let n_urows = read_len(payload, &mut pos)?;
+    if n_urows > height {
+        return Err("invalid pfm n_urows".to_string());
+    }
+    let row_ops_len = read_len(payload, &mut pos)?;
+    if row_ops_len > height.saturating_mul(10) {
+        return Err("pfm row_ops too large".to_string());
+    }
+    let row_ops = pfm_ent_decode(payload, &mut pos, row_ops_len, use_rans)?;
+
+    let stride_u32 = if use_gray {
+        width
+    } else {
+        width.checked_mul(ch).ok_or_else(|| "pfm stride ovf".to_string())?
+    };
+    let total_u32 = n_urows.checked_mul(stride_u32).ok_or_else(|| "pfm total ovf".to_string())?;
+    let ops_len = read_len(payload, &mut pos)?;
+    if ops_len > total_u32 {
+        return Err("pfm ops len OOB".to_string());
+    }
+    let ops_rle = pfm_ent_decode(payload, &mut pos, ops_len, use_rans)?;
+    let n_lits = read_len(payload, &mut pos)?;
+    if n_lits > total_u32 {
+        return Err("pfm n_lits OOB".to_string());
+    }
+    let mut lp = Vec::with_capacity(4);
+    for _ in 0..4 {
+        lp.push(pfm_ent_decode(payload, &mut pos, n_lits, use_rans)?);
+    }
+
+    let (n_exc, exc_pos_buf, exc_r, exc_b) = if use_gray {
+        let ne = read_len(payload, &mut pos)?;
+        if ne > total_u32 {
+            return Err("pfm n_exc OOB".to_string());
+        }
+        let eplen = read_len(payload, &mut pos)?;
+        if eplen > ne.saturating_mul(10) {
+            return Err("pfm exc_pos too large".to_string());
+        }
+        let ep = pfm_ent_decode(payload, &mut pos, eplen, use_rans)?;
+        let mut er = Vec::with_capacity(4);
+        let mut eb = Vec::with_capacity(4);
+        for _ in 0..4 { er.push(pfm_ent_decode(payload, &mut pos, ne, use_rans)?); }
+        for _ in 0..4 { eb.push(pfm_ent_decode(payload, &mut pos, ne, use_rans)?); }
+        (ne, ep, er, eb)
+    } else {
+        (0, Vec::new(), Vec::new(), Vec::new())
+    };
+    if pos != payload.len() {
+        return Err("trailing pfm dedup bytes".to_string());
+    }
+
+    // Decode row_ops into exact back-distances.
+    let mut rpos = 0usize;
+    let mut backs = Vec::with_capacity(height);
+    let mut seen_new = 0usize;
+    for y in 0..height {
+        let back = read_len(&row_ops, &mut rpos)?;
+        if back == 0 {
+            seen_new += 1;
+        } else if back > y {
+            return Err("pfm row back OOB".to_string());
+        }
+        backs.push(back);
+    }
+    if rpos != row_ops.len() || seen_new != n_urows {
+        return Err("pfm row_ops count mismatch".to_string());
+    }
+
+    // Decode unique-row u32 stream.
+    let mut uvals = vec![0u32; total_u32];
+    let mut htab = [0u32; 128];
+    let mut hval = [false; 128];
+    let mut out_i = 0usize;
+    let mut lit_i = 0usize;
+    for &op in &ops_rle {
+        if op >= 130 {
+            let run = (op - 129) as usize;
+            let end = out_i.checked_add(run).ok_or_else(|| "pfm up run ovf".to_string())?;
+            if end > total_u32 {
+                return Err("pfm up run OOB".to_string());
+            }
+            while out_i < end {
+                let uy = out_i / stride_u32;
+                uvals[out_i] = if uy > 0 { uvals[out_i - stride_u32] } else { 0 };
+                out_i += 1;
+            }
+        } else {
+            if out_i >= total_u32 {
+                return Err("pfm op OOB".to_string());
+            }
+            let x = out_i % stride_u32;
+            let v = if op < 128 {
+                if !hval[op as usize] {
+                    return Err("pfm uninit hash slot".to_string());
+                }
+                htab[op as usize]
+            } else if op == 128 {
+                if x > 0 { uvals[out_i - 1] } else { 0 }
+            } else {
+                if lit_i >= n_lits {
+                    return Err("pfm lit underflow".to_string());
+                }
+                let b1 = lp[1][lit_i];
+                let (b0, b2) = if use_lane {
+                    (lp[0][lit_i].wrapping_add(b1), lp[2][lit_i].wrapping_add(b1))
+                } else {
+                    (lp[0][lit_i], lp[2][lit_i])
+                };
+                let b3 = lp[3][lit_i];
+                lit_i += 1;
+                let lv = u32::from_le_bytes([b0, b1, b2, b3]);
+                let slot = ((lv.wrapping_mul(0x9E37_79B1)) >> 25) as usize;
+                htab[slot] = lv;
+                hval[slot] = true;
+                lv
+            };
+            uvals[out_i] = v;
+            out_i += 1;
+        }
+    }
+    if out_i != total_u32 || lit_i != n_lits {
+        return Err("pfm stream len mismatch".to_string());
+    }
+
+    // Reconstruct full image.
+    let mut out = vec![0u8; expected_len];
+    out[..start].copy_from_slice(hdr);
+    let mut epos = 0usize;
+    let mut exc_i = 0usize;
+    let mut next_exc = if n_exc > 0 {
+        let d = read_len(&exc_pos_buf, &mut epos)?;
+        if d >= total_u32 {
+            return Err("pfm exc pos OOB".to_string());
+        }
+        Some(d)
+    } else {
+        None
+    };
+
+    let mut uy = 0usize;
+    for (y, &back) in backs.iter().enumerate() {
+        let dst_off = start + y * row_bytes;
+        if back > 0 {
+            let src_off = dst_off - back * row_bytes;
+            out.copy_within(src_off..src_off + row_bytes, dst_off);
+            continue;
+        }
+        let dst = &mut out[dst_off..dst_off + row_bytes];
+        if use_gray {
+            let base = uy * width;
+            for x in 0..width {
+                let p = base + x;
+                let g = uvals[p];
+                let gb = g.to_le_bytes();
+                let po = x * 12;
+                dst[po + 4..po + 8].copy_from_slice(&gb);
+                if next_exc == Some(p) {
+                    let rb = [exc_r[0][exc_i], exc_r[1][exc_i], exc_r[2][exc_i], exc_r[3][exc_i]];
+                    let bb = [exc_b[0][exc_i], exc_b[1][exc_i], exc_b[2][exc_i], exc_b[3][exc_i]];
+                    dst[po..po + 4].copy_from_slice(&rb);
+                    dst[po + 8..po + 12].copy_from_slice(&bb);
+                    exc_i += 1;
+                    next_exc = if exc_i < n_exc {
+                        let d = read_len(&exc_pos_buf, &mut epos)?;
+                        let np = p.checked_add(d).ok_or_else(|| "pfm exc ovf".to_string())?;
+                        if np <= p || np >= total_u32 {
+                            return Err("pfm exc order OOB".to_string());
+                        }
+                        Some(np)
+                    } else {
+                        None
+                    };
+                } else {
+                    dst[po..po + 4].copy_from_slice(&gb);
+                    dst[po + 8..po + 12].copy_from_slice(&gb);
+                }
+            }
+        } else {
+            let base = uy * stride_u32;
+            for i in 0..stride_u32 {
+                dst[i * 4..i * 4 + 4].copy_from_slice(&uvals[base + i].to_le_bytes());
+            }
+        }
+        uy += 1;
+    }
+    if exc_i != n_exc || epos != exc_pos_buf.len() {
+        return Err("pfm exc count mismatch".to_string());
+    }
+    Ok(out)
+}
+
+fn encode_pfm(data: &[u8], l: &PfmLayout, level: u8) -> Option<Vec<u8>> {
+    let use_rans = level >= 6;
+    let (use_dedup, use_gray) = pfm_probe_dedup(data, l);
+    let dedup_cand = if use_dedup {
+        pfm_encode_dedup(data, l, use_gray, use_rans)
+    } else {
+        None
+    };
+    let row_s = l.width.checked_mul(l.channels)?;
+    let n = row_s.checked_mul(l.height)?;
+    let row_bytes = row_s.checked_mul(4)?;
+    // Skip slow 4-plane fallback if dedup already achieved >20x compression.
+    if let Some(ref dc) = dedup_cand {
+        if dc.len().saturating_mul(20) < data.len() {
+            return Some(dc.clone());
+        }
+    }
+    let mut planes = [
+        vec![0u8; n],
+        vec![0u8; n],
+        vec![0u8; n],
+        vec![0u8; n],
+    ];
+    let mut counts = [[0u32; 256]; 4];
+    for y in 0..l.height {
+        let cr = &data[l.start + y * row_bytes..][..row_bytes];
+        let o = y * row_s;
+        if y == 0 {
+            for (i, px) in cr.chunks_exact(4).enumerate() {
+                for p in 0..4 {
+                    let v = px[p];
+                    planes[p][o + i] = v;
+                    counts[p][v as usize] += 1;
+                }
+            }
+        } else {
+            let pr = &data[l.start + (y - 1) * row_bytes..][..row_bytes];
+            for (i, (cpx, ppx)) in cr.chunks_exact(4).zip(pr.chunks_exact(4)).enumerate() {
+                for p in 0..4 {
+                    let v = cpx[p].wrapping_sub(ppx[p]);
+                    planes[p][o + i] = v;
+                    counts[p][v as usize] += 1;
+                }
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(l.start + n / 2 + 128);
+    out.push(MODE_PFM);
+    write_varint(&mut out, l.start as u64);
+    write_varint(&mut out, l.width as u64);
+    write_varint(&mut out, l.height as u64);
+    out.push(l.channels as u8);
+    out.extend_from_slice(&data[..l.start]);
+    out.push(0); // submode 0: 4-plane PRED_UP
+
+    for p in 0..4 {
+        let res = &planes[p];
+        let high_zero = counts[p][0] as u64 * 5 >= n as u64 * 3 && n >= 256;
+        if !use_rans {
+            if high_zero {
+                let (zruns, lits, zcounts, lcounts) = pfm_split_zrle(res);
+                let zc = huff11_encode_8way(&zruns, &zcounts);
+                let lc = huff11_encode_8way(&lits, &lcounts);
+                out.push(1);
+                write_varint(&mut out, zruns.len() as u64);
+                write_varint(&mut out, zc.len() as u64);
+                out.extend_from_slice(&zc);
+                write_varint(&mut out, lc.len() as u64);
+                out.extend_from_slice(&lc);
+            } else {
+                let comp = huff11_encode_8way(res, &counts[p]);
+                out.push(0);
+                write_varint(&mut out, comp.len() as u64);
+                out.extend_from_slice(&comp);
+            }
+        } else {
+            let direct = rans_encode(res);
+            if high_zero {
+                let (zruns, lits, _zc, _lc) = pfm_split_zrle(res);
+                let zc = rans_encode(&zruns);
+                let lc = rans_encode(&lits);
+                if zc.len() + lc.len() + 10 < direct.len() {
+                    out.push(3);
+                    write_varint(&mut out, zruns.len() as u64);
+                    write_varint(&mut out, zc.len() as u64);
+                    out.extend_from_slice(&zc);
+                    write_varint(&mut out, lc.len() as u64);
+                    out.extend_from_slice(&lc);
+                    continue;
+                }
+            }
+            out.push(2);
+            write_varint(&mut out, direct.len() as u64);
+            out.extend_from_slice(&direct);
+        }
+    }
+    let plane_cand = (out.len() < data.len()).then_some(out);
+    match (dedup_cand, plane_cand) {
+        (Some(d), Some(p)) => Some(if d.len() <= p.len() { d } else { p }),
+        (Some(d), None) => Some(d),
+        (None, Some(p)) => Some(p),
+        (None, None) => None,
+    }
+}
+
+fn decode_pfm(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let mut pos = 1usize;
+    let start = read_len(payload, &mut pos)?;
+    let width = read_len(payload, &mut pos)?;
+    let height = read_len(payload, &mut pos)?;
+    let ch = *payload.get(pos).ok_or_else(|| "trunc pfm ch".to_string())? as usize;
+    pos += 1;
+    if width == 0 || height == 0 || width > MAX_DIM || height > MAX_DIM || !matches!(ch, 1 | 3) {
+        return Err("invalid pfm geometry".to_string());
+    }
+    let row_s = width.checked_mul(ch).ok_or_else(|| "pfm overflow".to_string())?;
+    let n = row_s.checked_mul(height).ok_or_else(|| "pfm overflow".to_string())?;
+    let row_bytes = row_s.checked_mul(4).ok_or_else(|| "pfm overflow".to_string())?;
+    let body = n.checked_mul(4).ok_or_else(|| "pfm overflow".to_string())?;
+    if start > MAX_TRAILER_OR_HEADER || start.checked_add(body) != Some(expected_len) {
+        return Err("pfm size bounds".to_string());
+    }
+    let hdr = take_slice(payload, &mut pos, start)?;
+    let submode = *payload.get(pos).ok_or_else(|| "trunc pfm submode".to_string())?;
+    pos += 1;
+    if submode == 1 {
+        return pfm_decode_dedup(payload, pos, start, width, height, ch, row_bytes, hdr, expected_len);
+    }
+    if submode != 0 {
+        return Err("invalid pfm submode".to_string());
+    }
+    let mut planes = Vec::with_capacity(4);
+    for _ in 0..4 {
+        let pflag = *payload.get(pos).ok_or_else(|| "trunc pfm pflag".to_string())?;
+        pos += 1;
+        let plane = match pflag {
+            0 => {
+                let len = read_len(payload, &mut pos)?;
+                let comp = take_slice(payload, &mut pos, len)?;
+                huff11_decode_8way(comp, n)?
+            }
+            1 => {
+                let pair_len = read_len(payload, &mut pos)?;
+                if pair_len > n {
+                    return Err("pfm zrle len OOB".to_string());
+                }
+                let zlen = read_len(payload, &mut pos)?;
+                let zc = take_slice(payload, &mut pos, zlen)?;
+                let llen = read_len(payload, &mut pos)?;
+                let lc = take_slice(payload, &mut pos, llen)?;
+                let zruns = huff11_decode_8way(zc, pair_len)?;
+                let lits = huff11_decode_8way(lc, pair_len)?;
+                pfm_unzrle(&zruns, &lits, n)?
+            }
+            2 => {
+                let len = read_len(payload, &mut pos)?;
+                let comp = take_slice(payload, &mut pos, len)?;
+                rans_decode(comp, n)?
+            }
+            3 => {
+                let pair_len = read_len(payload, &mut pos)?;
+                if pair_len > n {
+                    return Err("pfm zrle len OOB".to_string());
+                }
+                let zlen = read_len(payload, &mut pos)?;
+                let zc = take_slice(payload, &mut pos, zlen)?;
+                let llen = read_len(payload, &mut pos)?;
+                let lc = take_slice(payload, &mut pos, llen)?;
+                let zruns = rans_decode(zc, pair_len)?;
+                let lits = rans_decode(lc, pair_len)?;
+                pfm_unzrle(&zruns, &lits, n)?
+            }
+            _ => return Err("invalid pfm pflag".to_string()),
+        };
+        planes.push(plane);
+    }
+    if pos != payload.len() {
+        return Err("trailing pfm bytes".to_string());
+    }
+    let mut out = vec![0u8; expected_len];
+    out[..start].copy_from_slice(hdr);
+    let r0 = &mut out[start..][..row_bytes];
+    for (i, px) in r0.chunks_exact_mut(4).enumerate() {
+        px[0] = planes[0][i];
+        px[1] = planes[1][i];
+        px[2] = planes[2][i];
+        px[3] = planes[3][i];
+    }
+    for y in 1..height {
+        let (ph, chh) = out[start..].split_at_mut(y * row_bytes);
+        let pr = &ph[(y - 1) * row_bytes..][..row_bytes];
+        let cr = &mut chh[..row_bytes];
+        let o = y * row_s;
+        for (i, (cpx, ppx)) in cr.chunks_exact_mut(4).zip(pr.chunks_exact(4)).enumerate() {
+            cpx[0] = ppx[0].wrapping_add(planes[0][o + i]);
+            cpx[1] = ppx[1].wrapping_add(planes[1][o + i]);
+            cpx[2] = ppx[2].wrapping_add(planes[2][o + i]);
+            cpx[3] = ppx[3].wrapping_add(planes[3][o + i]);
+        }
+    }
+    Ok(out)
+}
+
 // ---------- public API ----------
 
 pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
@@ -4808,9 +5654,22 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
             encode_pnm16(input, &p16)
         };
     }
+    if let Some(pfm) = PfmLayout::parse(input) {
+        if pfm.width.saturating_mul(pfm.height).saturating_mul(pfm.channels) >= 16 {
+            return encode_pfm(input, &pfm, level);
+        }
+        return None;
+    }
     let l = Layout::parse(input)?;
     if l.width.saturating_mul(l.height) < 16 {
         return None;
+    }
+    if is_packed_4bit_bmp(input) {
+        // Packed 4-bit BMP loses to LzFast at L3; only emit context-modeled palette at L6+.
+        if level <= 5 {
+            return None;
+        }
+        return try_encode_palette_ctx(input, &l).filter(|p| p.len() < input.len());
     }
     let use_fast = level <= 5;
     let use_archival = level >= 10;
@@ -4901,6 +5760,7 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         Some(MODE_CONT_RAW) => decode_cont_raw(payload, expected_len),
         Some(MODE_FAST_UP) => decode_fast_up(payload, expected_len),
         Some(MODE_PNM16_FAST) => decode_pnm16_fast(payload, expected_len),
+        Some(MODE_PFM) => decode_pfm(payload, expected_len),
         _ => Err("unknown raster_v2 mode".to_string()),
     }
 }

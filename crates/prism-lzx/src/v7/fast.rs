@@ -728,11 +728,11 @@ impl<'a> FastPacker<'a> {
             return;
         }
         let half = n / 2 + 2;
-        self.toks0.reserve(half);
-        self.toks1.reserve(half);
-        self.a0_esc.reserve(half);
-        self.a1_esc.reserve(half);
-        self.ml_esc.reserve(n + 2);
+        if self.toks0.capacity() - self.toks0.len() < half { self.toks0.reserve(half); }
+        if self.toks1.capacity() - self.toks1.len() < half { self.toks1.reserve(half); }
+        if self.a0_esc.capacity() - self.a0_esc.len() < half { self.a0_esc.reserve(half); }
+        if self.a1_esc.capacity() - self.a1_esc.len() < half { self.a1_esc.reserve(half); }
+        if self.ml_esc.capacity() - self.ml_esc.len() < n + 2 { self.ml_esc.reserve(n + 2); }
         let (mut r0, mut r1, mut r2) = (self.r0, self.r1, self.r2);
         let mut pos = self.pos;
         let mut sn = self.sn;
@@ -820,11 +820,9 @@ impl<'a> FastPacker<'a> {
                             let eb = lg - 1;
                             (4 + (lg - 2) * 2 + hi, eb, v0 & ((1 << eb) - 1))
                         };
-                        if eb >= ALIGN_BITS {
-                            let a = (v & 15) as usize;
-                            *self.hal.get_unchecked_mut(a) += 1;
-                            al_tot += 1;
-                        }
+                        let is_al = usize::from(eb >= ALIGN_BITS);
+                        *self.hal.get_unchecked_mut((v & 15) as usize) += is_al as u32;
+                        al_tot += is_al;
                         ((c + OF_REPS) as usize, eb as u64, v as u64)
                     };
                     long_hits += usize::from(d > 4096);
@@ -1181,7 +1179,7 @@ impl FastEncoder {
         allow_sub: bool,
         out: &mut Vec<u8>,
     ) -> bool {
-        let base = self.tables.as_ref().unwrap().stream_base().wrapping_sub((data.len() + 64) as u32);
+        let base = self.tables.as_mut().unwrap().prepare_block(bs, be, window);
         self.encode_block_inner(data, bs, be, window, base, allow_sub, out)
     }
 
@@ -1333,7 +1331,7 @@ impl FastEncoder {
         let mut use_sub = false;
         let mut delta_stride: u8 = 0;
         let mut final_nseq = nseq;
-        let low_match = nseq < 2 || matched * 100 < raw_len * 2;
+        let low_match = nseq == 0 || matched * 100 < raw_len * 2;
         if low_match {
             byte_hist(&data[bs..be], &mut h_lit);
             let est = estimate_o0_bytes(&h_lit, raw_len);
@@ -1605,8 +1603,57 @@ impl FastEncoder {
                             emit_a!(t0);
                             emit_a!(t1);
                         }
-                        emit_c!(t0);
-                        emit_c!(t1);
+                        if !$al {
+                            let eb0 = ((t0 >> 23) & 31) as u32;
+                            let eb1 = ((t1 >> 23) & 31) as u32;
+                            if eb0 + eb1 <= 36 {
+                                let oe0 = ec_of[((t0 >> 16) & 127) as usize];
+                                let on0 = oe0 >> 16;
+                                let v0 = (t0 >> 28) & 0x01FF_FFFF;
+                                let mut cbits = ((oe0 & 0xFFFF) as u64) | (v0 << on0);
+                                let mut cn = on0 + eb0;
+                                let oe1 = ec_of[((t1 >> 16) & 127) as usize];
+                                let on1 = oe1 >> 16;
+                                let v1 = (t1 >> 28) & 0x01FF_FFFF;
+                                cbits |= (((oe1 & 0xFFFF) as u64) | (v1 << on1)) << cn;
+                                cn += on1 + eb1;
+                                cc.put(cbits, cn);
+                            } else {
+                                emit_c!(t0);
+                                emit_c!(t1);
+                            }
+                        } else {
+                            let eb0 = ((t0 >> 23) & 31) as u32;
+                            let eb1 = ((t1 >> 23) & 31) as u32;
+                            if eb0 + eb1 <= 24 {
+                                let oe0 = ec_of[((t0 >> 16) & 127) as usize];
+                                let on0 = oe0 >> 16;
+                                let v0 = (t0 >> 28) & 0x01FF_FFFF;
+                                let sh0 = if eb0 >= ALIGN_BITS { ALIGN_BITS } else { 0 };
+                                let mut cbits = ((oe0 & 0xFFFF) as u64) | ((v0 >> sh0) << on0);
+                                let mut cn = on0 + (eb0 - sh0);
+                                if eb0 >= ALIGN_BITS {
+                                    let ae0 = ec_al[(v0 & 15) as usize];
+                                    cbits |= ((ae0 & 0xFFFF) as u64) << cn;
+                                    cn += ae0 >> 16;
+                                }
+                                let oe1 = ec_of[((t1 >> 16) & 127) as usize];
+                                let on1 = oe1 >> 16;
+                                let v1 = (t1 >> 28) & 0x01FF_FFFF;
+                                let sh1 = if eb1 >= ALIGN_BITS { ALIGN_BITS } else { 0 };
+                                cbits |= (((oe1 & 0xFFFF) as u64) | ((v1 >> sh1) << on1)) << cn;
+                                cn += on1 + (eb1 - sh1);
+                                if eb1 >= ALIGN_BITS {
+                                    let ae1 = ec_al[(v1 & 15) as usize];
+                                    cbits |= ((ae1 & 0xFFFF) as u64) << cn;
+                                    cn += ae1 >> 16;
+                                }
+                                cc.put(cbits, cn);
+                            } else {
+                                emit_c!(t0);
+                                emit_c!(t1);
+                            }
+                        }
                         ti += 2;
                     }
                     if ti < toks.len() {

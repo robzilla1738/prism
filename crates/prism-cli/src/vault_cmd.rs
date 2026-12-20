@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use prism_vault::{
-    inspect_path, inspector, CdcConfig, DriveConfig, MetadataFormat, PackCodec, PrismDrive,
-    SnapshotId, Vault, VaultConfig,
+    inspect_path, inspector, CdcConfig, DriveConfig, DurabilityMode, MetadataFormat, PackCodec,
+    PrismDrive, SnapshotId, Vault, VaultConfig, VaultKey,
 };
 
 use crate::compare::json_escape;
@@ -136,23 +136,51 @@ fn read_cdc_config(vault_dir: &Path) -> Result<Option<CdcConfig>, String> {
     ))
 }
 
-fn open_existing_vault(vault_dir: &Path) -> Vault {
-    open_existing_vault_with(vault_dir, PackCodec::LegacyPzm, true)
+fn load_key_file(path: Option<&Path>) -> Option<VaultKey> {
+    path.map(|kp| {
+        VaultKey::from_key_file(kp)
+            .unwrap_or_else(|e| data_error(&format!("failed to load key file: {}", e)))
+    })
 }
 
-fn open_existing_vault_with(
-    vault_dir: &Path,
-    pack_codec: PackCodec,
-    use_stat_cache: bool,
-) -> Vault {
-    open_existing_vault_full(vault_dir, pack_codec, use_stat_cache, None)
+fn extract_key_file(args: &[String]) -> (Option<PathBuf>, Vec<String>) {
+    let mut key_file: Option<PathBuf> = None;
+    let mut out: Vec<String> = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let (name, inline) = split_flag_value(&args[i]);
+        if name == "--key-file" {
+            let val = flag_value(args, i, "--key-file", inline);
+            key_file = Some(PathBuf::from(val));
+            if inline.is_none() {
+                i += 1;
+            }
+        } else {
+            out.push(args[i].clone());
+        }
+        i += 1;
+    }
+    (key_file, out)
 }
 
-fn open_existing_vault_full(
+fn open_existing_vault_keyed(vault_dir: &Path, key: Option<VaultKey>) -> Vault {
+    open_existing_vault_opts(
+        vault_dir,
+        PackCodec::LegacyPzm,
+        true,
+        None,
+        DurabilityMode::FullFsync,
+        key,
+    )
+}
+
+fn open_existing_vault_opts(
     vault_dir: &Path,
     pack_codec: PackCodec,
     use_stat_cache: bool,
     metadata_format: Option<MetadataFormat>,
+    durability: DurabilityMode,
+    encryption_key: Option<VaultKey>,
 ) -> Vault {
     if !vault_dir.is_dir() {
         data_error(&format!(
@@ -170,6 +198,8 @@ fn open_existing_vault_full(
     cfg.pack_codec = pack_codec;
     cfg.use_stat_cache = use_stat_cache;
     cfg.metadata_format = metadata_format;
+    cfg.durability = durability;
+    cfg.encryption_key = encryption_key;
     match read_cdc_config(vault_dir) {
         Ok(Some(cdc)) => cfg.cdc = cdc,
         Ok(None) => {}
@@ -229,6 +259,7 @@ fn json_path_array(items: &[PathBuf]) -> String {
 }
 
 fn cmd_init(args: &[String]) {
+    let (key_file, args) = extract_key_file(args);
     let mut positionals: Vec<&str> = Vec::new();
     let mut chunk_cfg: Option<(usize, CdcConfig)> = None;
     let mut i = 0;
@@ -236,7 +267,7 @@ fn cmd_init(args: &[String]) {
         let (name, inline) = split_flag_value(&args[i]);
         match name {
             "--chunk-kb" => {
-                let val = flag_value(args, i, "--chunk-kb", inline);
+                let val = flag_value(&args, i, "--chunk-kb", inline);
                 let cfg = match parse_chunk_kb(&val) {
                     Ok(c) => c,
                     Err(e) => usage_error(&e),
@@ -254,10 +285,11 @@ fn cmd_init(args: &[String]) {
         i += 1;
     }
     if positionals.len() != 1 {
-        usage_error("vault init requires <vault_dir> [--chunk-kb <avg>]");
+        usage_error("vault init requires <vault_dir> [--chunk-kb <avg>] [--key-file <path>]");
     }
     let vault_dir = Path::new(positionals[0]);
     let mut cfg = VaultConfig::default();
+    cfg.encryption_key = load_key_file(key_file.as_deref());
     if let Some((_, cdc)) = chunk_cfg {
         cfg.cdc = cdc;
     } else if let Ok(Some(existing_cdc)) = read_cdc_config(vault_dir) {
@@ -292,6 +324,9 @@ fn cmd_snapshot(args: &[String]) {
     let mut use_ultra = false;
     let mut use_stat_cache = true;
     let mut legacy_meta = false;
+    let mut durability = DurabilityMode::FullFsync;
+    let mut key_file: Option<PathBuf> = None;
+    let mut changed_paths: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         let (name, inline) = split_flag_value(&args[i]);
@@ -326,6 +361,41 @@ fn cmd_snapshot(args: &[String]) {
                 }
                 legacy_meta = true;
             }
+            "--sync-data" => {
+                if inline.is_some() {
+                    usage_error("--sync-data does not take a value");
+                }
+                durability = DurabilityMode::SyncData;
+            }
+            "--key-file" => {
+                let val = flag_value(args, i, "--key-file", inline);
+                key_file = Some(PathBuf::from(val));
+                if inline.is_none() {
+                    i += 1;
+                }
+            }
+            "--changed" => {
+                let val = flag_value(args, i, "--changed", inline);
+                changed_paths.push(val);
+                if inline.is_none() {
+                    i += 1;
+                }
+            }
+            "--changed-paths" => {
+                let val = flag_value(args, i, "--changed-paths", inline);
+                let text = fs::read_to_string(&val).unwrap_or_else(|e| {
+                    data_error(&format!("failed to read --changed-paths {}: {}", val, e))
+                });
+                for line in text.lines() {
+                    let t = line.trim();
+                    if !t.is_empty() {
+                        changed_paths.push(t.to_string());
+                    }
+                }
+                if inline.is_none() {
+                    i += 1;
+                }
+            }
             "--json" => {
                 if inline.is_some() {
                     usage_error("--json does not take a value");
@@ -344,7 +414,7 @@ fn cmd_snapshot(args: &[String]) {
     }
     if positionals.len() != 2 {
         usage_error(
-            "vault snapshot requires <vault_dir> <input_dir> [--label <label>] [--v7 | --ultra] [--no-stat-cache] [--json]",
+            "vault snapshot requires <vault_dir> <input_dir> [--label <label>] [--v7 | --ultra] [--no-stat-cache] [--sync-data] [--key-file <path>] [--changed <rel> | --changed-paths <file>] [--json]",
         );
     }
     let pack_codec = if use_ultra {
@@ -361,10 +431,25 @@ fn cmd_snapshot(args: &[String]) {
     } else {
         None
     };
-    let vault = open_existing_vault_full(vault_dir, pack_codec, use_stat_cache, meta_fmt);
-    let (id, st) = match vault.create_snapshot_with_stats(input_dir, &label) {
-        Ok(res) => res,
-        Err(e) => data_error(&format!("vault snapshot failed: {}", e)),
+    let encryption_key = load_key_file(key_file.as_deref());
+    let vault = open_existing_vault_opts(
+        vault_dir,
+        pack_codec,
+        use_stat_cache,
+        meta_fmt,
+        durability,
+        encryption_key,
+    );
+    let (id, st) = if !changed_paths.is_empty() {
+        match vault.snapshot_paths(input_dir, &changed_paths, &label) {
+            Ok(res) => res,
+            Err(e) => data_error(&format!("vault snapshot failed: {}", e)),
+        }
+    } else {
+        match vault.create_snapshot_with_stats(input_dir, &label) {
+            Ok(res) => res,
+            Err(e) => data_error(&format!("vault snapshot failed: {}", e)),
+        }
     };
     let unique_chunks = st.unique_chunks;
     let index_bytes = index_file_bytes(vault_dir);
@@ -435,9 +520,10 @@ fn cmd_snapshot(args: &[String]) {
 }
 
 fn cmd_list(args: &[String]) {
+    let (key_file, args) = extract_key_file(args);
     let mut positionals: Vec<&str> = Vec::new();
     let mut json_mode = false;
-    for arg in args {
+    for arg in &args {
         let (name, inline) = split_flag_value(arg);
         match name {
             "--json" => {
@@ -453,10 +539,10 @@ fn cmd_list(args: &[String]) {
         }
     }
     if positionals.len() != 1 {
-        usage_error("vault list requires <vault_dir> [--json]");
+        usage_error("vault list requires <vault_dir> [--key-file <path>] [--json]");
     }
     let vault_dir = Path::new(positionals[0]);
-    let vault = open_existing_vault(vault_dir);
+    let vault = open_existing_vault_keyed(vault_dir, load_key_file(key_file.as_deref()));
     let list = match vault.list() {
         Ok(l) => l,
         Err(e) => data_error(&format!("vault list failed: {}", e)),
@@ -510,9 +596,10 @@ fn cmd_list(args: &[String]) {
 }
 
 fn cmd_stats(args: &[String]) {
+    let (key_file, args) = extract_key_file(args);
     let mut positionals: Vec<&str> = Vec::new();
     let mut json_mode = false;
-    for arg in args {
+    for arg in &args {
         let (name, inline) = split_flag_value(arg);
         match name {
             "--json" => {
@@ -528,10 +615,10 @@ fn cmd_stats(args: &[String]) {
         }
     }
     if positionals.len() != 1 {
-        usage_error("vault stats requires <vault_dir> [--json]");
+        usage_error("vault stats requires <vault_dir> [--key-file <path>] [--json]");
     }
     let vault_dir = Path::new(positionals[0]);
-    let vault = open_existing_vault(vault_dir);
+    let vault = open_existing_vault_keyed(vault_dir, load_key_file(key_file.as_deref()));
     let st = match vault.stats() {
         Ok(s) => s,
         Err(e) => data_error(&format!("vault stats failed: {}", e)),
@@ -595,17 +682,18 @@ fn cmd_stats(args: &[String]) {
 }
 
 fn cmd_restore(args: &[String]) {
+    let (key_file, args) = extract_key_file(args);
     let mut positionals: Vec<&str> = Vec::new();
-    for arg in args {
+    for arg in &args {
         if arg.starts_with('-') {
             usage_error(&format!("unknown flag for vault restore: {}", arg));
         }
         positionals.push(arg);
     }
     if positionals.len() != 3 {
-        usage_error("vault restore requires <vault_dir> <snapshot_id|HEAD> <dest_dir>");
+        usage_error("vault restore requires <vault_dir> <snapshot_id|HEAD> <dest_dir> [--key-file <path>]");
     }
-    let vault = open_existing_vault(Path::new(positionals[0]));
+    let vault = open_existing_vault_keyed(Path::new(positionals[0]), load_key_file(key_file.as_deref()));
     let id = resolve_snapshot_id(&vault, positionals[1]);
     let dest = Path::new(positionals[2]);
     match vault.restore(&id, dest) {
@@ -617,9 +705,10 @@ fn cmd_restore(args: &[String]) {
 }
 
 fn cmd_verify(args: &[String]) {
+    let (key_file, args) = extract_key_file(args);
     let mut positionals: Vec<&str> = Vec::new();
     let mut json_mode = false;
-    for arg in args {
+    for arg in &args {
         let (name, inline) = split_flag_value(arg);
         match name {
             "--json" => {
@@ -635,9 +724,9 @@ fn cmd_verify(args: &[String]) {
         }
     }
     if positionals.is_empty() || positionals.len() > 2 {
-        usage_error("vault verify requires <vault_dir> [snapshot_id|HEAD] [--json]");
+        usage_error("vault verify requires <vault_dir> [snapshot_id|HEAD] [--key-file <path>] [--json]");
     }
-    let vault = open_existing_vault(Path::new(positionals[0]));
+    let vault = open_existing_vault_keyed(Path::new(positionals[0]), load_key_file(key_file.as_deref()));
     let target = positionals.get(1).copied().unwrap_or("HEAD");
     let id = resolve_snapshot_id(&vault, target);
     let ver = match vault.verify_snapshot(&id) {
@@ -661,17 +750,18 @@ fn cmd_verify(args: &[String]) {
 }
 
 fn cmd_export(args: &[String]) {
+    let (key_file, args) = extract_key_file(args);
     let mut positionals: Vec<&str> = Vec::new();
-    for arg in args {
+    for arg in &args {
         if arg.starts_with('-') {
             usage_error(&format!("unknown flag for vault export: {}", arg));
         }
         positionals.push(arg);
     }
     if positionals.len() != 3 {
-        usage_error("vault export requires <vault_dir> <snapshot_id|HEAD> <output.pzm>");
+        usage_error("vault export requires <vault_dir> <snapshot_id|HEAD> <output.pzm> [--key-file <path>]");
     }
-    let vault = open_existing_vault(Path::new(positionals[0]));
+    let vault = open_existing_vault_keyed(Path::new(positionals[0]), load_key_file(key_file.as_deref()));
     let id = resolve_snapshot_id(&vault, positionals[1]);
     let out = Path::new(positionals[2]);
     if let Err(e) = vault.export_pzm(&id, out) {
@@ -687,6 +777,7 @@ fn cmd_export(args: &[String]) {
 }
 
 fn cmd_pin(args: &[String]) {
+    let (key_file, args) = extract_key_file(args);
     let mut positionals: Vec<&str> = Vec::new();
     let mut reason = String::new();
     let mut i = 0;
@@ -694,7 +785,7 @@ fn cmd_pin(args: &[String]) {
         let (name, inline) = split_flag_value(&args[i]);
         match name {
             "--reason" => {
-                reason = flag_value(args, i, "--reason", inline);
+                reason = flag_value(&args, i, "--reason", inline);
                 if inline.is_none() {
                     i += 1;
                 }
@@ -707,9 +798,9 @@ fn cmd_pin(args: &[String]) {
         i += 1;
     }
     if positionals.len() != 2 {
-        usage_error("vault pin requires <vault_dir> <snapshot_id|HEAD> [--reason <text>]");
+        usage_error("vault pin requires <vault_dir> <snapshot_id|HEAD> [--reason <text>] [--key-file <path>]");
     }
-    let vault = open_existing_vault(Path::new(positionals[0]));
+    let vault = open_existing_vault_keyed(Path::new(positionals[0]), load_key_file(key_file.as_deref()));
     let id = resolve_snapshot_id(&vault, positionals[1]);
     if let Err(e) = vault.pin(&id, &reason) {
         data_error(&format!("vault pin failed: {}", e));
@@ -722,17 +813,18 @@ fn cmd_pin(args: &[String]) {
 }
 
 fn cmd_unpin(args: &[String]) {
+    let (key_file, args) = extract_key_file(args);
     let mut positionals: Vec<&str> = Vec::new();
-    for arg in args {
+    for arg in &args {
         if arg.starts_with('-') {
             usage_error(&format!("unknown flag for vault unpin: {}", arg));
         }
         positionals.push(arg);
     }
     if positionals.len() != 2 {
-        usage_error("vault unpin requires <vault_dir> <snapshot_id>");
+        usage_error("vault unpin requires <vault_dir> <snapshot_id> [--key-file <path>]");
     }
-    let vault = open_existing_vault(Path::new(positionals[0]));
+    let vault = open_existing_vault_keyed(Path::new(positionals[0]), load_key_file(key_file.as_deref()));
     let id = match SnapshotId::from_str(positionals[1]) {
         Ok(id) => id,
         Err(e) => data_error(&e.to_string()),
@@ -745,9 +837,10 @@ fn cmd_unpin(args: &[String]) {
 }
 
 fn cmd_pins(args: &[String]) {
+    let (key_file, args) = extract_key_file(args);
     let mut positionals: Vec<&str> = Vec::new();
     let mut json_mode = false;
-    for arg in args {
+    for arg in &args {
         let (name, inline) = split_flag_value(arg);
         match name {
             "--json" => {
@@ -763,9 +856,9 @@ fn cmd_pins(args: &[String]) {
         }
     }
     if positionals.len() != 1 {
-        usage_error("vault pins requires <vault_dir> [--json]");
+        usage_error("vault pins requires <vault_dir> [--key-file <path>] [--json]");
     }
-    let vault = open_existing_vault(Path::new(positionals[0]));
+    let vault = open_existing_vault_keyed(Path::new(positionals[0]), load_key_file(key_file.as_deref()));
     let pins = match vault.pins() {
         Ok(p) => p,
         Err(e) => data_error(&format!("vault pins failed: {}", e)),
@@ -798,6 +891,7 @@ fn cmd_pins(args: &[String]) {
 }
 
 fn cmd_gc(args: &[String]) {
+    let (key_file, args) = extract_key_file(args);
     let mut positionals: Vec<&str> = Vec::new();
     let mut apply = false;
     let mut quarantine: Option<PathBuf> = None;
@@ -813,7 +907,7 @@ fn cmd_gc(args: &[String]) {
                 apply = true;
             }
             "--quarantine" => {
-                let val = flag_value(args, i, "--quarantine", inline);
+                let val = flag_value(&args, i, "--quarantine", inline);
                 if val.is_empty() {
                     usage_error("--quarantine requires a non-empty directory path");
                 }
@@ -836,9 +930,9 @@ fn cmd_gc(args: &[String]) {
         i += 1;
     }
     if positionals.len() != 1 {
-        usage_error("vault gc requires <vault_dir> [--apply] [--quarantine <dir>] [--json]");
+        usage_error("vault gc requires <vault_dir> [--apply] [--quarantine <dir>] [--key-file <path>] [--json]");
     }
-    let vault = open_existing_vault(Path::new(positionals[0]));
+    let vault = open_existing_vault_keyed(Path::new(positionals[0]), load_key_file(key_file.as_deref()));
     let detailed = match vault.gc_dry_run_detailed() {
         Ok(r) => r,
         Err(e) => data_error(&format!("vault gc scan failed: {}", e)),
@@ -925,10 +1019,11 @@ fn cmd_gc(args: &[String]) {
 }
 
 fn cmd_compact(args: &[String]) {
+    let (key_file, args) = extract_key_file(args);
     let mut positionals: Vec<&str> = Vec::new();
     let mut apply = false;
     let mut json_mode = false;
-    for arg in args {
+    for arg in &args {
         let (name, inline) = split_flag_value(arg);
         match name {
             "--apply" => {
@@ -950,9 +1045,9 @@ fn cmd_compact(args: &[String]) {
         }
     }
     if positionals.len() != 1 {
-        usage_error("vault compact requires <vault_dir> [--apply] [--json]");
+        usage_error("vault compact requires <vault_dir> [--apply] [--key-file <path>] [--json]");
     }
-    let vault = open_existing_vault(Path::new(positionals[0]));
+    let vault = open_existing_vault_keyed(Path::new(positionals[0]), load_key_file(key_file.as_deref()));
     let r = if apply {
         vault.compact()
     } else {
@@ -991,17 +1086,18 @@ fn cmd_compact(args: &[String]) {
 }
 
 fn cmd_restore_file(args: &[String]) {
+    let (key_file, args) = extract_key_file(args);
     let mut positionals: Vec<&str> = Vec::new();
-    for arg in args {
+    for arg in &args {
         if arg.starts_with('-') {
             usage_error(&format!("unknown flag for vault restore-file: {}", arg));
         }
         positionals.push(arg);
     }
     if positionals.len() != 4 {
-        usage_error("vault restore-file requires <vault_dir> <snapshot_id|HEAD> <rel_path> <dest_file>");
+        usage_error("vault restore-file requires <vault_dir> <snapshot_id|HEAD> <rel_path> <dest_file> [--key-file <path>]");
     }
-    let vault = open_existing_vault(Path::new(positionals[0]));
+    let vault = open_existing_vault_keyed(Path::new(positionals[0]), load_key_file(key_file.as_deref()));
     let id = resolve_snapshot_id(&vault, positionals[1]);
     let rel = positionals[2];
     let dest = Path::new(positionals[3]);
@@ -1197,9 +1293,10 @@ fn cmd_drive(args: &[String]) {
 }
 
 fn cmd_rebuild_index(args: &[String]) {
+    let (key_file, args) = extract_key_file(args);
     let mut positionals: Vec<&str> = Vec::new();
     let mut json_mode = false;
-    for arg in args {
+    for arg in &args {
         let (name, inline) = split_flag_value(arg);
         match name {
             "--json" => {
@@ -1215,10 +1312,10 @@ fn cmd_rebuild_index(args: &[String]) {
         }
     }
     if positionals.len() != 1 {
-        usage_error("vault rebuild-index requires <vault_dir> [--json]");
+        usage_error("vault rebuild-index requires <vault_dir> [--key-file <path>] [--json]");
     }
     let vault_dir = Path::new(positionals[0]);
-    let vault = open_existing_vault(vault_dir);
+    let vault = open_existing_vault_keyed(vault_dir, load_key_file(key_file.as_deref()));
     let st = match vault.rebuild_index() {
         Ok(s) => s,
         Err(e) => data_error(&format!("vault rebuild-index failed: {}", e)),
