@@ -77,6 +77,27 @@ def report(runs):
         counts = " | ".join(str(sum(column)) for column in zip(*comparisons))
         yield f"| {codec} | {len(runs)} | {counts} |"
     yield ""
+    high = ("br:11", "zstd:19", "zstd:22")
+    yield "## Simultaneous comparisons"
+    yield ""
+    yield "Each ratio is the least favorable one for Prism across Brotli 11 and Zstandard 19 and 22."
+    yield "For example, size uses the smallest baseline output and encode uses the fastest baseline encoder."
+    yield "The totals count files that pass against every one of these presets."
+    yield ""
+    yield "| Input | Prism bytes | Size × | Encode × | Decode × | Both | Both 10× |"
+    yield "|---|---:|---:|---:|---:|---:|---:|"
+    passed = ten = 0
+    for name, (_, results) in runs.items():
+        table = results[TABLE]
+        best = Result(*(min(results[c][i] for c in high) for i in range(3)))
+        both, both_ten, _ = wins(table, best)[3:]
+        passed += both
+        ten += both_ten
+        ratios = " | ".join(f"{b / t:.3f}" for b, t in zip(best, table))
+        checks = " | ".join("yes" if ok else "no" for ok in (both, both_ten))
+        yield f"| `{name}` | {table.packed:,} | {ratios} | {checks} |"
+    yield f"| Total | | | | | {passed}/{len(runs)} | {ten}/{len(runs)} |"
+    yield ""
     yield "## Per file"
     yield ""
     yield "Speeds use original decimal MB divided by median seconds over rounds 1–3. Round 0 is warmup."
@@ -107,7 +128,10 @@ def main():
     parser.add_argument("--file", help="Run only this manifest entry")
     args = parser.parse_args()
     output = args.output
-    with Path(__file__).with_name("manifest.tsv").open(newline="") as manifest:
+    index = output / "manifest.tsv"
+    if not index.exists():
+        index = Path(__file__).with_name("manifest.tsv")
+    with index.open(newline="") as manifest:
         names = [row["file"] for row in csv.DictReader(manifest, delimiter="\t")]
     if not names or len(set(names)) != len(names):
         raise ValueError("Expected a nonempty manifest with unique filenames")

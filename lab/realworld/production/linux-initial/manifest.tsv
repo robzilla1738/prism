@@ -1,0 +1,4 @@
+file	sha256	url	member
+rain-603111.csv	1389617b826298b7ce68ad414ab62bfbeec3a10882a8d6642a7db1d80662ec67	https://environment.data.gov.uk/hydrology/id/measures/0a8b3311-f905-40e3-9516-823b7eb8a946_603111-rainfall-t-900-mm-qualified/readings.csv?mineq-date=2024-01-01&max-date=2025-01-01&_limit=40000&_sort=dateTime	-
+rain-376412.csv	ed483e023160f16eb5dea347dd8da1f6252a758a035575be7547506ea0013800	https://environment.data.gov.uk/hydrology/id/measures/9cba8a99-f947-4661-8745-3cf4350dfda5_376412-rainfall-t-900-mm-qualified/readings.csv?mineq-date=2024-01-01&max-date=2025-01-01&_limit=40000&_sort=dateTime	-
+rain-031555.csv	c1cbbba100f5b913828c8b019a16db26275b0639d6da4597d05121f6e3fdd400	https://environment.data.gov.uk/hydrology/id/measures/5b9e9503-32e2-46ea-a713-be0f283c23be_031555-rainfall-t-900-mm-qualified/readings.csv?mineq-date=2024-01-01&max-date=2025-01-01&_limit=40000&_sort=dateTime	-

@@ -162,7 +162,7 @@ fn encode_column(cells: &[&[u8]], out: &mut Vec<u8>) -> Option<()> {
     Some(())
 }
 
-fn transform(input: &[u8]) -> Option<Vec<u8>> {
+fn transform(input: &[u8], quoted_csv: bool) -> Option<Vec<u8>> {
     let start = input.iter().position(|&b| b == b'\n')? + 1;
     let first = &input[..start];
     let sep = if first.contains(&b',') {
@@ -172,6 +172,9 @@ fn transform(input: &[u8]) -> Option<Vec<u8>> {
     } else {
         b' '
     };
+    if quoted_csv && sep != b',' {
+        return None;
+    }
     let data = input[start..].strip_suffix(b"\n")?;
     let cr = data.ends_with(b"\r");
     let mut cols: Vec<Vec<&[u8]>> = Vec::new();
@@ -179,7 +182,16 @@ fn transform(input: &[u8]) -> Option<Vec<u8>> {
         let line = if cr { line.strip_suffix(b"\r")? } else { line };
         let mut n = 0;
         let mut base = 0;
+        let mut quoted = false;
         for i in 0..=line.len() {
+            if quoted_csv && i < line.len() {
+                if line[i] == b'"' {
+                    quoted = !quoted;
+                }
+                if quoted {
+                    continue;
+                }
+            }
             if i < line.len() && (line[i] != sep || (sep == b' ' && (i == 0 || line[i - 1] == sep)))
             {
                 continue;
@@ -194,7 +206,7 @@ fn transform(input: &[u8]) -> Option<Vec<u8>> {
             base = i + 1;
             n += 1;
         }
-        if n != cols.len() || row >= MAX_ROWS || (row + 1) * n > MAX_CELLS {
+        if quoted || n != cols.len() || row >= MAX_ROWS || (row + 1) * n > MAX_CELLS {
             return None;
         }
     }
@@ -224,7 +236,14 @@ fn transform(input: &[u8]) -> Option<Vec<u8>> {
 
 /// Unsupported layouts use ordinary PZS3 without losing input bytes.
 pub fn compress(input: &[u8]) -> Vec<u8> {
-    let Some(raw) = transform(input) else {
+    // Retry irregular CSV with commas inside quoted fields kept as cell bytes.
+    let Some(raw) = transform(input, false).or_else(|| {
+        if input.contains(&b'"') {
+            transform(input, true)
+        } else {
+            None
+        }
+    }) else {
         return crate::compress(input, 6);
     };
     let mut out = MAGIC.to_vec();
@@ -519,6 +538,19 @@ mod tests {
         for data in [b"\x00\xff".as_slice(), b"a,b\n1,2", b"a,b\n1,2\n3,4,5\n"] {
             round_trip(data, &crate::MAGIC);
         }
+    }
+
+    #[test]
+    fn commas_and_escaped_quotes_inside_fields() {
+        let mut data = String::from("id,description,code\n");
+        for i in 0..40 {
+            let description = if i % 2 == 0 { r#""a,""b,c""""# } else { "d" };
+            data.push_str(&format!("{i},{description},1\n"));
+        }
+        assert!(transform(data.as_bytes(), false).is_none());
+        round_trip(data.as_bytes(), &MAGIC);
+        data.push_str("40,\"unclosed,1\n");
+        round_trip(data.as_bytes(), &crate::MAGIC);
     }
 
     #[test]

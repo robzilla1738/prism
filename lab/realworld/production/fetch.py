@@ -3,15 +3,26 @@ import argparse
 import csv
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
+from http.client import IncompleteRead
 from io import BytesIO
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 from zipfile import ZipFile
 
 
 def download(url, member):
-    with urlopen(url, timeout=90) as response:
-        data = response.read()
+    for attempt in range(3):
+        try:
+            with urlopen(url, timeout=180) as response:
+                data = response.read()
+            break
+        except HTTPError as error:
+            if error.code < 500 or attempt == 2:
+                raise
+        except (TimeoutError, ConnectionError, IncompleteRead, URLError):
+            if attempt == 2:
+                raise
     if member == "-":
         return data
     with ZipFile(BytesIO(data)) as archive:

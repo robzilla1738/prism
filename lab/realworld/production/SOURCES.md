@@ -38,3 +38,19 @@ These are US federal data products. [NOAA's public information guidance](https:/
 | [8518750, The Battery, NY](https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/8518750.json) | Verified (`v`) |
 | [8771450, Galveston Pier 21, TX](https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/8771450.json) | Verified (`v`) |
 | [9414290, San Francisco, CA](https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations/9414290.json) | Preliminary (`p`) |
+
+# Toronto airport hourly weather, 2024
+
+Environment and Climate Change Canada publishes [hourly National Climate Archive observations](https://api.weather.gc.ca/collections/climate-hourly?f=html) through MSC GeoMet. We chose [Toronto Pearson airport](https://climate.weather.gc.ca/climate_normals/results_1991_2020_e.html?climate_id=6158731), station TORONTO INTL A (6158731), for a separate provider and schema after the codec was frozen. We did no compression screening.
+
+The [manifest](manifest.tsv) gives the exact URL and SHA-256 digest. The request selects one station and the full 2024 local calendar year, ordered by LOCAL_DATE. The response has 8,783 records, below the 10,000 row limit. Of 8,784 possible hours, only August 29 at 18:00 local standard time is absent. The file preserves every byte of the response, including the header, empty fields, repeated coordinates, meteorological readings, flags and bilingual descriptions. No missing readings were filled.
+
+The 41-column CSV is 2,177,421 bytes. This example tests one station and year. Historical observations may be revised, so check the digest before comparing results.
+
+# Montréal–Trudeau hourly weather, 2024
+
+After reviewing Toronto results, we selected [Montréal–Trudeau](https://climate.weather.gc.ca/climate_normals/results_1991_2020_e.html?climate_id=7025251) as a second airport before measuring compression on this file. This checks transfer to another station within the same provider and schema. Toronto is development data for this comparison.
+
+The [Environment and Climate Change Canada hourly observations](https://api.weather.gc.ca/collections/climate-hourly?f=html) query differs from Toronto only in climate identifier. The [manifest](manifest.tsv) pins the complete CSV response by URL and SHA-256. Station 7025251 appears as MONTREAL INTL A in this export. We used all 41 columns, including flags, empty fields and bilingual descriptions, with the original header and row endings.
+
+The response has 2,214,017 bytes and 8,764 distinct observations in ascending order by local time. It spans January 1 at 00:00 through December 31 at 23:00, below the 10,000 row cap. Twenty of the year's 8,784 hourly slots are absent upstream. No gaps were filled. Network requests can time out, and historical records may be revised. Verify the digest before comparing results.
