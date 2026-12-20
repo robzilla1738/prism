@@ -741,3 +741,73 @@ fn benchmark_realworld_tables_and_structured() {
         );
     }
 }
+
+#[test]
+fn table_v2_transitive_eq_mask_map_and_stateful_src_roundtrip() {
+    // 4-column table where c1 differs from c0 on 10% of rows (EqMask(0)),
+    // c2 differs from c1 on 10% (different rows) and from c0 on 20% (previously
+    // triggered EqMask(1) -> EqMask(0) crash!), and c3 is a copy of c2.
+    let mut csv = String::from("a,b,c,d,label,flag\n");
+    for i in 0..1000usize {
+        let a = format!("v{:04}", i % 50);
+        let b = if i % 10 == 0 {
+            format!("x{:04}", i)
+        } else {
+            a.clone()
+        };
+        let c = if i % 10 == 5 {
+            format!("y{:04}", i)
+        } else {
+            b.clone()
+        };
+        let d = c.clone();
+        let label = format!("lbl_{}", i % 50);
+        let flag = if i % 7 == 0 { "1" } else { "0" };
+        csv.push_str(&format!("{a},{b},{c},{d},{label},{flag}\n"));
+    }
+    let bytes = csv.as_bytes();
+    assert!(table_v2::probe(bytes));
+    for level in [3u8, 6, 9] {
+        let packed = table_v2::compress(bytes, level).expect("compress chained eqmask");
+        let back = table_v2::decompress(&packed, bytes.len()).expect("decompress chained eqmask");
+        assert_eq!(back, bytes, "mismatch at level {level}");
+    }
+
+    // Raw / NullableTyped source column referenced by EqMask must NOT double-advance state.
+    let mut raw_eq = String::from("k,m,n,q\n");
+    for i in 0..600usize {
+        let k = format!("row_{i}_{}", (i * 17) % 97);
+        let m = if i % 12 == 0 { "override".to_string() } else { k.clone() };
+        let n = if i % 15 == 0 { String::new() } else { format!("{}.25", i * 3) };
+        let q = if i % 11 == 0 { "99.99".to_string() } else { n.clone() };
+        raw_eq.push_str(&format!("{k},{m},{n},{q}\n"));
+    }
+    let rbytes = raw_eq.as_bytes();
+    assert!(table_v2::probe(rbytes));
+    for level in [3u8, 6] {
+        let packed = table_v2::compress(rbytes, level).expect("compress raw/nullable eqmask");
+        let back = table_v2::decompress(&packed, rbytes.len()).expect("decompress raw/nullable eqmask");
+        assert_eq!(back, rbytes, "raw/nullable mismatch at level {level}");
+    }
+
+    // Crafted stream with chained EqMask -> EqMask must be rejected cleanly at header decode.
+    // Header: flags=0, sep=',', hdr_len=0, rows=16, ncols=3.
+    let mut crafted = vec![0x00, b',', 0x00, 16, 3];
+    // c0: COL_CONST(1), len=1, b'a'
+    crafted.extend_from_slice(&[1, 1, b'a']);
+    // Mask block of 16 zeros (all equal to src): len=17, mode=0 (raw), 16 zero bytes.
+    let mut mask_block = vec![17, 0];
+    mask_block.extend_from_slice(&[0u8; 16]);
+    // c1: COL_EQ_MASK(4), src=0, mask=16 zeros, diff=COL_CONST(1) len=0
+    crafted.push(4);
+    crafted.push(0);
+    crafted.extend_from_slice(&mask_block);
+    crafted.extend_from_slice(&[1, 0]);
+    // c2: COL_EQ_MASK(4), src=1 (chained onto c1!), mask=16 zeros, diff=COL_CONST(1) len=0
+    crafted.push(4);
+    crafted.push(1);
+    crafted.extend_from_slice(&mask_block);
+    crafted.extend_from_slice(&[1, 0]);
+    let err = table_v2::decompress(&crafted, 256).unwrap_err();
+    assert_eq!(err, "chained eq_mask/map reference rejected");
+}

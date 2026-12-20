@@ -158,7 +158,7 @@ if [[ "$suite" == "dev" || "$suite" == "all" ]]; then
     dev_dir="target/more-stations"
     dev_manifest="lab/realworld/speed/manifest.tsv"
     if [[ ! -d "$dev_dir" ]]; then
-      python3 lab/realworld/production/fetch.py "$dev_manifest" "$dev_dir"
+      python3 lab/realworld/production/fetch.py --manifest "$dev_manifest" "$dev_dir"
     fi
     "$bench_bin" --rounds "$rounds" --warmup "$warmup" --seed 42 --category tables_ctrl \
       --codecs v7:auto,v7:l6,table:6,lzx:3,zstd:3,br:5,lz4:1 \
@@ -179,7 +179,7 @@ if [[ "$suite" == "dev" || "$suite" == "all" ]]; then
     for pair in "speed:tables_ctrl:target/more-stations:table:6" "nontable:nontable:target/nontable:raster:6"; do
       IFS=: read -r mdir cat ddir legacy <<< "$pair"
       mp="lab/realworld/$mdir/manifest.tsv"
-      [[ -d "$ddir" ]] || python3 lab/realworld/production/fetch.py "$mp" "$ddir"
+      [[ -d "$ddir" ]] || python3 lab/realworld/production/fetch.py --manifest "$mp" "$ddir"
       "$bench_bin" --rounds "$rounds" --warmup "$warmup" --seed 42 --category "$cat" \
         --codecs "v7:auto,v7:l6,$legacy,lzx:3,zstd:3,br:5,lz4:1" \
         --manifest "$mp" --data-dir "$ddir" \

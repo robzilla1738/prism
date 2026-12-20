@@ -1875,7 +1875,7 @@ fn try_encode_dict(
 fn try_encode_relation(
     input: &[u8],
     cols: &[RawCol],
-    is_map_col: &[bool],
+    is_derived_col: &[bool],
     idx: usize,
     level: u8,
     is_fixed: bool,
@@ -1892,7 +1892,7 @@ fn try_encode_relation(
     let c0_in = if c_q { &c0[1..c0.len() - 1] } else { c0 };
     for src_idx in 0..idx {
         let src = &cols[src_idx];
-        if src.is_const() || is_map_col[src_idx] {
+        if src.is_const() || is_derived_col[src_idx] {
             continue;
         }
         let s0 = src.cell(input, 0);
@@ -2318,7 +2318,7 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     }
 
     let mut sc = Scratch::new();
-    let mut is_map_col = vec![false; cols.len()];
+    let mut is_derived_col = vec![false; cols.len()];
     for idx in 0..cols.len() {
         let before = out.len();
         if cols[idx].is_const() {
@@ -2328,11 +2328,23 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
             out.extend_from_slice(f);
             continue;
         }
-        if !try_encode_relation(input, &cols, &is_map_col, idx, level, flags & FLAG_FIXED_WIDTH != 0, &mut sc, &mut out) {
+        if !try_encode_relation(
+            input,
+            &cols,
+            &is_derived_col,
+            idx,
+            level,
+            flags & FLAG_FIXED_WIDTH != 0,
+            &mut sc,
+            &mut out,
+        ) {
             encode_raw_or_best(input, &cols[idx], level, &mut sc, &mut out);
         }
-        if out.get(before) == Some(&COL_MAP) {
-            is_map_col[idx] = true;
+        if matches!(
+            out.get(before),
+            Some(&(COL_MAP | COL_EQ_MASK | COL_COPY | COL_PREFIX))
+        ) {
+            is_derived_col[idx] = true;
         }
     }
 
@@ -2478,10 +2490,16 @@ fn decode_column(
                 IntSeries::Arith { start, step } if low == 0 && high == 0 => {
                     Ok(DecodedCol::TypedArith { tag, start, step })
                 }
-                IntSeries::Const(v) => Ok(DecodedCol::TypedArith {
+                IntSeries::Const(v) if low == 0 && high == 0 => Ok(DecodedCol::TypedArith {
                     tag,
                     start: v,
                     step: 0,
+                }),
+                IntSeries::Const(v) => Ok(DecodedCol::Typed {
+                    tag,
+                    low,
+                    high,
+                    values: vec![v; rows],
                 }),
                 IntSeries::Arith { start, step } => {
                     let mut values = Vec::with_capacity(rows);
@@ -2960,6 +2978,8 @@ fn emit_eq_mask_cell(
     cidx: usize,
     row: usize,
     out: &mut Vec<u8>,
+    src_buf: Option<&[u8]>,
+    row_ranges: &[(usize, usize)],
     expected_len: usize,
     day_cache: &mut (i64, bool, [u8; 10]),
 ) -> Result<(), String> {
@@ -2974,7 +2994,21 @@ fn emit_eq_mask_cell(
         if src >= cidx {
             return Err("invalid forward eq src".to_string());
         }
-        return emit_col_cell(cols, src, row, out, expected_len, day_cache);
+        let (rs, re) = *row_ranges.get(src).ok_or_else(|| "eq src range OOB".to_string())?;
+        let len = re.checked_sub(rs).ok_or_else(|| "eq src range invalid".to_string())?;
+        if len > expected_len.saturating_sub(out.len()) {
+            return Err("table eq copy overrun".to_string());
+        }
+        if let Some(sb) = src_buf {
+            let slice = sb.get(rs..re).ok_or_else(|| "eq src range out of bounds".to_string())?;
+            out.extend_from_slice(slice);
+        } else {
+            if re > out.len() {
+                return Err("eq src range out of bounds".to_string());
+            }
+            out.extend_from_within(rs..re);
+        }
+        return Ok(());
     }
     match &mut cols[cidx] {
         DecodedCol::EqMask { diff, diff_pos, .. } => {
@@ -3449,6 +3483,28 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
     if pos != payload.len() {
         return Err("trailing bytes in table_v2 frame".to_string());
     }
+    for idx in 0..ncols {
+        let chained = match &cols[idx] {
+            DecodedCol::EqMask { src, .. } | DecodedCol::Map { src, .. } => {
+                *src >= idx
+                    || matches!(
+                        &cols[*src],
+                        DecodedCol::EqMask { .. }
+                            | DecodedCol::Map { .. }
+                            | DecodedCol::Copy(_)
+                            | DecodedCol::Prefix { .. }
+                    )
+            }
+            DecodedCol::Copy(src) | DecodedCol::Prefix { src, .. } => {
+                *src >= idx
+                    || matches!(&cols[*src], DecodedCol::EqMask { .. } | DecodedCol::Map { .. })
+            }
+            _ => false,
+        };
+        if chained {
+            return Err("chained eq_mask/map reference rejected".to_string());
+        }
+    }
 
     if header.len() > expected_len {
         return Err("table header exceeds expected_len".to_string());
@@ -3729,7 +3785,16 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
             if is_fixed {
                 cell_buf.clear();
                 if matches!(&cols[ci], DecodedCol::EqMask { .. }) {
-                    emit_eq_mask_cell(&mut cols, ci, row, &mut cell_buf, expected_len, &mut day_cache)?;
+                    emit_eq_mask_cell(
+                        &mut cols,
+                        ci,
+                        row,
+                        &mut cell_buf,
+                        Some(&out),
+                        &row_ranges,
+                        expected_len,
+                        &mut day_cache,
+                    )?;
                 } else {
                     emit_col_cell(&mut cols, ci, row, &mut cell_buf, expected_len, &mut day_cache)?;
                 }
@@ -3774,7 +3839,16 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
                         }
                     }
                     DecodedCol::EqMask { .. } => {
-                        emit_eq_mask_cell(&mut cols, ci, row, &mut out, expected_len, &mut day_cache)?;
+                        emit_eq_mask_cell(
+                            &mut cols,
+                            ci,
+                            row,
+                            &mut out,
+                            None,
+                            &row_ranges,
+                            expected_len,
+                            &mut day_cache,
+                        )?;
                     }
                     DecodedCol::Map { .. } => {
                         let (src_idx, is_exc, epos) = match &cols[ci] {

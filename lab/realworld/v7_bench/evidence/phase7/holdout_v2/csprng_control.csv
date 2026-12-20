@@ -1,0 +1,10 @@
+file,category,raw_bytes,codec,out_bytes,ratio,enc_med_ms,enc_iqr_ms,enc_mbs,dec_med_ms,dec_iqr_ms,dec_mbs,roundtrip_ok,joint_vs_zstd3,joint_vs_br11,joint_vs_zstd22
+csprng_4m_p7.bin,csprng_control,4194304,v7:auto,4194322,1.000,0.2296,0.0258,18265.89,0.0993,0.0126,42242.11,true,no,no,no
+csprng_4m_p7.bin,csprng_control,4194304,v7:l6,4194322,1.000,0.2182,0.0395,19225.20,0.0966,0.0280,43408.06,true,no,no,no
+csprng_4m_p7.bin,csprng_control,4194304,v7:l8,4194322,1.000,0.2307,0.0206,18183.37,0.0931,0.0070,45059.83,true,no,no,no
+csprng_4m_p7.bin,csprng_control,4194304,v7:ultra,4194322,1.000,0.2420,0.0060,17328.83,0.1001,0.0117,41908.26,true,no,no,no
+csprng_4m_p7.bin,csprng_control,4194304,zstd:3,4194410,1.000,0.5104,0.0085,8217.41,0.0616,0.0007,68107.04,true,no,no,no
+csprng_4m_p7.bin,csprng_control,4194304,zstd:22,4194409,1.000,145.3562,17.6289,28.86,0.0685,0.0068,61230.72,true,no,no,no
+csprng_4m_p7.bin,csprng_control,4194304,br:5,4194309,1.000,3.3955,1.0578,1235.27,0.1232,0.0019,34030.86,true,no,yes,no
+csprng_4m_p7.bin,csprng_control,4194304,br:11,4194313,1.000,1502.4068,118.4877,2.79,0.1270,0.0115,33026.02,true,no,no,no
+csprng_4m_p7.bin,csprng_control,4194304,lz4:1,4194571,1.000,0.7110,0.0116,5899.50,0.0626,0.0032,67019.86,true,no,no,no
