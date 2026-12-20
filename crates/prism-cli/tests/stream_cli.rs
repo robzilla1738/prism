@@ -136,7 +136,7 @@ fn lzx_rejects_invalid_options_and_frames() {
 }
 
 #[test]
-fn text_preset_roundtrips_and_rejects_overrides() {
+fn text_preset_roundtrips() {
     let data = sample();
     for input in [&data[..64_000], b"\x00\xff\x01"] {
         let packed = run_pipe(&["compress", "--text"], input);
@@ -146,14 +146,38 @@ fn text_preset_roundtrips_and_rejects_overrides() {
         assert!(restored.status.success());
         assert_eq!(restored.stdout, input);
     }
-    for args in [
-        &["compress", "--text", "--lzx"][..],
-        &["compress", "--lzx", "--text"],
-        &["compress", "-6", "--text"],
-        &["compress", "--text", "--level", "6"],
-        &["compress", "--text", "--threads", "1"],
-        &["compress", "--block-log", "16", "--text"],
-    ] {
-        assert_eq!(prism().args(args).output().unwrap().status.code(), Some(2));
+}
+
+#[test]
+fn table_preset_roundtrips_csv_and_falls_back_for_binary() {
+    let mut csv = String::from("row,date,reading\r\n");
+    for row in 0..1000 {
+        csv.push_str(&format!("{row},2026-12-20,{row}.50\r\n"));
+    }
+    for (input, magic) in [(csv.as_bytes(), b"PZS\x05"), (b"\x00\xff\x01", b"PZS\x03")] {
+        let packed = run_pipe(&["compress", "--table"], input);
+        assert!(packed.status.success());
+        assert_eq!(&packed.stdout[..4], magic);
+        let restored = run_pipe(&["decompress"], &packed.stdout);
+        assert!(restored.status.success());
+        assert_eq!(restored.stdout, input);
+    }
+}
+
+#[test]
+fn fixed_presets_reject_overrides() {
+    for preset in ["--text", "--table"] {
+        let other = if preset == "--text" { "--table" } else { "--text" };
+        for args in [
+            &["compress", preset, other][..],
+            &["compress", preset, "--lzx"],
+            &["compress", "--lzx", preset],
+            &["compress", "-6", preset],
+            &["compress", preset, "--level", "6"],
+            &["compress", preset, "--threads", "1"],
+            &["compress", "--block-log", "16", preset],
+        ] {
+            assert_eq!(prism().args(args).output().unwrap().status.code(), Some(2), "{args:?}");
+        }
     }
 }

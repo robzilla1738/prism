@@ -28,6 +28,8 @@ pub(crate) fn encode(codec: &str, level: i32, data: &[u8]) -> Vec<u8> {
     unsafe {
         match codec {
             #[cfg(not(legacy_lzx))]
+            "table" => prism_lzx::table::compress(data),
+            #[cfg(not(legacy_lzx))]
             "text" => prism_lzx::text::compress(data),
             "lzx" => prism_lzx::compress(data, level),
             "zstd" => {
@@ -63,6 +65,10 @@ pub(crate) fn encode(codec: &str, level: i32, data: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn decode(codec: &str, data: &[u8], len: usize) -> Vec<u8> {
+    #[cfg(not(legacy_lzx))]
+    if codec == "table" {
+        return prism_lzx::table::decompress(data, len).unwrap();
+    }
     #[cfg(not(legacy_lzx))]
     if codec == "text" {
         return prism_lzx::text::decompress(data, len).unwrap();
@@ -120,6 +126,8 @@ fn main() {
             let level: i32 = level.parse().unwrap();
             assert!(match codec {
                 "lzx" | "zstd" => (1..=22).contains(&level),
+                #[cfg(not(legacy_lzx))]
+                "table" => level == 6,
                 #[cfg(not(legacy_lzx))]
                 "text" => level == 22,
                 "br" => (0..=11).contains(&level),

@@ -1,0 +1,33 @@
+name: Rain gauge replication
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        gauge: ["603111", "376412", "031555"]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Locate native comparison libraries
+        run: |
+          if ! pkg-config --exists libbrotlienc libbrotlidec libzstd; then
+            mkdir -p target/native
+            cd target/native
+            apt-get download libbrotli-dev libbrotli1 libzstd-dev libzstd1
+            for pkg in *.deb; do dpkg-deb -x "$pkg" .; done
+            lib="$PWD/usr/lib/x86_64-linux-gnu"
+            echo "PKG_CONFIG_SYSROOT_DIR=$PWD" >> "$GITHUB_ENV"
+            echo "PKG_CONFIG_PATH=$lib/pkgconfig" >> "$GITHUB_ENV"
+            echo "LD_LIBRARY_PATH=$lib" >> "$GITHUB_ENV"
+          fi
+      - name: Verify data and measure all presets
+        run: |
+          bash lab/realworld/production/run.sh target/results target/data rain-${{ matrix.gauge }}.csv
+          cat target/results/summary.md >> "$GITHUB_STEP_SUMMARY"

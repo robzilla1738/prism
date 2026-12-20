@@ -20,6 +20,18 @@ add real-world corpora (Silesia, web assets, JPEGs, PDFs, revision histories).
 The reported gains depend on the file type and revision history. The default
 stream codec trails Zstandard and Brotli in the 1.2 measurements.
 
+## Experimental table compression
+
+Use `target/release/prism compress --table readings.csv readings.pzs` and
+`target/release/prism decompress readings.pzs restored.csv`. Verify with
+`cmp readings.csv restored.csv`. This opt-in single-thread preset predicts
+numeric and timestamp columns, preserves original field spelling and stores
+all metadata in the frame. It buffers the file in memory (1 GiB input limit).
+PZS v5 requires the new reader. Unsupported layouts use PZS v3. Neither
+format includes a content checksum. Keep the original data.
+
+See the [public table benchmark](lab/realworld/production/README.md).
+
 ## Experimental text compression
 
 Use `target/release/prism compress --text input.html output.pzs` and

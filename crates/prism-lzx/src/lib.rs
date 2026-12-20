@@ -27,6 +27,7 @@ pub mod enc;
 pub mod dec;
 pub mod opt;
 pub mod text;
+pub mod table;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {

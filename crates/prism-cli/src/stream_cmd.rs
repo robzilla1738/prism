@@ -15,6 +15,7 @@ enum Codec {
     Stream,
     Lzx,
     Text,
+    Table,
 }
 
 struct Args {
@@ -48,10 +49,14 @@ fn parse(cmd: &str, args: &[String], compress: bool) -> Args {
             }
             "-c" | "--stdout" => a.to_stdout = true,
             "-f" | "--force" => a.force = true,
-            "--lzx" | "--text" if compress => {
-                let codec = if s == "--lzx" { Codec::Lzx } else { Codec::Text };
+            "--lzx" | "--text" | "--table" if compress => {
+                let codec = match s {
+                    "--lzx" => Codec::Lzx,
+                    "--text" => Codec::Text,
+                    _ => Codec::Table,
+                };
                 if a.codec != Codec::Stream && a.codec != codec {
-                    usage_error("--lzx and --text are mutually exclusive");
+                    usage_error("choose only one of --lzx, --text or --table");
                 }
                 a.codec = codec;
             }
@@ -80,8 +85,10 @@ fn parse(cmd: &str, args: &[String], compress: bool) -> Args {
         }
         i += 1;
     }
-    if a.codec == Codec::Text && (level.is_some() || a.threads.is_some() || a.block_log.is_some()) {
-        usage_error("--text uses a fixed preset and cannot take a level, --threads or --block-log");
+    if matches!(a.codec, Codec::Text | Codec::Table)
+        && (level.is_some() || a.threads.is_some() || a.block_log.is_some())
+    {
+        usage_error("--text and --table use fixed presets and cannot take a level, --threads or --block-log");
     }
     a.level = level.unwrap_or(a.level);
     let max_level = if a.codec == Codec::Lzx { 22 } else { 9 };
@@ -188,7 +195,7 @@ fn finish(tmp: Option<PathBuf>, final_path: &Option<PathBuf>, result: io::Result
 }
 
 const LZX_MAX_RAW: usize = 1 << 30;
-const TEXT_MAX_FRAME: usize = 2 << 30;
+const PRESET_MAX_FRAME: usize = 2 << 30;
 // Allow for block and segment headers on incompressible input.
 const LZX_MAX_FRAME: usize = LZX_MAX_RAW + (1 << 20);
 
@@ -212,27 +219,32 @@ pub fn cmd_compress(args: &[String]) {
     let mut input = open_input(&a.input);
     let (mut out, tmp) = create_output(&out_path, a.force);
     let result = (|| -> io::Result<()> {
-        if a.codec == Codec::Text {
-            let bytes = read_frame_input(input, LZX_MAX_RAW)?;
-            out.write_all(&prism_lzx::text::compress(&bytes))?;
-            return out.flush();
-        }
-        if a.codec == Codec::Lzx {
-            let bytes = read_frame_input(input, LZX_MAX_RAW)?;
-            let threads = lzx_threads(a.threads.unwrap_or(1));
-            let level = i32::from(a.level);
-            let frame = if threads == 1 {
-                prism_lzx::compress(&bytes, level)
-            } else {
-                prism_lzx::compress_mt(&bytes, level, threads)
-            };
-            out.write_all(&frame)?;
-            return out.flush();
-        }
-        let opts = StreamOptions { level: a.level, block_log: a.block_log, workers: a.threads.unwrap_or(0) };
-        let mut enc = StreamEncoder::new(out, opts)?;
-        io::copy(&mut input, &mut enc)?;
-        enc.finish()?.flush()
+        let frame = match a.codec {
+            Codec::Stream => {
+                let opts = StreamOptions {
+                    level: a.level,
+                    block_log: a.block_log,
+                    workers: a.threads.unwrap_or(0),
+                };
+                let mut enc = StreamEncoder::new(out, opts)?;
+                io::copy(&mut input, &mut enc)?;
+                return enc.finish()?.flush();
+            }
+            Codec::Text => prism_lzx::text::compress(&read_frame_input(input, LZX_MAX_RAW)?),
+            Codec::Table => prism_lzx::table::compress(&read_frame_input(input, LZX_MAX_RAW)?),
+            Codec::Lzx => {
+                let bytes = read_frame_input(input, LZX_MAX_RAW)?;
+                let threads = lzx_threads(a.threads.unwrap_or(1));
+                let level = i32::from(a.level);
+                if threads == 1 {
+                    prism_lzx::compress(&bytes, level)
+                } else {
+                    prism_lzx::compress_mt(&bytes, level, threads)
+                }
+            }
+        };
+        out.write_all(&frame)?;
+        out.flush()
     })();
     finish(tmp, &out_path, result, "compress");
 }
@@ -246,10 +258,14 @@ pub fn cmd_decompress(args: &[String]) {
         let mut magic = [0; 4];
         input.read_exact(&mut magic)?;
         let stream = magic.as_slice().chain(input);
-        if magic == prism_lzx::text::MAGIC {
-            let frame = read_frame_input(stream, TEXT_MAX_FRAME)?;
-            let decoded = prism_lzx::text::decompress(&frame, LZX_MAX_RAW)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        if matches!(magic, prism_lzx::text::MAGIC | prism_lzx::table::MAGIC) {
+            let frame = read_frame_input(stream, PRESET_MAX_FRAME)?;
+            let decoded = if magic == prism_lzx::table::MAGIC {
+                prism_lzx::table::decompress(&frame, LZX_MAX_RAW)
+            } else {
+                prism_lzx::text::decompress(&frame, LZX_MAX_RAW)
+            }
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             out.write_all(&decoded)?;
             return out.flush();
         }
