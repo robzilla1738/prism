@@ -166,11 +166,13 @@ fn table_preset_roundtrips_csv_and_falls_back_for_binary() {
 
 #[test]
 fn fixed_presets_reject_overrides() {
-    for preset in ["--text", "--table"] {
-        let other = if preset == "--text" { "--table" } else { "--text" };
+    let presets = ["--text", "--table", "--raster"];
+    for preset in presets {
+        for other in presets.into_iter().filter(|&other| other != preset) {
+            assert_eq!(prism().args(["compress", preset, other]).output().unwrap().status.code(), Some(2));
+        }
         for args in [
-            &["compress", preset, other][..],
-            &["compress", preset, "--lzx"],
+            &["compress", preset, "--lzx"][..],
             &["compress", "--lzx", preset],
             &["compress", "-6", preset],
             &["compress", preset, "--level", "6"],
@@ -180,4 +182,20 @@ fn fixed_presets_reject_overrides() {
             assert_eq!(prism().args(args).output().unwrap().status.code(), Some(2), "{args:?}");
         }
     }
+}
+
+#[test]
+fn raster_preset_roundtrips_and_detects_v6() {
+    let mut data = b"P6\n256 256\n255\n".to_vec();
+    for y in 0..=255u8 {
+        for x in 0..=255u8 {
+            data.extend([x, y, x.wrapping_add(y)]);
+        }
+    }
+    let packed = run_pipe(&["compress", "--raster"], &data);
+    assert!(packed.status.success());
+    assert_eq!(&packed.stdout[..4], b"PZS\x06");
+    let restored = run_pipe(&["decompress"], &packed.stdout);
+    assert!(restored.status.success());
+    assert_eq!(restored.stdout, data);
 }

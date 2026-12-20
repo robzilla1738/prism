@@ -30,11 +30,27 @@ all metadata in the frame. It buffers the file in memory (1 GiB input limit).
 PZS v5 requires the new reader. Unsupported layouts use PZS v3. Neither
 format includes a content checksum. Keep the original data.
 
-In the [18-file public table benchmark](lab/realworld/production/README.md),
+In the [original 18-file public table benchmark](lab/realworld/production/README.md),
 this preset produced smaller files and encoded faster than Brotli 11 and
 Zstandard 19 and 22 on every input. Zstandard 3 encoded and decoded faster
 on every input. The [Linux replication](lab/realworld/production/linux/summary.md)
 covers three held-out rainfall CSVs from one provider.
+
+The [updated speed comparison](lab/realworld/speed/METHOD.md) checks
+the previous encoder byte for byte. On Apple M5 Max, Prism beat Zstandard 3
+on size and both speeds for six NOAA prediction files. Zstandard 3 won both
+speed comparisons on the other 18 tables.
+
+## Experimental raster compression
+
+Use `target/release/prism compress --raster image.ppm image.pzs` and
+`target/release/prism decompress image.pzs restored.ppm`. Compare with
+`cmp image.ppm restored.ppm`. The new PZS v6 reader supports prediction
+on single-image 8-bit P5/P6 and uncompressed 8/24/32-bit Windows BMP.
+The preset keeps the smaller of the filtered frame and ordinary LZX 6.
+It buffers the file (1 GiB input limit) and has no content checksum.
+See the [non-table benchmark](lab/realworld/nontable/SOURCES.md) for
+the encoding cost and individual losses.
 
 ## Experimental text compression
 

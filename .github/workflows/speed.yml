@@ -1,0 +1,24 @@
+name: Table speed replication
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build matching native libraries
+        run: bash lab/realworld/native.sh
+      - name: Verify inputs and compare both Prism builds with Zstandard
+        run: |
+          bash lab/realworld/speed/run.sh target/results
+          cat target/results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          for file in target/results/*/*.csv; do
+            echo "Samples $file"
+            cat "$file"
+          done

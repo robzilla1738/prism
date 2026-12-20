@@ -33,6 +33,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--file", help="Run only this manifest entry")
+    parser.add_argument("--manifest", type=Path, default=Path(__file__).with_name("manifest.tsv"))
     args = parser.parse_args()
     output = args.output
     output.mkdir(parents=True, exist_ok=True)
@@ -51,7 +52,7 @@ def main():
                 stream.write(data)
         print(f"{path.name} {len(data)} bytes verified")
 
-    with Path(__file__).with_name("manifest.tsv").open(newline="") as manifest:
+    with args.manifest.open(newline="") as manifest:
         rows = list(csv.DictReader(manifest, delimiter="\t"))
         if args.file:
             rows = [row for row in rows if row["file"] == args.file]

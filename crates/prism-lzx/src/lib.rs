@@ -28,6 +28,7 @@ pub mod dec;
 pub mod opt;
 pub mod text;
 pub mod table;
+pub mod raster;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {

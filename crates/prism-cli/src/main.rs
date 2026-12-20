@@ -41,11 +41,11 @@ fn print_usage() {
          \x20 prism compress --lzx [<input>|-] [<output.pzs>|-] [-1..-22 | --level N] [--threads N] [-c] [-f]\n\
          \x20   Experimental PZS v3, no checksum, whole frame in memory (1 GiB raw, 1025 MiB encoded).\n\
          \x20   LZX encoding uses one thread by default (0 = all cores).\n\
-         \x20 prism compress (--text | --table) [<input>|-] [<output.pzs>|-] [-c] [-f]\n\
-         \x20   Experimental single-thread presets for text (PZS v4) and tables (PZS v5).\n\
-         \x20   Both buffer whole frames (1 GiB raw, 2 GiB encoded) and can fall back to v3.\n\
+         \x20 prism compress (--text | --table | --raster) [<input>|-] [<output.pzs>|-] [-c] [-f]\n\
+         \x20   Experimental single-thread presets for text (v4), tables (v5) and PGM/PPM/BMP (v6).\n\
+         \x20   These buffer whole frames (1 GiB raw, 2 GiB encoded) and can fall back to v3.\n\
          \x20 prism decompress [<input.pzs>|-] [<output>|-] [-c] [-f]\n\
-         \x20   Automatically detects PZS v1, v3, v4 and v5.\n\
+         \x20   Automatically detects PZS v1, v3, v4, v5 and v6.\n\
          \x20 prism vault init <vault_dir> [--chunk-kb <avg>]\n\
          \x20 prism vault snapshot <vault_dir> <input_dir> [--label <label>] [--json]\n\
          \x20 prism vault list <vault_dir> [--json]\n\

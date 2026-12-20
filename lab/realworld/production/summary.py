@@ -7,7 +7,6 @@ from typing import NamedTuple
 
 TABLE = "table:6"
 BASELINES = ("lzx:6", "br:5", "br:11", "zstd:3", "zstd:19", "zstd:22")
-CODECS = (TABLE, *BASELINES)
 
 
 class Result(NamedTuple):
@@ -16,8 +15,8 @@ class Result(NamedTuple):
     decode: int
 
 
-def read_run(path):
-    samples = {codec: {} for codec in CODECS}
+def read_run(path, preset=TABLE):
+    samples = {codec: {} for codec in (preset, *BASELINES)}
     inputs = set()
     with path.open(newline="") as stream:
         for row in csv.DictReader(stream):
@@ -62,10 +61,10 @@ def wins(table, baseline):
     )
 
 
-def report(runs):
-    yield "# Prism table:6 on public data"
+def report(runs, preset=TABLE):
+    yield f"# Prism {preset} on public data"
     yield ""
-    yield "One row per baseline counts files where table:6 wins. Files from the same provider can share a schema."
+    yield f"One row per baseline counts files where {preset} wins. Files from the same provider can share a schema."
     yield "Both means smaller and faster to encode on the same file. Both 10× requires at most one tenth"
     yield "the bytes and one tenth the median encode time. All 10× also requires one tenth the median decode time."
     yield "Counts use unrounded values. Ties at 1× are excluded."
@@ -73,7 +72,7 @@ def report(runs):
     yield "| Baseline | Files | Smaller | Faster encode | Faster decode | Both | Both 10× | All 10× |"
     yield "|---|---:|---:|---:|---:|---:|---:|---:|"
     for codec in BASELINES:
-        comparisons = [wins(r[TABLE], r[codec]) for _, r in runs.values()]
+        comparisons = [wins(r[preset], r[codec]) for _, r in runs.values()]
         counts = " | ".join(str(sum(column)) for column in zip(*comparisons))
         yield f"| {codec} | {len(runs)} | {counts} |"
     yield ""
@@ -88,7 +87,7 @@ def report(runs):
     yield "|---|---:|---:|---:|---:|---:|---:|"
     passed = ten = 0
     for name, (_, results) in runs.items():
-        table = results[TABLE]
+        table = results[preset]
         best = Result(*(min(results[c][i] for c in high) for i in range(3)))
         both, both_ten, _ = wins(table, best)[3:]
         passed += both
@@ -101,20 +100,20 @@ def report(runs):
     yield "## Per file"
     yield ""
     yield "Speeds use original decimal MB divided by median seconds over rounds 1–3. Round 0 is warmup."
-    yield "Size × divides baseline output bytes by table:6 bytes. Speed × divides table:6 throughput by"
-    yield "baseline throughput. Values above 1 favor table:6. Ratios are rounded for display."
+    yield f"Size × divides baseline output bytes by {preset} bytes. Speed × divides {preset} throughput by"
+    yield f"baseline throughput. Values above 1 favor {preset}. Ratios are rounded for display."
     for name, (size, results) in runs.items():
         yield ""
         yield f"### `{name}` ({size:,} bytes)"
         yield ""
         yield "| Codec | Bytes | Encode MB/s | Decode MB/s | Size × | Encode × | Decode × | Both 10× | All 10× |"
         yield "|---|---:|---:|---:|---:|---:|---:|---:|---:|"
-        table = results[TABLE]
+        table = results[preset]
         for codec, row in results.items():
             enc = size * 1000 / row.encode
             dec = size * 1000 / row.decode
             metrics = f"| {codec} | {row.packed:,} | {enc:.2f} | {dec:.2f} |"
-            if codec == TABLE:
+            if codec == preset:
                 yield f"{metrics} — | — | — | — | — |"
                 continue
             ratios = " | ".join(f"{b / t:.3f}" for b, t in zip(row, table))
@@ -126,6 +125,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--file", help="Run only this manifest entry")
+    parser.add_argument("--preset", choices=(TABLE, "raster:6"), default=TABLE)
     args = parser.parse_args()
     output = args.output
     index = output / "manifest.tsv"
@@ -139,9 +139,9 @@ def main():
         if args.file not in names:
             parser.error("Unknown file")
         names = [args.file]
-    runs = {name: read_run(output / "raw" / f"{name}.rounds.csv") for name in names}
+    runs = {name: read_run(output / "raw" / f"{name}.rounds.csv", args.preset) for name in names}
     summary = output / "summary.md"
-    summary.write_text("\n".join(report(runs)) + "\n", encoding="utf-8")
+    summary.write_text("\n".join(report(runs, args.preset)) + "\n", encoding="utf-8")
     print(summary)
 
 

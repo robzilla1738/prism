@@ -1,0 +1,21 @@
+Darwin 27.2.0 arm64
+Apple M5 Max
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+binary: rustc
+commit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a
+commit-date: 2026-11-09
+host: aarch64-apple-darwin
+release: 1.100.0
+LLVM version: 23.1.5
+libzstd 1.6.0
+Baseline 97c02a866a24b74c6cbd38dd9e3031f22cbdf7c5
+3fbf1ab9232dda3fec44efa21efa506f6ed42f191b8acf3d71637753de03bb4b  current/bits.rs
+0f39a301c71e455135ce3e1fbb68014ab4e26f6b8ec69df1febb17f505183a81  current/dec.rs
+adf05b8fe9126051a99b9930b318ce1e106bcee4b7bd5538854f3e3947f0cc45  current/enc.rs
+4f5416cf28a43e5811e0a058931323c9a2160f7cc9a60ff3ab1b8560d65c28dc  current/huff.rs
+0679d2bbf1dbdc5f95b956cb472533dd4b22ca9dc28ab28446a2f57d5d1752a8  current/lib.rs
+34b213936ffdc6d7a04062db89fe2df9d2edbf9d47bfdb7c21cbedd2bed085cb  current/opt.rs
+90380f95bc7112208a11d5a5222a12c0e082b8e437bc578c51e3d6bb6e269cdb  current/raster.rs
+d4c082c75f5d401a9ed504e960c7e5ad7ebd70d7155cc50ca1bd2ce813d2488a  current/seq.rs
+fbbd324dbcbb10697b7e2db48e4dca9be737898f12f2ae593c86e4276e0ff660  current/table.rs
+fa5cc201c8b1c7e327b6f4ceecd4728db422a4bec862ead21d514c540e0ce2e2  current/text.rs

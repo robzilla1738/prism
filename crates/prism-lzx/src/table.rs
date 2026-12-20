@@ -33,6 +33,15 @@ fn integer(s: &[u8]) -> Option<i64> {
 fn decimal(s: &[u8]) -> Option<(i64, u8)> {
     let neg = s.starts_with(b"-");
     let s = &s[neg as usize..];
+    if let [a, b'.', b, c, d] = s {
+        if a.is_ascii_digit() && b.is_ascii_digit() && c.is_ascii_digit() && d.is_ascii_digit() {
+            let n = i64::from(a - b'0') * 1000
+                + i64::from(b - b'0') * 100
+                + i64::from(c - b'0') * 10
+                + i64::from(d - b'0');
+            return (!neg || n != 0).then_some((if neg { -n } else { n }, 3));
+        }
+    }
     let point = s.iter().position(|&b| b == b'.').unwrap_or(s.len());
     if s.len() > 15 || (point > 1 && s[0] == b'0') {
         return None;
@@ -129,13 +138,31 @@ fn encode_column(cells: &[&[u8]], out: &mut Vec<u8>) -> Option<()> {
         high = high.max(scale);
         values.push((x, scale));
     }
+    encode_values(
+        values,
+        kind | if quoted { QUOTED } else { 0 },
+        low,
+        high,
+        out,
+    )
+}
+
+fn encode_values(
+    mut values: Vec<(i64, u8)>,
+    tag: u8,
+    low: u8,
+    high: u8,
+    out: &mut Vec<u8>,
+) -> Option<()> {
     let mut scores = [0u64; 3];
     let (mut prev, mut delta) = (0, 0);
     for (x, scale) in &mut values {
-        *x = x.checked_mul(10i64.pow((high - *scale) as u32))?;
         // Ensure the spelling (including trailing zeros) is recoverable.
-        if *scale > low && *x / 10i64.pow((high - *scale) as u32) % 10 == 0 {
+        if *scale > low && *x % 10 == 0 {
             return None;
+        }
+        if *scale != high {
+            *x = x.checked_mul(10i64.pow((high - *scale) as u32))?;
         }
         let r = residuals(*x, prev, delta);
         for i in 0..3 {
@@ -145,12 +172,8 @@ fn encode_column(cells: &[&[u8]], out: &mut Vec<u8>) -> Option<()> {
         delta = r[1];
     }
     let order = (0..3).min_by_key(|&i| scores[i])?;
-    out.extend([
-        kind | if quoted { QUOTED } else { 0 },
-        low,
-        high,
-        order as u8,
-    ]);
+    out.reserve(values.len() + 4);
+    out.extend([tag, low, high, order as u8]);
     prev = 0;
     delta = 0;
     for (x, _) in values {
@@ -160,6 +183,67 @@ fn encode_column(cells: &[&[u8]], out: &mut Vec<u8>) -> Option<()> {
         delta = r[1];
     }
     Some(())
+}
+
+// For timestamp/scalar series, skip the per-cell slice index. Emit the same
+// column streams, falling back to general parsing on any layout change.
+fn series(first: &[u8], mut data: &[u8], sep: u8, cr: bool) -> Option<Vec<u8>> {
+    if !matches!(sep, b',' | b'\t') || data.get(16) != Some(&sep) || data.get(10) != Some(&b' ') {
+        return None;
+    }
+    let capacity = (data.len() / 20).min(65536);
+    let mut date = &data[..0];
+    let mut midnight = 0;
+    let mut times = Vec::with_capacity(capacity);
+    let mut values = Vec::with_capacity(capacity);
+    let (mut low, mut high) = (9, 0);
+    while !data.is_empty() {
+        if data.get(16) != Some(&sep) || times.len() >= MAX_ROWS {
+            return None;
+        }
+        if &data[..10] != date {
+            date = &data[..10];
+            midnight = clock(date, DATE)? * 1440;
+        }
+        if data[10] != b' ' || data[13] != b':' {
+            return None;
+        }
+        let hour = integer(&data[11..13])?;
+        let minute = integer(&data[14..16])?;
+        if hour >= 24 || minute >= 60 {
+            return None;
+        }
+        let t = midnight + hour * 60 + minute;
+        data = &data[17..];
+        let end = data.iter().take(18).position(|&b| b == b'\n')?;
+        let cell = &data[..end];
+        let (x, scale) = decimal(if cr { cell.strip_suffix(b"\r")? } else { cell })?;
+        times.push((t, 0));
+        values.push((x, scale));
+        low = low.min(scale);
+        high = high.max(scale);
+        data = &data[end + 1..];
+    }
+    if times.len() < 32
+        || times.iter().all(|v| v == &times[0])
+        || values.iter().all(|v| v == &values[0])
+    {
+        return None;
+    }
+    let mut raw = Vec::with_capacity(first.len() + 2 * times.len() + 32);
+    write_varint(&mut raw, first.len() as u64);
+    raw.extend(first);
+    raw.extend([sep, cr as u8, 2]);
+    write_varint(&mut raw, times.len() as u64);
+    let mut stream = Vec::new();
+    encode_values(times, MINUTE, 0, 0, &mut stream)?;
+    write_varint(&mut raw, stream.len() as u64);
+    raw.extend_from_slice(&stream);
+    stream.clear();
+    encode_values(values, NUMBER, low, high, &mut stream)?;
+    write_varint(&mut raw, stream.len() as u64);
+    raw.extend(stream);
+    Some(raw)
 }
 
 fn transform(input: &[u8], quoted_csv: bool) -> Option<Vec<u8>> {
@@ -177,9 +261,27 @@ fn transform(input: &[u8], quoted_csv: bool) -> Option<Vec<u8>> {
     }
     let data = input[start..].strip_suffix(b"\n")?;
     let cr = data.ends_with(b"\r");
+    if !quoted_csv {
+        if let Some(raw) = series(first, &input[start..], sep, cr) {
+            return Some(raw);
+        }
+    }
     let mut cols: Vec<Vec<&[u8]>> = Vec::new();
     for (row, line) in data.split(|&b| b == b'\n').enumerate() {
         let line = if cr { line.strip_suffix(b"\r")? } else { line };
+        if row != 0 && !quoted_csv && sep != b' ' {
+            let mut fields = line.split(|&b| b == sep);
+            if row >= MAX_ROWS || (row + 1) * cols.len() > MAX_CELLS {
+                return None;
+            }
+            for col in &mut cols {
+                col.push(fields.next()?);
+            }
+            if fields.next().is_some() {
+                return None;
+            }
+            continue;
+        }
         let mut n = 0;
         let mut base = 0;
         let mut quoted = false;
@@ -200,7 +302,9 @@ fn transform(input: &[u8], quoted_csv: bool) -> Option<Vec<u8>> {
                 if n >= MAX_COLUMNS {
                     return None;
                 }
-                cols.push(Vec::new());
+                cols.push(Vec::with_capacity(
+                    (data.len() / (line.len() + 1)).min(8192),
+                ));
             }
             cols.get_mut(n)?.push(&line[base..i]);
             base = i + 1;
@@ -219,8 +323,9 @@ fn transform(input: &[u8], quoted_csv: bool) -> Option<Vec<u8>> {
     raw.extend(first);
     raw.extend([sep, cr as u8, cols.len() as u8]);
     write_varint(&mut raw, rows as u64);
+    let mut stream = Vec::with_capacity(rows + 4);
     for col in cols {
-        let mut stream = Vec::new();
+        stream.clear();
         if encode_column(&col, &mut stream).is_none() {
             stream.push(RAW);
             for cell in col {
@@ -229,7 +334,7 @@ fn transform(input: &[u8], quoted_csv: bool) -> Option<Vec<u8>> {
             }
         }
         write_varint(&mut raw, stream.len() as u64);
-        raw.extend(stream);
+        raw.extend_from_slice(&stream);
     }
     (raw.len() <= input.len().saturating_mul(4)).then_some(raw)
 }
@@ -259,7 +364,14 @@ impl<'a> Reader<'a> {
         self.0 = &self.0[n..];
         Ok(data)
     }
+    #[inline]
     fn var(&mut self) -> Result<u64, Error> {
+        if let Some((&v, rest)) = self.0.split_first() {
+            if v < 128 {
+                self.0 = rest;
+                return Ok(v as u64);
+            }
+        }
         let mut pos = 0;
         let n = read_varint(self.0, &mut pos)?;
         self.take(pos)?;
@@ -272,6 +384,30 @@ impl<'a> Reader<'a> {
         let n = self.len()?;
         self.take(n)
     }
+}
+
+const fn digits(n: usize) -> [u8; 2] {
+    [b'0' + (n / 10) as u8, b'0' + (n % 10) as u8]
+}
+
+static MINUTES: [[u8; 5]; 1440] = {
+    let mut times = [[0; 5]; 1440];
+    let mut i = 0;
+    while i < 1440 {
+        let [a, b] = digits(i / 60);
+        let [c, d] = digits(i % 60);
+        times[i] = [a, b, b':', c, d];
+        i += 1;
+    }
+    times
+};
+
+fn calendar(day: usize) -> [u8; 10] {
+    let [a, b] = digits(day / 372 / 100);
+    let [c, d] = digits(day / 372 % 100);
+    let [e, f] = digits(day / 31 % 12 + 1);
+    let [g, h] = digits(day % 31 + 1);
+    [a, b, c, d, b'-', e, f, b'-', g, h]
 }
 
 fn pair(out: &mut Vec<u8>, n: i64) {
@@ -357,6 +493,49 @@ impl<'a> Column<'a> {
             delta: 0,
         })
     }
+    #[inline]
+    fn value(&mut self) -> Result<i64, Error> {
+        let z = self.stream.var()?;
+        let mut x = (z >> 1) as i64 ^ -((z & 1) as i64);
+        if self.order > 0 {
+            x = x.wrapping_add(self.prev)
+        }
+        if self.order == 2 {
+            x = x.wrapping_add(self.delta)
+        }
+        self.delta = x.wrapping_sub(self.prev);
+        self.prev = x;
+        Ok(x)
+    }
+
+    #[inline]
+    fn write_number(&self, out: &mut Vec<u8>, x: i64) {
+        if x < 0 {
+            out.push(b'-')
+        }
+        let mut n = x.unsigned_abs();
+        if self.high == 3 && n < 10000 && (self.low == 3 || n % 10 != 0) {
+            let [a, b] = digits(n as usize / 100);
+            let [c, d] = digits(n as usize % 100);
+            out.extend([a, b'.', b, c, d]);
+            return;
+        }
+        if self.high == 0 && n < 100 {
+            if n < 10 {
+                out.push(b'0' + n as u8);
+            } else {
+                out.extend(digits(n as usize));
+            }
+            return;
+        }
+        let mut digits = self.high as usize;
+        while digits > self.low as usize && n % 10 == 0 {
+            digits -= 1;
+            n /= 10;
+        }
+        number(out, n, digits);
+    }
+
     fn emit(&mut self, out: &mut Vec<u8>, size: usize) -> Result<(), Error> {
         if self.kind == CONSTANT {
             if self.constant.len() > size.saturating_sub(out.len()) {
@@ -377,27 +556,9 @@ impl<'a> Column<'a> {
         if self.quoted {
             out.push(b'"');
         }
-        let z = self.stream.var()?;
-        let mut x = (z >> 1) as i64 ^ -((z & 1) as i64);
-        if self.order > 0 {
-            x = x.wrapping_add(self.prev)
-        }
-        if self.order == 2 {
-            x = x.wrapping_add(self.delta)
-        }
-        self.delta = x.wrapping_sub(self.prev);
-        self.prev = x;
+        let x = self.value()?;
         if self.kind == NUMBER {
-            if x < 0 {
-                out.push(b'-')
-            }
-            let mut n = x.unsigned_abs();
-            let mut digits = self.high as usize;
-            while digits > self.low as usize && n % 10 == 0 {
-                digits -= 1;
-                n /= 10;
-            }
-            number(out, n, digits);
+            self.write_number(out, x);
         } else if self.kind == SECOND {
             if !(0..360000).contains(&x) {
                 return Err(BAD);
@@ -412,17 +573,10 @@ impl<'a> Column<'a> {
             if x < 0 || day >= 10000 * 12 * 31 {
                 return Err(BAD);
             }
-            pair(out, day / 372 / 100);
-            pair(out, day / 372 % 100);
-            out.push(b'-');
-            pair(out, day / 31 % 12 + 1);
-            out.push(b'-');
-            pair(out, day % 31 + 1);
+            out.extend_from_slice(&calendar(day as usize));
             if self.kind == MINUTE {
                 out.push(b' ');
-                pair(out, x / 60 % 24);
-                out.push(b':');
-                pair(out, x % 60);
+                out.extend_from_slice(&MINUTES[(x % 1440) as usize]);
             }
             if self.kind == ISO {
                 out.push(b'T');
@@ -467,20 +621,81 @@ pub fn decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     if !input.0.is_empty() {
         return Err(BAD);
     }
-    for _ in 0..rows {
-        for (i, c) in columns.iter_mut().enumerate() {
-            if i > 0 {
-                out.push(sep)
+    out.reserve(size.saturating_sub(out.len()).min(8 << 20));
+    let varying = columns
+        .iter()
+        .rposition(|c| c.kind != CONSTANT)
+        .map_or(0, |i| i + 1);
+    if varying >= 2
+        && columns[0].kind == MINUTE
+        && !columns[0].quoted
+        && columns[1..varying]
+            .iter()
+            .all(|c| !c.quoted && c.kind == NUMBER)
+    {
+        let mut suffix = Vec::new();
+        for col in &columns[varying..] {
+            suffix.push(sep);
+            suffix.extend_from_slice(col.constant);
+        }
+        if cr == 1 {
+            suffix.push(b'\r');
+        }
+        suffix.push(b'\n');
+        if suffix.len() > size / rows {
+            return Err(BAD);
+        }
+        let columns = &mut columns[..varying];
+        let mut stamp = [b' '; 17];
+        stamp[16] = sep;
+        let mut previous_day = -1;
+        for _ in 0..rows {
+            let t = columns[0].value()?;
+            let day = t / 1440;
+            if t < 0 || day >= 10000 * 372 {
+                return Err(BAD);
             }
-            c.emit(&mut out, size)?;
+            if day != previous_day {
+                stamp[..10].copy_from_slice(&calendar(day as usize));
+                previous_day = day;
+            }
+            stamp[11..16].copy_from_slice(&MINUTES[(t % 1440) as usize]);
+            out.extend_from_slice(&stamp);
+            let x = columns[1].value()?;
+            columns[1].write_number(&mut out, x);
+            for col in &mut columns[2..] {
+                out.push(sep);
+                let x = col.value()?;
+                col.write_number(&mut out, x);
+            }
+            if suffix.len() == 1 {
+                out.push(b'\n');
+            } else {
+                if suffix.len() > size.saturating_sub(out.len()) {
+                    return Err(BAD);
+                }
+                out.extend_from_slice(&suffix);
+            }
             if out.len() > size {
                 return Err(BAD);
             }
         }
-        if cr == 1 {
-            out.push(b'\r')
+    } else {
+        for _ in 0..rows {
+            for (i, c) in columns.iter_mut().enumerate() {
+                if i > 0 {
+                    out.push(sep)
+                }
+                c.emit(&mut out, size)?;
+                if out.len() > size {
+                    return Err(BAD);
+                }
+            }
+            if cr == 1 {
+                out.push(b'\r')
+            }
+            out.push(b'\n');
         }
-        out.push(b'\n');
     }
     if out.len() != size || columns.iter().any(|c| !c.stream.0.is_empty()) {
         return Err(BAD);
@@ -551,6 +766,50 @@ mod tests {
         round_trip(data.as_bytes(), &MAGIC);
         data.push_str("40,\"unclosed,1\n");
         round_trip(data.as_bytes(), &crate::MAGIC);
+    }
+
+    #[test]
+    fn series_matches_general_transform() {
+        for ending in ["\n", "\r\n"] {
+            for sep in [",", "\t"] {
+                let header = format!("time{sep}reading{ending}");
+                let mut data = header.clone();
+                for i in 0..1440 {
+                    let x = ["1.002", "-0.125", "-9.999", "2.0", "10.58", "0.001"][i % 6];
+                    data.push_str(&format!(
+                        "2024-02-29 {:02}:{:02}{sep}{x}{ending}",
+                        i / 60,
+                        i % 60
+                    ));
+                }
+                data.push_str(&format!("2024-03-01 00:00{sep}3.7{ending}"));
+                let bytes = data.as_bytes();
+                let raw = series(
+                    header.as_bytes(),
+                    &bytes[header.len()..],
+                    sep.as_bytes()[0],
+                    ending.len() == 2,
+                )
+                .unwrap();
+                if sep == "," {
+                    assert_eq!(raw, transform(bytes, true).unwrap());
+                }
+                round_trip(bytes, &MAGIC);
+                for bad in ["2024-01-01 24:00", "2024-01-01 12:60", "2024-13-01 12:00"] {
+                    let mixed = format!("{data}{bad}{sep}0.0{ending}");
+                    round_trip(mixed.as_bytes(), &MAGIC);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn multiple_readings_with_constant_suffix() {
+        let mut data = String::from("timestamp,x,y,unit,flag\r\n");
+        for i in 0..60 {
+            data.push_str(&format!("2024-01-01 00:{i:02},{i},-{i}.120,unit,\r\n"));
+        }
+        round_trip(data.as_bytes(), &MAGIC);
     }
 
     #[test]
