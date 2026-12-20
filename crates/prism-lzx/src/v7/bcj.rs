@@ -9,6 +9,7 @@ pub const MODE_X86: u8 = 1;
 pub const MODE_ARM64: u8 = 2;
 pub const MODE_WASM: u8 = 3;
 pub const MODE_RISCV: u8 = 4;
+pub const MODE_WASM_V2: u8 = 5;
 
 const MAX_RANGES: usize = 512;
 const MIN_BINARY_LEN: usize = 1024;
@@ -316,6 +317,9 @@ pub fn probe(input: &[u8]) -> Option<u8> {
             _ => None,
         };
     }
+    if &input[0..8] == b"\0asm\x01\0\0\0" {
+        return Some(MODE_WASM_V2);
+    }
     None
 }
 
@@ -379,20 +383,24 @@ fn apply_x86_range(slice: &mut [u8], base: usize, use_extended: bool, encode: bo
         return hits;
     }
     while i + 5 <= len {
-        // SWAR scan 8 bytes at a time, draining all candidate trigger bits inside the word
-        // without reloading `u64` on non-matching REX prefixes.
+        // Filtered SWAR scan (8 bytes/step): require (b[i+1] & 0xF0) == 0x80 for 0x0F and
+        // (b[i+2] & 0xC7) == 0x05 for 0x40..0x4F, eliminating ~95% of false REX/0F triggers.
         let (base_i, mut m) = loop {
-            if i + 8 > len {
+            if i + 10 > len {
                 break (i, 0u64);
             }
-            let w = u64::from_le_bytes(slice[i..i + 8].try_into().unwrap());
-            let z0 = (w & 0xFEFE_FEFE_FEFE_FEFE) ^ 0xE8E8_E8E8_E8E8_E8E8;
-            let z1 = w ^ 0x0F0F_0F0F_0F0F_0F0F;
-            let z2 = (w & 0xF0F0_F0F0_F0F0_F0F0) ^ 0x4040_4040_4040_4040;
-            let mask = ((z0.wrapping_sub(LO) & !z0)
-                | (z1.wrapping_sub(LO) & !z1)
-                | (z2.wrapping_sub(LO) & !z2))
-                & HI;
+            let w0 = u64::from_le_bytes(slice[i..i + 8].try_into().unwrap());
+            let w1 = u64::from_le_bytes(slice[i + 1..i + 9].try_into().unwrap());
+            let w2 = u64::from_le_bytes(slice[i + 2..i + 10].try_into().unwrap());
+            let z0 = (w0 & 0xFEFE_FEFE_FEFE_FEFE) ^ 0xE8E8_E8E8_E8E8_E8E8;
+            let z1a = w0 ^ 0x0F0F_0F0F_0F0F_0F0F;
+            let z1b = (w1 & 0xF0F0_F0F0_F0F0_F0F0) ^ 0x8080_8080_8080_8080;
+            let z2a = (w0 & 0xF0F0_F0F0_F0F0_F0F0) ^ 0x4040_4040_4040_4040;
+            let z2b = (w2 & 0xC7C7_C7C7_C7C7_C7C7) ^ 0x0505_0505_0505_0505;
+            let m0 = z0.wrapping_sub(LO) & !z0;
+            let m1 = (z1a.wrapping_sub(LO) & !z1a) & (z1b.wrapping_sub(LO) & !z1b);
+            let m2 = (z2a.wrapping_sub(LO) & !z2a) & (z2b.wrapping_sub(LO) & !z2b);
+            let mask = (m0 | m1 | m2) & HI;
             if mask != 0 {
                 break (i, mask);
             }
@@ -1000,7 +1008,558 @@ fn wasm_inverse(transformed: &[u8], meta: &[u8], expected_len: usize) -> Result<
     Ok(out)
 }
 
+// ---------- Mode 5: WebAssembly v2 semantic 8-stream Code-section split (zero-bloat meta, 0xFC) ----------
+
+struct WasmStreams {
+    ops: Vec<u8>,
+    loc: Vec<u8>,
+    con: Vec<u8>,
+    cal: Vec<u8>,
+    mal: Vec<u8>,
+    mof: Vec<u8>,
+    oth: Vec<u8>,
+    lmt: Vec<u8>,
+}
+
+impl WasmStreams {
+    fn with_cap(cap: usize) -> Self {
+        Self {
+            ops: Vec::with_capacity(cap / 2),
+            loc: Vec::with_capacity(cap / 6),
+            con: Vec::with_capacity(cap / 8),
+            cal: Vec::with_capacity(cap / 16),
+            mal: Vec::with_capacity(cap / 32),
+            mof: Vec::with_capacity(cap / 16),
+            oth: Vec::with_capacity(cap / 8),
+            lmt: Vec::with_capacity(cap / 32),
+        }
+    }
+
+    fn lens(&self) -> [usize; 8] {
+        [
+            self.ops.len(), self.loc.len(), self.con.len(), self.cal.len(),
+            self.mal.len(), self.mof.len(), self.oth.len(), self.lmt.len(),
+        ]
+    }
+
+    fn truncate(&mut self, lens: [usize; 8]) {
+        self.ops.truncate(lens[0]);
+        self.loc.truncate(lens[1]);
+        self.con.truncate(lens[2]);
+        self.cal.truncate(lens[3]);
+        self.mal.truncate(lens[4]);
+        self.mof.truncate(lens[5]);
+        self.oth.truncate(lens[6]);
+        self.lmt.truncate(lens[7]);
+    }
+}
+
+fn is_canonical_u32_leb(bytes: &[u8], val: u32) -> bool {
+    let mut tmp = [0u8; 5];
+    let mut v = val;
+    let mut n = 0usize;
+    loop {
+        if v >= 0x80 {
+            tmp[n] = (v as u8) | 0x80;
+            v >>= 7;
+            n += 1;
+        } else {
+            tmp[n] = v as u8;
+            n += 1;
+            break;
+        }
+    }
+    bytes == &tmp[..n]
+}
+
+fn split_wasm_expr_v2(body: &[u8], st: &mut WasmStreams) -> Option<()> {
+    let mut pos = 0usize;
+    let mut depth = 1u32;
+    while pos < body.len() {
+        let op = body[pos];
+        pos += 1;
+        st.ops.push(op);
+        match op {
+            0x02..=0x04 => {
+                depth = depth.checked_add(1)?;
+                let s = pos;
+                skip_leb(body, &mut pos, 5)?;
+                st.oth.extend_from_slice(&body[s..pos]);
+            }
+            0x0B => {
+                depth -= 1;
+                if depth == 0 {
+                    return (pos == body.len()).then_some(());
+                }
+            }
+            0x00 | 0x01 | 0x05 | 0x0F | 0x1A | 0x1B | 0x45..=0xC4 => {}
+            0x0C | 0x0D | 0x3F | 0x40 => {
+                let s = pos;
+                skip_leb(body, &mut pos, 5)?;
+                st.oth.extend_from_slice(&body[s..pos]);
+            }
+            0x10 => {
+                let s = pos;
+                skip_leb(body, &mut pos, 5)?;
+                st.cal.extend_from_slice(&body[s..pos]);
+            }
+            0x20..=0x26 => {
+                let s = pos;
+                skip_leb(body, &mut pos, 5)?;
+                st.loc.extend_from_slice(&body[s..pos]);
+            }
+            0x41 => {
+                let s = pos;
+                skip_leb(body, &mut pos, 5)?;
+                st.con.extend_from_slice(&body[s..pos]);
+            }
+            0x42 => {
+                let s = pos;
+                skip_leb(body, &mut pos, 10)?;
+                st.oth.extend_from_slice(&body[s..pos]);
+            }
+            0x0E => {
+                let s = pos;
+                let n = skip_leb(body, &mut pos, 5)? as usize;
+                if n > 16_384 {
+                    return None;
+                }
+                for _ in 0..=n {
+                    skip_leb(body, &mut pos, 5)?;
+                }
+                st.oth.extend_from_slice(&body[s..pos]);
+            }
+            0x11 => {
+                let s = pos;
+                skip_leb(body, &mut pos, 5)?;
+                skip_leb(body, &mut pos, 5)?;
+                st.oth.extend_from_slice(&body[s..pos]);
+            }
+            0x28..=0x3E => {
+                let sa = pos;
+                skip_leb(body, &mut pos, 5)?;
+                st.mal.extend_from_slice(&body[sa..pos]);
+                let so = pos;
+                skip_leb(body, &mut pos, 5)?;
+                st.mof.extend_from_slice(&body[so..pos]);
+            }
+            0x43 => {
+                let end = pos.checked_add(4)?;
+                if end > body.len() { return None; }
+                st.oth.extend_from_slice(&body[pos..end]);
+                pos = end;
+            }
+            0x44 => {
+                let end = pos.checked_add(8)?;
+                if end > body.len() { return None; }
+                st.oth.extend_from_slice(&body[pos..end]);
+                pos = end;
+            }
+            0xFC => {
+                let s = pos;
+                let sub = skip_leb(body, &mut pos, 5)?;
+                match sub {
+                    0..=7 => {}
+                    8 | 12 | 14 => {
+                        skip_leb(body, &mut pos, 5)?;
+                        skip_leb(body, &mut pos, 5)?;
+                    }
+                    9..=11 | 13 | 15..=17 => {
+                        skip_leb(body, &mut pos, 5)?;
+                    }
+                    _ => return None,
+                }
+                st.oth.extend_from_slice(&body[s..pos]);
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn wasm_v2_forward(input: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    if input.len() < 12 || &input[0..8] != b"\0asm\x01\0\0\0" {
+        return None;
+    }
+    let mut pos = 8usize;
+    let mut code_span: Option<(usize, usize)> = None;
+    while pos < input.len() {
+        let sec_id = input[pos];
+        pos += 1;
+        let sec_len = skip_leb(input, &mut pos, 5)? as usize;
+        let sec_end = pos.checked_add(sec_len)?;
+        if sec_end > input.len() {
+            return None;
+        }
+        if sec_id == 10 {
+            code_span = Some((pos, sec_end));
+            break;
+        }
+        pos = sec_end;
+    }
+    let (cs, ce) = code_span?;
+    let sec = &input[cs..ce];
+    let mut sp = 0usize;
+    let count = skip_leb(sec, &mut sp, 5)? as usize;
+    if count == 0 || count > 262_144 {
+        return None;
+    }
+    let count_hdr_len = sp;
+
+    let mut st = WasmStreams::with_cap(sec.len());
+    let mut raw_bodies = Vec::new();
+    let mut raw_fns: Vec<(usize, usize)> = Vec::new();
+    let mut noncanon: Vec<(usize, Vec<u8>)> = Vec::new();
+
+    for fi in 0..count {
+        let bsz_start = sp;
+        let bsz = skip_leb(sec, &mut sp, 5)? as usize;
+        let bsz_hdr = &sec[bsz_start..sp];
+        let body_end = sp.checked_add(bsz)?;
+        if body_end > sec.len() {
+            return None;
+        }
+        let body = &sec[sp..body_end];
+        sp = body_end;
+        if !is_canonical_u32_leb(bsz_hdr, bsz as u32) {
+            noncanon.push((fi, bsz_hdr.to_vec()));
+        }
+        let mark = st.lens();
+        let mut lp = 0usize;
+        let ok_locals = (|| -> Option<()> {
+            let n_decl = skip_leb(body, &mut lp, 5)? as usize;
+            if n_decl > 16_384 { return None; }
+            for _ in 0..n_decl {
+                skip_leb(body, &mut lp, 5)?;
+                lp = lp.checked_add(1)?;
+                if lp > body.len() { return None; }
+            }
+            Some(())
+        })();
+        if ok_locals.is_some() && split_wasm_expr_v2(&body[lp..], &mut st).is_some() {
+            st.lmt.extend_from_slice(&body[..lp]);
+        } else {
+            st.truncate(mark);
+            raw_fns.push((fi, body.len()));
+            raw_bodies.extend_from_slice(body);
+        }
+    }
+    if sp != sec.len() || raw_fns.len() * 4 > count || st.ops.len() < MIN_SITES {
+        return None;
+    }
+
+    let mut meta = Vec::with_capacity(96 + raw_fns.len() * 6 + noncanon.len() * 6);
+    meta.push(MODE_WASM_V2);
+    write_varint(&mut meta, cs as u64);
+    write_varint(&mut meta, ce as u64);
+    write_varint(&mut meta, count_hdr_len as u64);
+    meta.extend_from_slice(&sec[..count_hdr_len]);
+    write_varint(&mut meta, count as u64);
+    for l in st.lens() {
+        write_varint(&mut meta, l as u64);
+    }
+    write_varint(&mut meta, raw_bodies.len() as u64);
+    write_varint(&mut meta, raw_fns.len() as u64);
+    for (fi, blen) in &raw_fns {
+        write_varint(&mut meta, *fi as u64);
+        write_varint(&mut meta, *blen as u64);
+    }
+    write_varint(&mut meta, noncanon.len() as u64);
+    for (fi, hdr) in &noncanon {
+        write_varint(&mut meta, *fi as u64);
+        write_varint(&mut meta, hdr.len() as u64);
+        meta.extend_from_slice(hdr);
+    }
+    // Reject if metadata overhead exceeds 2% of code section.
+    if meta.len() * 50 > sec.len() && meta.len() > 256 {
+        return None;
+    }
+
+    let mut transformed = Vec::with_capacity(input.len());
+    transformed.extend_from_slice(&input[..cs]);
+    transformed.extend_from_slice(&st.ops);
+    transformed.extend_from_slice(&st.loc);
+    transformed.extend_from_slice(&st.con);
+    transformed.extend_from_slice(&st.cal);
+    transformed.extend_from_slice(&st.mal);
+    transformed.extend_from_slice(&st.mof);
+    transformed.extend_from_slice(&st.oth);
+    transformed.extend_from_slice(&st.lmt);
+    transformed.extend_from_slice(&raw_bodies);
+    transformed.extend_from_slice(&input[ce..]);
+    Some((transformed, meta))
+}
+
+#[inline]
+fn copy_leb_checked(src: &[u8], pos: &mut usize, max_bytes: usize, out: &mut Vec<u8>) -> Result<u64, String> {
+    let b0 = *src.get(*pos).ok_or_else(|| "wasm2 leb underrun".to_string())?;
+    if b0 < 0x80 {
+        *pos += 1;
+        out.push(b0);
+        return Ok(b0 as u64);
+    }
+    let mut v = (b0 & 0x7F) as u64;
+    let mut shift = 7u32;
+    *pos += 1;
+    out.push(b0);
+    for _ in 1..max_bytes {
+        let b = *src.get(*pos).ok_or_else(|| "wasm2 leb underrun".to_string())?;
+        *pos += 1;
+        out.push(b);
+        v |= ((b & 0x7F) as u64) << shift;
+        if b < 0x80 {
+            return Ok(v);
+        }
+        shift += 7;
+        if shift >= 64 {
+            return Err("wasm2 leb overflow".to_string());
+        }
+    }
+    Err("wasm2 leb too long".to_string())
+}
+
+#[inline]
+fn copy_leb_skip(src: &[u8], pos: &mut usize, max_bytes: usize, out: &mut Vec<u8>) -> Result<(), String> {
+    let b0 = *src.get(*pos).ok_or_else(|| "wasm2 leb underrun".to_string())?;
+    *pos += 1;
+    out.push(b0);
+    if b0 < 0x80 {
+        return Ok(());
+    }
+    for _ in 1..max_bytes {
+        let b = *src.get(*pos).ok_or_else(|| "wasm2 leb underrun".to_string())?;
+        *pos += 1;
+        out.push(b);
+        if b < 0x80 {
+            return Ok(());
+        }
+    }
+    Err("wasm2 leb too long".to_string())
+}
+
+fn wasm_v2_inverse(transformed: &[u8], meta: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let mut mp = 1usize;
+    let cs = read_len(meta, &mut mp)?;
+    let ce = read_len(meta, &mut mp)?;
+    if cs > ce || ce > expected_len {
+        return Err("wasm2 code span OOB".to_string());
+    }
+    let chdr_len = read_len(meta, &mut mp)?;
+    let chdr = take_slice(meta, &mut mp, chdr_len)?;
+    let count = read_len(meta, &mut mp)?;
+    if count == 0 || count > 262_144 {
+        return Err("wasm2 func count".to_string());
+    }
+    let mut slens = [0usize; 8];
+    let mut mid_len = 0usize;
+    for slot in &mut slens {
+        *slot = read_len(meta, &mut mp)?;
+        mid_len = mid_len.checked_add(*slot).ok_or_else(|| "wasm2 mid ovf".to_string())?;
+    }
+    let raw_len = read_len(meta, &mut mp)?;
+    mid_len = mid_len.checked_add(raw_len).ok_or_else(|| "wasm2 mid2 ovf".to_string())?;
+    let n_raw = read_len(meta, &mut mp)?;
+    if n_raw > count || n_raw > (meta.len() - mp) / 2 {
+        return Err("wasm2 raw count".to_string());
+    }
+    let mut raw_fns = Vec::with_capacity(n_raw);
+    let mut prev_fi: Option<usize> = None;
+    for _ in 0..n_raw {
+        let fi = read_len(meta, &mut mp)?;
+        let blen = read_len(meta, &mut mp)?;
+        if fi >= count || prev_fi.is_some_and(|p| fi <= p) {
+            return Err("wasm2 raw fn order".to_string());
+        }
+        prev_fi = Some(fi);
+        raw_fns.push((fi, blen));
+    }
+    let n_nc = read_len(meta, &mut mp)?;
+    if n_nc > count || n_nc > (meta.len() - mp) / 2 {
+        return Err("wasm2 noncanon count".to_string());
+    }
+    let mut noncanon = Vec::with_capacity(n_nc);
+    let mut prev_nc: Option<usize> = None;
+    for _ in 0..n_nc {
+        let fi = read_len(meta, &mut mp)?;
+        let hlen = read_len(meta, &mut mp)?;
+        if fi >= count || hlen > 5 || prev_nc.is_some_and(|p| fi <= p) {
+            return Err("wasm2 noncanon order".to_string());
+        }
+        prev_nc = Some(fi);
+        noncanon.push((fi, take_slice(meta, &mut mp, hlen)?));
+    }
+    if mp != meta.len() {
+        return Err("wasm2 trailing meta".to_string());
+    }
+
+    let suffix_len = expected_len - ce;
+    let need_t = cs
+        .checked_add(mid_len)
+        .and_then(|v| v.checked_add(suffix_len))
+        .ok_or_else(|| "wasm2 len ovf".to_string())?;
+    if transformed.len() != need_t {
+        return Err("wasm2 transformed len mismatch".to_string());
+    }
+    let mut tp = cs;
+    let ops_all = take_slice(transformed, &mut tp, slens[0])?;
+    let loc_all = take_slice(transformed, &mut tp, slens[1])?;
+    let con_all = take_slice(transformed, &mut tp, slens[2])?;
+    let cal_all = take_slice(transformed, &mut tp, slens[3])?;
+    let mal_all = take_slice(transformed, &mut tp, slens[4])?;
+    let mof_all = take_slice(transformed, &mut tp, slens[5])?;
+    let oth_all = take_slice(transformed, &mut tp, slens[6])?;
+    let lmt_all = take_slice(transformed, &mut tp, slens[7])?;
+    let raw_all = take_slice(transformed, &mut tp, raw_len)?;
+    let suffix = &transformed[tp..];
+
+    let mut out = Vec::with_capacity(expected_len);
+    out.extend_from_slice(&transformed[..cs]);
+    out.extend_from_slice(chdr);
+
+    let (mut p_op, mut p_loc, mut p_con, mut p_cal) = (0usize, 0usize, 0usize, 0usize);
+    let (mut p_mal, mut p_mof, mut p_oth, mut p_lmt, mut p_raw) = (0usize, 0usize, 0usize, 0usize, 0usize);
+    let (mut ri, mut ni) = (0usize, 0usize);
+    let mut body = Vec::with_capacity(256);
+
+    for fi in 0..count {
+        body.clear();
+        if ri < raw_fns.len() && raw_fns[ri].0 == fi {
+            let blen = raw_fns[ri].1;
+            ri += 1;
+            let r = take_slice(raw_all, &mut p_raw, blen)?;
+            body.extend_from_slice(r);
+        } else {
+            let n_decl = copy_leb_checked(lmt_all, &mut p_lmt, 5, &mut body)? as usize;
+            if n_decl > 16_384 {
+                return Err("wasm2 local decl count".to_string());
+            }
+            for _ in 0..n_decl {
+                copy_leb_checked(lmt_all, &mut p_lmt, 5, &mut body)?;
+                let vt = *lmt_all.get(p_lmt).ok_or_else(|| "wasm2 local type trunc".to_string())?;
+                p_lmt += 1;
+                body.push(vt);
+            }
+            let mut depth = 1u32;
+            while let Some(&op) = ops_all.get(p_op) {
+                p_op += 1;
+                body.push(op);
+                match op {
+                    0x20..=0x26 => copy_leb_skip(loc_all, &mut p_loc, 5, &mut body)?,
+                    0x41 => copy_leb_skip(con_all, &mut p_con, 5, &mut body)?,
+                    0x28..=0x3E => {
+                        copy_leb_skip(mal_all, &mut p_mal, 5, &mut body)?;
+                        copy_leb_skip(mof_all, &mut p_mof, 5, &mut body)?;
+                    }
+                    0x00 | 0x01 | 0x05 | 0x0F | 0x1A | 0x1B | 0x45..=0xC4 => {}
+                    0x0B => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    0x02..=0x04 => {
+                        depth = depth.checked_add(1).ok_or_else(|| "wasm2 depth ovf".to_string())?;
+                        copy_leb_skip(oth_all, &mut p_oth, 5, &mut body)?;
+                    }
+                    0x0C | 0x0D | 0x3F | 0x40 => copy_leb_skip(oth_all, &mut p_oth, 5, &mut body)?,
+                    0x10 => copy_leb_skip(cal_all, &mut p_cal, 5, &mut body)?,
+                    0x42 => copy_leb_skip(oth_all, &mut p_oth, 10, &mut body)?,
+                    0x0E => {
+                        let n = copy_leb_checked(oth_all, &mut p_oth, 5, &mut body)? as usize;
+                        if n > 16_384 {
+                            return Err("wasm2 br_table too large".to_string());
+                        }
+                        for _ in 0..=n {
+                            copy_leb_skip(oth_all, &mut p_oth, 5, &mut body)?;
+                        }
+                    }
+                    0x11 => {
+                        copy_leb_skip(oth_all, &mut p_oth, 5, &mut body)?;
+                        copy_leb_skip(oth_all, &mut p_oth, 5, &mut body)?;
+                    }
+                    0x43 => body.extend_from_slice(take_slice(oth_all, &mut p_oth, 4)?),
+                    0x44 => body.extend_from_slice(take_slice(oth_all, &mut p_oth, 8)?),
+                    0xFC => {
+                        let sub = copy_leb_checked(oth_all, &mut p_oth, 5, &mut body)?;
+                        match sub {
+                            0..=7 => {}
+                            8 | 12 | 14 => {
+                                copy_leb_skip(oth_all, &mut p_oth, 5, &mut body)?;
+                                copy_leb_skip(oth_all, &mut p_oth, 5, &mut body)?;
+                            }
+                            9..=11 | 13 | 15..=17 => {
+                                copy_leb_skip(oth_all, &mut p_oth, 5, &mut body)?;
+                            }
+                            _ => return Err("wasm2 bad 0xFC sub-op".to_string()),
+                        }
+                    }
+                    _ => return Err("wasm2 bad opcode".to_string()),
+                }
+            }
+            if depth != 0 {
+                return Err("wasm2 ops underrun".to_string());
+            }
+        }
+        if ni < noncanon.len() && noncanon[ni].0 == fi {
+            out.extend_from_slice(noncanon[ni].1);
+            ni += 1;
+        } else {
+            write_varint(&mut out, body.len() as u64);
+        }
+        out.extend_from_slice(&body);
+    }
+    if p_op != ops_all.len() || p_loc != loc_all.len() || p_con != con_all.len()
+        || p_cal != cal_all.len() || p_mal != mal_all.len() || p_mof != mof_all.len()
+        || p_oth != oth_all.len() || p_lmt != lmt_all.len() || p_raw != raw_all.len()
+        || ri != raw_fns.len() || ni != noncanon.len() || out.len() != ce
+    {
+        return Err("wasm2 stream cursor mismatch".to_string());
+    }
+    out.extend_from_slice(suffix);
+    if out.len() != expected_len {
+        return Err("wasm2 final len mismatch".to_string());
+    }
+    Ok(out)
+}
+
 // ---------- public API ----------
+
+/// Fast L3 variant: uses E8/E9-only SWAR on x86-64 (~7.5 GB/s vs ~2.5 GB/s extended RIP-rel).
+/// Wire-compatible with `inverse()` (`ext_flag = 0`).
+pub fn forward_fast(input: &[u8], mode: u8) -> Option<(Vec<u8>, Vec<u8>)> {
+    if mode == MODE_X86 {
+        return forward_x86_inner(input, false);
+    }
+    forward(input, mode)
+}
+
+fn forward_x86_inner(input: &[u8], allow_extended: bool) -> Option<(Vec<u8>, Vec<u8>)> {
+    if input.len() < MIN_BINARY_LEN {
+        return None;
+    }
+    let ranges = match detect_exec(input) {
+        Some((det, r)) if det == MODE_X86 && !r.is_empty() => r,
+        _ => vec![(0, input.len())],
+    };
+    let section_verified = allow_extended && !(ranges.len() == 1 && ranges[0] == (0, input.len()));
+    let mut out = input.to_vec();
+    let mut hits = 0usize;
+    for &(s, e) in &ranges {
+        hits += apply_x86_range(&mut out[s..e], s, section_verified, true);
+    }
+    if hits < MIN_SITES {
+        return None;
+    }
+    let mut meta = Vec::with_capacity(2 + ranges.len() * 8);
+    meta.push(MODE_X86);
+    meta.push(section_verified as u8);
+    write_varint(&mut meta, ranges.len() as u64);
+    for (s, e) in ranges {
+        write_varint(&mut meta, s as u64);
+        write_varint(&mut meta, (e - s) as u64);
+    }
+    Some((out, meta))
+}
 
 pub fn forward(input: &[u8], mode: u8) -> Option<(Vec<u8>, Vec<u8>)> {
     if input.len() < MIN_BINARY_LEN {
@@ -1009,7 +1568,13 @@ pub fn forward(input: &[u8], mode: u8) -> Option<(Vec<u8>, Vec<u8>)> {
     if mode == MODE_WASM {
         return wasm_forward(input);
     }
-    if !matches!(mode, MODE_X86 | MODE_ARM64 | MODE_RISCV) {
+    if mode == MODE_WASM_V2 {
+        return wasm_v2_forward(input);
+    }
+    if mode == MODE_X86 {
+        return forward_x86_inner(input, true);
+    }
+    if !matches!(mode, MODE_ARM64 | MODE_RISCV) {
         return None;
     }
     let ranges = match detect_exec(input) {
@@ -1046,6 +1611,9 @@ pub fn inverse(transformed: &[u8], meta: &[u8], expected_len: usize) -> Result<V
     let mode = *meta.first().ok_or_else(|| "empty bcj meta".to_string())?;
     if mode == MODE_WASM {
         return wasm_inverse(transformed, meta, expected_len);
+    }
+    if mode == MODE_WASM_V2 {
+        return wasm_v2_inverse(transformed, meta, expected_len);
     }
     if !matches!(mode, MODE_X86 | MODE_ARM64 | MODE_RISCV) {
         return Err("unknown bcj mode".to_string());

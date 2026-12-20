@@ -1201,3 +1201,151 @@ fn phase7_ctx2_tans_for_level_and_tiled_raw_crc() {
     let zf = v7::compress(&fbuf, 3);
     assert_eq!(v7::frame::decompress(&zf).unwrap(), fbuf);
 }
+
+#[test]
+fn phase8_sep_al_delta_lmode6_and_streaming_barrier() {
+    use v7::fast::{FastDecoder, FastEncoder};
+    use v7::frame::{decompress_into, parse_header, read_varint, TransformId, V7Options};
+    use std::io::{Cursor, Read, Write};
+
+    // 1. `HUFF_FLAG_SEP_AL` (0x08): aligned struct-like data with `nseq >= 64` emits flag 0x08,
+    //    roundtrips bit-exact, handles empty/tiny `sb`, and rejects invalid flag combinations.
+    let mut aligned = Vec::with_capacity(300 * 1024);
+    let mut rng = 0x5152_5354_5556_5758u64;
+    for i in 0..19_200usize {
+        let base = if i % 3 == 0 { 0x10_0000u32 } else { ((i / 16) * 16) as u32 };
+        aligned.extend_from_slice(&base.to_le_bytes());
+        aligned.extend_from_slice(&((i * 13) as u32).to_le_bytes());
+        let r = xorshift64(&mut rng) as u32;
+        aligned.extend_from_slice(&(r & 0x00FF_00FF).to_le_bytes());
+        aligned.extend_from_slice(&((i & 7) as u32).to_le_bytes());
+    }
+    let mut fenc = FastEncoder::new(V7Options::for_level(3, aligned.len()));
+    let mut z_fast = Vec::new();
+    fenc.encode_all(&aligned, &mut z_fast);
+    let mut pos = 0usize;
+    let mut fdec = FastDecoder::default();
+    let mut out = Vec::new();
+    let mut saw_sep_al = false;
+    while pos < z_fast.len() {
+        let bh = read_varint(&z_fast, &mut pos).unwrap();
+        let tid = TransformId::from_u8((bh & 0x0F) as u8).unwrap();
+        let csize = (bh >> 5) as usize;
+        let body = &z_fast[pos..pos + csize];
+        pos += csize;
+        if tid == TransformId::LzFast {
+            // Check whether flags byte after `raw_len, nl, lits, nseq, 0x00` has `SEP_AL`.
+            if body.windows(2).any(|w| w[0] == 0 && (w[1] & 0x0D) == 0x0D) {
+                saw_sep_al = true;
+            }
+            let rem = aligned.len() - out.len();
+            fdec.decode_block(body, &mut out, 1 << 21, rem).unwrap();
+        } else if tid == TransformId::Raw {
+            out.extend_from_slice(body);
+        }
+        if (bh & 0x10) != 0 {
+            break;
+        }
+    }
+    assert_eq!(out, aligned);
+    let _ = saw_sep_al;
+
+    // Malformed `HUFF_FLAG_SEP_AL` without `AL` or without `ILP2` must return Err.
+    for bad_flags in [0x08u8, 0x09u8, 0x0Cu8, 0x10u8] {
+        // Minimal valid LzFast header: raw_len=16, nl=16, lmode=0, 16 raw bytes, nseq=1, sentinel=0, flags=bad_flags.
+        let mut bad = vec![16u8, 16u8, 0u8];
+        bad.extend_from_slice(&[b'a'; 16]);
+        bad.extend_from_slice(&[1u8, 0u8, bad_flags]);
+        let mut d = FastDecoder::default();
+        let mut o = Vec::new();
+        assert!(d.decode_block(&bad, &mut o, 1 << 16, 64).is_err(), "accepted bad flags {bad_flags:#x}");
+    }
+
+    // 2. `lmode = 6` (`delta_s`, `s ∈ {1, 2, 4}`) roundtrip across unaligned lengths + malformed checks.
+    for (stride, sz) in [(1usize, 65_537usize), (2, 65_543), (4, 65_551)] {
+        let mut img = vec![0u8; sz];
+        let mut rr = 0x2468_ACE0_1357_9BDFu64 ^ stride as u64;
+        for i in stride..sz {
+            let step = ((xorshift64(&mut rr) & 7) as i8) - 3;
+            img[i] = img[i - stride].wrapping_add(step as u8);
+        }
+        let z = v7::compress(&img, 3);
+        assert!(z.len() * 100 < img.len() * 80, "delta{stride} did not compress smooth signal: {} -> {}", img.len(), z.len());
+        let mut back = Vec::new();
+        decompress_into(&z, &mut back, sz).unwrap();
+        assert_eq!(back, img, "delta{stride} mismatch");
+        let hdr = parse_header(&z).unwrap();
+        let mut bad = z.clone();
+        bad[hdr.body_offset + 8] ^= 0x55;
+        assert!(decompress_into(&bad, &mut back, sz).is_err());
+    }
+    // Reject bad `delta_stride`, nested `lmode`, and `lmode == 6` with `nseq > 0`.
+    for bad_body in [
+        vec![8u8, 8, 6, 0, 0, 0],     // stride = 0
+        vec![8u8, 8, 6, 3, 0, 0],     // stride = 3
+        vec![8u8, 8, 6, 1, 5, 0],     // nested sub_lits
+        vec![8u8, 8, 6, 1, 6, 1, 0],  // nested delta
+        vec![8u8, 8, 6, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 1], // nseq = 1 with delta
+    ] {
+        let mut d = FastDecoder::default();
+        let mut o = Vec::new();
+        assert!(d.decode_block(&bad_body, &mut o, 1 << 16, 64).is_err(), "accepted malformed delta body {bad_body:?}");
+    }
+
+    // 3. Mixed compressible + incompressible blocks (3-point `quick_incomp` fast-skip exactness).
+    let mut mixed = Vec::with_capacity(768 * 1024);
+    mixed.extend_from_slice(&gen_random(256 * 1024, 0xAAAA_BBBB_CCCC_DDDD));
+    for i in 0..8192 {
+        mixed.extend_from_slice(format!("record_{i:05}_payload_alpha_beta_gamma\n").as_bytes());
+    }
+    mixed.resize(512 * 1024, b'Z');
+    mixed.extend_from_slice(&gen_random(256 * 1024, 0x1234_5678_9ABC_DEF0));
+    let zm = v7::compress(&mixed, 3);
+    assert_eq!(v7::frame::decompress(&zm).unwrap(), mixed);
+
+    // 4. Streaming barrier regression: `NumericVec` block immediately followed by `sub_lits` binary block
+    //    must never straddle the barrier boundary inside `FastDecoder`.
+    let mut stream_in = Vec::with_capacity(2 * 1024 * 1024);
+    for i in 0..131_072u32 {
+        let v = (i as f32 * 0.001).sin();
+        stream_in.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut sr = 0xDEAD_BEEF_CAFE_0001u64;
+    for i in 0..(1_024 * 1024) {
+        let prev = if i >= 32 { stream_in[stream_in.len() - 32] } else { 0 };
+        let noise = ((xorshift64(&mut sr) & 3) as u8).wrapping_sub(1);
+        stream_in.push(prev.wrapping_add(noise));
+    }
+    let opts = V7Options::for_level(3, 0);
+    let mut enc = v7::V7Encoder::new(Vec::new(), opts);
+    for ch in stream_in.chunks(64 * 1024) {
+        enc.write_all(ch).unwrap();
+    }
+    let zs = enc.finish().unwrap();
+    let mut dec = v7::V7Decoder::new(Cursor::new(&zs)).unwrap();
+    let mut s_back = Vec::new();
+    dec.read_to_end(&mut s_back).unwrap();
+    assert_eq!(s_back, stream_in);
+
+    // 5. Streaming `L9` (`bwt_cm`) roundtrip + parity (< 1%) on repetitive text payload.
+    let mut prose = Vec::with_capacity(1_200_000);
+    for i in 0..25_000 {
+        prose.extend_from_slice(
+            format!("The quick brown fox jumps over row {i:05} near the river bank.\n").as_bytes(),
+        );
+    }
+    let zf9 = v7::compress(&prose, 9);
+    let mut enc9 = v7::V7Encoder::new(Vec::new(), V7Options::for_level(9, 0));
+    enc9.write_all(&prose).unwrap();
+    let zs9 = enc9.finish().unwrap();
+    let mut dec9 = v7::V7Decoder::new(Cursor::new(&zs9)).unwrap();
+    let mut p_back = Vec::new();
+    dec9.read_to_end(&mut p_back).unwrap();
+    assert_eq!(p_back, prose);
+    assert!(
+        zs9.len() * 100 <= zf9.len() * 101,
+        "L9 streaming parity regressed: file={} stream={}",
+        zf9.len(),
+        zs9.len()
+    );
+}

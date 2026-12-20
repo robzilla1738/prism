@@ -1,0 +1,11 @@
+timestamp_utc=2026-12-20T21:36:08Z
+git_head=42b1bf8e99be7b849398242bee5f1d9c53244415
+load_before={ 5.34 6.64 7.84 }
+active_rustc_cargo=
+cpu=Apple M5 Max
+cores=18
+ram_bytes=137438953472
+macos=27.2.1
+note=holdout-v2 is RECLASSIFIED as dev-retrospective in Phase 8; holdout-v3 remains strictly sealed.
+load_after={ 5.38 5.67 6.81 }
+active_rustc_cargo_after=

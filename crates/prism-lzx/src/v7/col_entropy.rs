@@ -1454,6 +1454,10 @@ pub fn decode_bytes(data: &[u8], expected_len: usize) -> Result<Vec<u8>, String>
     Ok(out)
 }
 
+pub fn decode_bytes_into(data: &[u8], expected_len: usize, out: &mut Vec<u8>) -> Result<(), String> {
+    decode_bytes_depth(data, expected_len, true, true, out)
+}
+
 fn decode_bytes_depth(
     data: &[u8],
     expected_len: usize,
@@ -2093,6 +2097,77 @@ pub fn decode_i64_series_compact(data: &[u8], pos: &mut usize, count: usize) -> 
             }
             Ok(IntSeries::Values(vals))
         }
+        _ => Err("unknown i64 series mode".to_string()),
+    }
+}
+
+/// Advance `pos` past one `write_block`-encoded entropy block without decompressing it.
+pub fn skip_block(data: &[u8], pos: &mut usize) -> Result<(), String> {
+    let len = usize::try_from(read_varint(data, pos)?).map_err(|_| "block len overflow".to_string())?;
+    let end = pos.checked_add(len).ok_or_else(|| "block len overflow".to_string())?;
+    if end > data.len() {
+        return Err("truncated entropy block".to_string());
+    }
+    *pos = end;
+    Ok(())
+}
+
+/// Advance `pos` past one `encode_i64_series_scratch` column without decompressing it.
+pub fn skip_i64_series(data: &[u8], pos: &mut usize, count: usize) -> Result<(), String> {
+    let mode = *data.get(*pos).ok_or_else(|| "truncated i64 mode".to_string())?;
+    *pos += 1;
+    match mode {
+        0 => {
+            let _ = read_varint(data, pos)?;
+            Ok(())
+        }
+        1 => {
+            let _ = read_varint(data, pos)?;
+            let _ = read_varint(data, pos)?;
+            Ok(())
+        }
+        2..=5 => {
+            let order = (mode - 2) as usize;
+            if order > count {
+                return Err("i64 seed exceeds count".to_string());
+            }
+            for _ in 0..order {
+                let _ = read_varint(data, pos)?;
+            }
+            if order == count {
+                return Ok(());
+            }
+            skip_block(data, pos)?;
+            let elen = usize::try_from(read_varint(data, pos)?).map_err(|_| "extras len overflow".to_string())?;
+            if elen >= 256 {
+                skip_block(data, pos)
+            } else {
+                let end = pos.checked_add(elen).ok_or_else(|| "extras len overflow".to_string())?;
+                if end > data.len() {
+                    return Err("truncated int extras".to_string());
+                }
+                *pos = end;
+                Ok(())
+            }
+        }
+        6..=9 => {
+            let order = (mode - 6) as usize;
+            if order > count {
+                return Err("i64 vb seed exceeds count".to_string());
+            }
+            for _ in 0..order {
+                let _ = read_varint(data, pos)?;
+            }
+            let _ = read_varint(data, pos)?; // vb_len
+            let lz_len = usize::try_from(read_varint(data, pos)?).map_err(|_| "vb lz overflow".to_string())?;
+            let end = pos.checked_add(lz_len).ok_or_else(|| "vb lz overflow".to_string())?;
+            if end > data.len() {
+                return Err("truncated vb lz".to_string());
+            }
+            *pos = end;
+            Ok(())
+        }
+        10 => skip_block(data, pos),
         _ => Err("unknown i64 series mode".to_string()),
     }
 }

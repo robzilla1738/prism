@@ -33,6 +33,9 @@ use prism_vm::archive_reader::{
 use prism_vm::deflate_replay::ReferenceLzPredictor;
 use prism_vm::execute_cluster_frame;
 
+mod v7;
+pub use v7::*;
+
 // ---------------------------------------------------------------------------
 // Public C ABI Constants & Types
 // ---------------------------------------------------------------------------

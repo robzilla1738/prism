@@ -238,21 +238,28 @@ pub(crate) fn index_file_size(vault_root: &Path) -> u64 {
     fs::metadata(index_path(vault_root))
         .map(|m| m.len())
         .unwrap_or(0)
+        .saturating_add(crate::metadata_v3::chunks_wal_size(vault_root))
 }
 
 /// Load the index from disk if present; return `Ok(None)` if missing, and
-/// `Err(CorruptIndex)` if present but malformed/corrupted.
+/// `Err(CorruptIndex)` if `chunks.idx` is present but malformed/corrupted.
+/// Valid records in `index/chunks.wal` are replayed on top of the base index.
 pub(crate) fn try_load_index(vault_root: &Path) -> Result<Option<ChunkIndex>> {
     let p = index_path(vault_root);
-    match fs::read(&p) {
+    let mut idx = match fs::read(&p) {
         Ok(bytes) => {
             let bytes = crate::stored::unwrap(bytes)
                 .map_err(|e| VaultError::CorruptIndex(format!("compressed index: {e}")))?;
-            Ok(Some(ChunkIndex::decode(&bytes)?))
+            ChunkIndex::decode(&bytes)?
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let (wal_entries, _) = crate::metadata_v3::load_chunks_wal(vault_root)?;
+    for (digest, loc) in wal_entries {
+        idx.insert_if_absent(digest, loc);
     }
+    Ok(Some(idx))
 }
 
 pub(crate) fn save_index(vault_root: &Path, idx: &ChunkIndex) -> Result<()> {
@@ -261,7 +268,9 @@ pub(crate) fn save_index(vault_root: &Path, idx: &ChunkIndex) -> Result<()> {
         fs::create_dir_all(parent)?;
     }
     let bytes = crate::stored::wrap(&idx.encode()?);
-    write_atomic(&p, &bytes, "idx")
+    write_atomic(&p, &bytes, "idx")?;
+    crate::metadata_v3::clear_chunks_wal(vault_root);
+    Ok(())
 }
 
 /// Scan `packs/*.pzm` and reconstruct the chunk index solely from pack

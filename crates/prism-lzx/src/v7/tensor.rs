@@ -1,0 +1,1558 @@
+#![forbid(unsafe_code)]
+
+//! Pure-Rust lossless ML tensor & scientific float codec (`bf16`, `fp16`, `fp32`, `fp64`,
+//! `.safetensors`, and `.npy`).
+//!
+//! Core design (100% bit-exact integer transforms, zero FP ops, zero lossy rounding):
+//! - **BF16**: splits `exp = (u >> 7) & 0xFF` vs `sm = ((u & 0x8000) >> 8) | (u & 0x7F)`.
+//!   Every bit pattern in `0..=65535` (incl. `-0.0`, `NaN` payloads, `±Inf`, subnormals) roundtrips identically.
+//! - **FP16**: splits `se = (u >> 10) & 0x1F` (5-bit exponent), `m2_s` (4×(sign+2 mant) packed into 3 bytes?
+//!   Wait: 1-bit sign + 2-bit mant packed cleanly as `hi = ((u >> 8) & 0x03) | ((u >> 13) & 0x04)` 2×? Better:
+//!   exact byte-aligned 3-plane split `(exp5, m_hi2_sign [3b packed 8-per-3B], m_lo8)` -> pure exponent lane
+//!   saves ~1 full bit vs mixing sign into exponent!).
+//! - **FP32**: `r = u.rotate_left(1)` aligns the entire 8-bit exponent cleanly into byte 3, placing `sign` in
+//!   LSB of byte 0 (`r.rotate_right(1)` inverse is 1 instruction!).
+//! - **FP64**: `r = u.rotate_left(1)` aligns the top 8 bits of the 11-bit exponent into byte 7 (`r.rotate_right(1)`).
+//! - **Per-plane entropy gate**: each plane independently picks `CONST`, `RAW` (zero-overhead passthrough for
+//!   high-entropy mantissas -> memory bandwidth!), or **4-way 10-bit tANS** (`col_entropy` / L1-resident LUT).
+//! - **Containers**: `.safetensors` (JSON header + non-overlapping offset table, gap bytes verbatim) and
+//!   `.npy` (v1/v2/v3 header + contiguous typed payload), preserving every single byte verbatim.
+
+use super::col_entropy::{self, read_varint, write_varint, Scratch};
+
+pub const MAGIC_TENSOR: &[u8; 4] = b"PTN\x01";
+
+const FMT_BF16: u8 = 1;
+const FMT_FP16: u8 = 2;
+const FMT_FP32: u8 = 3;
+const FMT_FP64: u8 = 4;
+const FMT_SAFETENSORS: u8 = 10;
+const FMT_NPY: u8 = 11;
+const FMT_RAW_BYTES: u8 = 0;
+
+const PLANE_RAW: u8 = 0;
+const PLANE_CONST: u8 = 1;
+const PLANE_TANS: u8 = 2;
+const PLANE_TANS4F: u8 = 3;
+
+const TANS_LOG: u32 = 10;
+const TANS_SIZE: usize = 1 << TANS_LOG; // 1024
+const TANS_MASK: usize = TANS_SIZE - 1;
+const TANS_STEP: usize = (TANS_SIZE >> 1) + (TANS_SIZE >> 3) + 3; // 643, coprime to 1024
+
+const CHUNK_ELEMS_16: usize = 131_072; // 256 KiB (matches FP32/FP64, halves table overhead)
+const CHUNK_ELEMS_32: usize = 65_536; // 256 KiB
+const CHUNK_ELEMS_64: usize = 32_768; // 256 KiB
+const MAX_CONTAINER_HEADER: usize = 64 * 1024 * 1024;
+const MAX_TENSORS: usize = 65_536;
+const MIN_RAW_TENSOR_BYTES: usize = 16_384;
+
+/// Supported lossless tensor element dtypes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DType {
+    Bf16,
+    Fp16,
+    Fp32,
+    Fp64,
+}
+
+impl DType {
+    #[inline]
+    pub fn elem_size(self) -> usize {
+        match self {
+            DType::Bf16 | DType::Fp16 => 2,
+            DType::Fp32 => 4,
+            DType::Fp64 => 8,
+        }
+    }
+
+    #[inline]
+    fn tag(self) -> u8 {
+        match self {
+            DType::Bf16 => FMT_BF16,
+            DType::Fp16 => FMT_FP16,
+            DType::Fp32 => FMT_FP32,
+            DType::Fp64 => FMT_FP64,
+        }
+    }
+
+    fn from_tag(tag: u8) -> Option<Self> {
+        match tag {
+            FMT_BF16 => Some(DType::Bf16),
+            FMT_FP16 => Some(DType::Fp16),
+            FMT_FP32 => Some(DType::Fp32),
+            FMT_FP64 => Some(DType::Fp64),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct TensorSpan {
+    dtype: Option<DType>, // None = verbatim raw non-float tensor (e.g. I64/U8)
+    start: usize,
+    end: usize,
+}
+
+// ---------------------------------------------------------------------------
+// Fast Shannon entropy estimator (stack-only, Miller-Madow bias corrected)
+// ---------------------------------------------------------------------------
+
+fn sample_entropy_bpb(data: &[u8]) -> f64 {
+    if data.is_empty() {
+        return 0.0;
+    }
+    let mut freq = [0u32; 256];
+    for &b in data {
+        freq[b as usize] += 1;
+    }
+    let n = data.len() as f64;
+    let inv = 1.0 / n;
+    let mut h = 0.0f64;
+    let mut uniq = 0usize;
+    for &f in &freq {
+        if f > 0 {
+            uniq += 1;
+            let p = f as f64 * inv;
+            h -= p * p.log2();
+        }
+    }
+    let bias = uniq.saturating_sub(1) as f64 / (2.0 * n * core::f64::consts::LN_2);
+    (h + bias).min(8.0)
+}
+
+#[inline]
+fn is_ascii_like(s: &[u8]) -> bool {
+    let ok = s
+        .iter()
+        .filter(|&&b| (0x20..=0x7E).contains(&b) || matches!(b, b'\n' | b'\r' | b'\t'))
+        .count();
+    ok * 10 >= s.len() * 9
+}
+
+// ---------------------------------------------------------------------------
+// Container header parsers: .safetensors and .npy (pure Rust, strict bounds)
+// ---------------------------------------------------------------------------
+
+fn skip_ws(b: &[u8], p: &mut usize) {
+    while *p < b.len() && matches!(b[*p], b' ' | b'\t' | b'\r' | b'\n') {
+        *p += 1;
+    }
+}
+
+fn parse_json_string(b: &[u8], p: &mut usize) -> Option<String> {
+    skip_ws(b, p);
+    if b.get(*p) != Some(&b'"') {
+        return None;
+    }
+    *p += 1;
+    let mut out = Vec::new();
+    while *p < b.len() {
+        let ch = b[*p];
+        *p += 1;
+        if ch == b'"' {
+            return String::from_utf8(out).ok();
+        }
+        if ch == b'\\' {
+            let esc = *b.get(*p)?;
+            *p += 1;
+            match esc {
+                b'"' | b'\\' | b'/' => out.push(esc),
+                b'b' => out.push(0x08),
+                b'f' => out.push(0x0C),
+                b'n' => out.push(b'\n'),
+                b'r' => out.push(b'\r'),
+                b't' => out.push(b'\t'),
+                b'u' => {
+                    let hex = std::str::from_utf8(b.get(*p..*p + 4)?).ok()?;
+                    *p += 4;
+                    let code = u16::from_str_radix(hex, 16).ok()?;
+                    // Surrogate pairs unlikely in tensor metadata; bail safely if unpaired.
+                    let c = char::from_u32(code as u32)?;
+                    let mut tmp = [0u8; 4];
+                    out.extend_from_slice(c.encode_utf8(&mut tmp).as_bytes());
+                }
+                _ => return None,
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    None
+}
+
+fn parse_json_u64(b: &[u8], p: &mut usize) -> Option<u64> {
+    skip_ws(b, p);
+    let start = *p;
+    let mut val = 0u64;
+    while *p < b.len() && b[*p].is_ascii_digit() {
+        val = val.checked_mul(10)?.checked_add((b[*p] - b'0') as u64)?;
+        *p += 1;
+    }
+    (*p > start).then_some(val)
+}
+
+fn skip_json_value(b: &[u8], p: &mut usize, depth: usize) -> Option<()> {
+    if depth > 32 {
+        return None;
+    }
+    skip_ws(b, p);
+    let ch = *b.get(*p)?;
+    match ch {
+        b'"' => {
+            let _ = parse_json_string(b, p)?;
+            Some(())
+        }
+        b'{' => {
+            *p += 1;
+            skip_ws(b, p);
+            if b.get(*p) == Some(&b'}') {
+                *p += 1;
+                return Some(());
+            }
+            loop {
+                let _ = parse_json_string(b, p)?;
+                skip_ws(b, p);
+                if b.get(*p) != Some(&b':') {
+                    return None;
+                }
+                *p += 1;
+                skip_json_value(b, p, depth + 1)?;
+                skip_ws(b, p);
+                match b.get(*p)? {
+                    b',' => *p += 1,
+                    b'}' => {
+                        *p += 1;
+                        return Some(());
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        b'[' => {
+            *p += 1;
+            skip_ws(b, p);
+            if b.get(*p) == Some(&b']') {
+                *p += 1;
+                return Some(());
+            }
+            loop {
+                skip_json_value(b, p, depth + 1)?;
+                skip_ws(b, p);
+                match b.get(*p)? {
+                    b',' => *p += 1,
+                    b']' => {
+                        *p += 1;
+                        return Some(());
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        b't' => {
+            if b.get(*p..*p + 4) == Some(b"true") {
+                *p += 4;
+                Some(())
+            } else {
+                None
+            }
+        }
+        b'f' => {
+            if b.get(*p..*p + 5) == Some(b"false") {
+                *p += 5;
+                Some(())
+            } else {
+                None
+            }
+        }
+        b'n' => {
+            if b.get(*p..*p + 4) == Some(b"null") {
+                *p += 4;
+                Some(())
+            } else {
+                None
+            }
+        }
+        b'-' | b'0'..=b'9' => {
+            *p += 1;
+            while *p < b.len() && (b[*p].is_ascii_digit() || matches!(b[*p], b'.' | b'e' | b'E' | b'+' | b'-')) {
+                *p += 1;
+            }
+            Some(())
+        }
+        _ => None,
+    }
+}
+
+fn parse_safetensors(input: &[u8]) -> Option<(usize, Vec<TensorSpan>)> {
+    if input.len() < 16 {
+        return None;
+    }
+    let hdr_len = usize::try_from(u64::from_le_bytes(input[..8].try_into().ok()?)).ok()?;
+    if hdr_len < 2 || hdr_len > MAX_CONTAINER_HEADER {
+        return None;
+    }
+    let data_off = 8usize.checked_add(hdr_len)?;
+    if data_off > input.len() {
+        return None;
+    }
+    let hdr = &input[8..data_off];
+    let mut p = 0usize;
+    skip_ws(hdr, &mut p);
+    if hdr.get(p) != Some(&b'{') {
+        return None;
+    }
+    p += 1;
+    let data_len = input.len() - data_off;
+    let mut spans = Vec::new();
+    let mut saw_tensor = false;
+    skip_ws(hdr, &mut p);
+    if hdr.get(p) == Some(&b'}') {
+        return None;
+    }
+    loop {
+        let key = parse_json_string(hdr, &mut p)?;
+        skip_ws(hdr, &mut p);
+        if hdr.get(p) != Some(&b':') {
+            return None;
+        }
+        p += 1;
+        if key == "__metadata__" {
+            skip_json_value(hdr, &mut p, 0)?;
+        } else {
+            skip_ws(hdr, &mut p);
+            if hdr.get(p) != Some(&b'{') {
+                return None;
+            }
+            p += 1;
+            let mut dtype_s: Option<String> = None;
+            let mut offsets: Option<(usize, usize)> = None;
+            skip_ws(hdr, &mut p);
+            if hdr.get(p) != Some(&b'}') {
+                loop {
+                    let fk = parse_json_string(hdr, &mut p)?;
+                    skip_ws(hdr, &mut p);
+                    if hdr.get(p) != Some(&b':') {
+                        return None;
+                    }
+                    p += 1;
+                    match fk.as_str() {
+                        "dtype" => dtype_s = Some(parse_json_string(hdr, &mut p)?),
+                        "data_offsets" => {
+                            skip_ws(hdr, &mut p);
+                            if hdr.get(p) != Some(&b'[') {
+                                return None;
+                            }
+                            p += 1;
+                            let s = usize::try_from(parse_json_u64(hdr, &mut p)?).ok()?;
+                            skip_ws(hdr, &mut p);
+                            if hdr.get(p) != Some(&b',') {
+                                return None;
+                            }
+                            p += 1;
+                            let e = usize::try_from(parse_json_u64(hdr, &mut p)?).ok()?;
+                            skip_ws(hdr, &mut p);
+                            if hdr.get(p) != Some(&b']') {
+                                return None;
+                            }
+                            p += 1;
+                            offsets = Some((s, e));
+                        }
+                        _ => skip_json_value(hdr, &mut p, 1)?,
+                    }
+                    skip_ws(hdr, &mut p);
+                    match hdr.get(p)? {
+                        b',' => p += 1,
+                        b'}' => {
+                            p += 1;
+                            break;
+                        }
+                        _ => return None,
+                    }
+                }
+            } else {
+                p += 1;
+            }
+            let (s, e) = offsets?;
+            let ds = dtype_s?;
+            if s > e || e > data_len || spans.len() >= MAX_TENSORS {
+                return None;
+            }
+            let dtype = match ds.as_str() {
+                "BF16" => Some(DType::Bf16),
+                "F16" => Some(DType::Fp16),
+                "F32" => Some(DType::Fp32),
+                "F64" => Some(DType::Fp64),
+                _ => None,
+            };
+            if let Some(dt) = dtype {
+                if (e - s) % dt.elem_size() != 0 {
+                    return None;
+                }
+            }
+            spans.push(TensorSpan { dtype, start: s, end: e });
+            saw_tensor = true;
+        }
+        skip_ws(hdr, &mut p);
+        match hdr.get(p)? {
+            b',' => p += 1,
+            b'}' => {
+                p += 1;
+                break;
+            }
+            _ => return None,
+        }
+    }
+    skip_ws(hdr, &mut p);
+    if p != hdr.len() || !saw_tensor {
+        return None;
+    }
+    spans.sort_by_key(|t| (t.start, t.end));
+    for w in spans.windows(2) {
+        if w[0].end > w[1].start {
+            return None; // overlapping offsets rejected cleanly
+        }
+    }
+    Some((data_off, spans))
+}
+
+fn parse_npy(input: &[u8]) -> Option<(usize, DType)> {
+    if input.len() < 16 || &input[..6] != b"\x93NUMPY" {
+        return None;
+    }
+    let major = input[6];
+    let minor = input[7];
+    if minor != 0 {
+        return None;
+    }
+    let (hdr_off, hdr_len) = match major {
+        1 => (10usize, u16::from_le_bytes(input[8..10].try_into().ok()?) as usize),
+        2 | 3 => (12usize, u32::from_le_bytes(input[8..12].try_into().ok()?) as usize),
+        _ => return None,
+    };
+    if hdr_len == 0 || hdr_len > MAX_CONTAINER_HEADER {
+        return None;
+    }
+    let data_off = hdr_off.checked_add(hdr_len)?;
+    if data_off > input.len() {
+        return None;
+    }
+    let hdr = std::str::from_utf8(&input[hdr_off..data_off]).ok()?;
+    let key_idx = hdr.find("'descr'")?;
+    let rest = &hdr[key_idx + 7..];
+    let colon = rest.find(':')?;
+    let after = rest[colon + 1..].trim_start();
+    let q = after.as_bytes().first().copied()?;
+    if !matches!(q, b'\'' | b'"') {
+        return None;
+    }
+    let end_q = after[1..].find(q as char)?;
+    let descr = &after[1..1 + end_q];
+    let dtype = match descr {
+        "<f2" => DType::Fp16,
+        "<f4" => DType::Fp32,
+        "<f8" => DType::Fp64,
+        "bfloat16" | "<V2" if hdr.contains("bfloat16") => DType::Bf16,
+        _ => return None,
+    };
+    let payload_len = input.len() - data_off;
+    if payload_len == 0 || payload_len % dtype.elem_size() != 0 {
+        return None;
+    }
+    Some((data_off, dtype))
+}
+
+// ---------------------------------------------------------------------------
+// Fast raw-tensor dtype detector (zero heap alloc, strict ML-weight heuristics)
+// ---------------------------------------------------------------------------
+
+fn detect_raw_dtype_on_sample(total_len: usize, sample: &[u8]) -> Option<DType> {
+    if is_ascii_like(sample) {
+        return None;
+    }
+
+    let mut exp_buf = [0u8; 2048];
+    let mut m_buf = [0u8; 2048];
+
+    // Check FP32 (aligned to 4B, exponent plane rotl(1) byte 3 low entropy, mantissa higher).
+    if total_len % 4 == 0 {
+        let n = sample.len() / 4;
+        let mut normal = 0usize;
+        for i in 0..n {
+            let u = u32::from_le_bytes(sample[i * 4..i * 4 + 4].try_into().unwrap());
+            let r = u.rotate_left(1);
+            let e = (r >> 24) as u8;
+            exp_buf[i] = e;
+            m_buf[i] = (r >> 16) as u8;
+            if (2..254).contains(&e) {
+                normal += 1;
+            }
+        }
+        let he = sample_entropy_bpb(&exp_buf[..n]);
+        let hm = sample_entropy_bpb(&m_buf[..n]);
+        if normal * 10 >= n && he < 5.2 && hm > 5.5 && hm >= he + 1.5 {
+            return Some(DType::Fp32);
+        }
+    }
+
+    // Check FP64 (aligned to 8B, top 8 bits of 11-bit exponent low entropy).
+    if total_len % 8 == 0 {
+        let n = sample.len() / 8;
+        let mut normal = 0usize;
+        for i in 0..n {
+            let u = u64::from_le_bytes(sample[i * 8..i * 8 + 8].try_into().unwrap());
+            let r = u.rotate_left(1);
+            let e = (r >> 56) as u8;
+            exp_buf[i] = e;
+            m_buf[i] = (r >> 40) as u8;
+            if (2..254).contains(&e) {
+                normal += 1;
+            }
+        }
+        let he = sample_entropy_bpb(&exp_buf[..n]);
+        let hm = sample_entropy_bpb(&m_buf[..n]);
+        if normal * 10 >= n && he < 4.5 && hm > 5.5 && hm >= he + 2.0 {
+            return Some(DType::Fp64);
+        }
+    }
+
+    // Check BF16 (8-bit exponent `(u >> 7) & 0xFF` low entropy vs 8-bit `(sign, mant)`).
+    if total_len % 2 == 0 {
+        let n = sample.len() / 2;
+        let mut normal = 0usize;
+        for i in 0..n {
+            let u = u16::from_le_bytes(sample[i * 2..i * 2 + 2].try_into().unwrap());
+            let e = ((u >> 7) & 0xFF) as u8;
+            exp_buf[i] = e;
+            m_buf[i] = (((u & 0x8000) >> 8) | (u & 0x7F)) as u8;
+            if (2..254).contains(&e) {
+                normal += 1;
+            }
+        }
+        let he = sample_entropy_bpb(&exp_buf[..n]);
+        let hm = sample_entropy_bpb(&m_buf[..n]);
+        if normal * 10 >= n && he < 5.2 && hm > 5.5 && hm >= he + 1.5 {
+            return Some(DType::Bf16);
+        }
+
+        // Check FP16 (5-bit exponent `(u >> 10) & 0x1F` entropy < 3.6 b/B vs low mant byte).
+        let mut normal16 = 0usize;
+        for i in 0..n {
+            let u = u16::from_le_bytes(sample[i * 2..i * 2 + 2].try_into().unwrap());
+            let e = ((u >> 10) & 0x1F) as u8;
+            exp_buf[i] = e;
+            m_buf[i] = u as u8;
+            if (2..30).contains(&e) {
+                normal16 += 1;
+            }
+        }
+        let he16 = sample_entropy_bpb(&exp_buf[..n]);
+        let hm16 = sample_entropy_bpb(&m_buf[..n]);
+        if normal16 * 10 >= n && he16 < 3.6 && hm16 > 5.5 && hm16 >= he16 + 2.0 {
+            return Some(DType::Fp16);
+        }
+    }
+
+    None
+}
+
+fn detect_raw_dtype(input: &[u8]) -> Option<DType> {
+    if input.len() < MIN_RAW_TENSOR_BYTES {
+        return None;
+    }
+    // Never fire on known non-tensor containers or ASCII text.
+    let h = &input[..input.len().min(12)];
+    if h.starts_with(b"P5")
+        || h.starts_with(b"P6")
+        || h.starts_with(b"BM")
+        || h.starts_with(b"RIFF")
+        || h.starts_with(b"FORM")
+        || h.starts_with(b".snd")
+        || h.starts_with(b"\x89PNG")
+        || h.starts_with(b"\xff\xd8\xff")
+        || h.starts_with(b"MZ")
+        || h.starts_with(b"\x7fELF")
+        || h.starts_with(b"\xcf\xfa\xed\xfe")
+        || h.starts_with(b"\xca\xfe\xba\xbe")
+        || h.starts_with(b"\x00asm")
+        || h.starts_with(b"PK\x03\x04")
+        || h.starts_with(b"\x1f\x8b")
+        || h.starts_with(b"\x28\xb5\x2f\xfd")
+        || h.starts_with(b"PZS")
+        || h.starts_with(b"PTN")
+    {
+        return None;
+    }
+    let sample_len = 4096usize.min(input.len()) & !7;
+    if sample_len < 1024 {
+        return None;
+    }
+    // Align sample offset to 8 bytes so 2/4/8-byte element reads never straddle boundaries.
+    let max_off = (input.len() - sample_len) & !7;
+    let mid = ((input.len() / 2) & !7).min(max_off);
+    let dt = detect_raw_dtype_on_sample(input.len(), &input[mid..mid + sample_len])?;
+    if input.len() >= 65_536 {
+        let q1 = ((input.len() / 4) & !7).min(max_off);
+        let q3 = ((input.len() * 3 / 4) & !7).min(max_off);
+        if detect_raw_dtype_on_sample(input.len(), &input[q1..q1 + sample_len]) != Some(dt)
+            || detect_raw_dtype_on_sample(input.len(), &input[q3..q3 + sample_len]) != Some(dt)
+        {
+            return None;
+        }
+    }
+    Some(dt)
+}
+
+// ---------------------------------------------------------------------------
+// 4-lane branchless 10-bit tANS (4 KiB L1D LUT, zero branches/divides/multiplies)
+// ---------------------------------------------------------------------------
+
+fn normalize_freqs_10(raw_freq: &[u32; 256], total: usize) -> Option<[u16; 256]> {
+    if total == 0 {
+        return None;
+    }
+    let mut norm = [0u16; 256];
+    let mut sum = 0u32;
+    let mut max_sym = 0usize;
+    let mut max_raw = 0u32;
+    let mut uniq = 0usize;
+    for s in 0..256 {
+        let f = raw_freq[s];
+        if f == 0 {
+            continue;
+        }
+        uniq += 1;
+        if f > max_raw {
+            max_raw = f;
+            max_sym = s;
+        }
+        let scaled = (((f as u64) * (TANS_SIZE as u64) + (total as u64 / 2)) / (total as u64))
+            .max(1)
+            .min(TANS_SIZE as u64 - 1) as u16;
+        norm[s] = scaled;
+        sum += scaled as u32;
+    }
+    if uniq < 2 {
+        return None;
+    }
+    if sum < TANS_SIZE as u32 {
+        norm[max_sym] += (TANS_SIZE as u32 - sum) as u16;
+    } else if sum > TANS_SIZE as u32 {
+        let mut excess = sum - TANS_SIZE as u32;
+        let take = excess.min((norm[max_sym] - 1) as u32);
+        norm[max_sym] -= take as u16;
+        excess -= take;
+        if excess > 0 {
+            for s in 0..256 {
+                if excess == 0 {
+                    break;
+                }
+                if norm[s] > 1 {
+                    let t = excess.min((norm[s] - 1) as u32);
+                    norm[s] -= t as u16;
+                    excess -= t;
+                }
+            }
+        }
+        if excess > 0 {
+            return None;
+        }
+    }
+    Some(norm)
+}
+
+#[derive(Clone, Copy)]
+struct TansEncSym {
+    cum_minus_f: i32,
+    delta_nb: u32,
+}
+
+struct RansScratch {
+    state_tab: [u16; TANS_SIZE],
+    enc_sym: [TansEncSym; 256],
+    lanes: [Vec<u8>; 4],
+    body: Vec<u8>,
+}
+impl RansScratch {
+    fn new() -> Self {
+        Self {
+            state_tab: [0u16; TANS_SIZE],
+            enc_sym: [TansEncSym { cum_minus_f: 0, delta_nb: 0 }; 256],
+            lanes: std::array::from_fn(|_| Vec::new()),
+            body: Vec::new(),
+        }
+    }
+}
+
+fn encode_tans4f(
+    plane: &[u8],
+    freq: &[u32; 256],
+    rsc: &mut RansScratch,
+    out: &mut Vec<u8>,
+) -> bool {
+    let n = plane.len();
+    if n < 1024 {
+        return false;
+    }
+    let Some(norm) = normalize_freqs_10(freq, n) else {
+        return false;
+    };
+
+    // Spread symbols across [0..1024) deterministically (identical on decoder).
+    let mut spread = [0u8; TANS_SIZE];
+    let mut syms_buf = [(0u8, 0u16); 256];
+    let mut nsyms = 0usize;
+    let mut slot = 0usize;
+    let mut cum = 0u16;
+    let mut next_occ = [0u16; 256];
+    for s in 0..256 {
+        let f = norm[s];
+        if f == 0 {
+            continue;
+        }
+        let max_bits = TANS_LOG - (31 - (f as u32).leading_zeros());
+        let threshold = (f as u32) << max_bits;
+        rsc.enc_sym[s] = TansEncSym {
+            cum_minus_f: cum as i32 - f as i32,
+            delta_nb: (max_bits << 16) - threshold,
+        };
+        next_occ[s] = cum;
+        for _ in 0..f {
+            spread[slot] = s as u8;
+            slot = (slot + TANS_STEP) & TANS_MASK;
+        }
+        cum += f;
+        syms_buf[nsyms] = (s as u8, f);
+        nsyms += 1;
+    }
+    debug_assert_eq!(cum as usize, TANS_SIZE);
+
+    for st in 0..TANS_SIZE {
+        let sym = spread[st] as usize;
+        let pos = next_occ[sym] as usize;
+        next_occ[sym] += 1;
+        rsc.state_tab[pos] = (TANS_SIZE + st) as u16;
+    }
+
+    let lane_len = n / 4;
+    let rem = n - lane_len * 4;
+    for l in &mut rsc.lanes {
+        l.clear();
+        l.reserve(lane_len + 16);
+    }
+    let mut s0 = TANS_SIZE as u32;
+    let mut s1 = TANS_SIZE as u32;
+    let mut s2 = TANS_SIZE as u32;
+    let mut s3 = TANS_SIZE as u32;
+    let (mut a0, mut a1, mut a2, mut a3) = (0u64, 0u64, 0u64, 0u64);
+    let (mut b0, mut b1, mut b2, mut b3) = (0u32, 0u32, 0u32, 0u32);
+    let es = &rsc.enc_sym;
+    let st_tab = &rsc.state_tab;
+    let [l0, l1, l2, l3] = &mut rsc.lanes;
+
+    #[inline(always)]
+    fn enc_lane(
+        st: &mut u32,
+        acc: &mut u64,
+        nb_acc: &mut u32,
+        sym: usize,
+        es: &[TansEncSym; 256],
+        st_tab: &[u16; TANS_SIZE],
+        buf: &mut Vec<u8>,
+    ) {
+        let e = es[sym];
+        // Branchless nb_bits (exact FSE formula: zero branch mispredicts!).
+        let nb = (*st + e.delta_nb) >> 16;
+        let mask = (1u32 << nb) - 1;
+        *acc |= ((*st & mask) as u64) << *nb_acc;
+        *nb_acc += nb;
+        let idx = ((*st >> nb) as i32 + e.cum_minus_f) as usize;
+        *st = st_tab[idx] as u32;
+        if *nb_acc >= 32 {
+            buf.extend_from_slice(&(*acc as u32).to_le_bytes());
+            *acc >>= 32;
+            *nb_acc -= 32;
+        }
+    }
+
+    // Reverse linear pass over 4-byte groups -> 1 cache-line load per 4 symbols, 4x ILP, zero divides!
+    for c4 in plane[..lane_len * 4].chunks_exact(4).rev() {
+        enc_lane(&mut s0, &mut a0, &mut b0, c4[0] as usize, es, st_tab, l0);
+        enc_lane(&mut s1, &mut a1, &mut b1, c4[1] as usize, es, st_tab, l1);
+        enc_lane(&mut s2, &mut a2, &mut b2, c4[2] as usize, es, st_tab, l2);
+        enc_lane(&mut s3, &mut a3, &mut b3, c4[3] as usize, es, st_tab, l3);
+    }
+
+    let mut rem_bits = [0u8; 4];
+    for (k, ((acc, nb), buf)) in [(&mut a0, &mut b0), (&mut a1, &mut b1), (&mut a2, &mut b2), (&mut a3, &mut b3)]
+        .into_iter()
+        .zip(rsc.lanes.iter_mut())
+        .enumerate()
+    {
+        while *nb >= 8 {
+            buf.push(*acc as u8);
+            *acc >>= 8;
+            *nb -= 8;
+        }
+        if *nb > 0 {
+            buf.push(*acc as u8);
+            rem_bits[k] = *nb as u8;
+        } else {
+            rem_bits[k] = 8; // indicates full top byte (if buf non-empty)
+        }
+        buf.reverse();
+    }
+
+    let init_states = [
+        (s0 - TANS_SIZE as u32) as u16,
+        (s1 - TANS_SIZE as u32) as u16,
+        (s2 - TANS_SIZE as u32) as u16,
+        (s3 - TANS_SIZE as u32) as u16,
+    ];
+    let bytes_total: usize = rsc.lanes.iter().map(|v| v.len()).sum();
+    let est = 1 + nsyms * 3 + 8 + 4 + 8 + bytes_total + rem;
+    if est + (n / 50) >= n {
+        return false;
+    }
+
+    rsc.body.clear();
+    rsc.body.push((nsyms - 1) as u8);
+    for &(sym, f) in &syms_buf[..nsyms] {
+        rsc.body.push(sym);
+        write_varint(&mut rsc.body, f as u64);
+    }
+    for &st in &init_states {
+        rsc.body.extend_from_slice(&st.to_le_bytes());
+    }
+    rsc.body.extend_from_slice(&rem_bits);
+    for l in &rsc.lanes {
+        write_varint(&mut rsc.body, l.len() as u64);
+    }
+    for l in &rsc.lanes {
+        rsc.body.extend_from_slice(l);
+    }
+    rsc.body.extend_from_slice(&plane[lane_len * 4..]);
+    if rsc.body.len() + (n / 50) >= n {
+        return false;
+    }
+    out.push(PLANE_TANS4F);
+    write_varint(out, rsc.body.len() as u64);
+    out.extend_from_slice(&rsc.body);
+    true
+}
+
+fn decode_tans4f_into(src: &[u8], expected_len: usize, dst: &mut Vec<u8>) -> Result<(), String> {
+    if expected_len < 1024 {
+        return Err("tans4f expected_len too small".to_string());
+    }
+    let mut pos = 0usize;
+    let nsyms = (*src.get(pos).ok_or_else(|| "truncated tans4f nsyms".to_string())? as usize) + 1;
+    pos += 1;
+    if nsyms < 2 {
+        return Err("invalid tans4f nsyms".to_string());
+    }
+    let mut spread = [0u8; TANS_SIZE];
+    let mut norm = [0u16; 256];
+    let mut seen = [false; 256];
+    let mut slot = 0usize;
+    let mut total_f = 0u32;
+    for _ in 0..nsyms {
+        let sym = *src.get(pos).ok_or_else(|| "truncated tans4f sym".to_string())?;
+        pos += 1;
+        if seen[sym as usize] {
+            return Err("duplicate tans4f symbol".to_string());
+        }
+        seen[sym as usize] = true;
+        let f = u32::try_from(read_varint(src, &mut pos)?)
+            .map_err(|_| "invalid tans4f freq".to_string())?;
+        if f == 0 || total_f + f > TANS_SIZE as u32 {
+            return Err("invalid tans4f freq".to_string());
+        }
+        norm[sym as usize] = f as u16;
+        for _ in 0..f {
+            spread[slot] = sym;
+            slot = (slot + TANS_STEP) & TANS_MASK;
+        }
+        total_f += f;
+    }
+    if total_f as usize != TANS_SIZE {
+        return Err("tans4f freq sum != 1024".to_string());
+    }
+
+    // 4 KiB L1D-resident decode table: `(base << 16) | (nb << 8) | sym`.
+    let mut lut = [0u32; TANS_SIZE];
+    let mut next_x = norm;
+    for st in 0..TANS_SIZE {
+        let sym = spread[st];
+        let x = next_x[sym as usize] as u32;
+        next_x[sym as usize] += 1;
+        let nb = TANS_LOG - (31 - x.leading_zeros());
+        let base = (x << nb) - TANS_SIZE as u32;
+        lut[st] = (base << 16) | (nb << 8) | (sym as u32);
+    }
+
+    let st_end = pos.checked_add(12).ok_or_else(|| "tans4f hdr overflow".to_string())?;
+    let st_sl = src.get(pos..st_end).ok_or_else(|| "truncated tans4f states".to_string())?;
+    pos = st_end;
+    let mut s0 = u16::from_le_bytes([st_sl[0], st_sl[1]]) as usize;
+    let mut s1 = u16::from_le_bytes([st_sl[2], st_sl[3]]) as usize;
+    let mut s2 = u16::from_le_bytes([st_sl[4], st_sl[5]]) as usize;
+    let mut s3 = u16::from_le_bytes([st_sl[6], st_sl[7]]) as usize;
+    if s0 >= TANS_SIZE || s1 >= TANS_SIZE || s2 >= TANS_SIZE || s3 >= TANS_SIZE {
+        return Err("invalid tans4f init state".to_string());
+    }
+    let rem_bits = [st_sl[8], st_sl[9], st_sl[10], st_sl[11]];
+    if rem_bits.iter().any(|&r| r == 0 || r > 8) {
+        return Err("invalid tans4f rem_bits".to_string());
+    }
+
+    let mut lens = [0usize; 4];
+    let mut total_bytes = 0usize;
+    for k in 0..4 {
+        let l = usize::try_from(read_varint(src, &mut pos)?).map_err(|_| "tans4f len overflow".to_string())?;
+        total_bytes = total_bytes.checked_add(l).ok_or_else(|| "tans4f stream overflow".to_string())?;
+        lens[k] = l;
+    }
+    let lane_len = expected_len / 4;
+    let rem = expected_len - lane_len * 4;
+    let data_end = pos.checked_add(total_bytes).ok_or_else(|| "tans4f data overflow".to_string())?;
+    let rem_end = data_end.checked_add(rem).ok_or_else(|| "tans4f rem overflow".to_string())?;
+    if rem_end != src.len() {
+        return Err("tans4f stream length mismatch".to_string());
+    }
+
+    let mut cur = pos;
+    let mut sls: [&[u8]; 4] = [&[]; 4];
+    for k in 0..4 {
+        sls[k] = &src[cur..cur + lens[k]];
+        cur += lens[k];
+    }
+    let tail = &src[data_end..rem_end];
+
+    struct Br {
+        acc: u64,
+        bits: u32,
+        pos: usize,
+    }
+    impl Br {
+        #[inline(always)]
+        fn new(sl: &[u8], first_bits: u8) -> Self {
+            if sl.is_empty() {
+                return Self { acc: 0, bits: 0, pos: 0 };
+            }
+            let acc = sl[0] as u64;
+            Self { acc, bits: first_bits as u32, pos: 1 }
+        }
+        #[inline(always)]
+        fn refill_fast(&mut self, sl: &[u8]) {
+            // Reads up to 7 bytes forward while keeping bits <= 63 (branchless!).
+            if self.bits <= 56 {
+                let take = ((64 - self.bits) >> 3) as usize;
+                let w = u64::from_be_bytes(sl[self.pos..self.pos + 8].try_into().unwrap());
+                self.acc = (self.acc << (take * 8)) | (w >> ((8 - take) * 8));
+                self.pos += take;
+                self.bits += (take as u32) * 8;
+            }
+        }
+        #[inline(always)]
+        fn refill_safe(&mut self, sl: &[u8]) {
+            while self.bits <= 56 && self.pos < sl.len() {
+                self.acc = (self.acc << 8) | (sl[self.pos] as u64);
+                self.pos += 1;
+                self.bits += 8;
+            }
+        }
+        #[inline(always)]
+        fn read(&mut self, nb: u32) -> Result<usize, String> {
+            if nb == 0 {
+                return Ok(0);
+            }
+            if self.bits < nb {
+                return Err("tans4f bit underrun".to_string());
+            }
+            self.bits -= nb;
+            Ok(((self.acc >> self.bits) & ((1u64 << nb) - 1)) as usize)
+        }
+        #[inline(always)]
+        fn read_fast(&mut self, nb: u32) -> usize {
+            self.bits -= nb;
+            ((self.acc >> self.bits) & ((1u64 << nb) - 1)) as usize
+        }
+    }
+
+    let mut r0 = Br::new(sls[0], rem_bits[0]);
+    let mut r1 = Br::new(sls[1], rem_bits[1]);
+    let mut r2 = Br::new(sls[2], rem_bits[2]);
+    let mut r3 = Br::new(sls[3], rem_bits[3]);
+
+    if dst.len() != expected_len {
+        dst.resize(expected_len, 0);
+    }
+
+    // Hot branchless 4-symbols-per-lane loop (zero `?`, zero bounds checks per symbol!).
+    let mut i = 0usize;
+    while i + 4 <= lane_len {
+        let min_rem = (sls[0].len() - r0.pos)
+            .min(sls[1].len() - r1.pos)
+            .min(sls[2].len() - r2.pos)
+            .min(sls[3].len() - r3.pos);
+        if min_rem < 16 {
+            break;
+        }
+        let batch = ((lane_len - i) / 4).min((min_rem - 8) / 8).max(1);
+        for out16 in dst[i * 4..(i + batch * 4) * 4].chunks_exact_mut(16) {
+            r0.refill_fast(sls[0]);
+            r1.refill_fast(sls[1]);
+            r2.refill_fast(sls[2]);
+            r3.refill_fast(sls[3]);
+            for q in 0..4 {
+                let e0 = lut[s0];
+                let e1 = lut[s1];
+                let e2 = lut[s2];
+                let e3 = lut[s3];
+                s0 = (e0 >> 16) as usize + r0.read_fast((e0 >> 8) & 15);
+                s1 = (e1 >> 16) as usize + r1.read_fast((e1 >> 8) & 15);
+                s2 = (e2 >> 16) as usize + r2.read_fast((e2 >> 8) & 15);
+                s3 = (e3 >> 16) as usize + r3.read_fast((e3 >> 8) & 15);
+                let w = (e0 & 0xFF) | ((e1 & 0xFF) << 8) | ((e2 & 0xFF) << 16) | ((e3 & 0xFF) << 24);
+                out16[q * 4..q * 4 + 4].copy_from_slice(&w.to_le_bytes());
+            }
+        }
+        i += batch * 4;
+    }
+
+    // Safe tail for the final ~16 bytes.
+    while i < lane_len {
+        r0.refill_safe(sls[0]);
+        r1.refill_safe(sls[1]);
+        r2.refill_safe(sls[2]);
+        r3.refill_safe(sls[3]);
+        let e0 = lut[s0];
+        let e1 = lut[s1];
+        let e2 = lut[s2];
+        let e3 = lut[s3];
+        s0 = (e0 >> 16) as usize + r0.read((e0 >> 8) & 15)?;
+        s1 = (e1 >> 16) as usize + r1.read((e1 >> 8) & 15)?;
+        s2 = (e2 >> 16) as usize + r2.read((e2 >> 8) & 15)?;
+        s3 = (e3 >> 16) as usize + r3.read((e3 >> 8) & 15)?;
+        let o = i * 4;
+        dst[o] = e0 as u8;
+        dst[o + 1] = e1 as u8;
+        dst[o + 2] = e2 as u8;
+        dst[o + 3] = e3 as u8;
+        i += 1;
+    }
+
+    if r0.pos != sls[0].len()
+        || r1.pos != sls[1].len()
+        || r2.pos != sls[2].len()
+        || r3.pos != sls[3].len()
+        || r0.bits != 0
+        || r1.bits != 0
+        || r2.bits != 0
+        || r3.bits != 0
+    {
+        return Err("tans4f trailing bits/bytes".to_string());
+    }
+    if s0 != 0 || s1 != 0 || s2 != 0 || s3 != 0 {
+        return Err("tans4f corrupt final state".to_string());
+    }
+    if rem > 0 {
+        dst[lane_len * 4..].copy_from_slice(tail);
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Per-plane encoder/decoder (zero-overhead RAW passthrough when high entropy!)
+// ---------------------------------------------------------------------------
+
+fn encode_plane(
+    plane: &[u8],
+    sc: &mut Scratch,
+    rsc: &mut RansScratch,
+    enc: &mut Vec<u8>,
+    out: &mut Vec<u8>,
+) {
+    if plane.is_empty() {
+        out.push(PLANE_RAW);
+        return;
+    }
+    // Check <= 2 KiB sample FIRST so high-entropy mantissas never pay a full-plane const scan!
+    let probe = &plane[..plane.len().min(2048)];
+    let hp = sample_entropy_bpb(probe);
+    if hp > 7.45 {
+        out.push(PLANE_RAW);
+        out.extend_from_slice(plane);
+        return;
+    }
+    let first = plane[0];
+    if probe.iter().all(|&b| b == first) && plane.iter().all(|&b| b == first) {
+        out.push(PLANE_CONST);
+        out.push(first);
+        return;
+    }
+    if plane.len() >= 1024 {
+        let mut freq = [0u32; 256];
+        for &b in plane {
+            freq[b as usize] += 1;
+        }
+        if encode_tans4f(plane, &freq, rsc, out) {
+            return;
+        }
+    }
+    enc.clear();
+    col_entropy::encode_bytes_scratch(plane, false, false, sc, enc);
+    // Require >= 2% savings before paying entropy decode cost.
+    if enc.len() + (plane.len() / 50) < plane.len() {
+        out.push(PLANE_TANS);
+        write_varint(out, enc.len() as u64);
+        out.extend_from_slice(enc);
+    } else {
+        out.push(PLANE_RAW);
+        out.extend_from_slice(plane);
+    }
+}
+
+fn decode_plane(src: &[u8], pos: &mut usize, expected_len: usize, dst: &mut Vec<u8>) -> Result<(), String> {
+    let tag = *src.get(*pos).ok_or_else(|| "truncated tensor plane tag".to_string())?;
+    *pos += 1;
+    match tag {
+        PLANE_RAW => {
+            dst.clear();
+            let end = pos.checked_add(expected_len).ok_or_else(|| "tensor plane overflow".to_string())?;
+            let sl = src.get(*pos..end).ok_or_else(|| "truncated raw tensor plane".to_string())?;
+            *pos = end;
+            dst.extend_from_slice(sl);
+            Ok(())
+        }
+        PLANE_CONST => {
+            let b = *src.get(*pos).ok_or_else(|| "truncated const tensor plane".to_string())?;
+            *pos += 1;
+            dst.clear();
+            dst.resize(expected_len, b);
+            Ok(())
+        }
+        PLANE_TANS => {
+            dst.clear();
+            let clen = usize::try_from(read_varint(src, pos)?).map_err(|_| "tensor clen overflow".to_string())?;
+            let end = pos.checked_add(clen).ok_or_else(|| "tensor clen overflow".to_string())?;
+            let sl = src.get(*pos..end).ok_or_else(|| "truncated compressed tensor plane".to_string())?;
+            *pos = end;
+            col_entropy::decode_bytes_into(sl, expected_len, dst)
+        }
+        PLANE_TANS4F => {
+            let clen = usize::try_from(read_varint(src, pos)?).map_err(|_| "tensor clen overflow".to_string())?;
+            let end = pos.checked_add(clen).ok_or_else(|| "tensor clen overflow".to_string())?;
+            let sl = src.get(*pos..end).ok_or_else(|| "truncated tans4f tensor plane".to_string())?;
+            *pos = end;
+            decode_tans4f_into(sl, expected_len, dst)
+        }
+        _ => Err("unknown tensor plane tag".to_string()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Per-dtype chunked plane transforms (100% bit-exact bijections!)
+// ---------------------------------------------------------------------------
+
+fn encode_typed_payload(
+    raw: &[u8],
+    dtype: DType,
+    sc: &mut Scratch,
+    rsc: &mut RansScratch,
+    enc: &mut Vec<u8>,
+    out: &mut Vec<u8>,
+) {
+    let es = dtype.elem_size();
+    debug_assert_eq!(raw.len() % es, 0);
+    let total_elems = raw.len() / es;
+    let chunk_elems = match dtype {
+        DType::Bf16 | DType::Fp16 => CHUNK_ELEMS_16,
+        DType::Fp32 => CHUNK_ELEMS_32,
+        DType::Fp64 => CHUNK_ELEMS_64,
+    };
+
+    let mut p0 = Vec::with_capacity(chunk_elems);
+    let mut p1 = Vec::with_capacity(chunk_elems);
+    let mut p2 = Vec::with_capacity(chunk_elems);
+    let mut p3 = Vec::with_capacity(chunk_elems);
+    let mut p4 = Vec::with_capacity(chunk_elems);
+    let mut p5 = Vec::with_capacity(chunk_elems);
+    let mut p6 = Vec::with_capacity(chunk_elems);
+    let mut p7 = Vec::with_capacity(chunk_elems);
+
+    let mut off = 0usize;
+    while off < total_elems {
+        let n = (total_elems - off).min(chunk_elems);
+        let chunk = &raw[off * es..(off + n) * es];
+        p0.clear();
+        p1.clear();
+        match dtype {
+            DType::Bf16 => {
+                p0.resize(n, 0);
+                p1.resize(n, 0);
+                for (i, c) in chunk.chunks_exact(2).enumerate() {
+                    let u = u16::from_le_bytes([c[0], c[1]]);
+                    p0[i] = ((u >> 7) & 0xFF) as u8;
+                    p1[i] = (((u & 0x8000) >> 8) | (u & 0x7F)) as u8;
+                }
+                encode_plane(&p0, sc, rsc, enc, out);
+                encode_plane(&p1, sc, rsc, enc, out);
+            }
+            DType::Fp16 => {
+                p0.resize(n, 0);
+                p1.resize(n, 0);
+                p2.clear();
+                p2.reserve((n * 3).div_ceil(8));
+                let mut acc = 0u32;
+                let mut abits = 0u32;
+                for (i, c) in chunk.chunks_exact(2).enumerate() {
+                    let u = u16::from_le_bytes([c[0], c[1]]);
+                    p0[i] = ((u >> 10) & 0x1F) as u8;
+                    p1[i] = u as u8;
+                    let sm2 = (((u >> 15) & 1) << 2) | ((u >> 8) & 0x03);
+                    acc |= (sm2 as u32) << abits;
+                    abits += 3;
+                    while abits >= 8 {
+                        p2.push(acc as u8);
+                        acc >>= 8;
+                        abits -= 8;
+                    }
+                }
+                if abits > 0 {
+                    p2.push(acc as u8);
+                }
+                encode_plane(&p0, sc, rsc, enc, out);
+                encode_plane(&p1, sc, rsc, enc, out);
+                encode_plane(&p2, sc, rsc, enc, out);
+            }
+            DType::Fp32 => {
+                p0.resize(n, 0);
+                p1.resize(n, 0);
+                p2.resize(n, 0);
+                p3.resize(n, 0);
+                for (i, c) in chunk.chunks_exact(4).enumerate() {
+                    let r = u32::from_le_bytes([c[0], c[1], c[2], c[3]]).rotate_left(1);
+                    let b = r.to_le_bytes();
+                    p0[i] = b[0];
+                    p1[i] = b[1];
+                    p2[i] = b[2];
+                    p3[i] = b[3];
+                }
+                encode_plane(&p3, sc, rsc, enc, out);
+                encode_plane(&p2, sc, rsc, enc, out);
+                encode_plane(&p1, sc, rsc, enc, out);
+                encode_plane(&p0, sc, rsc, enc, out);
+            }
+            DType::Fp64 => {
+                p0.resize(n, 0);
+                p1.resize(n, 0);
+                p2.resize(n, 0);
+                p3.resize(n, 0);
+                p4.resize(n, 0);
+                p5.resize(n, 0);
+                p6.resize(n, 0);
+                p7.resize(n, 0);
+                for (i, c) in chunk.chunks_exact(8).enumerate() {
+                    let r = u64::from_le_bytes(c.try_into().unwrap()).rotate_left(1);
+                    let b = r.to_le_bytes();
+                    p0[i] = b[0];
+                    p1[i] = b[1];
+                    p2[i] = b[2];
+                    p3[i] = b[3];
+                    p4[i] = b[4];
+                    p5[i] = b[5];
+                    p6[i] = b[6];
+                    p7[i] = b[7];
+                }
+                encode_plane(&p7, sc, rsc, enc, out);
+                encode_plane(&p6, sc, rsc, enc, out);
+                encode_plane(&p5, sc, rsc, enc, out);
+                encode_plane(&p4, sc, rsc, enc, out);
+                encode_plane(&p3, sc, rsc, enc, out);
+                encode_plane(&p2, sc, rsc, enc, out);
+                encode_plane(&p1, sc, rsc, enc, out);
+                encode_plane(&p0, sc, rsc, enc, out);
+            }
+        }
+        off += n;
+    }
+}
+
+fn decode_typed_payload(
+    src: &[u8],
+    pos: &mut usize,
+    raw_len: usize,
+    dtype: DType,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    let es = dtype.elem_size();
+    if raw_len % es != 0 {
+        return Err("tensor payload size not aligned to dtype".to_string());
+    }
+    let total_elems = raw_len / es;
+    let chunk_elems = match dtype {
+        DType::Bf16 | DType::Fp16 => CHUNK_ELEMS_16,
+        DType::Fp32 => CHUNK_ELEMS_32,
+        DType::Fp64 => CHUNK_ELEMS_64,
+    };
+
+    let mut p0 = Vec::with_capacity(chunk_elems.min(total_elems));
+    let mut p1 = Vec::with_capacity(chunk_elems.min(total_elems));
+    let mut p2 = Vec::new();
+    let mut p3 = Vec::new();
+    let mut p4 = Vec::new();
+    let mut p5 = Vec::new();
+    let mut p6 = Vec::new();
+    let mut p7 = Vec::new();
+
+    let mut off = 0usize;
+    while off < total_elems {
+        let n = (total_elems - off).min(chunk_elems);
+        match dtype {
+            DType::Bf16 => {
+                decode_plane(src, pos, n, &mut p0)?;
+                decode_plane(src, pos, n, &mut p1)?;
+                let start = out.len();
+                out.resize(start + n * 2, 0);
+                for (i, dst) in out[start..start + n * 2].chunks_exact_mut(2).enumerate() {
+                    let exp = p0[i] as u16;
+                    let sm = p1[i] as u16;
+                    let u = ((sm & 0x80) << 8) | (exp << 7) | (sm & 0x7F);
+                    dst.copy_from_slice(&u.to_le_bytes());
+                }
+            }
+            DType::Fp16 => {
+                let p2_len = (n * 3).div_ceil(8);
+                decode_plane(src, pos, n, &mut p0)?;
+                decode_plane(src, pos, n, &mut p1)?;
+                decode_plane(src, pos, p2_len, &mut p2)?;
+                let start = out.len();
+                out.resize(start + n * 2, 0);
+                let mut acc = 0u32;
+                let mut abits = 0u32;
+                let mut bi = 0usize;
+                for (i, dst) in out[start..start + n * 2].chunks_exact_mut(2).enumerate() {
+                    while abits < 3 {
+                        acc |= (*p2.get(bi).ok_or_else(|| "truncated fp16 sm2 lane".to_string())? as u32) << abits;
+                        bi += 1;
+                        abits += 8;
+                    }
+                    let sm2 = (acc & 0x07) as u16;
+                    acc >>= 3;
+                    abits -= 3;
+                    let exp = (p0[i] & 0x1F) as u16;
+                    let lo = p1[i] as u16;
+                    let u = ((sm2 & 0x04) << 13) | (exp << 10) | ((sm2 & 0x03) << 8) | lo;
+                    dst.copy_from_slice(&u.to_le_bytes());
+                }
+                if bi != p2.len() || acc != 0 {
+                    return Err("corrupt fp16 sm2 padding".to_string());
+                }
+            }
+            DType::Fp32 => {
+                decode_plane(src, pos, n, &mut p3)?;
+                decode_plane(src, pos, n, &mut p2)?;
+                decode_plane(src, pos, n, &mut p1)?;
+                decode_plane(src, pos, n, &mut p0)?;
+                let start = out.len();
+                out.resize(start + n * 4, 0);
+                for (i, dst) in out[start..start + n * 4].chunks_exact_mut(4).enumerate() {
+                    let r = u32::from_le_bytes([p0[i], p1[i], p2[i], p3[i]]);
+                    dst.copy_from_slice(&r.rotate_right(1).to_le_bytes());
+                }
+            }
+            DType::Fp64 => {
+                decode_plane(src, pos, n, &mut p7)?;
+                decode_plane(src, pos, n, &mut p6)?;
+                decode_plane(src, pos, n, &mut p5)?;
+                decode_plane(src, pos, n, &mut p4)?;
+                decode_plane(src, pos, n, &mut p3)?;
+                decode_plane(src, pos, n, &mut p2)?;
+                decode_plane(src, pos, n, &mut p1)?;
+                decode_plane(src, pos, n, &mut p0)?;
+                let start = out.len();
+                out.resize(start + n * 8, 0);
+                for (i, dst) in out[start..start + n * 8].chunks_exact_mut(8).enumerate() {
+                    let r = u64::from_le_bytes([p0[i], p1[i], p2[i], p3[i], p4[i], p5[i], p6[i], p7[i]]);
+                    dst.copy_from_slice(&r.rotate_right(1).to_le_bytes());
+                }
+            }
+        }
+        off += n;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Public API: probe / compress / decompress
+// ---------------------------------------------------------------------------
+
+/// Fast O(1) detector for `.safetensors`, `.npy`, or contiguous ML float tensors (`bf16`/`fp16`/`fp32`/`fp64`).
+pub fn probe(input: &[u8]) -> bool {
+    if input.len() >= 16 && &input[..6] == b"\x93NUMPY" {
+        return parse_npy(input).is_some();
+    }
+    if input.len() >= 32 {
+        let hdr_len = u64::from_le_bytes(input[..8].try_into().unwrap());
+        if (16..=MAX_CONTAINER_HEADER as u64).contains(&hdr_len)
+            && 8u64.saturating_add(hdr_len) <= input.len() as u64
+            && input[8] == b'{'
+        {
+            if parse_safetensors(input).is_some() {
+                return true;
+            }
+        }
+    }
+    detect_raw_dtype(input).is_some()
+}
+
+/// Compress an ML tensor or container losslessly into a `PTN\x01` payload.
+/// Returns `None` if unsupported or not smaller than `input`.
+pub fn compress(input: &[u8]) -> Option<Vec<u8>> {
+    let mut sc = Scratch::new();
+    let mut rsc = RansScratch::new();
+    let mut enc = Vec::new();
+    let mut out = Vec::with_capacity(input.len());
+    out.extend_from_slice(MAGIC_TENSOR);
+
+    if let Some((data_off, spans)) = parse_safetensors(input) {
+        out.push(FMT_SAFETENSORS);
+        write_varint(&mut out, data_off as u64);
+        encode_plane(&input[..data_off], &mut sc, &mut rsc, &mut enc, &mut out);
+        let data = &input[data_off..];
+        let mut cursor = 0usize;
+        let mut segs: Vec<(u8, usize, usize)> = Vec::with_capacity(spans.len() * 2 + 1);
+        for t in &spans {
+            if t.start > cursor {
+                segs.push((FMT_RAW_BYTES, cursor, t.start));
+            }
+            if t.end > t.start {
+                let tag = t.dtype.map(|d| d.tag()).unwrap_or(FMT_RAW_BYTES);
+                segs.push((tag, t.start, t.end));
+            }
+            cursor = t.end;
+        }
+        if cursor < data.len() {
+            segs.push((FMT_RAW_BYTES, cursor, data.len()));
+        }
+        write_varint(&mut out, segs.len() as u64);
+        for (tag, s, e) in segs {
+            out.push(tag);
+            write_varint(&mut out, (e - s) as u64);
+            if let Some(dt) = DType::from_tag(tag) {
+                encode_typed_payload(&data[s..e], dt, &mut sc, &mut rsc, &mut enc, &mut out);
+            } else {
+                encode_plane(&data[s..e], &mut sc, &mut rsc, &mut enc, &mut out);
+            }
+        }
+        return (out.len() < input.len()).then_some(out);
+    }
+
+    if let Some((data_off, dtype)) = parse_npy(input) {
+        out.push(FMT_NPY);
+        out.push(dtype.tag());
+        write_varint(&mut out, data_off as u64);
+        encode_plane(&input[..data_off], &mut sc, &mut rsc, &mut enc, &mut out);
+        encode_typed_payload(&input[data_off..], dtype, &mut sc, &mut rsc, &mut enc, &mut out);
+        return (out.len() < input.len()).then_some(out);
+    }
+
+    let dtype = detect_raw_dtype(input)?;
+    out.push(dtype.tag());
+    encode_typed_payload(input, dtype, &mut sc, &mut rsc, &mut enc, &mut out);
+    (out.len() < input.len()).then_some(out)
+}
+
+/// Compress a raw contiguous tensor with an explicit known `DType` (useful for tests/APIs).
+pub fn compress_typed(input: &[u8], dtype: DType) -> Option<Vec<u8>> {
+    if input.is_empty() || input.len() % dtype.elem_size() != 0 {
+        return None;
+    }
+    let mut sc = Scratch::new();
+    let mut rsc = RansScratch::new();
+    let mut enc = Vec::new();
+    let mut out = Vec::with_capacity(input.len() + 16);
+    out.extend_from_slice(MAGIC_TENSOR);
+    out.push(dtype.tag());
+    encode_typed_payload(input, dtype, &mut sc, &mut rsc, &mut enc, &mut out);
+    (out.len() < input.len()).then_some(out)
+}
+
+/// Decompress a `PTN\x01` payload with strict bounds, alignment, and trailing-byte checks.
+pub fn decompress(src: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    if src.len() < 5 || &src[..4] != MAGIC_TENSOR {
+        return Err("bad tensor magic".to_string());
+    }
+    let mut pos = 4usize;
+    let fmt = src[pos];
+    pos += 1;
+    let mut out = Vec::with_capacity(expected_len);
+    let mut tmp = Vec::new();
+
+    match fmt {
+        FMT_BF16 | FMT_FP16 | FMT_FP32 | FMT_FP64 => {
+            let dt = DType::from_tag(fmt).unwrap();
+            decode_typed_payload(src, &mut pos, expected_len, dt, &mut out)?;
+        }
+        FMT_NPY => {
+            let dtag = *src.get(pos).ok_or_else(|| "truncated npy dtype".to_string())?;
+            pos += 1;
+            let dt = DType::from_tag(dtag).ok_or_else(|| "invalid npy dtype".to_string())?;
+            let hdr_len = usize::try_from(read_varint(src, &mut pos)?)
+                .map_err(|_| "npy hdr overflow".to_string())?;
+            if hdr_len > expected_len || hdr_len > MAX_CONTAINER_HEADER + 12 {
+                return Err("npy hdr exceeds bounds".to_string());
+            }
+            decode_plane(src, &mut pos, hdr_len, &mut tmp)?;
+            out.extend_from_slice(&tmp);
+            decode_typed_payload(src, &mut pos, expected_len - hdr_len, dt, &mut out)?;
+        }
+        FMT_SAFETENSORS => {
+            let hdr_len = usize::try_from(read_varint(src, &mut pos)?)
+                .map_err(|_| "safetensors hdr overflow".to_string())?;
+            if hdr_len > expected_len || hdr_len > MAX_CONTAINER_HEADER + 8 {
+                return Err("safetensors hdr exceeds bounds".to_string());
+            }
+            decode_plane(src, &mut pos, hdr_len, &mut tmp)?;
+            out.extend_from_slice(&tmp);
+            let nsegs = usize::try_from(read_varint(src, &mut pos)?)
+                .map_err(|_| "safetensors seg count overflow".to_string())?;
+            if nsegs > MAX_TENSORS * 2 + 1 {
+                return Err("safetensors seg count exceeds limit".to_string());
+            }
+            let mut produced = hdr_len;
+            for _ in 0..nsegs {
+                let tag = *src.get(pos).ok_or_else(|| "truncated tensor seg tag".to_string())?;
+                pos += 1;
+                let slen = usize::try_from(read_varint(src, &mut pos)?)
+                    .map_err(|_| "tensor seg len overflow".to_string())?;
+                produced = produced
+                    .checked_add(slen)
+                    .filter(|&p| p <= expected_len)
+                    .ok_or_else(|| "tensor seg exceeds expected_len".to_string())?;
+                if let Some(dt) = DType::from_tag(tag) {
+                    decode_typed_payload(src, &mut pos, slen, dt, &mut out)?;
+                } else if tag == FMT_RAW_BYTES {
+                    decode_plane(src, &mut pos, slen, &mut tmp)?;
+                    out.extend_from_slice(&tmp);
+                } else {
+                    return Err("unknown safetensors segment tag".to_string());
+                }
+            }
+            if produced != expected_len {
+                return Err("safetensors segment sum mismatch".to_string());
+            }
+        }
+        _ => return Err("unknown tensor format tag".to_string()),
+    }
+
+    if pos != src.len() {
+        return Err("trailing bytes in tensor payload".to_string());
+    }
+    if out.len() != expected_len {
+        return Err("tensor decoded length mismatch".to_string());
+    }
+    Ok(out)
+}

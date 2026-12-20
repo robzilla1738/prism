@@ -4,7 +4,7 @@
 //! Every top-level frame emitted by `compress` / `compress_with_mode` carries an
 //! outer Castagnoli CRC32C checksum covering the decoded output of every transform.
 
-use super::checksum::crc32c;
+use super::checksum::{crc32c, crc32c_update};
 use super::dense::{DenseDecoder, DenseEncoder};
 use super::entropy::{byte_hist, estimate_o0_bytes};
 use super::fast::{FastDecoder, FastEncoder};
@@ -170,8 +170,10 @@ fn route_for_level(input: &[u8], opts: V7Options, user_level: u8) -> RouteDecisi
     if audio::probe(input) {
         return RouteDecision::Audio;
     }
-    if bcj::probe(input).is_some() {
-        return RouteDecision::BcjLz;
+    if let Some(m) = bcj::probe(input) {
+        if m != 5 || user_level >= 6 {
+            return RouteDecision::BcjLz;
+        }
     }
     if table_v2::probe(input) {
         return RouteDecision::TableV2;
@@ -412,12 +414,23 @@ pub fn route_streaming_chunk(
         }
     }
     if let Some(m) = bcj::probe(chunk) {
-        *bcj_mode = Some(m);
+        if m != 5 || user_level >= 6 {
+            *bcj_mode = Some(m);
+        }
     }
     if let Some(m) = *bcj_mode {
-        if let Some((transformed, meta)) = bcj::forward(chunk, m) {
-            if let Some(wrapped) = wrap_inner_block(m, chunk, &transformed, &meta, opts) {
-                return StreamChunkAction::Block(TransformId::BcjLz, wrapped);
+        if extract_features(chunk).printable_pct >= 92 {
+            *bcj_mode = None;
+        } else {
+            let fwd = if user_level <= 5 && m != 5 {
+                bcj::forward_fast(chunk, m)
+            } else {
+                bcj::forward(chunk, m)
+            };
+            if let Some((transformed, meta)) = fwd {
+                if let Some(wrapped) = wrap_inner_block(m, chunk, &transformed, &meta, opts) {
+                    return StreamChunkAction::Block(TransformId::BcjLz, wrapped);
+                }
             }
         }
     }
@@ -435,7 +448,7 @@ pub fn route_streaming_chunk(
             }
         }
     }
-    if opts.dense {
+    if opts.dense && opts.level < 19 {
         if let Some(m) = text_v2::probe(chunk) {
             if let Some((transformed, meta)) = text_v2::forward(chunk, m) {
                 if transformed.len() <= chunk.len() {
@@ -449,7 +462,28 @@ pub fn route_streaming_chunk(
     if numeric_vec::probe(chunk) {
         if let Some(p) = numeric_vec::compress(chunk, user_level) {
             if let Some(b) = pack_standalone(chunk.len(), &p) {
-                return StreamChunkAction::Block(TransformId::NumericVec, b);
+                // Only pay an LZ-history barrier flush when NumericVec saves >= 12%.
+                if b.len() * 100 < chunk.len() * 88 {
+                    return StreamChunkAction::Block(TransformId::NumericVec, b);
+                }
+            }
+        }
+    }
+    if opts.dense && opts.level >= 19 && bwt_cm::probe(chunk) {
+        if let Some(p) = bwt_cm::compress(chunk, user_level) {
+            if let Some(b) = pack_standalone(chunk.len(), &p) {
+                return StreamChunkAction::Block(TransformId::BwtCm, b);
+            }
+        }
+    }
+    if opts.dense && opts.level >= 19 {
+        if let Some(m) = text_v2::probe(chunk) {
+            if let Some((transformed, meta)) = text_v2::forward(chunk, m) {
+                if transformed.len() <= chunk.len() {
+                    if let Some(wrapped) = wrap_inner_block(m, chunk, &transformed, &meta, opts) {
+                        return StreamChunkAction::Block(TransformId::TextV2Lz, wrapped);
+                    }
+                }
             }
         }
     }
@@ -500,17 +534,25 @@ fn compress_inner(input: &[u8], user_level: u8, checksum: bool) -> Vec<u8> {
         flags |= FrameFlags::DENSE_HINT;
     }
 
+    let decision = route_for_level(input, opts, user_level);
+    if decision == RouteDecision::Raw {
+        // Single-allocation fused copy + CRC32C (eliminates reallocs and second DRAM pass).
+        let n_blocks = input.len().div_ceil(RAW_BLOCK_MAX).max(1);
+        let mut raw_out = Vec::with_capacity(input.len() + n_blocks * 8 + 32);
+        write_header(&mut raw_out, flags, opts.window_log, Some(input.len() as u64));
+        let crc = emit_raw_blocks_crc(input, opts.checksum, &mut raw_out);
+        if opts.checksum {
+            write_footer(&mut raw_out, true, crc);
+        }
+        return raw_out;
+    }
+
     let mut out = Vec::with_capacity(input.len().div_ceil(4).min(64 * 1024 * 1024) + 64);
     write_header(&mut out, flags, opts.window_log, Some(input.len() as u64));
-
-    let decision = route_for_level(input, opts, user_level);
     let mut handled = false;
 
     match decision {
-        RouteDecision::Raw => {
-            emit_raw_blocks(input, &mut out);
-            handled = true;
-        }
+        RouteDecision::Raw => unreachable!(),
         RouteDecision::Rle => {
             if let Some(b) = is_uniform(input) {
                 write_rle_block(&mut out, input.len(), b, true);
@@ -544,7 +586,12 @@ fn compress_inner(input: &[u8], user_level: u8, checksum: bool) -> Vec<u8> {
         }
         RouteDecision::BcjLz => {
             if let Some(m) = bcj::probe(input) {
-                if let Some((transformed, meta)) = bcj::forward(input, m) {
+                let fwd = if user_level <= 5 && m != 5 {
+                    bcj::forward_fast(input, m)
+                } else {
+                    bcj::forward(input, m)
+                };
+                if let Some((transformed, meta)) = fwd {
                     emit_wrapped_or_raw(TransformId::BcjLz, m, input, &transformed, &meta, opts, &mut out);
                     handled = true;
                 }
@@ -568,8 +615,14 @@ fn compress_inner(input: &[u8], user_level: u8, checksum: bool) -> Vec<u8> {
 
     if !handled {
         if opts.dense {
+            // Fall through to BwtCm when table_v2 declined a small/prose CSV (`user_level >= 9`).
+            if decision == RouteDecision::TableV2 && user_level >= 9 && bwt_cm::probe(input) {
+                if let Some(p) = bwt_cm::compress(input, user_level) {
+                    handled = emit_standalone(TransformId::BwtCm, input.len(), &p, &mut out);
+                }
+            }
             // Check text_v2 if table_v2/records/bwt_cm declined, else raw LzDense.
-            if matches!(decision, RouteDecision::TableV2 | RouteDecision::Records | RouteDecision::BwtCm) {
+            if !handled && matches!(decision, RouteDecision::TableV2 | RouteDecision::Records | RouteDecision::BwtCm) {
                 if let Some(m) = text_v2::probe(input) {
                     if let Some((transformed, meta)) = text_v2::forward(input, m) {
                         emit_wrapped_or_raw(
@@ -680,16 +733,32 @@ fn emit_wrapped_or_raw(
 }
 
 fn emit_raw_blocks(input: &[u8], out: &mut Vec<u8>) {
+    let _ = emit_raw_blocks_crc(input, false, out);
+}
+
+fn emit_raw_blocks_crc(input: &[u8], with_crc: bool, out: &mut Vec<u8>) -> u32 {
     if input.is_empty() {
         write_raw_block(out, &[], true);
-        return;
+        return 0;
     }
+    let mut crc = 0u32;
     let mut off = 0usize;
     while off < input.len() {
         let end = (off + RAW_BLOCK_MAX).min(input.len());
-        write_raw_block(out, &input[off..end], end == input.len());
+        let slice = &input[off..end];
+        let hdr = ((slice.len() as u64) << 5) | if end == input.len() { 0x10 } else { 0 };
+        write_varint(out, hdr);
+        if with_crc {
+            for tile in slice.chunks(64 * 1024) {
+                crc = crc32c_update(crc, tile);
+                out.extend_from_slice(tile);
+            }
+        } else {
+            out.extend_from_slice(slice);
+        }
         off = end;
     }
+    crc
 }
 
 /// Decodes domain transform blocks (`TransformId` 3..=9) with strict budget & overflow checks.
@@ -746,6 +815,10 @@ pub fn decode_transform_block(
     if decoded.len() != raw_len {
         return Err("transform decoded length mismatch".to_string());
     }
-    out.extend_from_slice(&decoded);
+    if out.is_empty() {
+        *out = decoded;
+    } else {
+        out.extend_from_slice(&decoded);
+    }
     Ok(())
 }

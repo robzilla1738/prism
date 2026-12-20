@@ -1488,6 +1488,10 @@ fn decode_ctx_tans4_body(src: &[u8], expected_len: usize, out: &mut [u8]) -> Res
         return Err("invalid ctx-tANS params".to_string());
     }
     let map = read_ctx_map(src, &mut pos, k)?;
+    let mut map_off = [0usize; 256];
+    for i in 0..256 {
+        map_off[i] = (map[i] as usize) << common_log;
+    }
     let m = 1usize << common_log;
     let mut tabs = vec![0u32; k * m];
     let mut norm = [0u16; 256];
@@ -1562,13 +1566,12 @@ fn decode_ctx_tans4_body(src: &[u8], expected_len: usize, out: &mut [u8]) -> Res
     let (q1, q2, q3) = (q, 2 * q, 3 * q);
     macro_rules! cstep_nr {
         ($st:ident, $pv:ident, $r:ident, $dst:expr) => {{
-            let c = map[$pv] as usize;
-            // SAFETY: c < k and $st < m => (c << common_log) + $st < k * m.
-            let e = unsafe { *tptr.add((c << common_log) + $st) };
+            // SAFETY: `map_off[$pv] == c * m` with `c < k` and `$st < m`.
+            let e = unsafe { *tptr.add(*map_off.get_unchecked($pv) + $st) };
             let nb = (e >> 8) & 0xFF;
             $st = (e >> 16) as usize + $r.read_fast(nb) as usize;
             let sym = e as u8;
-            // SAFETY: $dst < expected_len <= out.len().
+            // SAFETY: `$dst < expected_len <= out.len()`.
             unsafe { *op.add($dst) = sym };
             $pv = sym as usize;
         }};
@@ -1625,6 +1628,14 @@ fn decode_ctx2_tans4_body(src: &[u8], expected_len: usize, out: &mut [u8]) -> Re
     }
     let map1 = read_ctx_map(src, &mut pos, k1)?;
     let pmap = read_rle_map5(src, &mut pos, k1 * 8, k)?;
+    let mut map1_sh = [0usize; 256];
+    for i in 0..256 {
+        map1_sh[i] = (map1[i] as usize) << 3;
+    }
+    let mut pmap_off = [0usize; 128];
+    for (i, &c) in pmap.iter().enumerate() {
+        pmap_off[i] = (c as usize) << common_log;
+    }
     let m = 1usize << common_log;
     let mut tabs = vec![0u32; k * m];
     let mut norm = [0u16; 256];
@@ -1692,16 +1703,17 @@ fn decode_ctx2_tans4_body(src: &[u8], expected_len: usize, out: &mut [u8]) -> Re
 
     let common = n0.min(n1).min(n2).min(n3);
     let tptr = tabs.as_ptr();
-    let pm_ptr = pmap.as_ptr();
+    let pm_ptr = pmap_off.as_ptr();
+    let m1_ptr = map1_sh.as_ptr();
+    let lx_ptr = LEX8_MAP.as_ptr();
     let op = out.as_mut_ptr();
     let (q1, q2, q3) = (q, 2 * q, 3 * q);
     macro_rules! c2step_nr {
         ($st:ident, $p1:ident, $p2:ident, $r:ident, $dst:expr) => {{
-            let r = ((map1[$p1] as usize) << 3) | (LEX8_MAP[$p2] as usize);
-            // SAFETY: `map1[$p1] < k1` and `LEX8_MAP[$p2] < 8` => `r < k1 * 8 == pmap.len()`;
-            // `pmap[r] < k` (validated in `read_rle_map5`) and `$st < m` => `(c << common_log) + $st < k * m`.
-            let c = unsafe { *pm_ptr.add(r) } as usize;
-            let e = unsafe { *tptr.add((c << common_log) + $st) };
+            // SAFETY: `map1_sh[$p1] == (c1 << 3)` with `c1 < k1`, `LEX8_MAP[$p2] < 8`, so
+            // `r < k1 * 8 <= 128`; `pmap_off[r] == c * m` with `c < k` and `$st < m`.
+            let r = unsafe { *m1_ptr.add($p1) | (*lx_ptr.add($p2) as usize) };
+            let e = unsafe { *tptr.add(*pm_ptr.add(r) + $st) };
             let nb = (e >> 8) & 0xFF;
             $st = (e >> 16) as usize + $r.read_fast(nb) as usize;
             let sym = e as u8;

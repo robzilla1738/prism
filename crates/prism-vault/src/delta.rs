@@ -37,7 +37,8 @@ pub(crate) const MAX_DELTA_DEPTH: usize = 8;
 const BLOCK: usize = 16;
 const INDEX_STRIDE: usize = 4;
 const MIN_MATCH: usize = 20;
-const HASH_BITS: u32 = 18;
+const MIN_HASH_BITS: u32 = 10;
+const MAX_HASH_BITS: u32 = 16;
 
 /// Parse a pack path of the form `deltas/<target_hex>.<base_hex>`.
 pub(crate) fn parse_delta_path(pack_path: &str) -> Option<([u8; 32], [u8; 32])> {
@@ -85,8 +86,8 @@ fn block_hash32(b: &[u8]) -> u32 {
 }
 
 #[inline]
-fn block_hash(b: &[u8]) -> u32 {
-    block_hash32(b) & ((1 << HASH_BITS) - 1)
+fn block_hash(b: &[u8], mask: u32) -> u32 {
+    block_hash32(b) & mask
 }
 
 /// Encode `target` as a delta against `base`. Returns the full blob
@@ -98,12 +99,17 @@ pub(crate) fn encode_delta(base: &[u8], base_sha: &[u8; 32], target: &[u8]) -> V
     write_varint(base.len() as u64, &mut out);
     write_varint(target.len() as u64, &mut out);
 
-    // Hash table: block hash -> last base position (indexed every INDEX_STRIDE).
-    let mut table: Vec<u32> = vec![u32::MAX; 1 << HASH_BITS];
+    // Dynamic table sizing avoids zeroing a 1 MiB array for small/medium chunks.
+    let needed = (base.len() / 2).max(1 << MIN_HASH_BITS);
+    let table_len = needed
+        .next_power_of_two()
+        .clamp(1 << MIN_HASH_BITS, 1 << MAX_HASH_BITS);
+    let mask = (table_len - 1) as u32;
+    let mut table: Vec<u32> = vec![u32::MAX; table_len];
     if base.len() >= BLOCK {
         let mut i = 0;
         while i + BLOCK <= base.len() {
-            let slot = &mut table[block_hash(&base[i..]) as usize];
+            let slot = &mut table[block_hash(&base[i..], mask) as usize];
             if *slot == u32::MAX {
                 *slot = i as u32;
             }
@@ -130,7 +136,7 @@ pub(crate) fn encode_delta(base: &[u8], base_sha: &[u8; 32], target: &[u8]) -> V
             .filter(|&c| c + BLOCK <= base.len() && base[c..c + BLOCK] == target[pos..pos + BLOCK]);
         let cand = match aligned {
             Some(c) => c as u32,
-            None => table[block_hash(&target[pos..]) as usize],
+            None => table[block_hash(&target[pos..], mask) as usize],
         };
         if cand != u32::MAX {
             let c = cand as usize;

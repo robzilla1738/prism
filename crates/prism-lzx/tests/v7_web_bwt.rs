@@ -1,3 +1,5 @@
+#[path = "../src/v7/grammar.rs"]
+mod grammar;
 #[path = "../src/v7/bwt_cm.rs"]
 mod bwt_cm;
 #[path = "../src/v7/text_v2.rs"]
@@ -238,20 +240,67 @@ fn bwt_cm_edges_and_multiblock() {
 }
 
 #[test]
+fn grammar_utf8_and_repair_adversarial() {
+    // Valid UTF-8 multilingual text roundtrips through MODE_UTF8_CP and bwt_cm::probe accepts it.
+    let multi = "Привет мир! 日本語のテスト。中文测试。Ελληνικό κείμενο. مرحبا بالعالم.\n".repeat(250);
+    assert!(grammar::is_utf8_text(multi.as_bytes()));
+    assert!(bwt_cm::probe(multi.as_bytes()));
+    let (tr, meta) = grammar::utf8_cp_forward(multi.as_bytes()).expect("utf8_cp shrinks multilingual");
+    assert_eq!(grammar::utf8_cp_inverse(&tr, &meta, multi.len()).unwrap(), multi.as_bytes());
+    let packed = bwt_cm::compress(multi.as_bytes(), 9).unwrap();
+    assert_eq!(bwt_cm::decompress(&packed, multi.len()).unwrap(), multi.as_bytes());
+    assert_eq!(bwt_cm::decompress_mt(&packed, multi.len(), 4).unwrap(), multi.as_bytes());
+
+    // Malformed UTF-8 meta checks: surrogate, invalid lead, trailing bytes, unassigned code, trunc escape/pair.
+    assert!(grammar::inverse(&[], &[], 0).is_err());
+    assert!(grammar::inverse(&[], &[99], 0).is_err());
+    assert!(grammar::inverse(&[], &[grammar::MODE_UTF8_CP, 49, 0], 0).is_err()); // n_lead > 48
+    assert!(grammar::inverse(&[], &[grammar::MODE_UTF8_CP, 0, 1, 0x80, 0xB0], 2).is_err()); // surrogate 0xD800
+    assert!(grammar::inverse(&[0xFF], &[grammar::MODE_UTF8_CP, 0, 1, 0x80, 0x02], 1).is_err()); // trunc escape
+    assert!(grammar::inverse(&[0xFE], &[grammar::MODE_UTF8_CP, 0, 1, 0x80, 0x02], 2).is_err()); // unassigned code
+    assert!(grammar::inverse(&[0xFE], &[grammar::MODE_UTF8_CP, 1, 0, 1, 0x80, 0x02], 2).is_err()); // trunc pair
+
+    // Hierarchical Re-Pair roundtrip + adversarial rule rejection.
+    let rep_in = b"{\"description\":\"application/json schema property\",\"type\":\"string\"}\n".repeat(700);
+    let (rtr, rmeta) = grammar::repair_forward(&rep_in, 64).expect("repair shrinks repetitive json");
+    assert!(rtr.len() < rep_in.len());
+    assert_eq!(grammar::repair_inverse(&rtr, &rmeta, rep_in.len()).unwrap(), rep_in);
+    assert!(grammar::repair_inverse(&[], &[grammar::MODE_REPAIR, 0], 0).is_err()); // 0 rules
+    assert!(grammar::repair_inverse(&[], &[grammar::MODE_REPAIR, 1, 0x80, 0x80, b'a'], 2).is_err()); // self-cycle
+    assert!(grammar::repair_inverse(&[], &[grammar::MODE_REPAIR, 2, 0x80, 0x80, b'a', b'a', b'b', b'b'], 4).is_err()); // dup code
+    assert!(grammar::repair_inverse(&[0x80], &[grammar::MODE_REPAIR, 1, 0x80, b'a', b'b'], 1).is_err()); // overrun
+    // Chain exceeding MAX_RULE_LEN (64): 2->4->8->16->32->64->128.
+    let mut bomb = vec![grammar::MODE_REPAIR, 7];
+    bomb.extend_from_slice(&[200, 201, 202, 203, 204, 205, 206]);
+    bomb.extend_from_slice(&[b'a', 200, 201, 202, 203, 204, 205]);
+    bomb.extend_from_slice(&[b'a', 200, 201, 202, 203, 204, 205]);
+    assert!(grammar::repair_inverse(&[206], &bomb, 128).is_err());
+}
+
+#[test]
 fn bwt_cm_adversarial_and_fuzz_5000() {
     assert!(bwt_cm::decompress(&[], 10).is_err());
-    assert!(bwt_cm::decompress(&[1, 1], 10).is_err()); // old v1 rejected
-    assert!(bwt_cm::decompress(&[2, 1], 10).is_err()); // old v2 rejected
-    assert!(bwt_cm::decompress(&[3, 1], 10).is_err()); // old v3 rejected
-    assert!(bwt_cm::decompress(&[5, 1], 10).is_err()); // bad version
-    assert!(bwt_cm::decompress(&[4, 0x81, 0x00], 10).is_err()); // non-canonical varint
-    assert!(bwt_cm::decompress(&[4, 0], 10).is_err()); // 0 blocks
-    assert!(bwt_cm::decompress(&[4, 1, 0x80], 10).is_err()); // unknown flag
-    assert!(bwt_cm::decompress(&[4, 1, 0, 0x80, 0x80, 0x80, 0x04], 100_000_000).is_err()); // OOM bomb
-    assert!(bwt_cm::decompress(&[4, 1, 0, 10, 1, 2, 3], 10).is_err()); // truncated raw
+    assert!(bwt_cm::decompress(&[1, 0, 1], 10).is_err()); // old v1 rejected
+    assert!(bwt_cm::decompress(&[2, 0, 1], 10).is_err()); // old v2 rejected
+    assert!(bwt_cm::decompress(&[3, 0, 1], 10).is_err()); // old v3 rejected
+    assert!(bwt_cm::decompress(&[4, 0, 1], 10).is_err()); // old v4 rejected
+    assert!(bwt_cm::decompress(&[6, 0, 1], 10).is_err()); // bad version
+    assert!(bwt_cm::decompress(&[5, 3, 1], 10).is_err()); // bad wrap mode
+    assert!(bwt_cm::decompress(&[5, 0, 0x81, 0x00], 10).is_err()); // non-canonical varint
+    assert!(bwt_cm::decompress(&[5, 0, 0], 10).is_err()); // 0 blocks
+    assert!(bwt_cm::decompress(&[5, 0, 1, 0x80], 10).is_err()); // unknown flag
+    assert!(bwt_cm::decompress(&[5, 0, 1, 0, 0x80, 0x80, 0x80, 0x04], 100_000_000).is_err()); // OOM bomb
+    assert!(bwt_cm::decompress(&[5, 0, 1, 0, 10, 1, 2, 3], 10).is_err()); // truncated raw
+    // BLK_LZRC malformed checks: FLAG_LZP set, raw_len=0, bad RC header, truncated RC, 4 MiB bomb.
+    assert!(bwt_cm::decompress(&[5, 0, 1, 0x0C, 10, 5, 0, 0, 0, 0, 0], 10).is_err());
+    assert!(bwt_cm::decompress(&[5, 0, 1, 4, 0, 5, 0, 0, 0, 0, 0], 0).is_err());
+    assert!(bwt_cm::decompress(&[5, 0, 1, 4, 10, 5, 1, 0, 0, 0, 0], 10).is_err());
+    let t_lz = Instant::now();
+    assert!(bwt_cm::decompress(&[5, 0, 1, 4, 0x80, 0x80, 0x80, 0x02, 5, 0, 0, 0, 0, 0], bwt_cm::MAX_BLOCK_SIZE).is_err());
+    assert!(t_lz.elapsed().as_millis() < 50, "truncated 4 MiB BLK_LZRC took {:?}", t_lz.elapsed());
 
     // Crafted 4 MiB BLK_BWT_EMA payload with 5-byte range stream must reject immediately (no 4 MiB spin/alloc).
-    let mut dos = vec![4u8, 1, 2, 0x80, 0x80, 0x80, 0x02]; // version=4, nblocks=1, BLK_BWT_EMA, raw_len=4MiB
+    let mut dos = vec![5u8, 0, 1, 2, 0x80, 0x80, 0x80, 0x02]; // version=5, wrap=0, nblocks=1, BLK_BWT_EMA, raw_len=4MiB
     dos.push(1); // pid=1
     dos.extend_from_slice(&[0u8; 31]); // 31 checkpoints for >= 64 KiB
     let mut present = [0u8; 32];
@@ -269,7 +318,7 @@ fn bwt_cm_adversarial_and_fuzz_5000() {
 
     // Crafted 4 MiB BLK_BWT_RANS payloads: truncated stream, bad nt, empty mask, bad off norm sum, bad init_st, n_toks > raw_len.
     let rans_wrap = |body: &[u8]| {
-        let mut p = vec![4u8, 1, 3, 0x80, 0x80, 0x80, 0x02, 1];
+        let mut p = vec![5u8, 0, 1, 3, 0x80, 0x80, 0x80, 0x02, 1];
         p.extend_from_slice(&[0u8; 31]);
         let mut pres = [0u8; 32];
         pres[0] = 0x03;

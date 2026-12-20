@@ -13,3 +13,4 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 prism-isa = { path = "../prism-isa" }
 prism-vm = { path = "../prism-vm" }
 prism-archive = { path = "../prism-archive" }
+prism-lzx = { path = "../prism-lzx" }

@@ -19,11 +19,11 @@ The CLI reports `prism 1.1.0 (PZM v1)`. This is the software version and archive
 | Goal | Command | Output |
 |---|---|---|
 | Preserve files, names and metadata | `prism pack` | A `.pzm` archive for `verify`, `cat`, `unpack` or `export` |
-| Compress one byte stream or a pipe | `prism compress` | A block-based `.pzs` stream with CRC32 |
-| Try a specialized encoder | `prism compress` with one of `--lzx`, `--text`, `--table`, `--raster` | An experimental whole-file `.pzs` frame without a content checksum |
-| Retain revisions | `prism vault` | A local snapshot store with standalone archive export |
+| Compress one byte stream or a pipe | `prism compress` | `PZS\x01` (default, CRC32) or **`PZS\x07` (`--v7` fast / `--ultra` dense, CRC32C)** |
+| Try a legacy specialized encoder | `prism compress` with `--lzx`, `--text`, `--table`, `--raster` | Experimental PZS v3–v6 whole-file frame without a content checksum |
+| Retain revisions | `prism vault` | A local snapshot store (`PV7P\x01` solid v7 packs + `PVSC\x01` stat-cache) with standalone archive export |
 
-The [stream guide](docs/STREAMS.md) covers input limits, decoder compatibility, fallback behavior and examples. Experimental flags leave the default stream and archive modes unchanged.
+See [`docs/FORMAT-SPEC.md`](docs/FORMAT-SPEC.md) for the `PZS\x07` wire format and the [stream guide](docs/STREAMS.md) for `PZS\x01` limits and examples. Prism is currently rated **Breakthrough Level 1 — Competitive** ([`docs/BREAKTHROUGHS.md`](docs/BREAKTHROUGHS.md)); it does **not** yet claim general-purpose superiority over Zstandard or Brotli.
 
 ## Try it
 
@@ -49,25 +49,26 @@ See `target/release/prism --help` for profiles and commands. The Rust workspace 
 external crates. The [contribution guide](CONTRIBUTING.md) explains how to
 run the full Rust, JavaScript, WASM, C, and Python checks.
 
-- [Format specification](SPEC.md), [conformance vectors](docs/conformance-vectors.json), and [synthetic demo fixtures](samples/README.md)
-- [Vault](crates/prism-vault/README.md), [C/Python embedding](crates/prism-ffi/README.md), and [web/JS decoder](web/README.md)
-- [Security and private reporting](SECURITY.md), [roadmap](ROADMAP.md), and [release checklist](docs/RELEASING.md)
+- [Moonshot directive](docs/MOONSHOT.md), [architecture](docs/ARCHITECTURE.md), [format specs & `PZS\x07`](docs/FORMAT-SPEC.md), [conformance vectors](docs/conformance-vectors.json)
+- [Benchmarks](docs/BENCHMARKS.md), [reproducibility](docs/REPRODUCIBILITY.md), [competitors](docs/COMPETITORS.md), [research journal](docs/RESEARCH-JOURNAL.md), [whitepaper](docs/RESEARCH-WHITEPAPER.md)
+- [Breakthrough rating](docs/BREAKTHROUGHS.md), [known limitations](docs/KNOWN-LIMITATIONS.md), [failed experiments](docs/FAILED-EXPERIMENTS.md)
+- [Vault](crates/prism-vault/README.md), [C/Python embedding](crates/prism-ffi/README.md), [web/JS decoder](web/README.md)
+- [Security and `unsafe` audit](SECURITY.md), [roadmap](ROADMAP.md), [release checklist](docs/RELEASING.md)
 
 Prism is licensed under [Apache License 2.0](LICENSE).
 
 ## What the benchmarks show
 
-The [benchmark index](lab/README.md) separates archive size, stream throughput and revision storage. These workloads measure different things. A smaller revision history says little about the speed of compressing a single file.
+See [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) and the audited [`frontier_baseline.md`](lab/realworld/v7_bench/evidence/phase8/frontier_baseline.md) for complete raw-CSV-backed results (including excl-largest, excl-category, tail percentiles, and worst-10 regressions). Key verified figures as of `42b1bf8` (`phase7-checkpoint` `bcc4d33` + hotfixes `effd225`, `f188785`):
 
 | Workload | Measured result | Evidence |
 |---|---|---|
-| 24 tables against Zstandard 3 | Prism Table produced smaller files on all 24. It also encoded and decoded faster on 6 on Apple M5 Max and 5 on Linux x86-64. Only NOAA tide predictions won on both speeds. | [Protocol and results](lab/realworld/speed/METHOD.md) |
-| 18 tables against Brotli 11 and Zstandard 19 and 22 | Eight met both 10× thresholds against all three. Five were observed rainfall exports sharing one schema and three were predictions. The threshold covers bytes and encoding time. | [Results and column control](lab/realworld/production/README.md) |
-| Five raw images and three fallback controls | Raster produced smaller output than Zstandard 3 on seven of eight files. Zstandard 3 encoded all eight faster. | [Files and measurements](lab/realworld/nontable/SOURCES.md) |
-| Web assets | Prism Text used 0.96% fewer total bytes than Brotli 11 on the development set and 1.82% more on the holdout. | [Per-file results](lab/realworld/text/README.md) |
-| Default streams, JPEG, PDF and Vault | The earlier format study includes default stream losses on Silesia, byte-exact image reconstruction and revision storage comparisons. | [Format 1.2 measurements](lab/RESULTS-1.2.md) |
+| **Frozen `holdout-v2` (124 real files, `1.284 GiB`, 17 categories)** | `v7:auto`: **`-1.04%`** vs `zstd:3` (`53/124` smaller, **`0/124` strict joint**; `1` pre-fix failure `owid_co2_data.csv` preserved & fixed in `effd225`). `v7:ultra` (`99` `<= 8 MiB`): **`-3.09%`** vs `br:11` (`5.56×` faster enc, `15/99` j, `-0.63%` ex-audio) and **`-9.05%`** vs `zstd:22` (`73/99` smaller). `v7:l8`: `-1.97%` vs `br:11` (**`+0.82%` ex-audio**). | [`scorecard.md`](lab/realworld/v7_bench/evidence/phase7/holdout_v2/scorecard.md) |
+| **Cross-arch CI (Intel Xeon 8573C / AMD EPYC 9V74 / ARM Neoverse-N2)** | **`310/310`** `v7:*` pairs bit-exact identical; **`276/276`** CLI fresh-process SHA-256 passes; `tables_ctrl` `98.11×` (`v7:auto` vs `zstd:3` `5.65–5.74×`); `holdout-v1` `v7:ultra` `-3.65%` vs `br:11` (`6.1–6.4×` faster enc). *Project-run GitHub CI, not third-party replication.* | [`cross_arch/README.md`](lab/realworld/v7_bench/evidence/phase7/cross_arch/README.md) |
+| **`silesia.raw` MT decode (211.94 MB dev)** | `v7:auto -T8`: `65,138,821 B` (`-1.07 MB` vs `zstd:3 -T8`) @ **`5,748.90 MB/s` (`3.23×` vs `zstd:3 -T8` `1,780.01`)**. | [`EXP-006`](docs/RESEARCH-JOURNAL.md) |
+| **`prism-vault` (15 real commits, `51.02 MB` logical, dev)** | `--ultra` `PV7P\x01` packs: **`-18.7%` vs `git gc`** (`1.34` vs `1.65 MB`); `--v7` + stat-cache restores `7.3×` faster than `tar+zstd -3` (`15/15` verified). | [`EXP-006`](docs/RESEARCH-JOURNAL.md) |
 
-The results support specialized use cases. They do not establish a general replacement for Brotli or Zstandard. The [roadmap](ROADMAP.md) identifies the open performance and adoption questions.
+Reproduce across Intel/AMD/ARM with `bash lab/realworld/v7_bench/reproduce_anywhere.sh` ([`docs/REPRODUCIBILITY.md`](docs/REPRODUCIBILITY.md)). Legacy PZS v3–v6 results remain archived in [`lab/README.md`](lab/README.md).
 
 ## Experimental streams
 

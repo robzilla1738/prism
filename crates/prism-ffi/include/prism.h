@@ -223,6 +223,99 @@ int32_t prism_pack_path(
  */
 void prism_buf_free(PrismBuffer *buf);
 
+/* ===========================================================================
+ * Single-Stream PZS v7 Stable C ABI (PRISM_V7_ABI_VERSION == 1)
+ * =========================================================================== */
+
+#define PRISM_V7_ABI_VERSION 1
+
+/* Opaque streaming encoder/decoder handles for PZS v7 frames. */
+typedef struct PrismV7Encoder PrismV7Encoder;
+typedef struct PrismV7Decoder PrismV7Decoder;
+
+/* Static NUL-terminated UTF-8 format version ("7.0.0"). Do NOT free. */
+const char *prism_v7_version(void);
+
+/* Numeric ABI revision for prism_v7_* symbols (currently PRISM_V7_ABI_VERSION). */
+uint32_t prism_v7_abi_version(void);
+
+/* Safe upper bound in bytes for compressing `input_len` bytes via prism_v7_compress(). */
+size_t prism_v7_compress_bound(size_t input_len);
+
+/*
+ * Read the declared uncompressed size from a PZS v7 frame header into *out_len.
+ * Returns PRISM_OK if present, PRISM_ERR_NOT_FOUND for unknown-size streaming
+ * frames, or PRISM_ERR_CORRUPT on invalid headers.
+ */
+int32_t prism_v7_decompress_bound(
+    const uint8_t *input,
+    size_t input_len,
+    size_t *out_len
+);
+
+/*
+ * Compress [input, input + input_len) at `level` (1..=22) into [out, out + out_cap).
+ * Writes the encoded byte count to *out_len on PRISM_OK; returns PRISM_ERR_LIMIT
+ * if out_cap is too small.
+ */
+int32_t prism_v7_compress(
+    const uint8_t *input,
+    size_t input_len,
+    uint32_t level,
+    uint8_t *out,
+    size_t out_cap,
+    size_t *out_len
+);
+
+/*
+ * Decompress a PZS v7 frame [input, input + input_len) into [out, out + out_cap).
+ * Strictly bounds output to out_cap and verifies the embedded CRC32C footer.
+ */
+int32_t prism_v7_decompress(
+    const uint8_t *input,
+    size_t input_len,
+    uint8_t *out,
+    size_t out_cap,
+    size_t *out_len
+);
+
+/* Create a streaming PZS v7 encoder for `level` (1..=22). */
+int32_t prism_v7_encoder_new(uint32_t level, PrismV7Encoder **out_handle);
+
+/* Push input bytes; any emitted compressed bytes go to *out_buf (free via prism_buf_free). */
+int32_t prism_v7_encoder_push(
+    PrismV7Encoder *handle,
+    const uint8_t *data,
+    size_t len,
+    PrismBuffer *out_buf
+);
+
+/* Flush buffered input and emit the final block + CRC32C footer into *out_buf. */
+int32_t prism_v7_encoder_finish(PrismV7Encoder *handle, PrismBuffer *out_buf);
+
+/* Free a streaming encoder handle. Passing NULL is a safe no-op. */
+void prism_v7_encoder_free(PrismV7Encoder *handle);
+
+/*
+ * Create a streaming PZS v7 decoder accepting arbitrarily chunked input.
+ * Passing max_output == 0 selects the default 1 GiB limit.
+ */
+int32_t prism_v7_decoder_new(size_t max_output, PrismV7Decoder **out_handle);
+
+/* Push compressed bytes; any decoded output goes to *out_buf (free via prism_buf_free). */
+int32_t prism_v7_decoder_push(
+    PrismV7Decoder *handle,
+    const uint8_t *data,
+    size_t len,
+    PrismBuffer *out_buf
+);
+
+/* Verify stream completion (last block + CRC32C, no trailing bytes). */
+int32_t prism_v7_decoder_finish(PrismV7Decoder *handle, PrismBuffer *out_buf);
+
+/* Free a streaming decoder handle. Passing NULL is a safe no-op. */
+void prism_v7_decoder_free(PrismV7Decoder *handle);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

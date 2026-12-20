@@ -146,6 +146,7 @@ const HUFF_SEQ_LUT: usize = 1 << HUFF_SEQ_MAX_BITS;
 const HUFF_FLAG_AL: u8 = 0x01;
 const HUFF_FLAG_PF: u8 = 0x02;
 const HUFF_FLAG_ILP2: u8 = 0x04;
+const HUFF_FLAG_SEP_AL: u8 = 0x08;
 const ALIGN_BITS: u32 = 4;
 const AL_ALPHA: usize = 1 << ALIGN_BITS;
 
@@ -447,6 +448,142 @@ fn huff_o0_est_bits(h: &[u32; 256], n: usize) -> usize {
     estimate_o0_bytes(h, n) * 8
 }
 
+/// Returns `(best_stride, e0, best_e)` over a 2 KiB sample when a stride (`1`, `2`, `4`) beats raw O0 by >= 5%.
+fn probe_delta_stride_stats(raw: &[u8]) -> (u8, usize, usize) {
+    let n = raw.len();
+    if n < 4096 {
+        return (0, 0, 0);
+    }
+    let w = 1024usize;
+    let s1 = &raw[..w];
+    let s2 = &raw[n / 2..n / 2 + w];
+    let mut h0 = [0u32; 256];
+    for seg in [s1, s2] {
+        for &b in seg {
+            h0[b as usize] += 1;
+        }
+    }
+    let e0 = estimate_o0_bytes(&h0, w * 2);
+    if e0 < w {
+        return (0, e0, e0);
+    }
+    let mut best_s = 0u8;
+    let mut best_e = e0;
+    for st in [1usize, 2, 4] {
+        let mut hs = [0u32; 256];
+        for seg in [s1, s2] {
+            for i in st..seg.len() {
+                hs[seg[i].wrapping_sub(seg[i - st]) as usize] += 1;
+            }
+        }
+        let e = estimate_o0_bytes(&hs, (w - st) * 2);
+        if e + (w * 2) / 20 < e0 && e < best_e {
+            best_e = e;
+            best_s = st as u8;
+        }
+    }
+    (best_s, e0, best_e)
+}
+
+#[inline]
+fn probe_delta_stride(raw: &[u8]) -> u8 {
+    probe_delta_stride_stats(raw).0
+}
+
+#[inline]
+fn encode_delta_stride(raw: &[u8], stride: usize, dst: &mut [u8]) {
+    let n = raw.len();
+    let s = stride.min(n);
+    dst[..s].copy_from_slice(&raw[..s]);
+    if s < n {
+        // Auto-vectorizable branchless `raw[i] - raw[i - s]`.
+        for i in s..n {
+            dst[i] = raw[i].wrapping_sub(raw[i - s]);
+        }
+    }
+}
+
+#[inline]
+fn decode_delta_stride_into(src: &[u8], stride: u8, out: &mut Vec<u8>) {
+    let n = src.len();
+    out.reserve(n);
+    let base = out.len();
+    // SAFETY: `out.reserve(n)` guarantees `n` writable bytes at `dst`; loop writes every byte `0..n`.
+    unsafe {
+        let dst = out.as_mut_ptr().add(base);
+        match stride {
+            1 => {
+                #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+                {
+                    use core::arch::aarch64::{vaddq_u8, vdupq_n_u8, vextq_u8, vgetq_lane_u8, vld1q_u8, vst1q_u8};
+                    let z = vdupq_n_u8(0);
+                    let mut carry = vdupq_n_u8(0);
+                    let sp = src.as_ptr();
+                    let mut i = 0usize;
+                    while i + 16 <= n {
+                        let mut x = vld1q_u8(sp.add(i));
+                        x = vaddq_u8(x, vextq_u8::<15>(z, x));
+                        x = vaddq_u8(x, vextq_u8::<14>(z, x));
+                        x = vaddq_u8(x, vextq_u8::<12>(z, x));
+                        x = vaddq_u8(x, vextq_u8::<8>(z, x));
+                        x = vaddq_u8(x, carry);
+                        vst1q_u8(dst.add(i), x);
+                        carry = vdupq_n_u8(vgetq_lane_u8::<15>(x));
+                        i += 16;
+                    }
+                    let mut a = vgetq_lane_u8::<0>(carry);
+                    while i < n {
+                        a = a.wrapping_add(*sp.add(i));
+                        *dst.add(i) = a;
+                        i += 1;
+                    }
+                }
+                #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+                {
+                    let mut a = 0u8;
+                    for (i, &b) in src.iter().enumerate() {
+                        a = a.wrapping_add(b);
+                        *dst.add(i) = a;
+                    }
+                }
+            }
+            2 => {
+                let (mut a0, mut a1) = (0u8, 0u8);
+                let mut i = 0usize;
+                while i + 2 <= n {
+                    a0 = a0.wrapping_add(*src.get_unchecked(i));
+                    a1 = a1.wrapping_add(*src.get_unchecked(i + 1));
+                    *dst.add(i) = a0;
+                    *dst.add(i + 1) = a1;
+                    i += 2;
+                }
+                if i < n {
+                    *dst.add(i) = a0.wrapping_add(*src.get_unchecked(i));
+                }
+            }
+            _ => {
+                let (mut a0, mut a1, mut a2, mut a3) = (0u8, 0u8, 0u8, 0u8);
+                let mut i = 0usize;
+                while i + 4 <= n {
+                    a0 = a0.wrapping_add(*src.get_unchecked(i));
+                    a1 = a1.wrapping_add(*src.get_unchecked(i + 1));
+                    a2 = a2.wrapping_add(*src.get_unchecked(i + 2));
+                    a3 = a3.wrapping_add(*src.get_unchecked(i + 3));
+                    *dst.add(i) = a0;
+                    *dst.add(i + 1) = a1;
+                    *dst.add(i + 2) = a2;
+                    *dst.add(i + 3) = a3;
+                    i += 4;
+                }
+                if i < n { a0 = a0.wrapping_add(*src.get_unchecked(i)); *dst.add(i) = a0; i += 1; }
+                if i < n { a1 = a1.wrapping_add(*src.get_unchecked(i)); *dst.add(i) = a1; i += 1; }
+                if i < n { *dst.add(i) = a2.wrapping_add(*src.get_unchecked(i)); }
+            }
+        }
+        out.set_len(base + n);
+    }
+}
+
 // Compact 4-byte sequence token: `cmd | (llc << 8) | (mlc << 16) | (ofc << 24)`.
 // Extra bits are emitted directly forward into `sext` during the same pass!
 
@@ -514,13 +651,11 @@ fn pack_of_entry(ofc: u8, nb: u8, next_base: u16, of_base: &[(u32, u8)]) -> u64 
 //  23..28  of_eb (5b, 0..25)
 //  28..53  of_v (25b)
 //  53      ll_esc flag (1b -> pops from `a0_esc` / `a1_esc`)
-//  54      ml_esc flag (1b -> pops `Ml` entry from `cb_items`)
+//  54      ml_esc flag (1b -> pops `Ml` entry from `ml_esc`)
 //  55..58  lleb (3b, 0..5)
 //  58..60  mleb (2b, 0..3)
 const TOK_LL_ESC: u64 = 1u64 << 53;
 const TOK_ML_ESC: u64 = 1u64 << 54;
-// Packed `cb_items` (`u64`): bit 63 == 1 => `Al(val & 15)`; bit 63 == 0 => `Ml { mlc: val & 0xFF, eb_v: val >> 8 }`.
-const CB_IS_AL: u64 = 1u64 << 63;
 
 // Pre-shifted `FastTok8` literal-length and match-length bitfields.
 const LL_TOK: [u64; 64] = {
@@ -571,7 +706,7 @@ struct FastPacker<'a> {
     toks1: &'a mut Vec<u64>,
     a0_esc: &'a mut Vec<u64>,
     a1_esc: &'a mut Vec<u64>,
-    cb_items: &'a mut Vec<u64>,
+    ml_esc: &'a mut Vec<u64>,
     hcmd: [u32; CMD_ALPHA],
     hll: [u32; LL_ALPHA],
     hml: [u32; ML_ALPHA],
@@ -597,7 +732,7 @@ impl<'a> FastPacker<'a> {
         self.toks1.reserve(half);
         self.a0_esc.reserve(half);
         self.a1_esc.reserve(half);
-        self.cb_items.reserve(n * 2 + 2);
+        self.ml_esc.reserve(n + 2);
         let (mut r0, mut r1, mut r2) = (self.r0, self.r1, self.r2);
         let mut pos = self.pos;
         let mut sn = self.sn;
@@ -607,7 +742,7 @@ impl<'a> FastPacker<'a> {
         let mut nseq = self.nseq;
 
         // SAFETY: `reserve(n / 2 + 2)` on `toks0/toks1/a0_esc/a1_esc` covers at most `ceil(n / 2)`
-        // writes per lane; `reserve(n * 2 + 2)` on `cb_items` covers at most 1 `Ml` + 1 `Al` per seq.
+        // writes per lane; `reserve(n + 2)` on `ml_esc` covers at most 1 `Ml` escape per seq.
         // `LL_TOK`/`ML_TOK` bounds are checked (`< 64` / `< 29`), `tok & 0xFF < 256 == hcmd.len()`,
         // `ofc <= 54 < 72 == hof.len()` (encoder clamps `window <= 32 MiB`), and `a < 16 == hal.len()`.
         unsafe {
@@ -615,12 +750,12 @@ impl<'a> FastPacker<'a> {
             let t1_base = self.toks1.as_mut_ptr();
             let e0_base = self.a0_esc.as_mut_ptr();
             let e1_base = self.a1_esc.as_mut_ptr();
-            let cb_base = self.cb_items.as_mut_ptr();
+            let ml_base = self.ml_esc.as_mut_ptr();
             let mut p0 = t0_base.add(self.toks0.len());
             let mut p1 = t1_base.add(self.toks1.len());
             let mut e0 = e0_base.add(self.a0_esc.len());
             let mut e1 = e1_base.add(self.a1_esc.len());
-            let mut pc = cb_base.add(self.cb_items.len());
+            let mut pm = ml_base.add(self.ml_esc.len());
             let mut i = 0usize;
 
             macro_rules! pack_lane {
@@ -656,8 +791,8 @@ impl<'a> FastPacker<'a> {
                     } else {
                         let (c, eb, v) = bucket_code(ml_u - MIN_MATCH, ML_DIRECT);
                         self.hml[c as usize] += 1;
-                        *pc = (c as u64) | ((((eb as u64) << 27) | v as u64) << 8);
-                        pc = pc.add(1);
+                        *pm = (c as u64) | ((((eb as u64) << 27) | v as u64) << 8);
+                        pm = pm.add(1);
                         (CMD_ESC as u64) | TOK_ML_ESC
                     };
                     *self.hcmd.get_unchecked_mut((tok & 0xFF) as usize) += 1;
@@ -689,8 +824,6 @@ impl<'a> FastPacker<'a> {
                             let a = (v & 15) as usize;
                             *self.hal.get_unchecked_mut(a) += 1;
                             al_tot += 1;
-                            *pc = CB_IS_AL | a as u64;
-                            pc = pc.add(1);
                         }
                         ((c + OF_REPS) as usize, eb as u64, v as u64)
                     };
@@ -718,7 +851,7 @@ impl<'a> FastPacker<'a> {
             self.toks1.set_len(p1.offset_from(t1_base) as usize);
             self.a0_esc.set_len(e0.offset_from(e0_base) as usize);
             self.a1_esc.set_len(e1.offset_from(e1_base) as usize);
-            self.cb_items.set_len(pc.offset_from(cb_base) as usize);
+            self.ml_esc.set_len(pm.offset_from(ml_base) as usize);
         }
         self.r0 = r0;
         self.r1 = r1;
@@ -763,7 +896,7 @@ impl<'a> FastPacker<'a> {
         } else {
             let (c, eb, v) = bucket_code(ml_u - MIN_MATCH, ML_DIRECT);
             self.hml[c as usize] += 1;
-            self.cb_items.push((c as u64) | ((((eb as u64) << 27) | v as u64) << 8));
+            self.ml_esc.push((c as u64) | ((((eb as u64) << 27) | v as u64) << 8));
             (CMD_ESC as u64) | TOK_ML_ESC
         };
         self.hcmd[(tok & 0xFF) as usize] += 1;
@@ -796,7 +929,6 @@ impl<'a> FastPacker<'a> {
                 let a = (v & 15) as usize;
                 self.hal[a] += 1;
                 self.al_tot += 1;
-                self.cb_items.push(CB_IS_AL | a as u64);
             }
             ((c + OF_REPS) as usize, eb as u64, v as u64)
         };
@@ -825,6 +957,8 @@ pub struct FastEncoder {
     tables: Option<DFast2Tables>,
     win_buf: Vec<u8>,
     stream_init: bool,
+    emitted_lz: bool,
+    after_barrier: bool,
     reps: [u32; 3],
     lits: Vec<u8>,
     subs: Vec<u8>,
@@ -833,7 +967,7 @@ pub struct FastEncoder {
     toks1: Vec<u64>,
     a0_esc: Vec<u64>,
     a1_esc: Vec<u64>,
-    cb_items: Vec<u64>,
+    ml_esc: Vec<u64>,
     entropy: EntropyScratch,
     rwa0: RawBitWriter,
     rwa1: RawBitWriter,
@@ -865,6 +999,8 @@ impl FastEncoder {
             tables: None,
             win_buf: Vec::new(),
             stream_init: false,
+            emitted_lz: false,
+            after_barrier: false,
             reps: [1, 4, 8],
             lits: Vec::new(),
             subs: Vec::new(),
@@ -873,7 +1009,7 @@ impl FastEncoder {
             toks1: Vec::new(),
             a0_esc: Vec::new(),
             a1_esc: Vec::new(),
-            cb_items: Vec::new(),
+            ml_esc: Vec::new(),
             entropy: EntropyScratch::default(),
             rwa0: RawBitWriter::new(0),
             rwa1: RawBitWriter::new(0),
@@ -932,6 +1068,33 @@ impl FastEncoder {
                 bs = be;
                 continue;
             }
+            if raw.len() >= 128 * 1024 {
+                let mut h = [0u32; 256];
+                let s = &raw[..4096];
+                byte_hist(s, &mut h);
+                if estimate_o0_bytes(&h, s.len()) * 100 >= s.len() * 99
+                    && super::match_finder::quick_match_permille(&raw[..16 * 1024]) < 10
+                    && probe_delta_stride(raw) == 0
+                {
+                    let mid = raw.len() / 2;
+                    let sm = &raw[mid..mid + 4096];
+                    let se = &raw[raw.len() - 4096..];
+                    byte_hist(sm, &mut h);
+                    let m_hi = estimate_o0_bytes(&h, sm.len()) * 100 >= sm.len() * 99
+                        && super::match_finder::quick_match_permille(&raw[mid..mid + 16 * 1024]) < 10;
+                    if m_hi {
+                        byte_hist(se, &mut h);
+                        if estimate_o0_bytes(&h, se.len()) * 100 >= se.len() * 99
+                            && super::match_finder::quick_match_permille(&raw[raw.len() - 16 * 1024..]) < 10
+                        {
+                            self.reset_prev_tables();
+                            write_raw_block(out, raw, last);
+                            bs = be;
+                            continue;
+                        }
+                    }
+                }
+            }
             block_body.clear();
             let saved_reps = self.reps;
             let saved_huff = self.prev_huff_lens;
@@ -952,6 +1115,8 @@ impl FastEncoder {
     pub fn reset_stream_history(&mut self) {
         let window = 1usize << self.opts.window_log;
         self.win_buf.clear();
+        self.emitted_lz = false;
+        self.after_barrier = true;
         self.prev_huff_lens = None;
         self.reset_prev_tables();
         if let Some(t) = self.tables.as_mut() {
@@ -979,15 +1144,30 @@ impl FastEncoder {
         self.tables.as_mut().unwrap().ensure_stream(be, window);
         let win_data = core::mem::take(&mut self.win_buf);
         let saved_reps = self.reps;
+        let saved_huff = self.prev_huff_lens;
+        // After a non-LZ barrier block, `V7Decoder` keeps prior bytes in `self.history` while our
+        // `win_buf` starts empty; disable `lmode = 5` (`sub_lits`) until `bs >= window` so `abs - r0`
+        // can never straddle the barrier boundary.
+        let allow_sub = !self.after_barrier || bs >= window;
         let mut body = Vec::with_capacity(chunk.len() + 64);
-        let ok = self.encode_block_stream(&win_data, bs, be, window, true, &mut body)
+        let ok = self.encode_block_stream(&win_data, bs, be, window, allow_sub, &mut body)
             && body.len() < chunk.len();
         self.win_buf = win_data;
         if ok {
+            self.emitted_lz = true;
+            if bs >= window {
+                self.after_barrier = false;
+            }
             write_block(out, TransformId::LzFast, last, &body);
         } else {
             self.reps = saved_reps;
-            self.reset_stream_history();
+            self.prev_huff_lens = saved_huff;
+            self.reset_prev_tables();
+            if !self.emitted_lz {
+                let keep_after_barrier = self.after_barrier;
+                self.reset_stream_history();
+                self.after_barrier = keep_after_barrier || bs == 0;
+            }
             write_raw_block(out, chunk, last);
         }
     }
@@ -1030,6 +1210,50 @@ impl FastEncoder {
         out: &mut Vec<u8>,
     ) -> bool {
         let raw_len = be - bs;
+        let saved_reps = self.reps;
+        // Fast pre-check: on byte-correlated blocks (raw 8/16/32-bit pixels/signals where delta
+        // slashes O0 entropy by >= 20%), skip DFast2 match finding and emit `lmode = 6` directly.
+        if raw_len >= 64 * 1024 {
+            let (ds, e0, best_e) = probe_delta_stride_stats(&data[bs..be]);
+            if ds != 0
+                && e0 >= 1024
+                && best_e * 100 < e0 * 80
+                && super::match_finder::quick_match_permille(&data[bs..bs + 16 * 1024]) < 60
+            {
+                if self.subs.len() < raw_len + 32 {
+                    self.subs.resize(raw_len + 32, 0);
+                }
+                encode_delta_stride(&data[bs..be], ds as usize, &mut self.subs[..raw_len]);
+                let mut h_d = [0u32; 256];
+                byte_hist(&self.subs[..raw_len], &mut h_d);
+                let d_est = estimate_o0_bytes(&h_d, raw_len);
+                if d_est + raw_len / 12 < raw_len {
+                    let out_start = out.len();
+                    write_varint(out, raw_len as u64);
+                    write_varint(out, raw_len as u64);
+                    out.push(6);
+                    out.push(ds);
+                    let mut dlens = [0u8; 256];
+                    huff_build_lengths(&h_d, &mut dlens);
+                    let h_bits: u64 = (0..256).map(|s| h_d[s] as u64 * dlens[s] as u64).sum();
+                    let h_est = h_bits as usize / 8 + 16;
+                    self.lit_sec.clear();
+                    if d_est + raw_len / 28 < h_est {
+                        encode_tans4_into(&self.subs[..raw_len], 10, &mut self.entropy, &mut self.lit_sec);
+                        out.push(3);
+                    } else {
+                        huff4_encode(&self.subs[..raw_len], &dlens, true, &mut self.entropy.huff_buf, &mut self.lit_sec);
+                        out.push(2);
+                    }
+                    write_varint(out, self.lit_sec.len() as u64);
+                    out.extend_from_slice(&self.lit_sec);
+                    write_varint(out, 0);
+                    self.reset_prev_tables();
+                    self.prev_huff_lens = None;
+                    return out.len() - out_start < raw_len;
+                }
+            }
+        }
         // Clamp encoder window <= 32 MiB so `of_v` always fits in 25 bits of `FastTok8` (`u64`).
         let window = window.min(1 << 25);
         if self.lits.len() < raw_len + 32 {
@@ -1051,11 +1275,11 @@ impl FastEncoder {
         self.toks1.clear();
         self.a0_esc.clear();
         self.a1_esc.clear();
-        self.cb_items.clear();
+        self.ml_esc.clear();
         let est_half = raw_len / 6 + 16;
         self.toks0.reserve(est_half);
         self.toks1.reserve(est_half);
-        self.cb_items.reserve(raw_len / 12 + 16);
+        self.ml_esc.reserve(raw_len / 32 + 16);
 
         let mut packer = FastPacker {
             data,
@@ -1067,7 +1291,7 @@ impl FastEncoder {
             toks1: &mut self.toks1,
             a0_esc: &mut self.a0_esc,
             a1_esc: &mut self.a1_esc,
-            cb_items: &mut self.cb_items,
+            ml_esc: &mut self.ml_esc,
             hcmd: [0u32; CMD_ALPHA],
             hll: [0u32; LL_ALPHA],
             hml: [0u32; ML_ALPHA],
@@ -1107,21 +1331,40 @@ impl FastEncoder {
 
         let mut h_lit = [0u32; 256];
         let mut use_sub = false;
+        let mut delta_stride: u8 = 0;
         let mut final_nseq = nseq;
-        if nseq < 2 || matched * 100 < raw_len * 2 {
+        let low_match = nseq < 2 || matched * 100 < raw_len * 2;
+        if low_match {
             byte_hist(&data[bs..be], &mut h_lit);
             let est = estimate_o0_bytes(&h_lit, raw_len);
-            if est + 32 >= raw_len {
-                return false;
+            let ds = if est * 100 >= raw_len * 50 { probe_delta_stride(&data[bs..be]) } else { 0 };
+            if ds != 0 {
+                if self.subs.len() < raw_len + 32 {
+                    self.subs.resize(raw_len + 32, 0);
+                }
+                encode_delta_stride(&data[bs..be], ds as usize, &mut self.subs[..raw_len]);
+                let mut h_d = [0u32; 256];
+                byte_hist(&self.subs[..raw_len], &mut h_d);
+                if estimate_o0_bytes(&h_d, raw_len) + 32 < est.min(raw_len) {
+                    delta_stride = ds;
+                    h_lit = h_d;
+                    nl = raw_len;
+                    final_nseq = 0;
+                }
+            }
+            if delta_stride == 0 {
+                if est + 32 >= raw_len {
+                    return false;
+                }
+                self.lits[..raw_len].copy_from_slice(&data[bs..be]);
+                nl = raw_len;
+                final_nseq = 0;
             }
             self.toks0.clear();
             self.toks1.clear();
             self.a0_esc.clear();
             self.a1_esc.clear();
-            self.cb_items.clear();
-            self.lits[..raw_len].copy_from_slice(&data[bs..be]);
-            nl = raw_len;
-            final_nseq = 0;
+            self.ml_esc.clear();
         } else {
             if last_end < be {
                 let tail = be - last_end;
@@ -1143,13 +1386,17 @@ impl FastEncoder {
                 }
             }
         }
+        let out_start = out.len();
         write_varint(out, raw_len as u64);
 
-        // Encode literals: optional `lmode = 5` (`sub_lits` wrapper) + RAW / RLE / HUFF4 / TANS4.
+        // Encode literals: optional `lmode = 5` (`sub_lits`) or `lmode = 6` (`delta_s`) + RAW/RLE/HUFF4/TANS4.
         write_varint(out, nl as u64);
         if nl > 0 {
-            let lit_src = if use_sub { &self.subs[..nl] } else { &self.lits[..nl] };
-            if use_sub {
+            let lit_src = if delta_stride != 0 || use_sub { &self.subs[..nl] } else { &self.lits[..nl] };
+            if delta_stride != 0 {
+                out.push(6);
+                out.push(delta_stride);
+            } else if use_sub {
                 out.push(5);
             }
             let mut active = 0usize;
@@ -1230,7 +1477,7 @@ impl FastEncoder {
         let nseq = final_nseq;
         write_varint(out, nseq as u64);
         if nseq == 0 {
-            return out.len() < raw_len;
+            return out.len() - out_start < raw_len;
         }
         self.reps = end_reps;
 
@@ -1250,6 +1497,9 @@ impl FastEncoder {
         let mut flags = 0u8;
         if use_al {
             flags |= HUFF_FLAG_AL;
+            if use_ilp2 {
+                flags |= HUFF_FLAG_SEP_AL;
+            }
         }
         if pf_hint {
             flags |= HUFF_FLAG_PF;
@@ -1274,7 +1524,9 @@ impl FastEncoder {
             let _ = write_huff_seq_table(out, &hal, AL_ALPHA, &mut self.ph_al, &mut ec_al);
         }
 
-        // Pass 2: branchless flat emit over 8-byte `FastTok8` (`u64`) + sparse `a*_esc`/`cb_items`.
+        // Pass 2: branchless flat emit over 8-byte `FastTok8` (`u64`) + sparse `a*_esc`/`ml_esc`.
+        // With `HUFF_FLAG_SEP_AL` on ILP2 blocks, 4-bit alignment codes live directly inside
+        // parallel `sc0`/`sc1` so `sb` holds rare `ml_esc` only (zero `CB_IS_AL` buffer traffic).
         let half_cap = nseq * 4 + 64;
         let rcap = nseq * 8 + 64;
         if use_ilp2 {
@@ -1283,35 +1535,86 @@ impl FastEncoder {
                     let mut ca = self.$rwa.begin(half_cap);
                     let mut cc = self.$rwc.begin(half_cap);
                     let mut ei = 0usize;
-                    for &t in $toks {
-                        let e = ec_cmd[(t & 0xFF) as usize];
-                        let mut abits = (e & 0xFFFF) as u64;
-                        let mut an = e >> 16;
-                        abits |= ((t >> 8) & 31) << an;
-                        an += ((t >> 55) & 7) as u32;
-                        abits |= ((t >> 13) & 7) << an;
-                        an += ((t >> 58) & 3) as u32;
-                        ca.put(abits, an);
-                        if (t & TOK_LL_ESC) != 0 {
-                            let ent = $aesc[ei];
-                            ei += 1;
-                            let le = ec_ll[(ent & 0xFF) as usize];
-                            let ln = le >> 16;
-                            let ev = ent >> 8;
-                            ca.put(((le & 0xFFFF) as u64) | ((ev & 0x07FF_FFFF) << ln), ln + (ev >> 27) as u32);
-                        }
-                        let ofc = ((t >> 16) & 127) as usize;
-                        let oe = ec_of[ofc];
-                        let on = oe >> 16;
-                        let eb = ((t >> 23) & 31) as u32;
-                        let v = (t >> 28) & 0x01FF_FFFF;
-                        if $al {
-                            let sh = if eb >= ALIGN_BITS { ALIGN_BITS } else { 0 };
-                            cc.put(((oe & 0xFFFF) as u64) | ((v >> sh) << on), on + (eb - sh));
-                        } else {
-                            cc.put(((oe & 0xFFFF) as u64) | (v << on), on + eb);
-                        }
+                    let toks = $toks;
+                    let mut ti = 0usize;
+                    macro_rules! emit_c {
+                        ($t:expr) => {{
+                            let t = $t;
+                            let ofc = ((t >> 16) & 127) as usize;
+                            let oe = ec_of[ofc];
+                            let on = oe >> 16;
+                            let eb = ((t >> 23) & 31) as u32;
+                            let v = (t >> 28) & 0x01FF_FFFF;
+                            if $al {
+                                let sh = if eb >= ALIGN_BITS { ALIGN_BITS } else { 0 };
+                                let mut cbits = ((oe & 0xFFFF) as u64) | ((v >> sh) << on);
+                                let mut cn = on + (eb - sh);
+                                if eb >= ALIGN_BITS {
+                                    let ae = ec_al[(v & 15) as usize];
+                                    cbits |= ((ae & 0xFFFF) as u64) << cn;
+                                    cn += ae >> 16;
+                                }
+                                cc.put(cbits, cn);
+                            } else {
+                                cc.put(((oe & 0xFFFF) as u64) | (v << on), on + eb);
+                            }
+                        }};
                     }
+                    macro_rules! emit_a {
+                        ($t:expr) => {{
+                            let t = $t;
+                            let e = ec_cmd[(t & 0xFF) as usize];
+                            let mut abits = (e & 0xFFFF) as u64;
+                            let mut an = e >> 16;
+                            abits |= ((t >> 8) & 31) << an;
+                            an += ((t >> 55) & 7) as u32;
+                            abits |= ((t >> 13) & 7) << an;
+                            an += ((t >> 58) & 3) as u32;
+                            ca.put(abits, an);
+                            if (t & TOK_LL_ESC) != 0 {
+                                let ent = $aesc[ei];
+                                ei += 1;
+                                let le = ec_ll[(ent & 0xFF) as usize];
+                                let ln = le >> 16;
+                                let ev = ent >> 8;
+                                ca.put(((le & 0xFFFF) as u64) | ((ev & 0x07FF_FFFF) << ln), ln + (ev >> 27) as u32);
+                            }
+                        }};
+                    }
+                    while ti + 1 < toks.len() {
+                        let t0 = toks[ti];
+                        let t1 = toks[ti + 1];
+                        if ((t0 | t1) & TOK_LL_ESC) == 0 {
+                            // Pair two escape-free commands into one `ca.put` (<= 36 bits + 7 < 64).
+                            let e0 = ec_cmd[(t0 & 0xFF) as usize];
+                            let mut abits = (e0 & 0xFFFF) as u64;
+                            let mut an = e0 >> 16;
+                            abits |= ((t0 >> 8) & 31) << an;
+                            an += ((t0 >> 55) & 7) as u32;
+                            abits |= ((t0 >> 13) & 7) << an;
+                            an += ((t0 >> 58) & 3) as u32;
+                            let e1 = ec_cmd[(t1 & 0xFF) as usize];
+                            abits |= ((e1 & 0xFFFF) as u64) << an;
+                            an += e1 >> 16;
+                            abits |= ((t1 >> 8) & 31) << an;
+                            an += ((t1 >> 55) & 7) as u32;
+                            abits |= ((t1 >> 13) & 7) << an;
+                            an += ((t1 >> 58) & 3) as u32;
+                            ca.put(abits, an);
+                        } else {
+                            emit_a!(t0);
+                            emit_a!(t1);
+                        }
+                        emit_c!(t0);
+                        emit_c!(t1);
+                        ti += 2;
+                    }
+                    if ti < toks.len() {
+                        let t = toks[ti];
+                        emit_a!(t);
+                        emit_c!(t);
+                    }
+                    let _ = ei;
                     self.$rwa.finish(ca);
                     self.$rwc.finish(cc);
                 }};
@@ -1323,27 +1626,13 @@ impl FastEncoder {
                 emit_lane8!(&self.toks0, &self.a0_esc, rwa0, rwc0, false);
                 emit_lane8!(&self.toks1, &self.a1_esc, rwa1, rwc1, false);
             }
-            let mut cb = self.rwb.begin(rcap);
-            if use_al {
-                for &item in &self.cb_items {
-                    if (item & CB_IS_AL) != 0 {
-                        cb.put_code(ec_al[(item & 15) as usize]);
-                    } else {
-                        let me = ec_ml[(item & 0xFF) as usize];
-                        let mn = me >> 16;
-                        let ev = item >> 8;
-                        cb.put(((me & 0xFFFF) as u64) | ((ev & 0x07FF_FFFF) << mn), mn + (ev >> 27) as u32);
-                    }
-                }
-            } else {
-                for &item in &self.cb_items {
-                    if (item & CB_IS_AL) == 0 {
-                        let me = ec_ml[(item & 0xFF) as usize];
-                        let mn = me >> 16;
-                        let ev = item >> 8;
-                        cb.put(((me & 0xFFFF) as u64) | ((ev & 0x07FF_FFFF) << mn), mn + (ev >> 27) as u32);
-                    }
-                }
+            let b_cap = self.ml_esc.len() * 6 + 64;
+            let mut cb = self.rwb.begin(b_cap);
+            for &item in &self.ml_esc {
+                let me = ec_ml[(item & 0xFF) as usize];
+                let mn = me >> 16;
+                let ev = item >> 8;
+                cb.put(((me & 0xFFFF) as u64) | ((ev & 0x07FF_FFFF) << mn), mn + (ev >> 27) as u32);
             }
             self.rwb.finish(cb);
             write_varint(out, self.rwa0.buf.len() as u64);
@@ -1359,7 +1648,7 @@ impl FastEncoder {
             let mut ca = self.rwa0.begin(rcap);
             let mut cb = self.rwb.begin(rcap);
             let mut cc = self.rwc0.begin(rcap);
-            let (mut e0, mut e1, mut ci) = (0usize, 0usize, 0usize);
+            let (mut e0, mut e1, mut mi) = (0usize, 0usize, 0usize);
             for i in 0..nseq {
                 let odd = (i & 1) != 0;
                 let t = if odd { self.toks1[i >> 1] } else { self.toks0[i >> 1] };
@@ -1379,8 +1668,8 @@ impl FastEncoder {
                     ca.put(((le & 0xFFFF) as u64) | ((ev & 0x07FF_FFFF) << ln), ln + (ev >> 27) as u32);
                 }
                 if (t & TOK_ML_ESC) != 0 {
-                    let item = self.cb_items[ci];
-                    ci += 1;
+                    let item = self.ml_esc[mi];
+                    mi += 1;
                     let me = ec_ml[(item & 0xFF) as usize];
                     let mn = me >> 16;
                     let ev = item >> 8;
@@ -1392,15 +1681,9 @@ impl FastEncoder {
                 if ofc >= OF_REPS as usize {
                     let eb = ((t >> 23) & 31) as u32;
                     let v = (t >> 28) & 0x01FF_FFFF;
-                    if eb >= ALIGN_BITS {
-                        let a = (self.cb_items[ci] & 15) as usize;
-                        ci += 1;
-                        if use_al {
-                            cc.put(((oe & 0xFFFF) as u64) | ((v >> ALIGN_BITS) << on), on + (eb - ALIGN_BITS));
-                            cb.put_code(ec_al[a]);
-                        } else {
-                            cc.put(((oe & 0xFFFF) as u64) | (v << on), on + eb);
-                        }
+                    if use_al && eb >= ALIGN_BITS {
+                        cc.put(((oe & 0xFFFF) as u64) | ((v >> ALIGN_BITS) << on), on + (eb - ALIGN_BITS));
+                        cb.put_code(ec_al[(v & 15) as usize]);
                     } else {
                         cc.put(((oe & 0xFFFF) as u64) | (v << on), on + eb);
                     }
@@ -1417,7 +1700,51 @@ impl FastEncoder {
             out.extend_from_slice(&self.rwb.buf);
             out.extend_from_slice(&self.rwc0.buf);
         }
-        out.len() < raw_len
+        let lz_len = out.len() - out_start;
+        // On high-ratio blocks (e.g. raw pixels/signals with noisy short matches), probe byte-delta.
+        if !low_match && lz_len * 100 > raw_len * 55 && raw_len >= 4096 {
+            let ds = probe_delta_stride(&data[bs..be]);
+            if ds != 0 {
+                if self.subs.len() < raw_len + 32 {
+                    self.subs.resize(raw_len + 32, 0);
+                }
+                encode_delta_stride(&data[bs..be], ds as usize, &mut self.subs[..raw_len]);
+                let mut h_d = [0u32; 256];
+                byte_hist(&self.subs[..raw_len], &mut h_d);
+                let d_est = estimate_o0_bytes(&h_d, raw_len);
+                if d_est + 128 < lz_len {
+                    let mut alt = Vec::with_capacity(d_est + 128);
+                    write_varint(&mut alt, raw_len as u64);
+                    write_varint(&mut alt, raw_len as u64);
+                    alt.push(6);
+                    alt.push(ds);
+                    let mut dlens = [0u8; 256];
+                    huff_build_lengths(&h_d, &mut dlens);
+                    let h_bits: u64 = (0..256).map(|s| h_d[s] as u64 * dlens[s] as u64).sum();
+                    let h_est = h_bits as usize / 8 + 16;
+                    self.lit_sec.clear();
+                    if d_est + raw_len / 28 < h_est {
+                        encode_tans4_into(&self.subs[..raw_len], 10, &mut self.entropy, &mut self.lit_sec);
+                        alt.push(3);
+                    } else {
+                        huff4_encode(&self.subs[..raw_len], &dlens, true, &mut self.entropy.huff_buf, &mut self.lit_sec);
+                        alt.push(2);
+                    }
+                    write_varint(&mut alt, self.lit_sec.len() as u64);
+                    alt.extend_from_slice(&self.lit_sec);
+                    write_varint(&mut alt, 0);
+                    if alt.len() + 64 < lz_len && alt.len() < raw_len {
+                        out.truncate(out_start);
+                        out.extend_from_slice(&alt);
+                        self.reps = saved_reps;
+                        self.reset_prev_tables();
+                        self.prev_huff_lens = None;
+                        return alt.len() < raw_len;
+                    }
+                }
+            }
+        }
+        lz_len < raw_len
     }
 }
 
@@ -1507,6 +1834,7 @@ impl FastDecoder {
             self.lits.resize(raw_len + 32, 0);
         }
         let mut use_sub = false;
+        let mut delta_stride: u8 = 0;
         if nl > 0 {
             let mut lmode = *body.get(pos).ok_or_else(|| "truncated fast lit mode".to_string())?;
             pos += 1;
@@ -1514,8 +1842,20 @@ impl FastDecoder {
                 use_sub = true;
                 lmode = *body.get(pos).ok_or_else(|| "truncated fast sub lit mode".to_string())?;
                 pos += 1;
-                if lmode == 5 {
+                if lmode == 5 || lmode == 6 {
                     return Err("nested fast sub lit mode".to_string());
+                }
+            } else if lmode == 6 {
+                let ds = *body.get(pos).ok_or_else(|| "truncated fast delta stride".to_string())?;
+                pos += 1;
+                if !matches!(ds, 1 | 2 | 4) {
+                    return Err(format!("invalid fast delta stride {ds}"));
+                }
+                delta_stride = ds;
+                lmode = *body.get(pos).ok_or_else(|| "truncated fast delta lit mode".to_string())?;
+                pos += 1;
+                if lmode == 5 || lmode == 6 {
+                    return Err("nested fast delta lit mode".to_string());
                 }
             }
             match lmode {
@@ -1566,7 +1906,9 @@ impl FastDecoder {
             if nl != raw_len {
                 return Err("fast literal-only length mismatch".to_string());
             }
-            if use_sub {
+            if delta_stride != 0 {
+                decode_delta_stride_into(&self.lits[..nl], delta_stride, out);
+            } else if use_sub {
                 let r0 = self.reps[0] as usize;
                 out.reserve(nl);
                 for k in 0..nl {
@@ -1577,6 +1919,9 @@ impl FastDecoder {
                 out.extend_from_slice(&self.lits[..nl]);
             }
             return Ok(());
+        }
+        if delta_stride != 0 {
+            return Err("fast delta lit mode requires nseq == 0".to_string());
         }
 
         let tag = *body.get(pos).ok_or_else(|| "truncated fast seq mode".to_string())?;
@@ -1828,12 +2173,16 @@ impl FastDecoder {
     ) -> Result<(), String> {
         let flags = *body.get(pos).ok_or_else(|| "truncated huff seq flags".to_string())?;
         pos += 1;
-        if flags & !(HUFF_FLAG_AL | HUFF_FLAG_PF | HUFF_FLAG_ILP2) != 0 {
+        if flags & !(HUFF_FLAG_AL | HUFF_FLAG_PF | HUFF_FLAG_ILP2 | HUFF_FLAG_SEP_AL) != 0 {
             return Err(format!("invalid huff seq flags {flags:#x}"));
         }
         let use_al = flags & HUFF_FLAG_AL != 0;
         let use_pf = flags & HUFF_FLAG_PF != 0;
         let use_ilp2 = flags & HUFF_FLAG_ILP2 != 0;
+        let use_sep_al = flags & HUFF_FLAG_SEP_AL != 0;
+        if use_sep_al && (!use_al || !use_ilp2) {
+            return Err(format!("invalid huff sep_al flags {flags:#x}"));
+        }
 
         let (mcmd, _) = read_huff_seq_table_map(
             body,
@@ -1939,11 +2288,14 @@ impl FastDecoder {
             };
             // SAFETY: same LUT/buffer/cursor-limit invariants as `huff_seqs_loop`.
             unsafe {
-                match (use_sub, use_al) {
-                    (false, false) => huff_seqs_loop_ilp2::<false, false>(&mut st)?,
-                    (false, true) => huff_seqs_loop_ilp2::<false, true>(&mut st)?,
-                    (true, false) => huff_seqs_loop_ilp2::<true, false>(&mut st)?,
-                    (true, true) => huff_seqs_loop_ilp2::<true, true>(&mut st)?,
+                match (use_sub, use_al, use_sep_al) {
+                    (false, false, false) => huff_seqs_loop_ilp2::<false, false, false>(&mut st)?,
+                    (false, true, false) => huff_seqs_loop_ilp2::<false, true, false>(&mut st)?,
+                    (false, true, true) => huff_seqs_loop_ilp2::<false, true, true>(&mut st)?,
+                    (true, false, false) => huff_seqs_loop_ilp2::<true, false, false>(&mut st)?,
+                    (true, true, false) => huff_seqs_loop_ilp2::<true, true, false>(&mut st)?,
+                    (true, true, true) => huff_seqs_loop_ilp2::<true, true, true>(&mut st)?,
+                    _ => unreachable!(),
                 }
             }
             let rest_lit = nl.checked_sub(st.lp).ok_or_else(|| "fast huff nlit overrun".to_string())?;
@@ -2413,7 +2765,7 @@ struct HuffIlp2State<'a> {
 /// dependency chains in parallel (cutting the 16-cycle load-to-use chain in half), then executes
 /// `s0` then `s1` strictly in order for exact LZ overlap semantics.
 #[inline(never)]
-unsafe fn huff_seqs_loop_ilp2<const SUB: bool, const AL: bool>(
+unsafe fn huff_seqs_loop_ilp2<const SUB: bool, const AL: bool, const SEP_AL: bool>(
     st: &mut HuffIlp2State<'_>,
 ) -> Result<(), String> {
     const TM: u64 = (HUFF_SEQ_LUT - 1) as u64;
@@ -2431,17 +2783,22 @@ unsafe fn huff_seqs_loop_ilp2<const SUB: bool, const AL: bool>(
         (sc0.len() as u64) << 3,
         (sc1.len() as u64) << 3,
     );
-    let has_pad = sa0.len() >= 8 && sa1.len() >= 8 && sb.len() >= 8 && sc0.len() >= 8 && sc1.len() >= 8;
-    let (a0_lim, a1_lim, b_lim, c0_lim, c1_lim) = if has_pad {
+    let b_pad = sb.len() >= 8;
+    let b_lim = if b_pad { ((sb.len() - 8) as u64) << 3 } else { 0 };
+    let has_pad = sa0.len() >= 8
+        && sa1.len() >= 8
+        && sc0.len() >= 8
+        && sc1.len() >= 8
+        && (SEP_AL || b_pad);
+    let (a0_lim, a1_lim, c0_lim, c1_lim) = if has_pad {
         (
             ((sa0.len() - 8) as u64) << 3,
             ((sa1.len() - 8) as u64) << 3,
-            ((sb.len() - 8) as u64) << 3,
             ((sc0.len() - 8) as u64) << 3,
             ((sc1.len() - 8) as u64) << 3,
         )
     } else {
-        (0, 0, 0, 0, 0)
+        (0, 0, 0, 0)
     };
     let [mut rp0, mut rp1, mut rp2] = st.reps;
     let mut d = out_ptr.add(st.op);
@@ -2470,7 +2827,7 @@ unsafe fn huff_seqs_loop_ilp2<const SUB: bool, const AL: bool>(
             let mut ll = cl as usize + (xl & ((1u64 << leb) - 1)) as usize;
             let mut ml = cm as usize + ((xl >> leb) & ((1u64 << meb) - 1)) as usize;
             $ab += ((ce >> 26) & 31) as u64;
-            let xb = if AL {
+            let xb = if AL && !SEP_AL {
                 if $fast && bb <= b_lim { peek_fast!(pb, bb) } else { peek_tail(sb, bb) }
             } else {
                 0
@@ -2490,9 +2847,9 @@ unsafe fn huff_seqs_loop_ilp2<const SUB: bool, const AL: bool>(
                     $ab += elen + eb;
                 }
                 if cm == 0xFF {
-                    let xb_ml = if AL {
+                    let xb_ml = if AL && !SEP_AL {
                         xb
-                    } else if $fast && bb <= b_lim {
+                    } else if $fast && b_pad && bb <= b_lim {
                         peek_fast!(pb, bb)
                     } else {
                         peek_tail(sb, bb)
@@ -2519,16 +2876,22 @@ unsafe fn huff_seqs_loop_ilp2<const SUB: bool, const AL: bool>(
                     let k = (oeb - ALIGN_BITS as u8) as u64;
                     let hi = (xc & ((1u64 << k) - 1)) as usize;
                     $cb += k;
-                    let xb2 = if ub == 0 {
-                        xb
-                    } else if $fast && bb + ub <= b_lim {
-                        peek_fast!(pb, bb + ub)
+                    if SEP_AL {
+                        let ae = *al_p.add(((xc >> k) & TM) as usize);
+                        $cb += (ae & 0xFF) as u64;
+                        (hi << ALIGN_BITS) | ((ae >> 8) & 15) as usize
                     } else {
-                        peek_tail(sb, bb + ub)
-                    };
-                    let ae = *al_p.add((xb2 & TM) as usize);
-                    ub += (ae & 0xFF) as u64;
-                    (hi << ALIGN_BITS) | ((ae >> 8) & 15) as usize
+                        let xb2 = if ub == 0 {
+                            xb
+                        } else if $fast && bb + ub <= b_lim {
+                            peek_fast!(pb, bb + ub)
+                        } else {
+                            peek_tail(sb, bb + ub)
+                        };
+                        let ae = *al_p.add((xb2 & TM) as usize);
+                        ub += (ae & 0xFF) as u64;
+                        (hi << ALIGN_BITS) | ((ae >> 8) & 15) as usize
+                    }
                 } else {
                     let k = oeb as u64;
                     $cb += k;
@@ -2651,7 +3014,7 @@ unsafe fn huff_seqs_loop_ilp2<const SUB: bool, const AL: bool>(
     let mut idx = 0usize;
     if has_pad {
         while idx + 2 <= nseq {
-            if (ab0 > a0_lim) | (ab1 > a1_lim) | (bb > b_lim) | (cb0 > c0_lim) | (cb1 > c1_lim) {
+            if (ab0 > a0_lim) | (ab1 > a1_lim) | (!SEP_AL && bb > b_lim) | (cb0 > c0_lim) | (cb1 > c1_lim) {
                 break;
             }
             // Issue ALL 4 independent bitstream loads + ALL 4 LUT loads upfront!

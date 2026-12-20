@@ -11,7 +11,7 @@ See C-1 and M-1 below for migration considerations.
 |---|---|
 | Encrypted `.pzm` | ChaCha20-Poly1305 protects cluster and index frames. The header, footer and total file length remain visible. |
 | Plain `.pzm` | File hashes check reconstruction. An untrusted archive can supply its own hashes. XOR parity supports recovery from some damage. |
-| [Single-file streams](docs/STREAMS.md) | PZS v1 includes CRC32 checks. Experimental v3 through v6 have no content checksum. None of these streams provide encryption or authentication. Compare restored bytes with a trusted original or digest. |
+| Single-file streams ([`docs/FORMAT-SPEC.md`](docs/FORMAT-SPEC.md)) | `PZS\x01` includes CRC32 checks; `PZS\x07` (`--v7` / `--ultra`) includes optional CRC32C footer (ON by default, covering decoded plaintext — **not** header `wlog` or advisory flags). Legacy v3–v6 have no content checksum. None provide encryption or authentication. |
 | [Vault](crates/prism-vault/README.md) | Stored snapshots lack encryption at rest. Protect access to the repository separately. |
 
 ## Reporting a vulnerability
@@ -49,13 +49,10 @@ The protections differ by reader.
   private directory. A hostile destination tree or concurrent modification
   is outside the model. Inspect restored links and permissions before use.
   Filesystems can differ in case, Unicode and reserved name handling.
-- **Native code.** The ISA, VM and archive crates forbid unsafe Rust. The
-  [LZX library](crates/prism-lzx/src/lib.rs) uses unsafe Rust for allocation,
-  [buffer access and parallel decoding](crates/prism-lzx/src/dec.rs), and
-  [Huffman routines](crates/prism-lzx/src/huff.rs). The CLI automatically
-  dispatches experimental stream versions to this library. The
-  [C ABI](crates/prism-ffi/src/lib.rs) also uses unsafe Rust. Its callers
-  must supply valid pointers, lengths and lifetimes.
+- **Native code & `unsafe` audit (exact inventory post-Phase 8A).** The `prism-isa`, `prism-vm`, `prism-lift`, `prism-peel`, `prism-archive`, `prism-wasm`, `prism-vault` (incl. `metadata_v3`, `similarity`, `inspector`, `drive`), and `prism-cli` crates contain **zero `unsafe` Rust** (only string literals referencing untrusted archive paths). Inside `crates/prism-lzx/src/v7/`, **14/19 modules** (`table_v2`, `records`, `bwt_cm`, `grammar`, `text_v2`, `audio`, `raster_v2`, `bcj`, `numeric_vec`, `tensor`, `query`, `col_entropy`, `frame`, `router`) contain **zero `unsafe` Rust**. All actual `unsafe` lines in the repository are isolated to:
+  1. [`crates/prism-ffi/src/lib.rs`](crates/prism-ffi/src/lib.rs) (92 lines) and [`crates/prism-ffi/src/v7.rs`](crates/prism-ffi/src/v7.rs) (34 lines): C ABI boundary (`#![deny(unsafe_op_in_unsafe_fn)]`); callers must supply valid pointers, lengths, and lifetimes.
+  2. [`crates/prism-lzx/src/`](crates/prism-lzx/src/) legacy PZS v3–v6 hot loops: `enc.rs` (63), `dec.rs` (26), `huff.rs` (11), `lib.rs` (8), `bits.rs` (1).
+  3. [`crates/prism-lzx/src/v7/`](crates/prism-lzx/src/v7/) audited fast paths: `match_finder.rs` (31), `checksum.rs` (26 — ARM64 PMULL / x86-64 PCLMUL intrinsics, differentially verified against `crc32c_portable`), `fast.rs` (20), `entropy.rs` (14), `dense.rs` (8).
 - **Passphrases and endpoints.** Offline guessing remains possible against
   stolen encrypted archives. Choose a strong, unique passphrase. Prefer
   `--password-env` to command-line literals visible in process listings.
@@ -164,10 +161,12 @@ Each item is backed by unit tests in `crates/prism-isa/src/lib.rs`:
   `PZM_KNOWN_FLAGS` (`0x0F`),
   `PZM_AAD_CLUSTER`, `PZM_AAD_INDEX`, `PZM_PARITY_MAGIC`, `HeaderV1`,
   `validate_flags(u32)`, and `parse_header_v1(&[u8]) -> Result<HeaderV1, IsaError>`.
+- **PZS v7 adversarial & real-data hardening.** [`crates/prism-lzx/tests/v7_adversarial.rs`](crates/prism-lzx/tests/v7_adversarial.rs) runs `#![forbid(unsafe_code)]` bit-flip, full truncation, trailing-byte, varint/length/recursion-bomb, differential SIMD-vs-portable CRC32C, cross-version v3–v7 isolation, and 50,000-iteration deterministic mutation fuzzing. Real-data decoder bugs caught by `holdout-v2` (`table_v2` `EqMask` dispatch on `owid_co2_data.csv`, fixed `effd225`) and cross-arch CI (`records` `CopyPrev -> Raw` double-advance on `usgs_eq_2025_01.csv`, fixed `f188785`) are covered by regression tests in [`crates/prism-lzx/tests/v7_structured.rs`](crates/prism-lzx/tests/v7_structured.rs).
 - **Deterministic mutation fuzzing & conformance vectors.** A seeded 50,000-iteration
   mutation test exercises `DagRecipe::decode_with_limits`, `verify_with_limits`, and
   `parse_header_v1` with zero panics. `docs/conformance-vectors.json` is verified
   byte-for-byte against the live `prism-isa` implementation in `cargo test`.
+- **Known limitation:** `PZS\x07`'s CRC32C footer covers decoded plaintext bytes only; flipping the header `wlog` byte within `10..=27` (or advisory `DENSE_HINT` flag `0x10`) is not rejected if decoding still yields exact plaintext. Also `cargo-fuzz` / nightly libFuzzer is not installed locally (stable `1.100.0` only).
 
 ## Limits of verification
 

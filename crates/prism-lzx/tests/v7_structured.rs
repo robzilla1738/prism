@@ -1,11 +1,18 @@
+#[allow(dead_code)]
 #[path = "../src/v7/col_entropy.rs"]
 mod col_entropy;
+#[allow(dead_code)]
 #[path = "../src/v7/numeric_vec.rs"]
 mod numeric_vec;
+#[allow(dead_code)]
 #[path = "../src/v7/records.rs"]
 mod records;
+#[allow(dead_code)]
 #[path = "../src/v7/table_v2.rs"]
 mod table_v2;
+#[allow(dead_code)]
+#[path = "../src/v7/tensor.rs"]
+mod tensor;
 
 use std::fs;
 use std::io::Write;
@@ -848,4 +855,383 @@ fn records_copy_prev_from_raw_roundtrip() {
         let back = records::decompress(&p, lb.len()).expect("decompress logs copy_prev raw");
         assert_eq!(back, lb, "logs mismatch at level {level}");
     }
+}
+
+fn f32_to_bf16(x: f32) -> u16 {
+    (x.to_bits() >> 16) as u16
+}
+
+fn f32_to_fp16_bits(x: f32) -> u16 {
+    let b = x.to_bits();
+    let sign = ((b >> 16) & 0x8000) as u16;
+    let exp = ((b >> 23) & 0xFF) as i32 - 127 + 15;
+    let mant = b & 0x7F_FFFF;
+    if exp <= 0 {
+        sign
+    } else if exp >= 31 {
+        sign | 0x7C00
+    } else {
+        sign | ((exp as u16) << 10) | ((mant >> 13) as u16)
+    }
+}
+
+fn build_npy(ver: u8, descr: &str, payload: &[u8]) -> Vec<u8> {
+    let mut dict = format!("{{'descr': '{descr}', 'fortran_order': False, 'shape': ({},), }}", payload.len() / 4);
+    let hdr_prefix = if ver == 1 { 10usize } else { 12usize };
+    while (hdr_prefix + dict.len() + 1) % 64 != 0 {
+        dict.push(' ');
+    }
+    dict.push('\n');
+    let mut out = Vec::with_capacity(hdr_prefix + dict.len() + payload.len());
+    out.extend_from_slice(b"\x93NUMPY");
+    out.push(ver);
+    out.push(0);
+    if ver == 1 {
+        out.extend_from_slice(&(dict.len() as u16).to_le_bytes());
+    } else {
+        out.extend_from_slice(&(dict.len() as u32).to_le_bytes());
+    }
+    out.extend_from_slice(dict.as_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+#[test]
+fn tensor_lossless_roundtrip_and_fuzz() {
+    let mut rng = Rng(0x7E45_0220_2026_0001);
+    let n = 16_384 + 3; // non-multiple of 8 exercises fp16 sm2 tail packing
+
+    // BF16 ML-like weights + special IEEE bit patterns (-0.0, +Inf, -Inf, NaN payloads, subnormal).
+    let mut bf16 = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let u: u16 = match i {
+            0 => 0x8000, // -0.0
+            1 => 0x7F80, // +Inf
+            2 => 0xFF80, // -Inf
+            3 => 0x7FC1, // quiet NaN payload
+            4 => 0x7F81, // signaling NaN payload
+            5 => 0x0001, // subnormal
+            _ => {
+                let r = rng.next_u64();
+                let exp = 120u16 + ((r % 11) as u16); // concentrated neural-weight exponents
+                let mant = ((r >> 16) & 0x7F) as u16;
+                let sign = (((r >> 31) & 1) as u16) << 15;
+                sign | (exp << 7) | mant
+            }
+        };
+        bf16.extend_from_slice(&u.to_le_bytes());
+    }
+    assert!(tensor::probe(&bf16));
+    let bp = tensor::compress(&bf16).expect("compress bf16");
+    assert!(bp.len() * 100 < bf16.len() * 80, "bf16 ratio too weak: {}/{}", bp.len(), bf16.len());
+    assert_eq!(tensor::decompress(&bp, bf16.len()).unwrap(), bf16);
+    // Wired through numeric_vec FMT_TENSOR = 0x90.
+    assert!(numeric_vec::probe(&bf16));
+    let nbp = numeric_vec::compress(&bf16, 3).expect("numeric_vec bf16");
+    assert_eq!(nbp[0], 0x90, "expected FMT_TENSOR=0x90");
+    assert_eq!(numeric_vec::decompress(&nbp, bf16.len()).unwrap(), bf16);
+
+    // FP16 weights with non-multiple-of-8 length (tail = 3 elems).
+    let mut fp16 = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let u: u16 = match i {
+            0 => 0x8000,
+            1 => 0x7C00,
+            2 => 0xFC00,
+            3 => 0x7E05,
+            4 => 0x7C01,
+            5 => 0x0001,
+            _ => {
+                let r = rng.next_u64();
+                let exp = 10u16 + ((r % 6) as u16);
+                let mant = ((r >> 12) & 0x3FF) as u16;
+                let sign = (((r >> 31) & 1) as u16) << 15;
+                sign | (exp << 10) | mant
+            }
+        };
+        fp16.extend_from_slice(&u.to_le_bytes());
+    }
+    assert!(tensor::probe(&fp16));
+    let hp = tensor::compress(&fp16).expect("compress fp16");
+    assert_eq!(tensor::decompress(&hp, fp16.len()).unwrap(), fp16);
+
+    // FP32 and FP64 ML weights.
+    let mut fp32 = Vec::with_capacity(16_384 * 4);
+    for i in 0..16_384 {
+        let u: u32 = match i {
+            0 => 0x8000_0000,
+            1 => 0x7F80_0000,
+            2 => 0x7FC0_1234,
+            3 => 0x0000_0001,
+            _ => {
+                let r = rng.next_u64();
+                let exp = 121u32 + ((r % 9) as u32);
+                let mant = ((r >> 10) & 0x7F_FFFF) as u32;
+                let sign = (((r >> 40) & 1) as u32) << 31;
+                sign | (exp << 23) | mant
+            }
+        };
+        fp32.extend_from_slice(&u.to_le_bytes());
+    }
+    assert!(tensor::probe(&fp32));
+    let f32p = tensor::compress(&fp32).expect("compress fp32");
+    assert_eq!(tensor::decompress(&f32p, fp32.len()).unwrap(), fp32);
+
+    let mut fp64 = Vec::with_capacity(8_192 * 8);
+    for i in 0..8_192 {
+        let u: u64 = match i {
+            0 => 0x8000_0000_0000_0000,
+            1 => 0x7FF0_0000_0000_0000,
+            2 => 0x7FF8_0000_0000_BEEF,
+            3 => 0x0000_0000_0000_0001,
+            _ => {
+                let r = rng.next_u64();
+                let exp = 1018u64 + (r % 9);
+                let mant = rng.next_u64() & ((1u64 << 52) - 1);
+                let sign = (r & 1) << 63;
+                sign | (exp << 52) | mant
+            }
+        };
+        fp64.extend_from_slice(&u.to_le_bytes());
+    }
+    assert!(tensor::probe(&fp64));
+    let f64p = tensor::compress(&fp64).expect("compress fp64");
+    assert_eq!(tensor::decompress(&f64p, fp64.len()).unwrap(), fp64);
+
+    // .safetensors container with __metadata__, mixed BF16 + F32 + U8, and alignment gap bytes.
+    let gap = [0xAAu8, 0xBB, 0xCC, 0xDD, 0x11, 0x22, 0x33, 0x44];
+    let raw_u8: Vec<u8> = (0..1024).map(|i| (i % 7) as u8).collect();
+    let s0 = 0usize;
+    let e0 = bf16.len();
+    let s1 = e0 + gap.len();
+    let e1 = s1 + fp32.len();
+    let s2 = e1;
+    let e2 = s2 + raw_u8.len();
+    let hdr_json = format!(
+        r#"{{"__metadata__":{{"format":"pt","note":"hi"}},"w0":{{"dtype":"BF16","shape":[{}],"data_offsets":[{s0},{e0}]}},"w1":{{"dtype":"F32","shape":[16384],"data_offsets":[{s1},{e1}]}},"idx":{{"dtype":"U8","shape":[1024],"data_offsets":[{s2},{e2}]}}}}"#,
+        n
+    );
+    let mut st = Vec::new();
+    st.extend_from_slice(&(hdr_json.len() as u64).to_le_bytes());
+    st.extend_from_slice(hdr_json.as_bytes());
+    st.extend_from_slice(&bf16);
+    st.extend_from_slice(&gap);
+    st.extend_from_slice(&fp32);
+    st.extend_from_slice(&raw_u8);
+    assert!(tensor::probe(&st));
+    let stp = tensor::compress(&st).expect("compress safetensors");
+    assert_eq!(tensor::decompress(&stp, st.len()).unwrap(), st);
+
+    // Reject overlapping safetensors offsets cleanly.
+    let bad_hdr = r#"{"a":{"dtype":"BF16","shape":[4],"data_offsets":[0,8]},"b":{"dtype":"BF16","shape":[4],"data_offsets":[4,12]}}"#;
+    let mut bad_st = Vec::new();
+    bad_st.extend_from_slice(&(bad_hdr.len() as u64).to_le_bytes());
+    bad_st.extend_from_slice(bad_hdr.as_bytes());
+    bad_st.extend_from_slice(&[0u8; 32]);
+    assert!(!tensor::probe(&bad_st));
+    assert!(tensor::compress(&bad_st).is_none());
+
+    // .npy v1 and v2 roundtrips.
+    for ver in [1u8, 2u8] {
+        let npy = build_npy(ver, "<f4", &fp32);
+        assert!(tensor::probe(&npy));
+        let npyp = tensor::compress(&npy).expect("compress npy");
+        assert_eq!(tensor::decompress(&npyp, npy.len()).unwrap(), npy);
+    }
+    // Sanity helper coverage for f32->bf16/fp16 conversions.
+    assert_eq!(f32_to_bf16(1.0), 0x3F80);
+    assert_eq!(f32_to_fp16_bits(1.0), 0x3C00);
+
+    // Random bytes and smooth low-entropy integers must NOT trigger raw tensor probe.
+    let random: Vec<u8> = (0..65_536).map(|_| (rng.next_u64() >> 24) as u8).collect();
+    assert!(!tensor::probe(&random));
+    assert!(tensor::compress(&random).is_none());
+    let smooth_u16: Vec<u8> = (0..32_768u32)
+        .flat_map(|i| ((i % 256) as u16).to_le_bytes())
+        .collect();
+    assert!(!tensor::probe(&smooth_u16));
+
+    // Truncation + 1,000-case mutation fuzz (zero panics!).
+    for cut in 0..hp.len().min(120) {
+        assert!(tensor::decompress(&hp[..cut], fp16.len()).is_err());
+    }
+    for _ in 0..1000 {
+        let mut bad = stp.clone();
+        let idx = rng.usize(bad.len());
+        bad[idx] ^= (1 + rng.usize(255)) as u8;
+        let _ = tensor::decompress(&bad, st.len());
+    }
+}
+
+#[test]
+fn query_compressed_domain_exactness_and_skip() {
+    use prism_lzx::v7::compress as v7_compress;
+    use prism_lzx::v7::query::{
+        aggregate_table, count_table_where, filter_table_rows, project_table_columns,
+        query_numeric_f64, query_numeric_i32, AggOp, AggResult, Predicate,
+    };
+
+    // Build a CSV exercising Const, TypedArith, Typed, NullableTyped, Dict, Binary01, EqMask, Map, Raw, Copy, Prefix.
+    let mut csv = String::from("site,ts,date_copy,id,temp,flag,opt,note,id_eq,region,raw_id\n");
+    let sites = ["ALPHA", "BETA", "GAMMA", "DELTA"];
+    let regions = ["NORTH", "SOUTH", "EAST", "WEST"];
+    let n_rows = 600usize;
+    for i in 0..n_rows {
+        let sidx = i % 4;
+        let site = sites[sidx];
+        let region = if i % 25 == 0 { "OVR" } else { regions[sidx] };
+        let day = 1 + (i / 60);
+        let mm = i % 60;
+        let ts = format!("2025-02-{day:02}T12:{mm:02}:00");
+        let date_copy = &ts[..10];
+        let id = 1000 + i as i64;
+        let temp = (i % 50) as f64 * 0.25 - 2.0;
+        let flag = if i % 6 == 0 { 1 } else { 0 };
+        let opt = if i % 10 == 0 { String::new() } else { format!("{}", (i * 3) % 100) };
+        let note = "FIXED";
+        let id_eq = if i % 20 == 0 { id + 9000 } else { id };
+        let raw_id = format!("rid_{i}_{:04x}", (i.wrapping_mul(2654435761)) & 0xFFFF);
+        csv.push_str(&format!(
+            "{site},{ts},{date_copy},{id},{temp:.2},{flag},{opt},{note},{id_eq},{region},{raw_id}\n"
+        ));
+    }
+    let bytes = csv.as_bytes();
+    let frame = v7_compress(bytes, 3);
+
+    let raw_rows: Vec<Vec<&str>> = csv
+        .lines()
+        .skip(1)
+        .map(|l| l.split(',').collect())
+        .collect();
+    assert_eq!(raw_rows.len(), n_rows);
+
+    // 1) Projection across mixed column types (Const, Prefix, EqMask, Map, Raw).
+    let proj_cols = [0usize, 2, 7, 8, 9, 10];
+    let proj = project_table_columns(&frame, &proj_cols).expect("project cols");
+    assert_eq!(proj.len(), n_rows);
+    for (r, row) in proj.iter().enumerate() {
+        for (k, &ci) in proj_cols.iter().enumerate() {
+            assert_eq!(row[k].as_slice(), raw_rows[r][ci].as_bytes(), "proj mismatch r={r} ci={ci}");
+        }
+    }
+
+    // 2) Out-of-range column must error cleanly.
+    assert!(project_table_columns(&frame, &[99]).is_err());
+
+    // 3) Count & filter on Dict, Binary01, Typed, EqMask, Map.
+    let p_site = Predicate::EqBytes { col: 0, value: b"BETA".to_vec() };
+    let exp_beta = raw_rows.iter().filter(|r| r[0] == "BETA").count();
+    assert_eq!(count_table_where(&frame, &p_site).unwrap(), exp_beta);
+    let filt = filter_table_rows(&frame, &p_site, &[3, 9]).unwrap();
+    let exp_filt: Vec<Vec<Vec<u8>>> = raw_rows
+        .iter()
+        .filter(|r| r[0] == "BETA")
+        .map(|r| vec![r[3].as_bytes().to_vec(), r[9].as_bytes().to_vec()])
+        .collect();
+    assert_eq!(filt, exp_filt);
+
+    assert_eq!(
+        count_table_where(&frame, &Predicate::EqI64 { col: 5, value: 1 }).unwrap(),
+        raw_rows.iter().filter(|r| r[5] == "1").count()
+    );
+    assert_eq!(
+        count_table_where(&frame, &Predicate::GeI64 { col: 3, value: 1400 }).unwrap(),
+        raw_rows.iter().filter(|r| r[3].parse::<i64>().unwrap() >= 1400).count()
+    );
+    assert_eq!(
+        count_table_where(&frame, &Predicate::LeF64 { col: 4, value: 1.5 }).unwrap(),
+        raw_rows.iter().filter(|r| r[4].parse::<f64>().unwrap() <= 1.5).count()
+    );
+
+    // 4) O(1) TypedArith shortcuts (col 3: id = 1000..1599).
+    let exp_sum_id: i128 = raw_rows.iter().map(|r| r[3].parse::<i128>().unwrap()).sum();
+    assert_eq!(
+        aggregate_table(&frame, &Predicate::All, 3, AggOp::SumI64).unwrap(),
+        AggResult::I64(Some(exp_sum_id))
+    );
+    assert_eq!(
+        aggregate_table(&frame, &Predicate::All, 3, AggOp::MinI64).unwrap(),
+        AggResult::I64(Some(1000))
+    );
+    assert_eq!(
+        aggregate_table(&frame, &Predicate::All, 3, AggOp::MaxI64).unwrap(),
+        AggResult::I64(Some(1599))
+    );
+
+    // 5) Filtered NullableTyped sum/min/max (col 6: opt).
+    let exp_opt_vals: Vec<i128> = raw_rows
+        .iter()
+        .filter(|r| r[0] == "GAMMA")
+        .filter_map(|r| r[6].parse::<i128>().ok())
+        .collect();
+    assert_eq!(
+        aggregate_table(&frame, &Predicate::EqBytes { col: 0, value: b"GAMMA".to_vec() }, 6, AggOp::SumI64).unwrap(),
+        AggResult::I64(Some(exp_opt_vals.iter().sum()))
+    );
+    assert_eq!(
+        aggregate_table(&frame, &Predicate::EqBytes { col: 0, value: b"GAMMA".to_vec() }, 6, AggOp::MinI64).unwrap(),
+        AggResult::I64(exp_opt_vals.iter().copied().min())
+    );
+    assert_eq!(
+        aggregate_table(&frame, &Predicate::EqBytes { col: 0, value: b"GAMMA".to_vec() }, 6, AggOp::MaxI64).unwrap(),
+        AggResult::I64(exp_opt_vals.iter().copied().max())
+    );
+
+    // 6) Float aggregation on Typed decimal col 4.
+    let exp_sum_t: f64 = raw_rows.iter().map(|r| r[4].parse::<f64>().unwrap()).sum();
+    match aggregate_table(&frame, &Predicate::All, 4, AggOp::SumF64).unwrap() {
+        AggResult::F64(Some(got)) => assert!((got - exp_sum_t).abs() < 1e-6, "sumf64 {got} vs {exp_sum_t}"),
+        other => panic!("unexpected {other:?}"),
+    }
+
+    // 7) Crafted chained EqMask -> EqMask must be rejected cleanly by selective skip too!
+    let mut crafted = vec![0x00, b',', 0x00, 16, 3];
+    crafted.extend_from_slice(&[1, 1, b'a']);
+    let mut mask_block = vec![17, 0];
+    mask_block.extend_from_slice(&[0u8; 16]);
+    crafted.push(4);
+    crafted.push(0);
+    crafted.extend_from_slice(&mask_block);
+    crafted.extend_from_slice(&[1, 0]);
+    crafted.push(4);
+    crafted.push(1);
+    crafted.extend_from_slice(&mask_block);
+    crafted.extend_from_slice(&[1, 0]);
+    let err = match table_v2::decode_table_selective(&crafted, 256, &[2]) {
+        Err(e) => e,
+        Ok(_) => panic!("expected chained eq_mask/map rejection"),
+    };
+    assert_eq!(err, "chained eq_mask/map reference rejected");
+
+    // 8) Streaming NumericVec queries (f64 ALP & i32 delta).
+    let mut f64_data = Vec::with_capacity(12_000 * 8);
+    let mut f64_vals = Vec::with_capacity(12_000);
+    for i in 0..12_000usize {
+        let v = ((1000 + (i % 500) * 3) as f64) / 100.0;
+        f64_vals.push(v);
+        f64_data.extend_from_slice(&v.to_le_bytes());
+    }
+    let f64_frame = v7_compress(&f64_data, 3);
+    let ns = query_numeric_f64(&f64_frame, Some(15.0), Some(20.0)).expect("query_numeric_f64");
+    let exp_f: Vec<f64> = f64_vals.iter().copied().filter(|&x| (15.0..=20.0).contains(&x)).collect();
+    assert_eq!(ns.count, 12_000);
+    assert_eq!(ns.matching, exp_f.len());
+    assert!((ns.sum - exp_f.iter().sum::<f64>()).abs() < 1e-6);
+    assert_eq!(ns.min, exp_f.iter().copied().reduce(f64::min));
+    assert_eq!(ns.max, exp_f.iter().copied().reduce(f64::max));
+
+    let mut i32_data = Vec::with_capacity(20_000 * 4);
+    let mut i32_vals = Vec::with_capacity(20_000);
+    for i in 0..20_000i32 {
+        let v = 1_700_000_000i32.wrapping_add(i * 60);
+        i32_vals.push(v);
+        i32_data.extend_from_slice(&v.to_le_bytes());
+    }
+    let i32_frame = v7_compress(&i32_data, 3);
+    let isum = query_numeric_i32(&i32_frame, Some(1_700_300_000), Some(1_700_900_000)).expect("query_numeric_i32");
+    let exp_i: Vec<i32> = i32_vals.iter().copied().filter(|&x| (1_700_300_000..=1_700_900_000).contains(&x)).collect();
+    assert_eq!(isum.count, 20_000);
+    assert_eq!(isum.matching, exp_i.len());
+    let exp_isum: f64 = exp_i.iter().map(|&x| x as f64).sum();
+    assert!((isum.sum - exp_isum).abs() < 1.0);
 }

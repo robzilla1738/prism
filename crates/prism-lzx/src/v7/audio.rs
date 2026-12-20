@@ -13,6 +13,7 @@ const MAX_HEADER_OR_TRAILER: usize = 16 << 20;
 const VER_V1: u8 = 0x00;
 const VER_V2_LPC: u8 = 0x10;
 const VER_V2_FAST: u8 = 0x20;
+const VER_V4_PFOR: u8 = 0x40;
 const VER_MASK: u8 = 0xF0;
 
 const SUB_RAW: u8 = 0;
@@ -1595,6 +1596,913 @@ fn decode_fast_chan(
     Ok(())
 }
 
+// ---------- fast v4 PFor fixed-width signed-residual codec (L3, 16/24-bit LE mono/stereo) ----------
+// 4-quarter lockstep over 4096-frame blocks, 256-sample sub-blocks:
+// - Optimal signed bit-width w chosen in O(32) from bit-length histogram to minimize w*n + exc*patch_bits.
+// - Wrapping mod-2^16 arithmetic for i16 mono/mid/left/right (100% bijective, zero range checks).
+// - Zero Huffman tables, zero unary loops, zero branch mispredicts; 4 samples/u64 load for w <= 14.
+
+const PFOR_SUB: usize = 256;
+const PFOR_MAX_SUBS: usize = 17; // up to 4096/256 + 1 tail sub-block
+
+#[inline]
+fn signed_width_u16(v: i16) -> usize {
+    let m = (v ^ (v >> 15)) as u16;
+    if m == 0 {
+        usize::from(v != 0)
+    } else {
+        (17 - m.leading_zeros() as usize).min(16)
+    }
+}
+
+#[inline]
+fn signed_width_u32(v: i32) -> usize {
+    let m = (v ^ (v >> 31)) as u32;
+    if m == 0 {
+        usize::from(v != 0)
+    } else {
+        (33 - m.leading_zeros() as usize).min(32)
+    }
+}
+
+#[inline]
+fn pick_pfor_width(hist: &[u32; 33], max_w: usize, patch_bits: usize) -> (usize, usize) {
+    let mut best_w = max_w;
+    let mut best_exc = 0usize;
+    let mut best_cost = usize::MAX;
+    let mut exc = 0usize;
+    let mut w = max_w;
+    loop {
+        if exc < 256 {
+            let cost = w * PFOR_SUB + exc * patch_bits;
+            if cost < best_cost {
+                best_cost = cost;
+                best_w = w;
+                best_exc = exc;
+            }
+        }
+        if w == 0 {
+            break;
+        }
+        exc += hist[w] as usize;
+        w -= 1;
+    }
+    (best_w, best_exc)
+}
+
+#[inline]
+fn pack_signed_i16(res: &[i16], w: usize, out: &mut Vec<u8>) {
+    if w == 0 {
+        return;
+    }
+    if w == 8 {
+        out.reserve(res.len());
+        for &r in res {
+            out.push(r as u8);
+        }
+        return;
+    }
+    if w == 16 {
+        out.reserve(res.len() * 2);
+        for &r in res {
+            out.extend_from_slice(&r.to_le_bytes());
+        }
+        return;
+    }
+    let mask = (1u64 << w) - 1;
+    let wk = w as u32;
+    let mut acc = 0u64;
+    let mut bits = 0u32;
+    out.reserve((res.len() * w + 7) / 8 + 8);
+    let mut chunks = res.chunks_exact(4);
+    if w <= 14 {
+        for c in &mut chunks {
+            let p = ((c[0] as u16 as u64) & mask)
+                | (((c[1] as u16 as u64) & mask) << wk)
+                | (((c[2] as u16 as u64) & mask) << (2 * wk))
+                | (((c[3] as u16 as u64) & mask) << (3 * wk));
+            let nb = bits + 4 * wk;
+            acc |= p << bits;
+            if nb >= 64 {
+                out.extend_from_slice(&acc.to_le_bytes());
+                acc = if bits == 0 { 0 } else { p >> (64 - bits) };
+                bits = nb - 64;
+            } else {
+                bits = nb;
+            }
+        }
+        while bits >= 32 {
+            out.extend_from_slice(&(acc as u32).to_le_bytes());
+            acc >>= 32;
+            bits -= 32;
+        }
+    } else {
+        for c in &mut chunks {
+            for &r in c {
+                acc |= ((r as u16 as u64) & mask) << bits;
+                bits += wk;
+                if bits >= 32 {
+                    out.extend_from_slice(&(acc as u32).to_le_bytes());
+                    acc >>= 32;
+                    bits -= 32;
+                }
+            }
+        }
+    }
+    for &r in chunks.remainder() {
+        acc |= ((r as u16 as u64) & mask) << bits;
+        bits += wk;
+        if bits >= 32 {
+            out.extend_from_slice(&(acc as u32).to_le_bytes());
+            acc >>= 32;
+            bits -= 32;
+        }
+    }
+    while bits > 0 {
+        out.push(acc as u8);
+        acc >>= 8;
+        bits = bits.saturating_sub(8);
+    }
+}
+
+#[inline]
+fn unpack_signed_i16(src: &[u8], w: usize, dst: &mut [i16]) {
+    let n = dst.len();
+    if w == 0 {
+        dst.fill(0);
+        return;
+    }
+    if w == 8 {
+        for (d, &b) in dst.iter_mut().zip(src) {
+            *d = b as i8 as i16;
+        }
+        return;
+    }
+    if w == 16 {
+        for (d, c) in dst.iter_mut().zip(src.chunks_exact(2)) {
+            *d = i16::from_le_bytes([c[0], c[1]]);
+        }
+        return;
+    }
+    let sh = 16 - w as u32;
+    let wk = w as u32;
+    let mut bp = 0usize;
+    let lim = src.len().saturating_sub(8);
+    let mut i = 0usize;
+    if src.len() >= 8 && w <= 14 {
+        while i + 4 <= n {
+            let p = bp >> 3;
+            if p > lim {
+                break;
+            }
+            let word = u64::from_le_bytes(src[p..p + 8].try_into().unwrap()) >> (bp & 7);
+            dst[i] = ((word as i16) << sh) >> sh;
+            dst[i + 1] = (((word >> wk) as i16) << sh) >> sh;
+            dst[i + 2] = (((word >> (2 * wk)) as i16) << sh) >> sh;
+            dst[i + 3] = (((word >> (3 * wk)) as i16) << sh) >> sh;
+            bp += 4 * w;
+            i += 4;
+        }
+    } else if src.len() >= 8 {
+        while i + 2 <= n {
+            let p = bp >> 3;
+            if p > lim {
+                break;
+            }
+            let word = u64::from_le_bytes(src[p..p + 8].try_into().unwrap()) >> (bp & 7);
+            dst[i] = ((word as i16) << sh) >> sh;
+            dst[i + 1] = (((word >> wk) as i16) << sh) >> sh;
+            bp += 2 * w;
+            i += 2;
+        }
+    }
+    while i < n {
+        let p = bp >> 3;
+        let mut tmp = [0u8; 8];
+        let av = (src.len() - p).min(8);
+        tmp[..av].copy_from_slice(&src[p..p + av]);
+        let word = u64::from_le_bytes(tmp) >> (bp & 7);
+        dst[i] = ((word as i16) << sh) >> sh;
+        bp += w;
+        i += 1;
+    }
+}
+
+#[inline]
+fn pack_signed_i32(res: &[i32], w: usize, out: &mut Vec<u8>) {
+    if w == 0 {
+        return;
+    }
+    if w == 8 {
+        out.reserve(res.len());
+        for &r in res { out.push(r as u8); }
+        return;
+    }
+    if w == 16 {
+        out.reserve(res.len() * 2);
+        for &r in res { out.extend_from_slice(&(r as i16).to_le_bytes()); }
+        return;
+    }
+    if w == 32 {
+        out.reserve(res.len() * 4);
+        for &r in res { out.extend_from_slice(&r.to_le_bytes()); }
+        return;
+    }
+    let mask = (1u64 << w) - 1;
+    let mut acc = 0u64;
+    let mut bits = 0u32;
+    out.reserve((res.len() * w + 7) / 8 + 4);
+    for &r in res {
+        acc |= ((r as u32 as u64) & mask) << bits;
+        bits += w as u32;
+        if bits >= 32 {
+            out.extend_from_slice(&(acc as u32).to_le_bytes());
+            acc >>= 32;
+            bits -= 32;
+        }
+    }
+    while bits > 0 {
+        out.push(acc as u8);
+        acc >>= 8;
+        bits = bits.saturating_sub(8);
+    }
+}
+
+#[inline]
+fn unpack_signed_i32(src: &[u8], w: usize, dst: &mut [i32]) {
+    let n = dst.len();
+    if w == 0 {
+        dst.fill(0);
+        return;
+    }
+    if w == 8 {
+        for (d, &b) in dst.iter_mut().zip(src) { *d = b as i8 as i32; }
+        return;
+    }
+    if w == 16 {
+        for (d, c) in dst.iter_mut().zip(src.chunks_exact(2)) {
+            *d = i16::from_le_bytes([c[0], c[1]]) as i32;
+        }
+        return;
+    }
+    if w == 32 {
+        for (d, c) in dst.iter_mut().zip(src.chunks_exact(4)) {
+            *d = i32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+        }
+        return;
+    }
+    let sh = 32 - w as u32;
+    let wk = w as u32;
+    let mut bp = 0usize;
+    let lim = src.len().saturating_sub(8);
+    let mut i = 0usize;
+    if src.len() >= 8 && w <= 14 {
+        while i + 4 <= n {
+            let p = bp >> 3;
+            if p > lim { break; }
+            let word = u64::from_le_bytes(src[p..p + 8].try_into().unwrap()) >> (bp & 7);
+            dst[i] = ((word as i32) << sh) >> sh;
+            dst[i + 1] = (((word >> wk) as i32) << sh) >> sh;
+            dst[i + 2] = (((word >> (2 * wk)) as i32) << sh) >> sh;
+            dst[i + 3] = (((word >> (3 * wk)) as i32) << sh) >> sh;
+            bp += 4 * w;
+            i += 4;
+        }
+    } else if src.len() >= 8 && w <= 28 {
+        while i + 2 <= n {
+            let p = bp >> 3;
+            if p > lim { break; }
+            let word = u64::from_le_bytes(src[p..p + 8].try_into().unwrap()) >> (bp & 7);
+            dst[i] = ((word as i32) << sh) >> sh;
+            dst[i + 1] = (((word >> wk) as i32) << sh) >> sh;
+            bp += 2 * w;
+            i += 2;
+        }
+    }
+    while i < n {
+        let p = bp >> 3;
+        let mut tmp = [0u8; 8];
+        let av = (src.len() - p).min(8);
+        tmp[..av].copy_from_slice(&src[p..p + av]);
+        let word = u64::from_le_bytes(tmp) >> (bp & 7);
+        dst[i] = ((word as i32) << sh) >> sh;
+        bp += w;
+        i += 1;
+    }
+}
+
+struct PforScratch {
+    r16: [i16; BLOCK_FRAMES],
+    r32: [i32; BLOCK_FRAMES],
+    ws: [u8; PFOR_MAX_SUBS],
+    ecs: [u8; PFOR_MAX_SUBS],
+    packed: Vec<u8>,
+    excs: Vec<u8>,
+}
+
+impl PforScratch {
+    fn new() -> Self {
+        Self {
+            r16: [0i16; BLOCK_FRAMES],
+            r32: [0i32; BLOCK_FRAMES],
+            ws: [0u8; PFOR_MAX_SUBS],
+            ecs: [0u8; PFOR_MAX_SUBS],
+            packed: Vec::with_capacity(BLOCK_FRAMES * 4 + 64),
+            excs: Vec::with_capacity(1024),
+        }
+    }
+}
+
+fn encode_pfor_chan_i16(out: &mut Vec<u8>, data: &[i16], sc: &mut PforScratch) {
+    let n = data.len();
+    let s_end = n.min(512);
+    let (mut s1, mut s2, mut s3) = (0u64, 0u64, 0u64);
+    let (mut p1, mut p2, mut p3) = (0i16, 0i16, 0i16);
+    for (i, &x) in data[..s_end].iter().enumerate() {
+        let d1 = x.wrapping_sub(p1); p1 = x;
+        if i >= 1 { s1 += d1.unsigned_abs() as u64; }
+        let d2 = d1.wrapping_sub(p2); p2 = d1;
+        if i >= 2 { s2 += d2.unsigned_abs() as u64; }
+        let d3 = d2.wrapping_sub(p3); p3 = d2;
+        if i >= 3 { s3 += d3.unsigned_abs() as u64; }
+    }
+    let order = if s3 <= s2 && s3 <= s1 { 3usize } else if s2 <= s1 { 2usize } else { 1usize };
+
+    let start_mark = out.len();
+    out.push(order as u8);
+    let q_len = n / 4;
+    let mut r_tot = 0usize;
+    for q in 0..4usize {
+        let q0 = q * q_len;
+        let q1 = if q == 3 { n } else { q0 + q_len };
+        let qd = &data[q0..q1];
+        for &sd in &qd[..order] {
+            out.extend_from_slice(&sd.to_le_bytes());
+        }
+        let rlen = qd.len() - order;
+        let dst = &mut sc.r16[r_tot..r_tot + rlen];
+        match order {
+            1 => {
+                let mut pr = qd[0];
+                for (d, &c) in dst.iter_mut().zip(&qd[1..]) {
+                    *d = c.wrapping_sub(pr);
+                    pr = c;
+                }
+            }
+            2 => {
+                let (mut d1, mut pr) = (qd[1].wrapping_sub(qd[0]), qd[1]);
+                for (d, &c) in dst.iter_mut().zip(&qd[2..]) {
+                    let nd1 = c.wrapping_sub(pr);
+                    *d = nd1.wrapping_sub(d1);
+                    pr = c;
+                    d1 = nd1;
+                }
+            }
+            _ => {
+                let d1a = qd[1].wrapping_sub(qd[0]);
+                let mut d1 = qd[2].wrapping_sub(qd[1]);
+                let mut d2 = d1.wrapping_sub(d1a);
+                let mut pr = qd[2];
+                for (d, &c) in dst.iter_mut().zip(&qd[3..]) {
+                    let nd1 = c.wrapping_sub(pr);
+                    let nd2 = nd1.wrapping_sub(d1);
+                    *d = nd2.wrapping_sub(d2);
+                    pr = c;
+                    d1 = nd1;
+                    d2 = nd2;
+                }
+            }
+        }
+        r_tot += rlen;
+    }
+
+    sc.packed.clear();
+    sc.excs.clear();
+    let mut nsub = 0usize;
+    let mut off = 0usize;
+    while off < r_tot {
+        let sl = (r_tot - off).min(PFOR_SUB);
+        let sub = &sc.r16[off..off + sl];
+        let mut hist = [0u32; 33];
+        for &r in sub {
+            hist[signed_width_u16(r)] += 1;
+        }
+        let (w, exp_exc) = pick_pfor_width(&hist, 16, 24);
+        sc.ws[nsub] = w as u8;
+        pack_signed_i16(sub, w, &mut sc.packed);
+        let mut ec = 0u8;
+        if exp_exc > 0 && w < 16 {
+            for (i, &r) in sub.iter().enumerate() {
+                if signed_width_u16(r) > w {
+                    sc.excs.push(i as u8);
+                    sc.excs.extend_from_slice(&r.to_le_bytes());
+                    ec += 1;
+                }
+            }
+        }
+        sc.ecs[nsub] = ec;
+        nsub += 1;
+        off += sl;
+    }
+    out.extend_from_slice(&sc.ws[..nsub]);
+    out.extend_from_slice(&sc.ecs[..nsub]);
+    out.extend_from_slice(&sc.packed);
+    out.extend_from_slice(&sc.excs);
+    if out.len() - start_mark >= 1 + n * 2 {
+        out.truncate(start_mark);
+        out.push(0xFF);
+        for &s in data {
+            out.extend_from_slice(&s.to_le_bytes());
+        }
+    }
+}
+
+fn decode_pfor_chan_i16(src: &[u8], pos: &mut usize, dst: &mut [i16], r_buf: &mut [i16; BLOCK_FRAMES]) -> Result<(), String> {
+    let n = dst.len();
+    let order = *src.get(*pos).ok_or_else(|| "v4 i16 order trunc".to_string())? as usize;
+    *pos += 1;
+    if order == 0xFF {
+        let raw = take_slice(src, pos, n * 2)?;
+        for (d, c) in dst.iter_mut().zip(raw.chunks_exact(2)) {
+            *d = i16::from_le_bytes([c[0], c[1]]);
+        }
+        return Ok(());
+    }
+    if !(1..=3).contains(&order) || n < 64 {
+        return Err("v4 invalid i16 order".to_string());
+    }
+    let seeds = take_slice(src, pos, 4 * order * 2)?;
+    let r_tot = n - 4 * order;
+    let nsub = (r_tot + PFOR_SUB - 1) / PFOR_SUB;
+    let ws = take_slice(src, pos, nsub)?;
+    let ecs = take_slice(src, pos, nsub)?;
+    let mut pack_bytes = 0usize;
+    let mut exc_bytes = 0usize;
+    let mut off = 0usize;
+    for s in 0..nsub {
+        let sl = (r_tot - off).min(PFOR_SUB);
+        let w = ws[s] as usize;
+        if w > 16 {
+            return Err("v4 i16 width OOB".to_string());
+        }
+        let ec = ecs[s] as usize;
+        if ec > sl {
+            return Err("v4 i16 exc count".to_string());
+        }
+        pack_bytes += (sl * w + 7) / 8;
+        exc_bytes += ec * 3;
+        off += sl;
+    }
+    let packed = take_slice(src, pos, pack_bytes)?;
+    let excs = take_slice(src, pos, exc_bytes)?;
+    let mut pp = 0usize;
+    let mut ep = 0usize;
+    let mut roff = 0usize;
+    for s in 0..nsub {
+        let sl = (r_tot - roff).min(PFOR_SUB);
+        let w = ws[s] as usize;
+        let psz = (sl * w + 7) / 8;
+        let sub = &mut r_buf[roff..roff + sl];
+        unpack_signed_i16(&packed[pp..pp + psz], w, sub);
+        pp += psz;
+        let ec = ecs[s] as usize;
+        for _ in 0..ec {
+            let idx = excs[ep] as usize;
+            if idx >= sl {
+                return Err("v4 i16 exc idx".to_string());
+            }
+            sub[idx] = i16::from_le_bytes([excs[ep + 1], excs[ep + 2]]);
+            ep += 3;
+        }
+        roff += sl;
+    }
+    // 4-quarter lockstep wrapping i16 prefix reconstruction directly into dst.
+    let q_len = n / 4;
+    let rl0 = q_len - order;
+    let rl3 = (n - 3 * q_len) - order;
+    let r0 = &r_buf[0..rl0];
+    let r1 = &r_buf[rl0..2 * rl0];
+    let r2 = &r_buf[2 * rl0..3 * rl0];
+    let r3 = &r_buf[3 * rl0..3 * rl0 + rl3];
+    let (d0, rest) = dst.split_at_mut(q_len);
+    let (d1, rest) = rest.split_at_mut(q_len);
+    let (d2, d3) = rest.split_at_mut(q_len);
+    let rs = |q: usize, j: usize| -> i16 {
+        let o = (q * order + j) * 2;
+        i16::from_le_bytes([seeds[o], seeds[o + 1]])
+    };
+    for j in 0..order {
+        d0[j] = rs(0, j); d1[j] = rs(1, j); d2[j] = rs(2, j); d3[j] = rs(3, j);
+    }
+    match order {
+        1 => {
+            let (mut x0, mut x1, mut x2, mut x3) = (d0[0], d1[0], d2[0], d3[0]);
+            for i in 0..rl0 {
+                x0 = x0.wrapping_add(r0[i]); d0[i + 1] = x0;
+                x1 = x1.wrapping_add(r1[i]); d1[i + 1] = x1;
+                x2 = x2.wrapping_add(r2[i]); d2[i + 1] = x2;
+                x3 = x3.wrapping_add(r3[i]); d3[i + 1] = x3;
+            }
+            for i in rl0..rl3 {
+                x3 = x3.wrapping_add(r3[i]); d3[i + 1] = x3;
+            }
+        }
+        2 => {
+            let (mut x0, mut e0) = (d0[1], d0[1].wrapping_sub(d0[0]));
+            let (mut x1, mut e1) = (d1[1], d1[1].wrapping_sub(d1[0]));
+            let (mut x2, mut e2) = (d2[1], d2[1].wrapping_sub(d2[0]));
+            let (mut x3, mut e3) = (d3[1], d3[1].wrapping_sub(d3[0]));
+            for i in 0..rl0 {
+                e0 = e0.wrapping_add(r0[i]); x0 = x0.wrapping_add(e0); d0[i + 2] = x0;
+                e1 = e1.wrapping_add(r1[i]); x1 = x1.wrapping_add(e1); d1[i + 2] = x1;
+                e2 = e2.wrapping_add(r2[i]); x2 = x2.wrapping_add(e2); d2[i + 2] = x2;
+                e3 = e3.wrapping_add(r3[i]); x3 = x3.wrapping_add(e3); d3[i + 2] = x3;
+            }
+            for i in rl0..rl3 {
+                e3 = e3.wrapping_add(r3[i]); x3 = x3.wrapping_add(e3); d3[i + 2] = x3;
+            }
+        }
+        _ => {
+            let (mut x0, mut e0, mut f0) = { let a = d0[1].wrapping_sub(d0[0]); let b = d0[2].wrapping_sub(d0[1]); (d0[2], b, b.wrapping_sub(a)) };
+            let (mut x1, mut e1, mut f1) = { let a = d1[1].wrapping_sub(d1[0]); let b = d1[2].wrapping_sub(d1[1]); (d1[2], b, b.wrapping_sub(a)) };
+            let (mut x2, mut e2, mut f2) = { let a = d2[1].wrapping_sub(d2[0]); let b = d2[2].wrapping_sub(d2[1]); (d2[2], b, b.wrapping_sub(a)) };
+            let (mut x3, mut e3, mut f3) = { let a = d3[1].wrapping_sub(d3[0]); let b = d3[2].wrapping_sub(d3[1]); (d3[2], b, b.wrapping_sub(a)) };
+            for i in 0..rl0 {
+                f0 = f0.wrapping_add(r0[i]); e0 = e0.wrapping_add(f0); x0 = x0.wrapping_add(e0); d0[i + 3] = x0;
+                f1 = f1.wrapping_add(r1[i]); e1 = e1.wrapping_add(f1); x1 = x1.wrapping_add(e1); d1[i + 3] = x1;
+                f2 = f2.wrapping_add(r2[i]); e2 = e2.wrapping_add(f2); x2 = x2.wrapping_add(e2); d2[i + 3] = x2;
+                f3 = f3.wrapping_add(r3[i]); e3 = e3.wrapping_add(f3); x3 = x3.wrapping_add(e3); d3[i + 3] = x3;
+            }
+            for i in rl0..rl3 {
+                f3 = f3.wrapping_add(r3[i]); e3 = e3.wrapping_add(f3); x3 = x3.wrapping_add(e3); d3[i + 3] = x3;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn encode_pfor_chan_i32(out: &mut Vec<u8>, data: &[i32], raw_slot_bytes: usize, sc: &mut PforScratch) {
+    let n = data.len();
+    let s_end = n.min(512);
+    let (mut s1, mut s2, mut s3) = (0u64, 0u64, 0u64);
+    let (mut p1, mut p2, mut p3) = (0i32, 0i32, 0i32);
+    for (i, &x) in data[..s_end].iter().enumerate() {
+        let d1 = x.wrapping_sub(p1); p1 = x;
+        if i >= 1 { s1 += d1.unsigned_abs() as u64; }
+        let d2 = d1.wrapping_sub(p2); p2 = d1;
+        if i >= 2 { s2 += d2.unsigned_abs() as u64; }
+        let d3 = d2.wrapping_sub(p3); p3 = d2;
+        if i >= 3 { s3 += d3.unsigned_abs() as u64; }
+    }
+    let order = if s3 <= s2 && s3 <= s1 { 3usize } else if s2 <= s1 { 2usize } else { 1usize };
+
+    let start_mark = out.len();
+    out.push(order as u8);
+    let q_len = n / 4;
+    let mut r_tot = 0usize;
+    for q in 0..4usize {
+        let q0 = q * q_len;
+        let q1 = if q == 3 { n } else { q0 + q_len };
+        let qd = &data[q0..q1];
+        for &sd in &qd[..order] {
+            out.extend_from_slice(&sd.to_le_bytes());
+        }
+        let rlen = qd.len() - order;
+        let dst = &mut sc.r32[r_tot..r_tot + rlen];
+        match order {
+            1 => {
+                let mut pr = qd[0];
+                for (d, &c) in dst.iter_mut().zip(&qd[1..]) { *d = c.wrapping_sub(pr); pr = c; }
+            }
+            2 => {
+                let (mut d1, mut pr) = (qd[1].wrapping_sub(qd[0]), qd[1]);
+                for (d, &c) in dst.iter_mut().zip(&qd[2..]) {
+                    let nd1 = c.wrapping_sub(pr);
+                    *d = nd1.wrapping_sub(d1);
+                    pr = c; d1 = nd1;
+                }
+            }
+            _ => {
+                let d1a = qd[1].wrapping_sub(qd[0]);
+                let mut d1 = qd[2].wrapping_sub(qd[1]);
+                let mut d2 = d1.wrapping_sub(d1a);
+                let mut pr = qd[2];
+                for (d, &c) in dst.iter_mut().zip(&qd[3..]) {
+                    let nd1 = c.wrapping_sub(pr);
+                    let nd2 = nd1.wrapping_sub(d1);
+                    *d = nd2.wrapping_sub(d2);
+                    pr = c; d1 = nd1; d2 = nd2;
+                }
+            }
+        }
+        r_tot += rlen;
+    }
+
+    sc.packed.clear();
+    sc.excs.clear();
+    let mut nsub = 0usize;
+    let mut off = 0usize;
+    while off < r_tot {
+        let sl = (r_tot - off).min(PFOR_SUB);
+        let sub = &sc.r32[off..off + sl];
+        let mut hist = [0u32; 33];
+        for &r in sub {
+            hist[signed_width_u32(r)] += 1;
+        }
+        let (w, exp_exc) = pick_pfor_width(&hist, 32, 40);
+        sc.ws[nsub] = w as u8;
+        pack_signed_i32(sub, w, &mut sc.packed);
+        let mut ec = 0u8;
+        if exp_exc > 0 && w < 32 {
+            for (i, &r) in sub.iter().enumerate() {
+                if signed_width_u32(r) > w {
+                    sc.excs.push(i as u8);
+                    sc.excs.extend_from_slice(&r.to_le_bytes());
+                    ec += 1;
+                }
+            }
+        }
+        sc.ecs[nsub] = ec;
+        nsub += 1;
+        off += sl;
+    }
+    out.extend_from_slice(&sc.ws[..nsub]);
+    out.extend_from_slice(&sc.ecs[..nsub]);
+    out.extend_from_slice(&sc.packed);
+    out.extend_from_slice(&sc.excs);
+    if out.len() - start_mark >= 1 + n * raw_slot_bytes {
+        out.truncate(start_mark);
+        out.push(0xFF);
+        for &s in data {
+            let b = s.to_le_bytes();
+            out.extend_from_slice(&b[..raw_slot_bytes]);
+        }
+    }
+}
+
+fn decode_pfor_chan_i32(
+    src: &[u8],
+    pos: &mut usize,
+    dst: &mut [i32],
+    raw_slot_bytes: usize,
+    r_buf: &mut [i32; BLOCK_FRAMES],
+) -> Result<(), String> {
+    let n = dst.len();
+    let order = *src.get(*pos).ok_or_else(|| "v4 i32 order trunc".to_string())? as usize;
+    *pos += 1;
+    if order == 0xFF {
+        let raw = take_slice(src, pos, n * raw_slot_bytes)?;
+        for (d, c) in dst.iter_mut().zip(raw.chunks_exact(raw_slot_bytes)) {
+            *d = match raw_slot_bytes {
+                3 => {
+                    let u = (c[0] as u32) | ((c[1] as u32) << 8) | ((c[2] as u32) << 16);
+                    ((u << 8) as i32) >> 8
+                }
+                _ => i32::from_le_bytes([c[0], c[1], c[2], c[3]]),
+            };
+        }
+        return Ok(());
+    }
+    if !(1..=3).contains(&order) || n < 64 {
+        return Err("v4 invalid i32 order".to_string());
+    }
+    let seeds = take_slice(src, pos, 4 * order * 4)?;
+    let r_tot = n - 4 * order;
+    let nsub = (r_tot + PFOR_SUB - 1) / PFOR_SUB;
+    let ws = take_slice(src, pos, nsub)?;
+    let ecs = take_slice(src, pos, nsub)?;
+    let mut pack_bytes = 0usize;
+    let mut exc_bytes = 0usize;
+    let mut off = 0usize;
+    for s in 0..nsub {
+        let sl = (r_tot - off).min(PFOR_SUB);
+        let w = ws[s] as usize;
+        if w > 32 {
+            return Err("v4 i32 width OOB".to_string());
+        }
+        let ec = ecs[s] as usize;
+        if ec > sl {
+            return Err("v4 i32 exc count".to_string());
+        }
+        pack_bytes += (sl * w + 7) / 8;
+        exc_bytes += ec * 5;
+        off += sl;
+    }
+    let packed = take_slice(src, pos, pack_bytes)?;
+    let excs = take_slice(src, pos, exc_bytes)?;
+    let mut pp = 0usize;
+    let mut ep = 0usize;
+    let mut roff = 0usize;
+    for s in 0..nsub {
+        let sl = (r_tot - roff).min(PFOR_SUB);
+        let w = ws[s] as usize;
+        let psz = (sl * w + 7) / 8;
+        let sub = &mut r_buf[roff..roff + sl];
+        unpack_signed_i32(&packed[pp..pp + psz], w, sub);
+        pp += psz;
+        let ec = ecs[s] as usize;
+        for _ in 0..ec {
+            let idx = excs[ep] as usize;
+            if idx >= sl {
+                return Err("v4 i32 exc idx".to_string());
+            }
+            sub[idx] = i32::from_le_bytes([excs[ep + 1], excs[ep + 2], excs[ep + 3], excs[ep + 4]]);
+            ep += 5;
+        }
+        roff += sl;
+    }
+    let q_len = n / 4;
+    let rl0 = q_len - order;
+    let rl3 = (n - 3 * q_len) - order;
+    let r0 = &r_buf[0..rl0];
+    let r1 = &r_buf[rl0..2 * rl0];
+    let r2 = &r_buf[2 * rl0..3 * rl0];
+    let r3 = &r_buf[3 * rl0..3 * rl0 + rl3];
+    let (d0, rest) = dst.split_at_mut(q_len);
+    let (d1, rest) = rest.split_at_mut(q_len);
+    let (d2, d3) = rest.split_at_mut(q_len);
+    let rs = |q: usize, j: usize| -> i32 {
+        let o = (q * order + j) * 4;
+        i32::from_le_bytes([seeds[o], seeds[o + 1], seeds[o + 2], seeds[o + 3]])
+    };
+    for j in 0..order {
+        d0[j] = rs(0, j); d1[j] = rs(1, j); d2[j] = rs(2, j); d3[j] = rs(3, j);
+    }
+    match order {
+        1 => {
+            let (mut x0, mut x1, mut x2, mut x3) = (d0[0], d1[0], d2[0], d3[0]);
+            for i in 0..rl0 {
+                x0 = x0.wrapping_add(r0[i]); d0[i + 1] = x0;
+                x1 = x1.wrapping_add(r1[i]); d1[i + 1] = x1;
+                x2 = x2.wrapping_add(r2[i]); d2[i + 1] = x2;
+                x3 = x3.wrapping_add(r3[i]); d3[i + 1] = x3;
+            }
+            for i in rl0..rl3 {
+                x3 = x3.wrapping_add(r3[i]); d3[i + 1] = x3;
+            }
+        }
+        2 => {
+            let (mut x0, mut e0) = (d0[1], d0[1].wrapping_sub(d0[0]));
+            let (mut x1, mut e1) = (d1[1], d1[1].wrapping_sub(d1[0]));
+            let (mut x2, mut e2) = (d2[1], d2[1].wrapping_sub(d2[0]));
+            let (mut x3, mut e3) = (d3[1], d3[1].wrapping_sub(d3[0]));
+            for i in 0..rl0 {
+                e0 = e0.wrapping_add(r0[i]); x0 = x0.wrapping_add(e0); d0[i + 2] = x0;
+                e1 = e1.wrapping_add(r1[i]); x1 = x1.wrapping_add(e1); d1[i + 2] = x1;
+                e2 = e2.wrapping_add(r2[i]); x2 = x2.wrapping_add(e2); d2[i + 2] = x2;
+                e3 = e3.wrapping_add(r3[i]); x3 = x3.wrapping_add(e3); d3[i + 2] = x3;
+            }
+            for i in rl0..rl3 {
+                e3 = e3.wrapping_add(r3[i]); x3 = x3.wrapping_add(e3); d3[i + 2] = x3;
+            }
+        }
+        _ => {
+            let (mut x0, mut e0, mut f0) = { let a = d0[1].wrapping_sub(d0[0]); let b = d0[2].wrapping_sub(d0[1]); (d0[2], b, b.wrapping_sub(a)) };
+            let (mut x1, mut e1, mut f1) = { let a = d1[1].wrapping_sub(d1[0]); let b = d1[2].wrapping_sub(d1[1]); (d1[2], b, b.wrapping_sub(a)) };
+            let (mut x2, mut e2, mut f2) = { let a = d2[1].wrapping_sub(d2[0]); let b = d2[2].wrapping_sub(d2[1]); (d2[2], b, b.wrapping_sub(a)) };
+            let (mut x3, mut e3, mut f3) = { let a = d3[1].wrapping_sub(d3[0]); let b = d3[2].wrapping_sub(d3[1]); (d3[2], b, b.wrapping_sub(a)) };
+            for i in 0..rl0 {
+                f0 = f0.wrapping_add(r0[i]); e0 = e0.wrapping_add(f0); x0 = x0.wrapping_add(e0); d0[i + 3] = x0;
+                f1 = f1.wrapping_add(r1[i]); e1 = e1.wrapping_add(f1); x1 = x1.wrapping_add(e1); d1[i + 3] = x1;
+                f2 = f2.wrapping_add(r2[i]); e2 = e2.wrapping_add(f2); x2 = x2.wrapping_add(e2); d2[i + 3] = x2;
+                f3 = f3.wrapping_add(r3[i]); e3 = e3.wrapping_add(f3); x3 = x3.wrapping_add(e3); d3[i + 3] = x3;
+            }
+            for i in rl0..rl3 {
+                f3 = f3.wrapping_add(r3[i]); e3 = e3.wrapping_add(f3); x3 = x3.wrapping_add(e3); d3[i + 3] = x3;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn encode_fast_v4_pfor(input: &[u8], l: &AudioLayout) -> Option<Vec<u8>> {
+    let ch = l.channels;
+    let bps = l.bytes_per_sample;
+    let frame_bytes = ch * bps;
+    let trailer = &input[l.data_end..];
+    let mut bs = Vec::with_capacity((l.data_end - l.data_start) / 2 + 64);
+    let mut l16 = [0i16; BLOCK_FRAMES];
+    let mut r16 = [0i16; BLOCK_FRAMES];
+    let mut m16 = [0i16; BLOCK_FRAMES];
+    let mut l32 = [0i32; BLOCK_FRAMES];
+    let mut r32 = [0i32; BLOCK_FRAMES];
+    let mut m32 = [0i32; BLOCK_FRAMES];
+    let mut s32 = [0i32; BLOCK_FRAMES];
+    let mut sc = PforScratch::new();
+
+    let mut frame_off = 0usize;
+    while frame_off < l.frames {
+        let count = (l.frames - frame_off).min(BLOCK_FRAMES);
+        let base = l.data_start + frame_off * frame_bytes;
+        let block_raw = &input[base..base + count * frame_bytes];
+        if count < 64 {
+            bs.extend_from_slice(block_raw);
+            frame_off += count;
+            continue;
+        }
+        if ch == 1 {
+            if l.fmt == PCM_I16_LE {
+                for (d, c) in l16[..count].iter_mut().zip(block_raw.chunks_exact(2)) {
+                    *d = i16::from_le_bytes([c[0], c[1]]);
+                }
+                encode_pfor_chan_i16(&mut bs, &l16[..count], &mut sc);
+            } else {
+                for (d, c) in l32[..count].iter_mut().zip(block_raw.chunks_exact(3)) {
+                    let u = (c[0] as u32) | ((c[1] as u32) << 8) | ((c[2] as u32) << 16);
+                    *d = ((u << 8) as i32) >> 8;
+                }
+                encode_pfor_chan_i32(&mut bs, &l32[..count], bps, &mut sc);
+            }
+        } else if l.fmt == PCM_I16_LE {
+            let (mut c_lr, mut c_ms, mut c_ls, mut c_rs) = (0u64, 0u64, 0u64, 0u64);
+            let (mut pl, mut pr, mut pm, mut ps) = (0i32, 0i32, 0i32, 0i32);
+            for (i, c) in block_raw.chunks_exact(4).enumerate() {
+                let w = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                let lv = (w as i16) as i32;
+                let rv = ((w >> 16) as i16) as i32;
+                let mv = (lv + rv) >> 1;
+                let sv = lv - rv;
+                l16[i] = lv as i16;
+                r16[i] = rv as i16;
+                m16[i] = mv as i16;
+                s32[i] = sv;
+                if i > 0 {
+                    let dl = lv.wrapping_sub(pl).unsigned_abs() as u64;
+                    let dr = rv.wrapping_sub(pr).unsigned_abs() as u64;
+                    let dm = mv.wrapping_sub(pm).unsigned_abs() as u64;
+                    let ds = sv.wrapping_sub(ps).unsigned_abs() as u64;
+                    c_lr += dl + dr; c_ms += dm + ds; c_ls += dl + ds; c_rs += dr + ds;
+                }
+                pl = lv; pr = rv; pm = mv; ps = sv;
+            }
+            let mut best = (c_lr, CH_INDEP);
+            if c_ms < best.0 { best = (c_ms, CH_MID_SIDE); }
+            if c_ls < best.0 { best = (c_ls, CH_LEFT_SIDE); }
+            if c_rs < best.0 { best = (c_rs, CH_RIGHT_SIDE); }
+            bs.push(best.1);
+            match best.1 {
+                CH_MID_SIDE => {
+                    encode_pfor_chan_i16(&mut bs, &m16[..count], &mut sc);
+                    encode_pfor_chan_i32(&mut bs, &s32[..count], 4, &mut sc);
+                }
+                CH_LEFT_SIDE => {
+                    encode_pfor_chan_i16(&mut bs, &l16[..count], &mut sc);
+                    encode_pfor_chan_i32(&mut bs, &s32[..count], 4, &mut sc);
+                }
+                CH_RIGHT_SIDE => {
+                    encode_pfor_chan_i32(&mut bs, &s32[..count], 4, &mut sc);
+                    encode_pfor_chan_i16(&mut bs, &r16[..count], &mut sc);
+                }
+                _ => {
+                    encode_pfor_chan_i16(&mut bs, &l16[..count], &mut sc);
+                    encode_pfor_chan_i16(&mut bs, &r16[..count], &mut sc);
+                }
+            }
+        } else {
+            for ((lb, rb), c) in l32[..count].iter_mut().zip(&mut r32[..count]).zip(block_raw.chunks_exact(6)) {
+                let ul = (c[0] as u32) | ((c[1] as u32) << 8) | ((c[2] as u32) << 16);
+                let ur = (c[3] as u32) | ((c[4] as u32) << 8) | ((c[5] as u32) << 16);
+                *lb = ((ul << 8) as i32) >> 8;
+                *rb = ((ur << 8) as i32) >> 8;
+            }
+            let mode = pick_stereo_mode_i32(&l32[..count], &r32[..count], &mut m32[..count], &mut s32[..count]);
+            bs.push(mode);
+            match mode {
+                CH_MID_SIDE => {
+                    encode_pfor_chan_i32(&mut bs, &m32[..count], bps, &mut sc);
+                    encode_pfor_chan_i32(&mut bs, &s32[..count], 4, &mut sc);
+                }
+                CH_LEFT_SIDE => {
+                    encode_pfor_chan_i32(&mut bs, &l32[..count], bps, &mut sc);
+                    encode_pfor_chan_i32(&mut bs, &s32[..count], 4, &mut sc);
+                }
+                CH_RIGHT_SIDE => {
+                    encode_pfor_chan_i32(&mut bs, &s32[..count], 4, &mut sc);
+                    encode_pfor_chan_i32(&mut bs, &r32[..count], bps, &mut sc);
+                }
+                _ => {
+                    encode_pfor_chan_i32(&mut bs, &l32[..count], bps, &mut sc);
+                    encode_pfor_chan_i32(&mut bs, &r32[..count], bps, &mut sc);
+                }
+            }
+        }
+        frame_off += count;
+    }
+
+    let mut out = Vec::with_capacity(bs.len() + l.data_start + trailer.len() + 32);
+    out.push(l.fmt | VER_V4_PFOR);
+    out.push(ch as u8);
+    write_varint(&mut out, l.frames as u64);
+    write_varint(&mut out, l.data_start as u64);
+    out.extend_from_slice(&input[..l.data_start]);
+    write_varint(&mut out, trailer.len() as u64);
+    out.extend_from_slice(trailer);
+    write_varint(&mut out, bs.len() as u64);
+    out.extend_from_slice(&bs);
+    (out.len() < input.len()).then_some(out)
+}
+
+#[allow(dead_code)]
 fn encode_fast_pcm(input: &[u8], l: &AudioLayout) -> Option<Vec<u8>> {
     let ch = l.channels;
     let bps = l.bytes_per_sample;
@@ -1752,7 +2660,7 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
         return None;
     }
     if level <= 5 && matches!(l.fmt, PCM_I16_LE | PCM_I24_LE) && matches!(l.channels, 1 | 2) {
-        return encode_fast_pcm(input, &l);
+        return encode_fast_v4_pfor(input, &l);
     }
     let use_lpc = level >= 6;
     let ch = l.channels;
@@ -1874,14 +2782,14 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
     let fmt = tag & 0x0F;
     let ch = payload[pos] as usize;
     pos += 1;
-    if !matches!(ver, VER_V1 | VER_V2_LPC | VER_V2_FAST)
+    if !matches!(ver, VER_V1 | VER_V2_LPC | VER_V2_FAST | VER_V4_PFOR)
         || fmt > PCM_I32_BE
         || ch == 0
         || ch > MAX_CHANNELS
     {
         return Err("invalid audio format".to_string());
     }
-    if ver == VER_V2_FAST
+    if matches!(ver, VER_V2_FAST | VER_V4_PFOR)
         && (!matches!(fmt, PCM_I16_LE | PCM_I24_LE) || !matches!(ch, 1 | 2))
     {
         return Err("invalid fast audio format".to_string());
@@ -1919,6 +2827,195 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
     let mut out = vec![0u8; expected_len];
     out[..hdr_len].copy_from_slice(hdr);
     out[hdr_len + data_bytes..].copy_from_slice(trailer);
+
+    if ver == VER_V4_PFOR {
+        let mut bp = 0usize;
+        let mut r16_buf = [0i16; BLOCK_FRAMES];
+        let mut r32_buf = [0i32; BLOCK_FRAMES];
+        let mut a16 = [0i16; BLOCK_FRAMES];
+        let mut b16 = [0i16; BLOCK_FRAMES];
+        let mut a32 = [0i32; BLOCK_FRAMES];
+        let mut b32 = [0i32; BLOCK_FRAMES];
+        let mut frame_off = 0usize;
+        while frame_off < frames {
+            let count = (frames - frame_off).min(BLOCK_FRAMES);
+            let base = hdr_len + frame_off * frame_bytes;
+            if count < 64 {
+                let raw = take_slice(bs, &mut bp, count * frame_bytes)?;
+                out[base..base + count * frame_bytes].copy_from_slice(raw);
+                frame_off += count;
+                continue;
+            }
+            if ch == 1 {
+                if fmt == PCM_I16_LE {
+                    decode_pfor_chan_i16(bs, &mut bp, &mut a16[..count], &mut r16_buf)?;
+                    let blk_out = &mut out[base..base + count * 2];
+                    let mut chunks = blk_out.chunks_exact_mut(8);
+                    let mut i = 0usize;
+                    for dst in &mut chunks {
+                        let p = ((a16[i] as u16) as u64)
+                            | (((a16[i + 1] as u16) as u64) << 16)
+                            | (((a16[i + 2] as u16) as u64) << 32)
+                            | (((a16[i + 3] as u16) as u64) << 48);
+                        dst.copy_from_slice(&p.to_le_bytes());
+                        i += 4;
+                    }
+                    for (dst, &v) in chunks.into_remainder().chunks_exact_mut(2).zip(&a16[i..count]) {
+                        dst.copy_from_slice(&v.to_le_bytes());
+                    }
+                } else {
+                    decode_pfor_chan_i32(bs, &mut bp, &mut a32[..count], bps, &mut r32_buf)?;
+                    let mut bad = 0u64;
+                    for (dst, &v) in out[base..base + count * 3].chunks_exact_mut(3).zip(&a32[..count]) {
+                        bad |= (v as i64 + (1 << 23)) as u64 >> 24;
+                        let b = v.to_le_bytes();
+                        dst[0] = b[0]; dst[1] = b[1]; dst[2] = b[2];
+                    }
+                    if bad != 0 {
+                        return Err("v3 i24 sample out of range".to_string());
+                    }
+                }
+            } else {
+                let mode = *bs.get(bp).ok_or_else(|| "v3 audio mode trunc".to_string())?;
+                bp += 1;
+                if mode > CH_RIGHT_SIDE {
+                    return Err("invalid v3 stereo mode".to_string());
+                }
+                let blk_out = &mut out[base..base + count * frame_bytes];
+                let mut bad = 0u64;
+                if fmt == PCM_I16_LE {
+                    match mode {
+                        CH_MID_SIDE => {
+                            decode_pfor_chan_i16(bs, &mut bp, &mut a16[..count], &mut r16_buf)?;
+                            decode_pfor_chan_i32(bs, &mut bp, &mut b32[..count], 4, &mut r32_buf)?;
+                            let mut chunks = blk_out.chunks_exact_mut(8);
+                            let mut i = 0usize;
+                            for dst in &mut chunks {
+                                let s0 = b32[i] as i64;
+                                let m2_0 = (a16[i] as i64) * 2 + (s0 & 1);
+                                let lv0 = (m2_0 + s0) >> 1;
+                                let rv0 = (m2_0 - s0) >> 1;
+                                let s1 = b32[i + 1] as i64;
+                                let m2_1 = (a16[i + 1] as i64) * 2 + (s1 & 1);
+                                let lv1 = (m2_1 + s1) >> 1;
+                                let rv1 = (m2_1 - s1) >> 1;
+                                bad |= ((lv0 + 32768) | (rv0 + 32768) | (lv1 + 32768) | (rv1 + 32768)) as u64 >> 16;
+                                let p = ((lv0 as u16) as u64)
+                                    | (((rv0 as u16) as u64) << 16)
+                                    | (((lv1 as u16) as u64) << 32)
+                                    | (((rv1 as u16) as u64) << 48);
+                                dst.copy_from_slice(&p.to_le_bytes());
+                                i += 2;
+                            }
+                            for (dst, (&mc, &sc)) in chunks.into_remainder().chunks_exact_mut(4).zip(a16[i..count].iter().zip(&b32[i..count])) {
+                                let s = sc as i64;
+                                let m2 = (mc as i64) * 2 + (s & 1);
+                                let lv = (m2 + s) >> 1;
+                                let rv = (m2 - s) >> 1;
+                                bad |= ((lv + 32768) | (rv + 32768)) as u64 >> 16;
+                                dst.copy_from_slice(&(((lv as u16) as u32) | (((rv as u16) as u32) << 16)).to_le_bytes());
+                            }
+                        }
+                        CH_LEFT_SIDE => {
+                            decode_pfor_chan_i16(bs, &mut bp, &mut a16[..count], &mut r16_buf)?;
+                            decode_pfor_chan_i32(bs, &mut bp, &mut b32[..count], 4, &mut r32_buf)?;
+                            for ((dst, &lc), &sc) in blk_out.chunks_exact_mut(4).zip(&a16[..count]).zip(&b32[..count]) {
+                                let lv = lc as i64;
+                                let rv = lv - sc as i64;
+                                bad |= ((lv + 32768) | (rv + 32768)) as u64 >> 16;
+                                dst.copy_from_slice(&(((lv as u16) as u32) | (((rv as u16) as u32) << 16)).to_le_bytes());
+                            }
+                        }
+                        CH_RIGHT_SIDE => {
+                            decode_pfor_chan_i32(bs, &mut bp, &mut b32[..count], 4, &mut r32_buf)?;
+                            decode_pfor_chan_i16(bs, &mut bp, &mut a16[..count], &mut r16_buf)?;
+                            for ((dst, &rc), &sc) in blk_out.chunks_exact_mut(4).zip(&a16[..count]).zip(&b32[..count]) {
+                                let rv = rc as i64;
+                                let lv = rv + sc as i64;
+                                bad |= ((lv + 32768) | (rv + 32768)) as u64 >> 16;
+                                dst.copy_from_slice(&(((lv as u16) as u32) | (((rv as u16) as u32) << 16)).to_le_bytes());
+                            }
+                        }
+                        _ => {
+                            decode_pfor_chan_i16(bs, &mut bp, &mut a16[..count], &mut r16_buf)?;
+                            decode_pfor_chan_i16(bs, &mut bp, &mut b16[..count], &mut r16_buf)?;
+                            for ((dst, &lc), &rc) in blk_out.chunks_exact_mut(4).zip(&a16[..count]).zip(&b16[..count]) {
+                                dst.copy_from_slice(&(((lc as u16) as u32) | (((rc as u16) as u32) << 16)).to_le_bytes());
+                            }
+                        }
+                    }
+                    if bad != 0 {
+                        return Err("v3 i16 sample out of range".to_string());
+                    }
+                } else {
+                    match mode {
+                        CH_MID_SIDE => {
+                            decode_pfor_chan_i32(bs, &mut bp, &mut a32[..count], bps, &mut r32_buf)?;
+                            decode_pfor_chan_i32(bs, &mut bp, &mut b32[..count], 4, &mut r32_buf)?;
+                            for ((dst, &mc), &sc) in blk_out.chunks_exact_mut(6).zip(&a32[..count]).zip(&b32[..count]) {
+                                let s = sc as i64;
+                                let m2 = (mc as i64) * 2 + (s & 1);
+                                let lv = (m2 + s) >> 1;
+                                let rv = (m2 - s) >> 1;
+                                bad |= ((lv + (1 << 23)) | (rv + (1 << 23))) as u64 >> 24;
+                                let lb = (lv as i32).to_le_bytes();
+                                let rb = (rv as i32).to_le_bytes();
+                                dst[0] = lb[0]; dst[1] = lb[1]; dst[2] = lb[2];
+                                dst[3] = rb[0]; dst[4] = rb[1]; dst[5] = rb[2];
+                            }
+                        }
+                        CH_LEFT_SIDE => {
+                            decode_pfor_chan_i32(bs, &mut bp, &mut a32[..count], bps, &mut r32_buf)?;
+                            decode_pfor_chan_i32(bs, &mut bp, &mut b32[..count], 4, &mut r32_buf)?;
+                            for ((dst, &lc), &sc) in blk_out.chunks_exact_mut(6).zip(&a32[..count]).zip(&b32[..count]) {
+                                let lv = lc as i64;
+                                let rv = lv - sc as i64;
+                                bad |= ((lv + (1 << 23)) | (rv + (1 << 23))) as u64 >> 24;
+                                let lb = (lv as i32).to_le_bytes();
+                                let rb = (rv as i32).to_le_bytes();
+                                dst[0] = lb[0]; dst[1] = lb[1]; dst[2] = lb[2];
+                                dst[3] = rb[0]; dst[4] = rb[1]; dst[5] = rb[2];
+                            }
+                        }
+                        CH_RIGHT_SIDE => {
+                            decode_pfor_chan_i32(bs, &mut bp, &mut b32[..count], 4, &mut r32_buf)?;
+                            decode_pfor_chan_i32(bs, &mut bp, &mut a32[..count], bps, &mut r32_buf)?;
+                            for ((dst, &rc), &sc) in blk_out.chunks_exact_mut(6).zip(&a32[..count]).zip(&b32[..count]) {
+                                let rv = rc as i64;
+                                let lv = rv + sc as i64;
+                                bad |= ((lv + (1 << 23)) | (rv + (1 << 23))) as u64 >> 24;
+                                let lb = (lv as i32).to_le_bytes();
+                                let rb = (rv as i32).to_le_bytes();
+                                dst[0] = lb[0]; dst[1] = lb[1]; dst[2] = lb[2];
+                                dst[3] = rb[0]; dst[4] = rb[1]; dst[5] = rb[2];
+                            }
+                        }
+                        _ => {
+                            decode_pfor_chan_i32(bs, &mut bp, &mut a32[..count], bps, &mut r32_buf)?;
+                            decode_pfor_chan_i32(bs, &mut bp, &mut b32[..count], bps, &mut r32_buf)?;
+                            for ((dst, &lc), &rc) in blk_out.chunks_exact_mut(6).zip(&a32[..count]).zip(&b32[..count]) {
+                                let lv = lc as i64;
+                                let rv = rc as i64;
+                                bad |= ((lv + (1 << 23)) | (rv + (1 << 23))) as u64 >> 24;
+                                let lb = (lv as i32).to_le_bytes();
+                                let rb = (rv as i32).to_le_bytes();
+                                dst[0] = lb[0]; dst[1] = lb[1]; dst[2] = lb[2];
+                                dst[3] = rb[0]; dst[4] = rb[1]; dst[5] = rb[2];
+                            }
+                        }
+                    }
+                    if bad != 0 {
+                        return Err("v3 i24 sample out of range".to_string());
+                    }
+                }
+            }
+            frame_off += count;
+        }
+        if bp != bs.len() {
+            return Err("trailing v3 fast audio bytes".to_string());
+        }
+        return Ok(out);
+    }
 
     if ver == VER_V2_FAST {
         let mut bp = 0usize;

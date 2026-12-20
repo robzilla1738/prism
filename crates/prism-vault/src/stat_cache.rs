@@ -18,7 +18,8 @@ use prism_lzx::v7::crc32c;
 use crate::manifest::{safe_rel_path, ChunkRef};
 use crate::{write_atomic, Result, VaultError};
 
-const CACHE_MAGIC: &[u8; 8] = b"PVSC\x01\0\0\0";
+const CACHE_MAGIC_V1: &[u8; 8] = b"PVSC\x01\0\0\0";
+const CACHE_MAGIC_V2: &[u8; 8] = b"PVSC\x02\0\0\0";
 const HEADER_LEN: usize = 8 + 8;
 const FOOTER_LEN: usize = 4;
 pub(crate) const STAT_CACHE_FILE_NAME: &str = "stat_cache.bin";
@@ -110,17 +111,16 @@ impl StatCache {
         self.entries.len()
     }
 
+    /// Compact binary encoding (`PVSC\x02`): omits redundant unused chunk lists
+    /// (~40 B saved per file). Readers accept both `PVSC\x01` and `PVSC\x02`.
     pub(crate) fn encode(&self) -> Result<Vec<u8>> {
-        let mut body = Vec::with_capacity(HEADER_LEN + self.entries.len() * 128);
-        body.extend_from_slice(CACHE_MAGIC);
+        let mut body = Vec::with_capacity(HEADER_LEN + self.entries.len() * 100);
+        body.extend_from_slice(CACHE_MAGIC_V2);
         body.extend_from_slice(&(self.entries.len() as u64).to_le_bytes());
 
         for (path, entry) in &self.entries {
             let plen = u16::try_from(path.len()).map_err(|_| {
                 VaultError::InvalidPath(format!("stat cache path exceeds u16 length: {path:?}"))
-            })?;
-            let chunk_count = u32::try_from(entry.chunks.len()).map_err(|_| {
-                VaultError::InvalidManifest(format!("stat cache chunk count overflow for {path:?}"))
             })?;
             body.extend_from_slice(&plen.to_le_bytes());
             body.extend_from_slice(path.as_bytes());
@@ -133,11 +133,6 @@ impl StatCache {
             body.extend_from_slice(&entry.stat.dev.to_le_bytes());
             body.extend_from_slice(&entry.stat.mode.to_le_bytes());
             body.extend_from_slice(&entry.file_sha256);
-            body.extend_from_slice(&chunk_count.to_le_bytes());
-            for c in &entry.chunks {
-                body.extend_from_slice(&c.sha256);
-                body.extend_from_slice(&c.len.to_le_bytes());
-            }
         }
         let crc = crc32c(&body);
         body.extend_from_slice(&crc.to_le_bytes());
@@ -151,7 +146,8 @@ impl StatCache {
         let body_len = bytes.len() - FOOTER_LEN;
         let body = &bytes[..body_len];
         let want_crc = u32::from_le_bytes(bytes[body_len..].try_into().unwrap());
-        if &body[..8] != CACHE_MAGIC {
+        let is_v2 = &body[..8] == CACHE_MAGIC_V2;
+        if !is_v2 && &body[..8] != CACHE_MAGIC_V1 {
             return Err("bad stat cache magic".to_string());
         }
         if crc32c(body) != want_crc {
@@ -162,8 +158,12 @@ impl StatCache {
         let entry_count_usize =
             usize::try_from(entry_count).map_err(|_| "stat cache entry_count overflow")?;
         // Guard capacity allocation against hostile headers.
-        const MIN_ENTRY_LEN: usize = 2 + 1 + 8 + 4 + 8 + 4 + 8 + 8 + 8 + 4 + 32 + 4;
-        if entry_count_usize > (body_len - cur) / MIN_ENTRY_LEN {
+        let min_entry_len: usize = if is_v2 {
+            2 + 1 + 8 + 4 + 8 + 4 + 8 + 8 + 8 + 4 + 32
+        } else {
+            2 + 1 + 8 + 4 + 8 + 4 + 8 + 8 + 8 + 4 + 32 + 4
+        };
+        if entry_count_usize > (body_len - cur) / min_entry_len {
             return Err("stat cache entry_count exceeds buffer".to_string());
         }
 
@@ -190,8 +190,12 @@ impl StatCache {
             }
             prev_path = Some(path.clone());
 
-            const FIXED_LEN: usize = 8 + 4 + 8 + 4 + 8 + 8 + 8 + 4 + 32 + 4;
-            if cur.checked_add(FIXED_LEN).map_or(true, |e| e > body_len) {
+            let fixed_len: usize = if is_v2 {
+                8 + 4 + 8 + 4 + 8 + 8 + 8 + 4 + 32
+            } else {
+                8 + 4 + 8 + 4 + 8 + 8 + 8 + 4 + 32 + 4
+            };
+            if cur.checked_add(fixed_len).map_or(true, |e| e > body_len) {
                 return Err("stat cache entry truncated".to_string());
             }
             let mtime_sec = i64::from_le_bytes(body[cur..cur + 8].try_into().unwrap());
@@ -213,27 +217,31 @@ impl StatCache {
             let mut file_sha256 = [0u8; 32];
             file_sha256.copy_from_slice(&body[cur..cur + 32]);
             cur += 32;
-            let chunk_count = u32::from_le_bytes(body[cur..cur + 4].try_into().unwrap()) as usize;
-            cur += 4;
-
-            let chunks_bytes = chunk_count
-                .checked_mul(40)
-                .ok_or_else(|| "stat cache chunk list overflow")?;
-            if cur.checked_add(chunks_bytes).map_or(true, |e| e > body_len) {
-                return Err("stat cache chunk list truncated".to_string());
-            }
-            let mut chunks = Vec::with_capacity(chunk_count);
-            for _ in 0..chunk_count {
-                let mut csha = [0u8; 32];
-                csha.copy_from_slice(&body[cur..cur + 32]);
-                cur += 32;
-                let clen = u64::from_le_bytes(body[cur..cur + 8].try_into().unwrap());
-                cur += 8;
-                chunks.push(ChunkRef {
-                    sha256: csha,
-                    len: clen,
-                });
-            }
+            let chunks = if is_v2 {
+                Vec::new()
+            } else {
+                let chunk_count = u32::from_le_bytes(body[cur..cur + 4].try_into().unwrap()) as usize;
+                cur += 4;
+                let chunks_bytes = chunk_count
+                    .checked_mul(40)
+                    .ok_or_else(|| "stat cache chunk list overflow")?;
+                if cur.checked_add(chunks_bytes).map_or(true, |e| e > body_len) {
+                    return Err("stat cache chunk list truncated".to_string());
+                }
+                let mut v = Vec::with_capacity(chunk_count);
+                for _ in 0..chunk_count {
+                    let mut csha = [0u8; 32];
+                    csha.copy_from_slice(&body[cur..cur + 32]);
+                    cur += 32;
+                    let clen = u64::from_le_bytes(body[cur..cur + 8].try_into().unwrap());
+                    cur += 8;
+                    v.push(ChunkRef {
+                        sha256: csha,
+                        len: clen,
+                    });
+                }
+                v
+            };
             entries.insert(
                 path,
                 StatCacheEntry {
@@ -265,12 +273,33 @@ pub(crate) fn stat_cache_path(vault_root: &Path) -> PathBuf {
         .join(STAT_CACHE_FILE_NAME)
 }
 
-/// Best-effort load: missing or corrupt caches degrade cleanly to empty.
+/// Best-effort load: missing or corrupt base caches degrade cleanly to empty
+/// (and skip WAL replay when the base is missing or corrupt).
 pub(crate) fn load_or_empty(vault_root: &Path) -> StatCache {
-    let Ok(bytes) = fs::read(stat_cache_path(vault_root)) else {
-        return StatCache::default();
+    let bytes = match fs::read(stat_cache_path(vault_root)) {
+        Ok(b) => b,
+        Err(_) => return StatCache::default(),
     };
-    StatCache::decode(&bytes).unwrap_or_default()
+    let mut cache = match StatCache::decode(&bytes) {
+        Ok(c) => c,
+        Err(_) => return StatCache::default(),
+    };
+    for (upserts, removed) in crate::metadata_v3::replay_stat_wal(vault_root) {
+        for p in removed {
+            cache.entries.remove(&p);
+        }
+        for (p, e) in upserts {
+            cache.entries.insert(p, e);
+        }
+    }
+    cache
+}
+
+pub(crate) fn stat_cache_total_bytes(vault_root: &Path) -> u64 {
+    fs::metadata(stat_cache_path(vault_root))
+        .map(|m| m.len())
+        .unwrap_or(0)
+        .saturating_add(crate::metadata_v3::stat_wal_size(vault_root))
 }
 
 pub(crate) fn save(vault_root: &Path, cache: &StatCache) -> Result<()> {
@@ -279,7 +308,40 @@ pub(crate) fn save(vault_root: &Path, cache: &StatCache) -> Result<()> {
         fs::create_dir_all(parent)?;
     }
     let bytes = cache.encode()?;
-    write_atomic(&p, &bytes, "statcache")
+    write_atomic(&p, &bytes, "statcache")?;
+    crate::metadata_v3::clear_stat_wal(vault_root);
+    Ok(())
+}
+
+/// Fast non-fsync base rewrite for strictly-derived local stat cache (used on
+/// the single-fsync v3 path where `commit.wal` already guarantees durability).
+pub(crate) fn save_fast(vault_root: &Path, cache: &StatCache) -> Result<()> {
+    let p = stat_cache_path(vault_root);
+    let bytes = cache.encode()?;
+    crate::metadata_v3::write_fast_atomic(&p, &bytes, "statcache")?;
+    crate::metadata_v3::clear_stat_wal(vault_root);
+    Ok(())
+}
+
+/// Compute `(upserts, removed)` delta between `prev` and `next` stat caches.
+pub(crate) fn diff(
+    prev: &StatCache,
+    next: &StatCache,
+) -> (Vec<(String, StatCacheEntry)>, Vec<String>) {
+    let mut upserts = Vec::new();
+    let mut removed = Vec::new();
+    for (p, e) in &next.entries {
+        match prev.entries.get(p) {
+            Some(old) if old.stat == e.stat && old.file_sha256 == e.file_sha256 => {}
+            _ => upserts.push((p.clone(), e.clone())),
+        }
+    }
+    for p in prev.entries.keys() {
+        if !next.entries.contains_key(p) {
+            removed.push(p.clone());
+        }
+    }
+    (upserts, removed)
 }
 
 #[cfg(test)]
@@ -312,7 +374,9 @@ mod tests {
         let mut enc = cache.encode().unwrap();
         let dec = StatCache::decode(&enc).unwrap();
         assert_eq!(dec.len(), 1);
-        assert_eq!(dec.get("a/file.rs"), cache.get("a/file.rs"));
+        let mut expected = cache.get("a/file.rs").unwrap().clone();
+        expected.chunks.clear(); // PVSC v2 omits unused chunk lists.
+        assert_eq!(dec.get("a/file.rs"), Some(&expected));
 
         for cut in [0, 8, 16, enc.len() - 1] {
             assert!(StatCache::decode(&enc[..cut]).is_err());

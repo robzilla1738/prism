@@ -1134,6 +1134,14 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
                     cols: vec![Vec::new(); vals_buf.len()],
                     rows: 0,
                 });
+                // Early bail-out on heterogeneous free-form logs / schema explosion.
+                if (total <= 16 && schemas.len() >= 10)
+                    || (total <= 32 && schemas.len() >= 12)
+                    || (total <= 64 && schemas.len() > 16)
+                    || (total < 128 && schemas.len() >= MAX_SCHEMAS)
+                {
+                    return None;
+                }
                 last_sid = si;
                 Some((si + 1) as u8) // 0 reserved for verbatim fallback
             } else {
@@ -1157,13 +1165,18 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
         write_varint(&mut verbatim_lines, line.len() as u64);
         verbatim_lines.extend_from_slice(line);
 
-        // Early bail-out if the first 64 lines fail to hit schemas cleanly.
-        if total == 64 && matched * 10 < total * 7 {
+        // Early bail-out if the first 32/64 lines fail to hit schemas cleanly.
+        if (total == 32 && (schemas.len() >= 12 || matched * 10 < total * 7))
+            || (total == 64 && (matched * 10 < total * 7 || schemas.len() > 16))
+        {
             return None;
         }
     }
 
     if total < MIN_LINES || schemas.is_empty() || matched * 10 < total * 7 {
+        return None;
+    }
+    if mode == MODE_LOG && level >= 7 && schemas.len() > 8 {
         return None;
     }
 

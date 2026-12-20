@@ -11,10 +11,10 @@ use std::collections::HashMap;
 
 use super::col_entropy::{
     self, decode_blob, decode_i64_series, decode_i64_series_compact, encode_i64_series_scratch,
-    read_varint, write_varint, IntSeries, Scratch,
+    read_varint, skip_block, skip_i64_series, write_varint, IntSeries, Scratch,
 };
 
-const MAX_COLUMNS: usize = 128;
+const MAX_COLUMNS: usize = 255;
 const MAX_ROWS: usize = 1 << 21;
 const MAX_CELLS: usize = 1 << 24;
 const MAX_DICT_ENTRIES: usize = 65535;
@@ -591,6 +591,46 @@ fn detect_fixed_width(line: &[u8]) -> Option<Vec<usize>> {
 }
 
 #[inline]
+pub(crate) fn find_byte_fast(hay: &[u8], needle: u8) -> Option<usize> {
+    let splat = u64::from_ne_bytes([needle; 8]);
+    let mut i = 0usize;
+    while i + 8 <= hay.len() {
+        let w = u64::from_ne_bytes(hay[i..i + 8].try_into().unwrap());
+        let x = w ^ splat;
+        let m = x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080;
+        if m != 0 {
+            #[cfg(target_endian = "little")]
+            return Some(i + (m.trailing_zeros() / 8) as usize);
+            #[cfg(target_endian = "big")]
+            return Some(i + (m.leading_zeros() / 8) as usize);
+        }
+        i += 8;
+    }
+    while i < hay.len() {
+        if hay[i] == needle {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+#[inline]
+fn fx_hash_bytes(s: &[u8]) -> u64 {
+    let mut h: u64 = 0x517c_c1b7_2722_0a95;
+    let mut i = 0usize;
+    while i + 8 <= s.len() {
+        let w = u64::from_ne_bytes(s[i..i + 8].try_into().unwrap());
+        h = (h.rotate_left(5) ^ w).wrapping_mul(0x517c_c1b7_2722_0a95);
+        i += 8;
+    }
+    while i < s.len() {
+        h = (h.rotate_left(5) ^ (s[i] as u64)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        i += 1;
+    }
+    h ^ (s.len() as u64)
+}
+
 fn split_csv_ranges(
     line: &[u8],
     offset: usize,
@@ -601,13 +641,12 @@ fn split_csv_ranges(
     out.clear();
     if !quoted_csv {
         let mut base = 0usize;
-        for (i, &b) in line.iter().enumerate() {
-            if b == sep {
-                out.push((offset + base, offset + i));
-                base = i + 1;
-                if out.len() >= MAX_COLUMNS {
-                    return false;
-                }
+        while let Some(rel) = find_byte_fast(&line[base..], sep) {
+            let pos = base + rel;
+            out.push((offset + base, offset + pos));
+            base = pos + 1;
+            if out.len() >= MAX_COLUMNS {
+                return false;
             }
         }
         out.push((offset + base, offset + line.len()));
@@ -1762,41 +1801,69 @@ fn try_encode_dict(
     out: &mut Vec<u8>,
 ) -> bool {
     let rows = col.len();
-    let probe = rows.min(512);
-    let mut map: HashMap<&[u8], u32> = HashMap::new();
-    let mut entries: Vec<&[u8]> = Vec::new();
-    for r in 0..probe {
-        let cell = col.cell(input, r);
-        if !map.contains_key(cell) {
-            if entries.len() >= MAX_DICT_ENTRIES {
-                return false;
-            }
-            map.insert(cell, entries.len() as u32);
-            entries.push(cell);
-        }
-    }
-    if probe >= 128 && entries.len() * 4 > probe * 3 {
-        return false;
-    }
+    // Single-pass open-addressing FxHash table (no SipHash, no double-hashing rows 0..512).
+    let mut cap = 1024usize;
+    let mut slots = vec![u32::MAX; cap];
+    let mut entries: Vec<&[u8]> = Vec::with_capacity(64);
+    let mut entry_hashes: Vec<u64> = Vec::with_capacity(64);
     let mut ids: Vec<u32> = Vec::with_capacity(rows);
     let mut prev_cell: &[u8] = &[];
     let mut prev_id = 0u32;
     let mut have_prev = false;
+    let max_entries = MAX_DICT_ENTRIES.min(rows / 2);
+    if max_entries == 0 {
+        return false;
+    }
+
     for r in 0..rows {
         let cell = col.cell(input, r);
         let id = if have_prev && cell == prev_cell {
             prev_id
-        } else if let Some(&id) = map.get(cell) {
-            id
         } else {
-            if entries.len() >= MAX_DICT_ENTRIES || entries.len() * 2 > rows {
-                return false;
+            let h = fx_hash_bytes(cell);
+            let mask = cap - 1;
+            let mut p = (h as usize) & mask;
+            let mut found = u32::MAX;
+            loop {
+                let s = slots[p];
+                if s == u32::MAX {
+                    break;
+                }
+                if entry_hashes[s as usize] == h && entries[s as usize] == cell {
+                    found = s;
+                    break;
+                }
+                p = (p + 1) & mask;
             }
-            let id = entries.len() as u32;
-            map.insert(cell, id);
-            entries.push(cell);
-            id
+            if found != u32::MAX {
+                found
+            } else {
+                if entries.len() >= max_entries {
+                    return false;
+                }
+                let new_id = entries.len() as u32;
+                entries.push(cell);
+                entry_hashes.push(h);
+                slots[p] = new_id;
+                if (entries.len() + 1) * 10 >= cap * 7 {
+                    cap *= 2;
+                    let mut nslots = vec![u32::MAX; cap];
+                    let nmask = cap - 1;
+                    for (ei, &eh) in entry_hashes.iter().enumerate() {
+                        let mut np = (eh as usize) & nmask;
+                        while nslots[np] != u32::MAX {
+                            np = (np + 1) & nmask;
+                        }
+                        nslots[np] = ei as u32;
+                    }
+                    slots = nslots;
+                }
+                new_id
+            }
         };
+        if r == 511 && entries.len() * 4 > 512 * 3 {
+            return false;
+        }
         prev_cell = cell;
         prev_id = id;
         have_prev = true;
@@ -1885,9 +1952,13 @@ fn try_encode_relation(
     let col = &cols[idx];
     let rows = col.len();
     let mid = rows / 2;
+    let q1 = rows / 4;
+    let q3 = (rows * 3) / 4;
     let c0 = col.cell(input, 0);
     let c1 = col.cell(input, 1);
+    let cq1 = col.cell(input, q1);
     let cm = col.cell(input, mid);
+    let cq3 = col.cell(input, q3);
     let c_q = c0.len() >= 2 && c0[0] == b'"' && c0[c0.len() - 1] == b'"';
     let c0_in = if c_q { &c0[1..c0.len() - 1] } else { c0 };
     for src_idx in 0..idx {
@@ -1897,8 +1968,20 @@ fn try_encode_relation(
         }
         let s0 = src.cell(input, 0);
         let s1 = src.cell(input, 1);
+        let sq1 = src.cell(input, q1);
         let sm = src.cell(input, mid);
-        let maybe_eq = (c0 == s0) as usize + (c1 == s1) as usize + (cm == sm) as usize >= 2;
+        let sq3 = src.cell(input, q3);
+        let hits5 = (c0 == s0) as usize
+            + (c1 == s1) as usize
+            + (cq1 == sq1) as usize
+            + (cm == sm) as usize
+            + (cq3 == sq3) as usize;
+        let nonempty_hit = (c0 == s0 && !c0.is_empty())
+            || (c1 == s1 && !c1.is_empty())
+            || (cq1 == sq1 && !cq1.is_empty())
+            || (cm == sm && !cm.is_empty())
+            || (cq3 == sq3 && !cq3.is_empty());
+        let maybe_eq = hits5 >= 4 && nonempty_hit;
         if maybe_eq {
             let sample = rows.min(128);
             let mut eq_sample = 0usize;
@@ -2190,9 +2273,7 @@ fn parse_table_general(input: &[u8], quoted_csv: bool) -> Option<(u8, u8, &[u8],
     let mut row_idx = 0usize;
     let mut offset = header_end;
     while offset <= data_end {
-        let rel_nl = input[offset..data_end]
-            .iter()
-            .position(|&b| b == b'\n')
+        let rel_nl = find_byte_fast(&input[offset..data_end], b'\n')
             .unwrap_or(data_end - offset);
         let raw_line_end = offset + rel_nl;
         let line_end = if cr && (raw_line_end < data_end || has_trailing_nl) {
@@ -2271,10 +2352,10 @@ fn parse_table_general(input: &[u8], quoted_csv: bool) -> Option<(u8, u8, &[u8],
 
 /// Compresses a CSV/TSV/fixed-width table. Returns `None` if unsupported or not smaller than input.
 pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
-    if input.len() < 256 || input.contains(&0) {
+    if input.len() < 256 || find_byte_fast(input, 0).is_some() {
         return None;
     }
-    let first_nl = input.iter().position(|&b| b == b'\n')?;
+    let first_nl = find_byte_fast(input, b'\n')?;
     let header_end = first_nl + 1;
     let has_trailing_nl = input.ends_with(b"\n");
     let cr = first_nl > 0 && input[first_nl - 1] == b'\r';
@@ -2319,6 +2400,7 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
 
     let mut sc = Scratch::new();
     let mut is_derived_col = vec![false; cols.len()];
+    let mut raw_cols = 0usize;
     for idx in 0..cols.len() {
         let before = out.len();
         if cols[idx].is_const() {
@@ -2340,6 +2422,9 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
         ) {
             encode_raw_or_best(input, &cols[idx], level, &mut sc, &mut out);
         }
+        if out.get(before) == Some(&COL_RAW) {
+            raw_cols += 1;
+        }
         if matches!(
             out.get(before),
             Some(&(COL_MAP | COL_EQ_MASK | COL_COPY | COL_PREFIX))
@@ -2348,10 +2433,25 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
         }
     }
 
+    // Yield tiny/prose-heavy CSVs to BwtCm (L7+) or LzFast (L3) when columnar overhead loses.
+    if level >= 7
+        && ((rows < 1000 && raw_cols * 2 >= cols.len())
+            || (rows < 512 && input.len() < 64 * 1024 && out.len() * 10 >= input.len() * 3))
+    {
+        return None;
+    }
+    if level <= 3
+        && input.len() < 64 * 1024
+        && (out.len() * 10 >= input.len() * 7 || (rows < 256 && out.len() * 10 >= input.len() * 3))
+    {
+        return None;
+    }
+
     (out.len() < input.len()).then_some(out)
 }
 
-enum DecodedCol {
+#[derive(Clone)]
+pub(crate) enum DecodedCol {
     Const(Vec<u8>),
     Copy(usize),
     Prefix {
@@ -2953,7 +3053,7 @@ fn emit_col_cell(
         }
         DecodedCol::Raw { data, pos } => {
             let rem = data.get(*pos..).ok_or_else(|| "raw col OOB".to_string())?;
-            let nl = rem.iter().position(|&b| b == b'\n').ok_or_else(|| "raw col missing newline".to_string())?;
+            let nl = find_byte_fast(rem, b'\n').ok_or_else(|| "raw col missing newline".to_string())?;
             if nl > expected_len.saturating_sub(start) {
                 return Err("table raw overrun".to_string());
             }
@@ -3346,6 +3446,344 @@ fn try_decode_affix_template(
         return Some(Err("affix template length mismatch".to_string()));
     }
     Some(Ok(out))
+}
+
+/// Selectively decoded table handle for zero-full-decompression compressed-domain queries.
+pub(crate) struct QueryTable {
+    pub rows: usize,
+    pub expected_len: usize,
+    pub cols: Vec<Option<DecodedCol>>,
+}
+
+/// Skip one encoded column without decompressing entropy streams; returns `(kind, optional src col)`.
+fn skip_column(data: &[u8], pos: &mut usize, rows: usize, allow_nested: bool) -> Result<(u8, Option<usize>), String> {
+    let kind = *data.get(*pos).ok_or_else(|| "truncated col tag".to_string())?;
+    *pos += 1;
+    let skip_bytes = |data: &[u8], pos: &mut usize, n: usize| -> Result<(), String> {
+        let end = pos.checked_add(n).ok_or_else(|| "skip len overflow".to_string())?;
+        if end > data.len() {
+            return Err("truncated column bytes".to_string());
+        }
+        *pos = end;
+        Ok(())
+    };
+    match kind {
+        COL_CONST => {
+            let len = usize::try_from(read_varint(data, pos)?).map_err(|_| "const len overflow".to_string())?;
+            skip_bytes(data, pos, len)?;
+            Ok((kind, None))
+        }
+        COL_COPY => {
+            let src = *data.get(*pos).ok_or_else(|| "truncated copy src".to_string())? as usize;
+            *pos += 1;
+            Ok((kind, Some(src)))
+        }
+        COL_PREFIX => {
+            let src = *data.get(*pos).ok_or_else(|| "truncated prefix src".to_string())? as usize;
+            skip_bytes(data, pos, 2)?;
+            let _ = read_varint(data, pos)?;
+            Ok((kind, Some(src)))
+        }
+        COL_EQ_MASK => {
+            if !allow_nested {
+                return Err("nested eq_mask rejected".to_string());
+            }
+            let src = *data.get(*pos).ok_or_else(|| "truncated eq src".to_string())? as usize;
+            *pos += 1;
+            let mask = col_entropy::read_block(data, pos, rows)?;
+            if mask.iter().any(|&b| b > 1) {
+                return Err("invalid eq mask byte".to_string());
+            }
+            let diffs = mask.iter().filter(|&&b| b != 0).count();
+            let _ = skip_column(data, pos, diffs, false)?;
+            Ok((kind, Some(src)))
+        }
+        COL_TYPED => {
+            skip_bytes(data, pos, 3)?;
+            skip_i64_series(data, pos, rows)?;
+            Ok((kind, None))
+        }
+        COL_NULLABLE_TYPED => {
+            let slen = usize::try_from(read_varint(data, pos)?).map_err(|_| "sentinel overflow".to_string())?;
+            skip_bytes(data, pos, slen)?;
+            skip_block(data, pos)?;
+            skip_bytes(data, pos, 3)?;
+            skip_i64_series(data, pos, rows)?;
+            Ok((kind, None))
+        }
+        COL_DICT => {
+            let _ = read_varint(data, pos)?;
+            let plen = usize::try_from(read_varint(data, pos)?).map_err(|_| "dict packed overflow".to_string())?;
+            skip_bytes(data, pos, plen)?;
+            let id_mode = *data.get(*pos).ok_or_else(|| "truncated id mode".to_string())?;
+            *pos += 1;
+            match id_mode {
+                0 => skip_block(data, pos)?,
+                1 => skip_i64_series(data, pos, rows)?,
+                _ => return Err("unknown dict id mode".to_string()),
+            }
+            Ok((kind, None))
+        }
+        COL_DICT_RLE => {
+            let _ = read_varint(data, pos)?;
+            let plen = usize::try_from(read_varint(data, pos)?).map_err(|_| "dict packed overflow".to_string())?;
+            skip_bytes(data, pos, plen)?;
+            let nruns = usize::try_from(read_varint(data, pos)?).map_err(|_| "rle runs overflow".to_string())?;
+            skip_i64_series(data, pos, nruns)?;
+            skip_i64_series(data, pos, nruns)?;
+            Ok((kind, None))
+        }
+        COL_DICT_RLE_SPLIT => {
+            if !allow_nested {
+                return Err("nested split dict rejected".to_string());
+            }
+            let count = usize::try_from(read_varint(data, pos)?).map_err(|_| "split dict count overflow".to_string())?;
+            let nparts = *data.get(*pos).ok_or_else(|| "truncated split dict nparts".to_string())? as usize;
+            *pos += 1;
+            if !(1..=16).contains(&nparts) {
+                return Err("invalid split dict nparts".to_string());
+            }
+            for _ in 0..nparts {
+                let _ = skip_column(data, pos, count, false)?;
+            }
+            let nruns = usize::try_from(read_varint(data, pos)?).map_err(|_| "rle runs overflow".to_string())?;
+            skip_i64_series(data, pos, nruns)?;
+            skip_i64_series(data, pos, nruns)?;
+            Ok((kind, None))
+        }
+        COL_SPLIT => {
+            if !allow_nested {
+                return Err("nested split rejected".to_string());
+            }
+            let nparts = *data.get(*pos).ok_or_else(|| "truncated split nparts".to_string())? as usize;
+            *pos += 1;
+            if !(1..=16).contains(&nparts) {
+                return Err("invalid split nparts".to_string());
+            }
+            for _ in 0..nparts {
+                let _ = skip_column(data, pos, rows, false)?;
+            }
+            Ok((kind, None))
+        }
+        COL_MAP => {
+            if !allow_nested {
+                return Err("nested map rejected".to_string());
+            }
+            let src = *data.get(*pos).ok_or_else(|| "truncated map src".to_string())? as usize;
+            *pos += 1;
+            let _ = read_varint(data, pos)?;
+            let plen = usize::try_from(read_varint(data, pos)?).map_err(|_| "map packed overflow".to_string())?;
+            skip_bytes(data, pos, plen)?;
+            let exc_mask = col_entropy::read_block(data, pos, rows)?;
+            if exc_mask.iter().any(|&b| b > 1) {
+                return Err("invalid map exc mask".to_string());
+            }
+            let n_exc = exc_mask.iter().filter(|&&b| b == 1).count();
+            if n_exc > 0 {
+                let _ = skip_column(data, pos, n_exc, false)?;
+            }
+            Ok((kind, Some(src)))
+        }
+        COL_RAW => {
+            let _ = read_varint(data, pos)?;
+            let plen = usize::try_from(read_varint(data, pos)?).map_err(|_| "packed raw overflow".to_string())?;
+            skip_bytes(data, pos, plen)?;
+            Ok((kind, None))
+        }
+        _ => Err("unknown table column tag".to_string()),
+    }
+}
+
+/// Decode ONLY `needed_cols` (plus their direct `src` root dependencies) from a `table_v2` payload.
+/// Unrequested columns are skipped via `skip_column` with zero entropy decompression.
+pub(crate) fn decode_table_selective(
+    payload: &[u8],
+    expected_len: usize,
+    needed_cols: &[usize],
+) -> Result<QueryTable, String> {
+    if payload.len() < 4 {
+        return Err("truncated table_v2 payload".to_string());
+    }
+    let mut pos = 0usize;
+    let flags = payload[pos];
+    let _sep = payload[pos + 1];
+    pos += 2;
+    if flags > 7 {
+        return Err("invalid table flags".to_string());
+    }
+    let is_fixed = flags & FLAG_FIXED_WIDTH != 0;
+    let hdr_len = usize::try_from(read_varint(payload, &mut pos)?).map_err(|_| "header len overflow".to_string())?;
+    let hdr_end = pos.checked_add(hdr_len).ok_or_else(|| "header len overflow".to_string())?;
+    if hdr_end > payload.len() {
+        return Err("truncated table header".to_string());
+    }
+    pos = hdr_end;
+    let rows = usize::try_from(read_varint(payload, &mut pos)?).map_err(|_| "rows overflow".to_string())?;
+    let ncols = *payload.get(pos).ok_or_else(|| "truncated col count".to_string())? as usize;
+    pos += 1;
+    if !(2..=MAX_COLUMNS).contains(&ncols)
+        || !(MIN_ROWS..=MAX_ROWS).contains(&rows)
+        || rows.saturating_mul(ncols) > MAX_CELLS.min(expected_len.saturating_add(ncols))
+    {
+        return Err("table dimensions out of bounds".to_string());
+    }
+    if is_fixed {
+        for _ in 0..ncols {
+            let _ = read_varint(payload, &mut pos)?;
+        }
+    }
+    for &ci in needed_cols {
+        if ci >= ncols {
+            return Err(format!("query column {ci} out of range (ncols={ncols})"));
+        }
+    }
+
+    // Pass 1: record byte offset + direct dependency for every column (zero decompression!).
+    let mut col_offs = Vec::with_capacity(ncols);
+    let mut col_srcs: Vec<Option<usize>> = Vec::with_capacity(ncols);
+    let mut col_kinds: Vec<u8> = Vec::with_capacity(ncols);
+    for _ in 0..ncols {
+        let start = pos;
+        let (kind, src) = skip_column(payload, &mut pos, rows, true)?;
+        col_offs.push(start);
+        col_srcs.push(src);
+        col_kinds.push(kind);
+    }
+    if pos != payload.len() {
+        return Err("trailing bytes in table_v2 frame".to_string());
+    }
+
+    // Close direct dependencies backwards.
+    let mut keep = vec![false; ncols];
+    for &ci in needed_cols {
+        keep[ci] = true;
+    }
+    for ci in (0..ncols).rev() {
+        if keep[ci] {
+            if let Some(s) = col_srcs[ci] {
+                if s >= ci {
+                    return Err("invalid forward column reference".to_string());
+                }
+                if matches!(col_kinds[ci], COL_EQ_MASK | COL_MAP)
+                    && matches!(col_kinds[s], COL_EQ_MASK | COL_MAP | COL_COPY | COL_PREFIX)
+                {
+                    return Err("chained eq_mask/map reference rejected".to_string());
+                }
+                if matches!(col_kinds[ci], COL_COPY | COL_PREFIX)
+                    && matches!(col_kinds[s], COL_EQ_MASK | COL_MAP)
+                {
+                    return Err("chained eq_mask/map reference rejected".to_string());
+                }
+                keep[s] = true;
+            }
+        }
+    }
+
+    // Pass 2: decompress ONLY kept columns!
+    let mut cols: Vec<Option<DecodedCol>> = vec![None; ncols];
+    for ci in 0..ncols {
+        if keep[ci] {
+            let mut cp = col_offs[ci];
+            cols[ci] = Some(decode_column(payload, &mut cp, rows, ci, expected_len, true)?);
+        }
+    }
+
+    Ok(QueryTable {
+        rows,
+        expected_len,
+        cols,
+    })
+}
+
+/// Build a compact working slice containing column `ci` and all its transitive `src`
+/// dependencies for row emission (unneeded columns become empty `Const` dummies).
+pub(crate) fn clone_cols_for_query(cols: &[Option<DecodedCol>], ci: usize) -> Result<Vec<DecodedCol>, String> {
+    let mut keep = vec![false; cols.len()];
+    if ci >= cols.len() {
+        return Err(format!("query column {ci} out of range"));
+    }
+    keep[ci] = true;
+    for i in (0..cols.len()).rev() {
+        if !keep[i] {
+            continue;
+        }
+        let col = cols[i]
+            .as_ref()
+            .ok_or_else(|| format!("query dependency column {i} not loaded"))?;
+        let dep = match col {
+            DecodedCol::Copy(s)
+            | DecodedCol::Prefix { src: s, .. }
+            | DecodedCol::EqMask { src: s, .. }
+            | DecodedCol::Map { src: s, .. } => Some(*s),
+            _ => None,
+        };
+        if let Some(s) = dep {
+            if s >= i {
+                return Err("invalid forward column reference".to_string());
+            }
+            keep[s] = true;
+        }
+    }
+    let mut out = Vec::with_capacity(cols.len());
+    for (i, opt) in cols.iter().enumerate() {
+        if keep[i] {
+            out.push(opt.as_ref().unwrap().clone());
+        } else {
+            out.push(DecodedCol::Const(Vec::new()));
+        }
+    }
+    Ok(out)
+}
+
+/// Emit one cell for column `ci` at `row` using `query.rs`'s working clone.
+/// Always advances direct `src` column state in lockstep so stateful `Raw`/`NullableTyped`
+/// source columns never desync on `EqMask`/`Map` rows.
+pub(crate) fn emit_query_cell(
+    cols: &mut [DecodedCol],
+    ci: usize,
+    row: usize,
+    out: &mut Vec<u8>,
+    expected_len: usize,
+    day_cache: &mut (i64, bool, [u8; 10]),
+) -> Result<(), String> {
+    match &cols[ci] {
+        DecodedCol::EqMask { .. } => {
+            let src = match &cols[ci] {
+                DecodedCol::EqMask { src, .. } => *src,
+                _ => unreachable!(),
+            };
+            let mut src_buf = Vec::new();
+            emit_col_cell(cols, src, row, &mut src_buf, expected_len, day_cache)?;
+            let mut fixed_rr = vec![(0usize, 0usize); ci];
+            fixed_rr[src] = (0, src_buf.len());
+            emit_eq_mask_cell(cols, ci, row, out, Some(&src_buf), &fixed_rr, expected_len, day_cache)
+        }
+        DecodedCol::Map { .. } => {
+            let (src_idx, is_exc, epos) = match &cols[ci] {
+                DecodedCol::Map { src, exc_mask, exc_pos, .. } => {
+                    let m = *exc_mask.get(row).ok_or_else(|| "map mask OOB".to_string())?;
+                    (*src, m != 0, *exc_pos)
+                }
+                _ => unreachable!(),
+            };
+            let mut key = Vec::new();
+            emit_col_cell(cols, src_idx, row, &mut key, expected_len, day_cache)?;
+            if !is_exc {
+                if let DecodedCol::Map { table, .. } = &cols[ci] {
+                    let val = table.get(&key).ok_or_else(|| "missing map key".to_string())?;
+                    out.extend_from_slice(val);
+                }
+                Ok(())
+            } else if let DecodedCol::Map { exc_col, exc_pos, .. } = &mut cols[ci] {
+                *exc_pos += 1;
+                let ec = exc_col.as_mut().ok_or_else(|| "missing map exc col".to_string())?;
+                emit_col_cell(std::slice::from_mut(ec.as_mut()), 0, epos, out, expected_len, day_cache)
+            } else {
+                unreachable!()
+            }
+        }
+        _ => emit_col_cell(cols, ci, row, out, expected_len, day_cache),
+    }
 }
 
 pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
@@ -3772,8 +4210,244 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
     }
 
     let mut day_cache = (-1i64, false, [0u8; 10]);
-    let mut cell_buf = Vec::with_capacity(64);
     let mut row_ranges = vec![(0usize, 0usize); ncols];
+
+    // Fast flattened row-loop for variable-width tables without Map/Prefix/Split columns
+    // (eliminates double match dispatch & dictionary offset indirection per cell).
+    if !is_fixed
+        && cols.iter().all(|c| {
+            !matches!(
+                c,
+                DecodedCol::Map { .. } | DecodedCol::Prefix { .. } | DecodedCol::Split { .. }
+            )
+        })
+    {
+        let mut dict_slices: Vec<Vec<&[u8]>> = vec![Vec::new(); ncols];
+        for (ci, c) in cols.iter().enumerate() {
+            if let DecodedCol::Dict {
+                dict_bytes,
+                offsets,
+                ..
+            } = c
+            {
+                dict_slices[ci] = offsets
+                    .iter()
+                    .map(|&(a, b)| &dict_bytes[a as usize..b as usize])
+                    .collect();
+            }
+        }
+        let mut raw_pos = vec![0usize; ncols];
+        let mut nval_pos = vec![0usize; ncols];
+        let mut eq_dpos = vec![0usize; ncols];
+        for row in 0..rows {
+            for ci in 0..ncols {
+                if ci > 0 {
+                    if out.len() >= expected_len {
+                        return Err("table sep overrun".to_string());
+                    }
+                    out.push(sep);
+                }
+                let cs = out.len();
+                match &cols[ci] {
+                    DecodedCol::Const(b) => {
+                        if b.len() > expected_len.saturating_sub(cs) {
+                            return Err("table output overrun".to_string());
+                        }
+                        out.extend_from_slice(b);
+                    }
+                    DecodedCol::Copy(src) => {
+                        let (rs, re) = row_ranges[*src];
+                        let len = re - rs;
+                        if len > expected_len.saturating_sub(cs) {
+                            return Err("table copy overrun".to_string());
+                        }
+                        out.extend_from_within(rs..re);
+                    }
+                    DecodedCol::Dict { ids, .. } => {
+                        let id = *ids.get(row).ok_or_else(|| "dict row OOB".to_string())? as usize;
+                        let slice = *dict_slices[ci]
+                            .get(id)
+                            .ok_or_else(|| "dict offset OOB".to_string())?;
+                        if slice.len() > expected_len.saturating_sub(cs) {
+                            return Err("table dict overrun".to_string());
+                        }
+                        out.extend_from_slice(slice);
+                    }
+                    DecodedCol::Typed {
+                        tag,
+                        low,
+                        high,
+                        values,
+                    } => {
+                        let x = *values.get(row).ok_or_else(|| "typed row OOB".to_string())?;
+                        format_typed_val(&mut out, x, *tag, *low, *high, &mut day_cache)?;
+                        if out.len() > expected_len {
+                            return Err("table typed overrun".to_string());
+                        }
+                    }
+                    DecodedCol::TypedArith { tag, start, step } => {
+                        let x = start.wrapping_add((row as i64).wrapping_mul(*step));
+                        format_typed_val(&mut out, x, *tag, 0, 0, &mut day_cache)?;
+                        if out.len() > expected_len {
+                            return Err("table typed overrun".to_string());
+                        }
+                    }
+                    DecodedCol::Binary01(flags) => {
+                        let b = *flags.get(row).ok_or_else(|| "binary01 row OOB".to_string())?;
+                        if out.len() >= expected_len {
+                            return Err("table binary01 overrun".to_string());
+                        }
+                        out.push(b);
+                    }
+                    DecodedCol::NullableTyped {
+                        sentinel,
+                        mask,
+                        tag,
+                        low,
+                        high,
+                        values,
+                        ..
+                    } => {
+                        let m = *mask.get(row).ok_or_else(|| "null mask OOB".to_string())?;
+                        if m == 0 {
+                            if sentinel.len() > expected_len.saturating_sub(cs) {
+                                return Err("table sentinel overrun".to_string());
+                            }
+                            out.extend_from_slice(sentinel);
+                        } else {
+                            let vp = nval_pos[ci];
+                            let x = *values.get(vp).ok_or_else(|| "nullable value OOB".to_string())?;
+                            nval_pos[ci] = vp + 1;
+                            format_typed_val(&mut out, x, *tag, *low, *high, &mut day_cache)?;
+                            if out.len() > expected_len {
+                                return Err("table nullable overrun".to_string());
+                            }
+                        }
+                    }
+                    DecodedCol::Raw { data, .. } => {
+                        let rp = raw_pos[ci];
+                        let rem = data.get(rp..).ok_or_else(|| "raw col OOB".to_string())?;
+                        let nl = find_byte_fast(rem, b'\n')
+                            .ok_or_else(|| "raw col missing newline".to_string())?;
+                        if nl > expected_len.saturating_sub(cs) {
+                            return Err("table raw overrun".to_string());
+                        }
+                        out.extend_from_slice(&rem[..nl]);
+                        raw_pos[ci] = rp + nl + 1;
+                    }
+                    DecodedCol::EqMask {
+                        src, mask, diff, ..
+                    } => {
+                        let m = *mask.get(row).ok_or_else(|| "eq mask OOB".to_string())?;
+                        if m == 0 {
+                            let (rs, re) = row_ranges[*src];
+                            let len = re - rs;
+                            if len > expected_len.saturating_sub(cs) {
+                                return Err("table eq copy overrun".to_string());
+                            }
+                            out.extend_from_within(rs..re);
+                        } else {
+                            let dpos = eq_dpos[ci];
+                            eq_dpos[ci] = dpos + 1;
+                            match diff.as_ref() {
+                                DecodedCol::Const(b) => {
+                                    if b.len() > expected_len.saturating_sub(cs) {
+                                        return Err("eq const overrun".to_string());
+                                    }
+                                    out.extend_from_slice(b);
+                                }
+                                DecodedCol::Dict {
+                                    dict_bytes,
+                                    offsets,
+                                    ids,
+                                } => {
+                                    let id = *ids.get(dpos).ok_or_else(|| "eq dict OOB".to_string())? as usize;
+                                    let (a, b) = *offsets.get(id).ok_or_else(|| "eq dict off OOB".to_string())?;
+                                    let sl = &dict_bytes[a as usize..b as usize];
+                                    if sl.len() > expected_len.saturating_sub(cs) {
+                                        return Err("eq dict overrun".to_string());
+                                    }
+                                    out.extend_from_slice(sl);
+                                }
+                                DecodedCol::Typed { tag, low, high, values } => {
+                                    let x = *values.get(dpos).ok_or_else(|| "eq typed OOB".to_string())?;
+                                    format_typed_val(&mut out, x, *tag, *low, *high, &mut day_cache)?;
+                                }
+                                DecodedCol::TypedArith { tag, start, step } => {
+                                    let x = start.wrapping_add((dpos as i64).wrapping_mul(*step));
+                                    format_typed_val(&mut out, x, *tag, 0, 0, &mut day_cache)?;
+                                }
+                                DecodedCol::Binary01(flags) => {
+                                    let b = *flags.get(dpos).ok_or_else(|| "eq binary01 OOB".to_string())?;
+                                    if out.len() >= expected_len {
+                                        return Err("eq binary01 overrun".to_string());
+                                    }
+                                    out.push(b);
+                                }
+                                DecodedCol::NullableTyped {
+                                    sentinel,
+                                    mask,
+                                    tag,
+                                    low,
+                                    high,
+                                    values,
+                                    ..
+                                } => {
+                                    let nm = *mask.get(dpos).ok_or_else(|| "eq ntyped mask OOB".to_string())?;
+                                    if nm == 0 {
+                                        if sentinel.len() > expected_len.saturating_sub(cs) {
+                                            return Err("eq sent overrun".to_string());
+                                        }
+                                        out.extend_from_slice(sentinel);
+                                    } else {
+                                        let vp = nval_pos[ci];
+                                        let x = *values.get(vp).ok_or_else(|| "eq ntyped val OOB".to_string())?;
+                                        nval_pos[ci] = vp + 1;
+                                        format_typed_val(&mut out, x, *tag, *low, *high, &mut day_cache)?;
+                                    }
+                                }
+                                DecodedCol::Raw { data, .. } => {
+                                    let rp = raw_pos[ci];
+                                    let rem = data.get(rp..).ok_or_else(|| "eq raw OOB".to_string())?;
+                                    let nl = find_byte_fast(rem, b'\n')
+                                        .ok_or_else(|| "eq raw nl".to_string())?;
+                                    if nl > expected_len.saturating_sub(cs) {
+                                        return Err("eq raw overrun".to_string());
+                                    }
+                                    out.extend_from_slice(&rem[..nl]);
+                                    raw_pos[ci] = rp + nl + 1;
+                                }
+                                _ => return Err("unsupported eq diff col".to_string()),
+                            }
+                            if out.len() > expected_len {
+                                return Err("eq output overrun".to_string());
+                            }
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+                row_ranges[ci] = (cs, out.len());
+            }
+            if row + 1 < rows || has_trailing_nl {
+                if cr {
+                    if out.len() >= expected_len {
+                        return Err("table cr overrun".to_string());
+                    }
+                    out.push(b'\r');
+                }
+                if out.len() >= expected_len {
+                    return Err("table nl overrun".to_string());
+                }
+                out.push(b'\n');
+            }
+        }
+        if out.len() != expected_len {
+            return Err("table_v2 output length mismatch".to_string());
+        }
+        return Ok(out);
+    }
+
+    let mut cell_buf = Vec::with_capacity(64);
     for row in 0..rows {
         for ci in 0..ncols {
             if ci > 0 {

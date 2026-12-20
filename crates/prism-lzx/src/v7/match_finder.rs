@@ -412,9 +412,11 @@ impl DFast2Tables {
                     }
                 }
                 if let Some(c) = ok(st, is) {
-                    if r32(d, c) == w as u32 {
+                    let dist = ip - c;
+                    if r32(d, c) == w as u32
+                        && (dist <= 131_072 || unsafe { *dp.add(c + 4) } == (w >> 32) as u8)
+                    {
                         let cand_l = 4 + count_simd(d, c + 4, ip + 4, be);
-                        let dist = ip - c;
                         if cand_l >= 5 || (cand_l == 4 && dist <= 131_072) {
                             if cand_l < 12 {
                                 let (h3, m3) = if ip1 == ip + 1 {
@@ -494,24 +496,22 @@ impl DFast2Tables {
             let mut next_ip = ms + l;
             anchor = next_ip;
             if next_ip < ilimit {
-                if l < 32 {
-                    let p = ms + 2;
-                    let wp = r64(d, p);
-                    let pv = base.wrapping_add(p as u32);
-                    unsafe {
-                        *hl.add(hash8(wp, hl_bits)) = pv;
-                        *hs.add(hash5(wp, hs_bits)) = pv;
-                    }
-                    let q = next_ip - 2;
-                    let wq = r64(d, q);
-                    let qv = base.wrapping_add(q as u32);
-                    let q1 = next_ip - 1;
-                    let wq1 = r64(d, q1);
-                    let q1v = base.wrapping_add(q1 as u32);
-                    unsafe {
-                        *hl.add(hash8(wq, hl_bits)) = qv;
-                        *hs.add(hash5(wq1, hs_bits)) = q1v;
-                    }
+                let p = ms + 2;
+                let wp = r64(d, p);
+                let pv = base.wrapping_add(p as u32);
+                unsafe {
+                    *hl.add(hash8(wp, hl_bits)) = pv;
+                    *hs.add(hash5(wp, hs_bits)) = pv;
+                }
+                let q = next_ip - 2;
+                let wq = r64(d, q);
+                let qv = base.wrapping_add(q as u32);
+                let q1 = next_ip - 1;
+                let wq1 = r64(d, q1);
+                let q1v = base.wrapping_add(q1 as u32);
+                unsafe {
+                    *hl.add(hash8(wq, hl_bits)) = qv;
+                    *hs.add(hash5(wq1, hs_bits)) = q1v;
                 }
                 while next_ip < ilimit && rep1 > 0 && rep1 <= next_ip && r32(d, next_ip) == r32(d, next_ip - rep1) {
                     let rl = 4 + count_simd(d, next_ip - rep1 + 4, next_ip + 4, be);

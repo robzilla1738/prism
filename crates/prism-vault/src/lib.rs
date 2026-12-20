@@ -65,10 +65,14 @@
 
 pub mod cdc;
 mod delta;
+pub mod drive;
 mod index;
+pub mod inspector;
 mod manifest;
+pub mod metadata_v3;
 mod peel;
 mod pins;
+mod similarity;
 mod stat_cache;
 mod stored;
 mod v7_pack;
@@ -86,8 +90,17 @@ use prism_archive::{
 use prism_isa::{hex_sha256, sha256, Sha256};
 
 pub use cdc::{CdcConfig, CDC_ALGO_ID, DEFAULT_AVG_CHUNK, DEFAULT_MAX_CHUNK, DEFAULT_MIN_CHUNK};
+pub use drive::{
+    DriveConfig, DriveEntry, DriveFaultPoint, DriveSpaceReport, EntryKind, PrismDrive,
+    SparseExtent,
+};
 pub use index::RebuildStats;
+pub use inspector::{
+    inspect_path, ArtifactKind, ClassifiedDir, DuplicateGroup, HardlinkGroup, InspectionReport,
+    SparseFileInfo, VaultOverheadReport,
+};
 pub use manifest::{ChunkRef, FileRepr, ManifestV2, ManifestV2Entry};
+pub use metadata_v3::{FaultPoint, MetadataFormat};
 pub use pins::PinEntry;
 pub use v7_pack::PackCodec;
 
@@ -299,6 +312,9 @@ pub struct VaultConfig {
     /// Skip re-reading/re-hashing unchanged files matching the local stat-cache
     /// (`index/stat_cache.bin`). Ignored by `verify_snapshot`.
     pub use_stat_cache: bool,
+    /// Override manifest/WAL metadata format. `None` picks `LegacyTextV2` for
+    /// `LegacyPzm` and `BinaryDeltaV3` for `V7Auto`/`V7Ultra`.
+    pub metadata_format: Option<MetadataFormat>,
 }
 
 impl Default for VaultConfig {
@@ -311,8 +327,23 @@ impl Default for VaultConfig {
             enable_delta: true,
             pack_codec: PackCodec::LegacyPzm,
             use_stat_cache: true,
+            metadata_format: None,
         }
     }
+}
+
+/// Result of a pack compaction scan or execution ([`Vault::compact_dry_run`] /
+/// [`Vault::compact`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CompactReport {
+    pub mixed_packs: usize,
+    pub packs_removed: usize,
+    pub packs_stubbed: usize,
+    pub chunks_repacked: usize,
+    pub unreachable_chunks_reclaimed: usize,
+    pub new_pack_id: Option<String>,
+    pub bytes_before: u64,
+    pub bytes_after: u64,
 }
 
 /// Per-snapshot metrics returned by [`Vault::create_snapshot_with_stats`].
@@ -323,6 +354,7 @@ pub struct SnapshotCreateStats {
     pub pack_bytes: u64,
     pub manifest_bytes: u64,
     pub new_chunks: usize,
+    pub unique_chunks: usize,
     pub reused_chunks: usize,
     pub peeled_files: usize,
     pub raw_chunked_files: usize,
@@ -345,8 +377,11 @@ pub struct VaultStats {
     pub pack_bytes: u64,
     pub manifest_bytes: u64,
     pub index_bytes: u64,
+    pub sim_index_bytes: u64,
+    pub stat_cache_bytes: u64,
+    pub wal_bytes: u64,
     pub pins_bytes: u64,
-    /// Total on-disk vault bytes (`packs + manifests + index + pins + HEAD`).
+    /// Total on-disk vault bytes (`packs + manifests + index + sim.idx + stat_cache + WALs + pins + HEAD`).
     pub physical_bytes: u64,
     pub unique_chunks: usize,
     /// Total chunk reference occurrences across retained snapshots that reused
@@ -1120,8 +1155,33 @@ fn choose_delta(bases: &[DeltaBase], bytes: &[u8]) -> Option<([u8; 32], Vec<u8>)
     }
 }
 
-/// Queue a chunk for this snapshot's pack: reuse it if already stored, store
-/// it as a delta when a similar base exists, otherwise store it whole.
+fn choose_similarity_delta(
+    bytes: &[u8],
+    sim_index: &similarity::SimilarityIndex,
+    chunk_index: &ChunkIndex,
+    readers: &mut PackReaderCache,
+) -> Option<([u8; 32], Vec<u8>)> {
+        if bytes.len() < similarity::MIN_SIM_CHUNK_BYTES {
+            return None;
+        }
+        for cand_sha in sim_index.lookup_candidates(bytes).into_iter().take(2) {
+            let Some(loc) = chunk_index.get(&cand_sha) else {
+                continue;
+            };
+            if delta_depth(chunk_index, &cand_sha) >= delta::MAX_DELTA_DEPTH {
+                continue;
+            }
+            let Ok(base_bytes) = readers.read_chunk(chunk_index, &cand_sha, loc.raw_len, "sim-base") else {
+                continue;
+            };
+            let blob = delta::encode_delta(&base_bytes, &cand_sha, bytes);
+            if blob.len().saturating_mul(2) <= bytes.len() {
+                return Some((cand_sha, blob));
+            }
+        }
+        None
+    }
+
 fn intern_chunk(
     pending: &mut PendingPackQueue,
     digest: [u8; 32],
@@ -1130,6 +1190,7 @@ fn intern_chunk(
     mtime: u64,
     chunk_index: &ChunkIndex,
     bases: &[DeltaBase],
+    sim_ctx: Option<(&mut similarity::SimilarityIndex, &mut PackReaderCache, &mut bool)>,
 ) -> (Option<String>, String) {
     if chunk_index.contains_key(&digest) || pending.contains(&digest) {
         let (_, pid, path) = pending.intern(digest, Vec::new(), preferred_path, mtime, chunk_index);
@@ -1137,7 +1198,18 @@ fn intern_chunk(
     }
     if let Some((base, blob)) = choose_delta(bases, bytes) {
         pending.intern_delta(digest, base, blob, mtime);
+        if let Some((sim_idx, _, dirty)) = sim_ctx {
+            *dirty |= sim_idx.insert_chunk(bytes, digest);
+        }
         return (None, delta::delta_path(&digest, &base));
+    }
+    if let Some((sim_idx, readers, dirty)) = sim_ctx {
+        if let Some((base, blob)) = choose_similarity_delta(bytes, sim_idx, chunk_index, readers) {
+            pending.intern_delta(digest, base, blob, mtime);
+            *dirty |= sim_idx.insert_chunk(bytes, digest);
+            return (None, delta::delta_path(&digest, &base));
+        }
+        *dirty |= sim_idx.insert_chunk(bytes, digest);
     }
     let (_, pid, path) = pending.intern(digest, bytes.to_vec(), preferred_path, mtime, chunk_index);
     (pid, path)
@@ -1169,6 +1241,9 @@ impl Vault {
         fs::create_dir_all(path.join("manifests"))?;
         fs::create_dir_all(path.join("packs"))?;
         fs::create_dir_all(path.join(index::INDEX_REL_DIR))?;
+        if metadata_v3::commit_wal_path(path).exists() {
+            let _ = metadata_v3::recover_commit_wal(path)?;
+        }
         let v = Vault {
             root: path.to_path_buf(),
             config,
@@ -1224,6 +1299,20 @@ impl Vault {
     }
 
     fn load_manifest_any(&self, id: &SnapshotId) -> Result<(ParsedManifest, u64)> {
+        let (pm, len, _) = self.load_manifest_any_depth(id, 0)?;
+        Ok((pm, len))
+    }
+
+    fn load_manifest_any_depth(
+        &self,
+        id: &SnapshotId,
+        depth: usize,
+    ) -> Result<(ParsedManifest, u64, u16)> {
+        if depth > (metadata_v3::MAX_MANIFEST_DELTA_DEPTH as usize) + 8 {
+            return Err(VaultError::InvalidManifest(format!(
+                "manifest delta chain too deep at {id}"
+            )));
+        }
         let p = self.manifest_path(id);
         let bytes = fs::read(&p).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
@@ -1233,6 +1322,35 @@ impl Vault {
             }
         })?;
         let len = bytes.len() as u64;
+        if metadata_v3::is_pvm3(&bytes) {
+            let plain = metadata_v3::unwrap_pvm3(bytes)?;
+            let hdr_parent = metadata_v3::parse_pvm3_header_parent(&plain)?;
+            let recomputed = compute_snapshot_id(&hdr_parent, &plain);
+            if recomputed != *id {
+                return Err(VaultError::InvalidManifest(format!(
+                    "snapshot id mismatch: file claims {id}, content recomputes to {recomputed}"
+                )));
+            }
+            let pvm = metadata_v3::decode_pvm3(&plain)?;
+            let m2 = if pvm.kind == metadata_v3::MANIFEST_KIND_BASE {
+                metadata_v3::materialize_pvm3_base(&pvm, pvm.entries.clone())?
+            } else {
+                let parent_id = pvm.parent.as_ref().ok_or_else(|| {
+                    VaultError::InvalidManifest("PVM3 delta missing parent".to_string())
+                })?;
+                let (parent_pm, _, _) = self.load_manifest_any_depth(parent_id, depth + 1)?;
+                let parent_v2 = match parent_pm {
+                    ParsedManifest::V2(m) => m,
+                    ParsedManifest::V1(_) => {
+                        return Err(VaultError::InvalidManifest(
+                            "PVM3 delta parent must be v2/v3 manifest".to_string(),
+                        ))
+                    }
+                };
+                metadata_v3::apply_pvm3_delta(&pvm, &parent_v2)?
+            };
+            return Ok((ParsedManifest::V2(m2), len, pvm.chain_depth));
+        }
         let bytes = stored::unwrap(bytes)
             .map_err(|e| VaultError::InvalidManifest(format!("manifest {id}: {e}")))?;
         let parsed = parse_manifest_any(&bytes)?;
@@ -1242,7 +1360,7 @@ impl Vault {
                 "snapshot id mismatch: file claims {id}, content recomputes to {recomputed}"
             )));
         }
-        Ok((parsed, len))
+        Ok((parsed, len, 0))
     }
 
     /// Load and cryptographically verify the manifest for `id` (supports both
@@ -1285,6 +1403,20 @@ impl Vault {
             let Ok(bytes) = fs::read(&p) else {
                 continue;
             };
+            if metadata_v3::is_pvm3(&bytes) {
+                if let Ok(plain) = metadata_v3::unwrap_pvm3(bytes) {
+                    if let Ok(hdr_parent) = metadata_v3::parse_pvm3_header_parent(&plain) {
+                        if compute_snapshot_id(&hdr_parent, &plain).as_str()
+                            == stem.to_ascii_lowercase()
+                        {
+                            if let Ok(pvm) = metadata_v3::decode_pvm3(&plain) {
+                                preferred.insert(pvm.pack_id);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             let Ok(bytes) = stored::unwrap(bytes) else {
                 continue;
             };
@@ -1375,40 +1507,61 @@ impl Vault {
         Ok(self.create_snapshot_with_stats(src_dir, label)?.0)
     }
 
-    /// Create a new immutable v2 snapshot of `src_dir` on top of HEAD and
+    /// Create a new immutable v2/v3 snapshot of `src_dir` on top of HEAD and
     /// return detailed chunking, peeling, and storage statistics.
-    ///
-    /// Strict atomic publish order:
-    /// `pack (synced & verified) → manifest (synced & renamed) → index (updated) → HEAD (synced & renamed last)`.
     pub fn create_snapshot_with_stats(
         &self,
         src_dir: &Path,
         label: &str,
     ) -> Result<(SnapshotId, SnapshotCreateStats)> {
+        self.create_snapshot_with_fault(src_dir, label, None)
+    }
+
+    /// Create a snapshot with an optional deterministic fault-injection hook
+    /// used by crash-recovery tests.
+    #[doc(hidden)]
+    pub fn create_snapshot_with_fault(
+        &self,
+        src_dir: &Path,
+        label: &str,
+        fault: Option<FaultPoint>,
+    ) -> Result<(SnapshotId, SnapshotCreateStats)> {
+        let meta_fmt = self.config.metadata_format.unwrap_or(match self.config.pack_codec {
+            PackCodec::LegacyPzm => MetadataFormat::LegacyTextV2,
+            PackCodec::V7Auto | PackCodec::V7Ultra => MetadataFormat::BinaryDeltaV3,
+        });
         let parent_id = self.head()?;
-        let parent_manifest = match &parent_id {
-            Some(id) => Some(self.load_manifest_any(id)?.0),
-            None => None,
+        let (parent_manifest, parent_depth) = match &parent_id {
+            Some(id) => {
+                let (pm, _, d) = self.load_manifest_any_depth(id, 0)?;
+                (Some(pm), d)
+            }
+            None => (None, 0),
         };
         let mut chunk_index = self.load_or_init_index()?;
+        let index_existed = index::index_path(&self.root).exists();
 
-        // Whole-file fast reuse map from a v2 parent snapshot.
+        // Whole-file fast reuse maps from a v2/v3 parent snapshot.
         let mut parent_v2_by_hash: HashMap<String, ManifestV2Entry> = HashMap::new();
+        let mut parent_v2_by_path: HashMap<String, ManifestV2Entry> = HashMap::new();
         if let Some(ParsedManifest::V2(pm)) = &parent_manifest {
             for e in &pm.entries {
                 parent_v2_by_hash
                     .entry(e.sha256.clone())
                     .or_insert_with(|| e.clone());
-            }
-        }
-
-        let mut parent_v2_by_path: HashMap<String, ManifestV2Entry> = HashMap::new();
-        if let Some(ParsedManifest::V2(pm)) = &parent_manifest {
-            for e in &pm.entries {
                 parent_v2_by_path.insert(e.path.clone(), e.clone());
             }
         }
         let mut base_readers = PackReaderCache::new(self.packs_dir(), MAX_OPEN_PACK_READERS);
+        let mut sim_index: Option<similarity::SimilarityIndex> = None;
+        let mut sim_dirty = false;
+        let root_ref = &self.root;
+        fn ensure_sim<'a>(
+            slot: &'a mut Option<similarity::SimilarityIndex>,
+            root: &Path,
+        ) -> &'a mut similarity::SimilarityIndex {
+            slot.get_or_insert_with(|| similarity::load_or_empty(root))
+        }
 
         let stat_cache = if self.config.use_stat_cache {
             Some(stat_cache::load_or_empty(&self.root))
@@ -1537,6 +1690,11 @@ impl Vault {
                         f.mtime,
                         &chunk_index,
                         &bases,
+                        if self.config.enable_delta {
+                            Some((ensure_sim(&mut sim_index, root_ref), &mut base_readers, &mut sim_dirty))
+                        } else {
+                            None
+                        },
                     );
                     unique_chunk_hashes.insert(recipe_sha);
                     total_chunk_refs += 1;
@@ -1544,7 +1702,20 @@ impl Vault {
                     let mut chunk_refs = Vec::with_capacity(peeled.chunk_bytes.len());
                     for (digest, bytes) in peeled.chunk_bytes {
                         let clen = bytes.len() as u64;
-                        intern_chunk(&mut pending, digest, &bytes, None, f.mtime, &chunk_index, &bases);
+                        intern_chunk(
+                            &mut pending,
+                            digest,
+                            &bytes,
+                            None,
+                            f.mtime,
+                            &chunk_index,
+                            &bases,
+                            if self.config.enable_delta {
+                                Some((ensure_sim(&mut sim_index, root_ref), &mut base_readers, &mut sim_dirty))
+                            } else {
+                                None
+                            },
+                        );
                         unique_chunk_hashes.insert(digest);
                         total_chunk_refs += 1;
                         chunk_refs.push(ChunkRef {
@@ -1586,8 +1757,20 @@ impl Vault {
                     } else {
                         None
                     };
-                    let (pid_opt, ppath) =
-                        intern_chunk(&mut pending, digest, slice, pref, f.mtime, &chunk_index, &bases);
+                    let (pid_opt, ppath) = intern_chunk(
+                        &mut pending,
+                        digest,
+                        slice,
+                        pref,
+                        f.mtime,
+                        &chunk_index,
+                        &bases,
+                        if self.config.enable_delta {
+                            Some((ensure_sim(&mut sim_index, root_ref), &mut base_readers, &mut sim_dirty))
+                        } else {
+                            None
+                        },
+                    );
                     if first_loc.is_none() {
                         first_loc = Some((pid_opt, ppath));
                     }
@@ -1656,9 +1839,27 @@ impl Vault {
                                 f.mtime,
                                 &chunk_index,
                                 &bases,
+                                if self.config.enable_delta {
+                                    Some((ensure_sim(&mut sim_index, root_ref), &mut base_readers, &mut sim_dirty))
+                                } else {
+                                    None
+                                },
                             ));
                         }
-                        intern_chunk(&mut pending, digest, chunk_slice, None, f.mtime, &chunk_index, &bases);
+                        intern_chunk(
+                            &mut pending,
+                            digest,
+                            chunk_slice,
+                            None,
+                            f.mtime,
+                            &chunk_index,
+                            &bases,
+                            if self.config.enable_delta {
+                                Some((ensure_sim(&mut sim_index, root_ref), &mut base_readers, &mut sim_dirty))
+                            } else {
+                                None
+                            },
+                        );
                     }
                     unique_chunk_hashes.insert(digest);
                     total_chunk_refs += 1;
@@ -1686,6 +1887,11 @@ impl Vault {
                     f.mtime,
                     &chunk_index,
                     &bases,
+                    if self.config.enable_delta {
+                        Some((ensure_sim(&mut sim_index, root_ref), &mut base_readers, &mut sim_dirty))
+                    } else {
+                        None
+                    },
                 ));
             }
             let (rep_pid, rep_ppath) = first_loc.unwrap_or((None, f.rel_path.clone()));
@@ -1737,71 +1943,7 @@ impl Vault {
         };
         let pack_bytes_len = pack_bytes_vec.len() as u64;
 
-        let pack_dest = self.pack_path(&pack_id);
-        let pack_tmp = write_temp_sibling(&pack_dest, &pack_bytes_vec, &pack_id[..8])?;
-        {
-            let verify = (|| -> Result<()> {
-                let mut expected: HashMap<String, [u8; 32]> = HashMap::with_capacity(packed_chunks);
-                for (path, digest) in &pending.keys {
-                    expected.insert(path.clone(), *digest);
-                }
-                match self.config.pack_codec {
-                    PackCodec::LegacyPzm => {
-                        let reader = StreamArchiveReader::open(&pack_tmp).map_err(|e| {
-                            VaultError::Pack(format!("new pack does not open: {e}"))
-                        })?;
-                        if reader.index.files.len() != packed_chunks {
-                            return Err(VaultError::Pack(format!(
-                                "new pack entry count {} != expected {packed_chunks}",
-                                reader.index.files.len()
-                            )));
-                        }
-                        for fe in &reader.index.files {
-                            match expected.get(&fe.path) {
-                                Some(want) if *want == fe.sha256 => {}
-                                _ => {
-                                    return Err(VaultError::Pack(format!(
-                                        "packed chunk {:?} hash mismatch against snapshot plan",
-                                        fe.path
-                                    )))
-                                }
-                            }
-                        }
-                    }
-                    PackCodec::V7Auto | PackCodec::V7Ultra => {
-                        let reader = V7PackReader::open(&pack_tmp).map_err(|e| {
-                            VaultError::Pack(format!("new v7 pack does not open: {e}"))
-                        })?;
-                        reader.verify_all_hashes()?;
-                        if reader.entries.len() != packed_chunks {
-                            return Err(VaultError::Pack(format!(
-                                "new v7 pack entry count {} != expected {packed_chunks}",
-                                reader.entries.len()
-                            )));
-                        }
-                        for fe in &reader.entries {
-                            match expected.get(&fe.path) {
-                                Some(want) if *want == fe.sha256 => {}
-                                _ => {
-                                    return Err(VaultError::Pack(format!(
-                                        "packed v7 chunk {:?} hash mismatch against snapshot plan",
-                                        fe.path
-                                    )))
-                                }
-                            }
-                        }
-                    }
-                }
-                Ok(())
-            })();
-            if let Err(e) = verify {
-                let _ = fs::remove_file(&pack_tmp);
-                return Err(e);
-            }
-        }
-        publish_temp(&pack_tmp, &pack_dest)?;
-
-        // 2) Manifest v2 synced & renamed.
+        // Build manifest representation (`LegacyTextV2` or compact `PVM3` binary Base/Delta).
         let manifest = ManifestV2 {
             parent: parent_id.clone(),
             label: label.to_string(),
@@ -1815,24 +1957,28 @@ impl Vault {
             raw_files: raw_chunked_files,
             entries,
         };
-        let manifest_bytes = serialize_manifest_v2(&manifest);
-        let snapshot_id = compute_snapshot_id(&parent_id, &manifest_bytes);
-        let manifest_dest = self.manifest_path(&snapshot_id);
-        let stored_manifest = stored::wrap(&manifest_bytes);
-        match fs::read(&manifest_dest).map(stored::unwrap) {
-            Ok(Ok(existing)) if existing == manifest_bytes => {}
-            Ok(_) => {
-                return Err(VaultError::InvalidManifest(format!(
-                    "manifest file for {snapshot_id} exists with different bytes; refusing to overwrite"
-                )))
+        let (snapshot_id, stored_manifest) = match meta_fmt {
+            MetadataFormat::LegacyTextV2 => {
+                let manifest_bytes = serialize_manifest_v2(&manifest);
+                let sid = compute_snapshot_id(&parent_id, &manifest_bytes);
+                let wrapped = stored::wrap(&manifest_bytes);
+                (sid, wrapped)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                write_atomic(&manifest_dest, &stored_manifest, &snapshot_id.0[..8])?;
+            MetadataFormat::BinaryDeltaV3 => {
+                let parent_entries = match &parent_manifest {
+                    Some(ParsedManifest::V2(pm)) => Some(pm.entries.as_slice()),
+                    _ => None,
+                };
+                let pvm = metadata_v3::build_pvm3_manifest(&manifest, parent_entries, parent_depth);
+                let bytes = metadata_v3::encode_pvm3(&pvm)?;
+                let sid = compute_snapshot_id(&parent_id, &bytes);
+                let stored = metadata_v3::wrap_pvm3(bytes);
+                (sid, stored)
             }
-            Err(e) => return Err(e.into()),
-        }
+        };
 
-        // 3) Chunk location index updated atomically (rebuildable from packs/).
+        let mut new_index_entries: Vec<([u8; 32], ChunkLoc)> =
+            Vec::with_capacity(pending.keys.len());
         for (entry_path, entry_digest) in &pending.keys {
             let digest = pending.delta_targets.get(entry_path).unwrap_or(entry_digest);
             let raw_len = pending
@@ -1840,39 +1986,328 @@ impl Vault {
                 .get(digest)
                 .map(|(_, l)| *l)
                 .unwrap_or(0);
-            chunk_index.insert_if_absent(
-                *digest,
-                ChunkLoc {
-                    pack_id: pack_id.clone(),
-                    pack_path: entry_path.clone(),
-                    raw_len,
-                },
-            );
+            let loc = ChunkLoc {
+                pack_id: pack_id.clone(),
+                pack_path: entry_path.clone(),
+                raw_len,
+            };
+            chunk_index.insert_if_absent(*digest, loc.clone());
+            new_index_entries.push((*digest, loc));
         }
-        save_index(&self.root, &chunk_index)?;
 
-        // 4) HEAD synced & renamed last — the single atomic commit point.
-        let head_dest = self.root.join("HEAD");
-        write_atomic(
-            &head_dest,
-            format!("{}\n", snapshot_id.as_str()).as_bytes(),
-            "head",
-        )?;
-
-        // 5) Best-effort local stat-cache update after HEAD commits.
-        if self.config.use_stat_cache {
-            let mut next_cache = StatCache::default();
-            for (f, e) in scanned.iter().zip(manifest.entries.iter()) {
-                next_cache.insert(
-                    f.rel_path.clone(),
-                    StatCacheEntry {
-                        stat: f.stat,
-                        file_sha256: f.digest,
-                        chunks: e.chunks.clone(),
-                    },
-                );
+        let injected = |fp: FaultPoint, msg: &str| -> Result<()> {
+            if fault == Some(fp) {
+                Err(VaultError::Io(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    format!("injected fault: {msg}"),
+                )))
+            } else {
+                Ok(())
             }
-            let _ = stat_cache::save(&self.root, &next_cache);
+        };
+
+        let verify_pack_in_mem = |bytes: &[u8]| -> Result<()> {
+            let mut expected: HashMap<String, [u8; 32]> = HashMap::with_capacity(packed_chunks);
+            for (path, digest) in &pending.keys {
+                expected.insert(path.clone(), *digest);
+            }
+            let reader = V7PackReader::from_bytes(bytes)
+                .map_err(|e| VaultError::Pack(format!("new v7 pack does not open: {e}")))?;
+            reader.verify_all_hashes()?;
+            if reader.entries.len() != packed_chunks {
+                return Err(VaultError::Pack(format!(
+                    "new v7 pack entry count {} != expected {packed_chunks}",
+                    reader.entries.len()
+                )));
+            }
+            for fe in &reader.entries {
+                match expected.get(&fe.path) {
+                    Some(want) if *want == fe.sha256 => {}
+                    _ => {
+                        return Err(VaultError::Pack(format!(
+                            "packed v7 chunk {:?} hash mismatch against snapshot plan",
+                            fe.path
+                        )))
+                    }
+                }
+            }
+            Ok(())
+        };
+
+        let use_single_fsync_wal = meta_fmt == MetadataFormat::BinaryDeltaV3
+            && index_existed
+            && matches!(self.config.pack_codec, PackCodec::V7Auto | PackCodec::V7Ultra)
+            && pack_bytes_vec.len().saturating_add(stored_manifest.len())
+                <= metadata_v3::COMMIT_WAL_MAX_RECORD_BYTES;
+
+        if use_single_fsync_wal {
+            // Verify pack completely in memory before hitting the commit journal.
+            verify_pack_in_mem(&pack_bytes_vec)?;
+            let rec = metadata_v3::CommitRecord {
+                snapshot_id: snapshot_id.clone(),
+                parent_id: parent_id.clone(),
+                pack_id: pack_id.clone(),
+                pack_bytes: pack_bytes_vec,
+                manifest_bytes: stored_manifest.clone(),
+                index_entries: new_index_entries.clone(),
+            };
+            injected(FaultPoint::BeforeCommitWalAppend, "BeforeCommitWalAppend")?;
+            if fault == Some(FaultPoint::TornCommitWalAppend) {
+                let _ = metadata_v3::write_torn_commit_wal(&self.root, &rec);
+                return Err(VaultError::Io(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "injected fault: TornCommitWalAppend",
+                )));
+            }
+            // Single atomic commit sync_all() (F_FULLFSYNC on macOS).
+            let wal_total = metadata_v3::append_commit_wal(&self.root, &rec)?;
+            injected(FaultPoint::AfterCommitWalSync, "AfterCommitWalSync")?;
+
+            // Materialize immutable artifacts + derived WALs without extra fsyncs.
+            let pack_dest = self.pack_path(&pack_id);
+            if !pack_dest.exists() {
+                metadata_v3::write_fast_atomic(&pack_dest, &rec.pack_bytes, &pack_id[..8])?;
+            }
+            let manifest_dest = self.manifest_path(&snapshot_id);
+            if !manifest_dest.exists() {
+                metadata_v3::write_fast_atomic(
+                    &manifest_dest,
+                    &rec.manifest_bytes,
+                    &snapshot_id.0[..8],
+                )?;
+            }
+            injected(FaultPoint::BeforeIndexWalAppend, "BeforeIndexWalAppend")?;
+            if fault == Some(FaultPoint::TornIndexWalAppend) {
+                let mut f = fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(metadata_v3::chunks_wal_path(&self.root))?;
+                f.write_all(b"\x01\x02\x03\x04bad")?;
+                return Err(VaultError::Io(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "injected fault: TornIndexWalAppend",
+                )));
+            }
+            let cwal_len =
+                metadata_v3::append_chunks_wal(&self.root, &rec.index_entries, false)?;
+            injected(FaultPoint::AfterIndexWalAppend, "AfterIndexWalAppend")?;
+
+            if cwal_len >= metadata_v3::CHUNKS_WAL_COMPACT_BYTES
+                || rec.index_entries.len() >= metadata_v3::CHUNKS_WAL_COMPACT_ENTRIES
+            {
+                let _ = save_index(&self.root, &chunk_index);
+            }
+
+            injected(FaultPoint::BeforeHeadWrite, "BeforeHeadWrite")?;
+            let head_dest = self.root.join("HEAD");
+            if fault == Some(FaultPoint::TornHeadWrite) {
+                let tmp = head_dest.with_file_name(format!("HEAD.tmp-{}", std::process::id()));
+                fs::write(&tmp, snapshot_id.0[..16].as_bytes())?;
+                return Err(VaultError::Io(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "injected fault: TornHeadWrite",
+                )));
+            }
+            metadata_v3::write_fast_atomic(
+                &head_dest,
+                format!("{}\n", snapshot_id.as_str()).as_bytes(),
+                "head",
+            )?;
+            injected(FaultPoint::AfterHeadPublish, "AfterHeadPublish")?;
+
+            if wal_total >= metadata_v3::COMMIT_WAL_COMPACT_BYTES {
+                let _ = metadata_v3::checkpoint_commit_wal(&self.root);
+            }
+            if sim_dirty {
+                if let Some(ref sidx) = sim_index {
+                    let _ = similarity::save(&self.root, sidx, false);
+                }
+            }
+            if self.config.use_stat_cache {
+                injected(FaultPoint::BeforeStatCacheWrite, "BeforeStatCacheWrite")?;
+                let mut next_cache = StatCache::default();
+                for f in &scanned {
+                    next_cache.insert(
+                        f.rel_path.clone(),
+                        StatCacheEntry {
+                            stat: f.stat,
+                            file_sha256: f.digest,
+                            chunks: Vec::new(),
+                        },
+                    );
+                }
+                if let Some(prev_sc) = &stat_cache {
+                    if stat_cache::stat_cache_path(&self.root).exists()
+                        && metadata_v3::stat_wal_size(&self.root)
+                            < metadata_v3::STAT_WAL_COMPACT_BYTES
+                    {
+                        let (up, rem) = stat_cache::diff(prev_sc, &next_cache);
+                        if fault == Some(FaultPoint::TornStatCacheWrite) {
+                            let mut f = fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open(metadata_v3::stat_wal_path(&self.root))?;
+                            f.write_all(b"PVSW\x01\0\0\0\xff\xff")?;
+                            return Err(VaultError::Io(std::io::Error::new(
+                                std::io::ErrorKind::Interrupted,
+                                "injected fault: TornStatCacheWrite",
+                            )));
+                        }
+                        let _ = metadata_v3::append_stat_wal(&self.root, &up, &rem, false);
+                    } else {
+                        let _ = stat_cache::save_fast(&self.root, &next_cache);
+                    }
+                } else {
+                    let _ = stat_cache::save_fast(&self.root, &next_cache);
+                }
+            }
+        } else {
+            // Classic strict multi-step atomic publish path (used for legacy PZM,
+            // first snapshot creating chunks.idx, and large packs > 512 KiB).
+            let pack_dest = self.pack_path(&pack_id);
+            injected(FaultPoint::BeforePackWrite, "BeforePackWrite")?;
+            if fault == Some(FaultPoint::TornPackWrite) {
+                let cut = (pack_bytes_vec.len() / 2).max(1);
+                let _ = write_temp_sibling(&pack_dest, &pack_bytes_vec[..cut], &pack_id[..8]);
+                return Err(VaultError::Io(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "injected fault: TornPackWrite",
+                )));
+            }
+            let pack_tmp = write_temp_sibling(&pack_dest, &pack_bytes_vec, &pack_id[..8])?;
+            {
+                let verify = (|| -> Result<()> {
+                    let mut expected: HashMap<String, [u8; 32]> =
+                        HashMap::with_capacity(packed_chunks);
+                    for (path, digest) in &pending.keys {
+                        expected.insert(path.clone(), *digest);
+                    }
+                    match self.config.pack_codec {
+                        PackCodec::LegacyPzm => {
+                            let reader = StreamArchiveReader::open(&pack_tmp).map_err(|e| {
+                                VaultError::Pack(format!("new pack does not open: {e}"))
+                            })?;
+                            if reader.index.files.len() != packed_chunks {
+                                return Err(VaultError::Pack(format!(
+                                    "new pack entry count {} != expected {packed_chunks}",
+                                    reader.index.files.len()
+                                )));
+                            }
+                            for fe in &reader.index.files {
+                                match expected.get(&fe.path) {
+                                    Some(want) if *want == fe.sha256 => {}
+                                    _ => {
+                                        return Err(VaultError::Pack(format!(
+                                            "packed chunk {:?} hash mismatch against snapshot plan",
+                                            fe.path
+                                        )))
+                                    }
+                                }
+                            }
+                        }
+                        PackCodec::V7Auto | PackCodec::V7Ultra => {
+                            verify_pack_in_mem(&pack_bytes_vec)?;
+                        }
+                    }
+                    Ok(())
+                })();
+                if let Err(e) = verify {
+                    let _ = fs::remove_file(&pack_tmp);
+                    return Err(e);
+                }
+            }
+            publish_temp(&pack_tmp, &pack_dest)?;
+            injected(FaultPoint::AfterPackPublish, "AfterPackPublish")?;
+
+            let manifest_dest = self.manifest_path(&snapshot_id);
+            injected(FaultPoint::BeforeManifestWrite, "BeforeManifestWrite")?;
+            if fault == Some(FaultPoint::TornManifestWrite) {
+                let cut = (stored_manifest.len() / 2).max(1);
+                let _ = write_temp_sibling(&manifest_dest, &stored_manifest[..cut], &snapshot_id.0[..8]);
+                return Err(VaultError::Io(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "injected fault: TornManifestWrite",
+                )));
+            }
+            match fs::read(&manifest_dest) {
+                Ok(existing_raw) => {
+                    let same = if meta_fmt == MetadataFormat::BinaryDeltaV3 {
+                        existing_raw == stored_manifest
+                    } else {
+                        stored::unwrap(existing_raw)
+                            .ok()
+                            .zip(stored::unwrap(stored_manifest.clone()).ok())
+                            .map_or(false, |(a, b)| a == b)
+                    };
+                    if !same {
+                        return Err(VaultError::InvalidManifest(format!(
+                            "manifest file for {snapshot_id} exists with different bytes; refusing to overwrite"
+                        )));
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    metadata_v3::write_manifest_atomic(
+                        &manifest_dest,
+                        &stored_manifest,
+                        &snapshot_id.0[..8],
+                    )?;
+                }
+                Err(e) => return Err(e.into()),
+            }
+            injected(FaultPoint::AfterManifestPublish, "AfterManifestPublish")?;
+
+            injected(FaultPoint::BeforeIndexWalAppend, "BeforeIndexWalAppend")?;
+            save_index(&self.root, &chunk_index)?;
+            injected(FaultPoint::AfterIndexWalAppend, "AfterIndexWalAppend")?;
+
+            if sim_dirty {
+                if let Some(ref sidx) = sim_index {
+                    let _ = similarity::save(&self.root, sidx, true);
+                }
+            }
+
+            injected(FaultPoint::BeforeHeadWrite, "BeforeHeadWrite")?;
+            let head_dest = self.root.join("HEAD");
+            if fault == Some(FaultPoint::TornHeadWrite) {
+                let _ = write_temp_sibling(&head_dest, snapshot_id.0[..16].as_bytes(), "head");
+                return Err(VaultError::Io(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "injected fault: TornHeadWrite",
+                )));
+            }
+            write_atomic(
+                &head_dest,
+                format!("{}\n", snapshot_id.as_str()).as_bytes(),
+                "head",
+            )?;
+            injected(FaultPoint::AfterHeadPublish, "AfterHeadPublish")?;
+
+            if self.config.use_stat_cache {
+                injected(FaultPoint::BeforeStatCacheWrite, "BeforeStatCacheWrite")?;
+                let mut next_cache = StatCache::default();
+                for f in &scanned {
+                    next_cache.insert(
+                        f.rel_path.clone(),
+                        StatCacheEntry {
+                            stat: f.stat,
+                            file_sha256: f.digest,
+                            chunks: Vec::new(),
+                        },
+                    );
+                }
+                if fault == Some(FaultPoint::TornStatCacheWrite) {
+                    let _ = write_temp_sibling(
+                        &stat_cache::stat_cache_path(&self.root),
+                        b"PVSC\x02\0\0\0torn",
+                        "statcache",
+                    );
+                    return Err(VaultError::Io(std::io::Error::new(
+                        std::io::ErrorKind::Interrupted,
+                        "injected fault: TornStatCacheWrite",
+                    )));
+                }
+                let _ = stat_cache::save(&self.root, &next_cache);
+            }
         }
 
         let stats = SnapshotCreateStats {
@@ -1881,6 +2316,7 @@ impl Vault {
             pack_bytes: pack_bytes_len,
             manifest_bytes: stored_manifest.len() as u64,
             new_chunks: packed_chunks,
+            unique_chunks,
             reused_chunks,
             peeled_files,
             raw_chunked_files,
@@ -2156,6 +2592,140 @@ impl Vault {
             }
         }
         Ok(out)
+    }
+
+    /// Read a single logical file from snapshot `id` with full SHA-256 verification.
+    pub fn read_file(&self, id: &SnapshotId, rel_path: &str) -> Result<Vec<u8>> {
+        safe_rel_path(rel_path)?;
+        let (parsed, _) = self.load_manifest_any(id)?;
+        let mut readers = PackReaderCache::new(self.packs_dir(), MAX_OPEN_PACK_READERS);
+        match &parsed {
+            ParsedManifest::V1(m) => {
+                let e = m
+                    .entries
+                    .iter()
+                    .find(|e| e.path == rel_path)
+                    .ok_or_else(|| {
+                        VaultError::InvalidPath(format!("file {rel_path:?} not in snapshot {id}"))
+                    })?;
+                let sha = manifest::decode_hex64(&e.sha256)?;
+                readers.read_entry(&e.pack_id, &e.pack_path, e.size, &sha, &e.path)
+            }
+            ParsedManifest::V2(m) => {
+                let e = m
+                    .entries
+                    .iter()
+                    .find(|e| e.path == rel_path)
+                    .ok_or_else(|| {
+                        VaultError::InvalidPath(format!("file {rel_path:?} not in snapshot {id}"))
+                    })?;
+                let idx = self.load_or_init_index()?;
+                Self::read_v2_file_bytes(e, &idx, &mut readers)
+            }
+        }
+    }
+
+    /// Random-access selective range read on a single file in snapshot `id`.
+    /// For raw-chunked v2/v3 files, only chunks overlapping `[offset, offset+len)`
+    /// are decompressed and SHA-256-verified.
+    pub fn read_file_range(
+        &self,
+        id: &SnapshotId,
+        rel_path: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>> {
+        safe_rel_path(rel_path)?;
+        let (parsed, _) = self.load_manifest_any(id)?;
+        let mut readers = PackReaderCache::new(self.packs_dir(), MAX_OPEN_PACK_READERS);
+        match &parsed {
+            ParsedManifest::V2(m) => {
+                let e = m
+                    .entries
+                    .iter()
+                    .find(|e| e.path == rel_path)
+                    .ok_or_else(|| {
+                        VaultError::InvalidPath(format!("file {rel_path:?} not in snapshot {id}"))
+                    })?;
+                if offset >= e.size || len == 0 {
+                    return Ok(Vec::new());
+                }
+                let want_end = offset.saturating_add(len).min(e.size);
+                match &e.repr {
+                    FileRepr::Raw => {
+                        let idx = self.load_or_init_index()?;
+                        let cap = usize::try_from(want_end - offset).unwrap_or(0);
+                        let mut out = Vec::with_capacity(cap);
+                        let mut pos = 0u64;
+                        for cref in &e.chunks {
+                            let cend = pos.saturating_add(cref.len);
+                            if cend > offset && pos < want_end {
+                                let bytes =
+                                    readers.read_chunk(&idx, &cref.sha256, cref.len, &e.path)?;
+                                let lo = offset.saturating_sub(pos) as usize;
+                                let hi = (want_end.min(cend) - pos) as usize;
+                                out.extend_from_slice(&bytes[lo..hi]);
+                            }
+                            pos = cend;
+                            if pos >= want_end {
+                                break;
+                            }
+                        }
+                        Ok(out)
+                    }
+                    FileRepr::Peeled { .. } => {
+                        let idx = self.load_or_init_index()?;
+                        let full = Self::read_v2_file_bytes(e, &idx, &mut readers)?;
+                        Ok(full[offset as usize..want_end as usize].to_vec())
+                    }
+                }
+            }
+            ParsedManifest::V1(_) => {
+                let full = self.read_file(id, rel_path)?;
+                if offset >= full.len() as u64 || len == 0 {
+                    return Ok(Vec::new());
+                }
+                let want_end = offset.saturating_add(len).min(full.len() as u64) as usize;
+                Ok(full[offset as usize..want_end].to_vec())
+            }
+        }
+    }
+
+    /// Selectively restore a single file from snapshot `id` to `dest_path`
+    /// atomically (temp sibling + SHA-256 verification + mode + rename).
+    pub fn restore_file(&self, id: &SnapshotId, rel_path: &str, dest_path: &Path) -> Result<u64> {
+        safe_rel_path(rel_path)?;
+        let (parsed, _) = self.load_manifest_any(id)?;
+        let mode = match &parsed {
+            ParsedManifest::V1(m) => m
+                .entries
+                .iter()
+                .find(|e| e.path == rel_path)
+                .map(|e| e.mode),
+            ParsedManifest::V2(m) => m
+                .entries
+                .iter()
+                .find(|e| e.path == rel_path)
+                .map(|e| e.mode),
+        }
+        .ok_or_else(|| {
+            VaultError::InvalidPath(format!("file {rel_path:?} not in snapshot {id}"))
+        })?;
+        let bytes = self.read_file(id, rel_path)?;
+        let len = bytes.len() as u64;
+        if let Some(parent) = dest_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
+        }
+        let tmp = write_temp_sibling(dest_path, &bytes, "rfile")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(mode & 0o7777));
+        }
+        publish_temp(&tmp, dest_path)?;
+        Ok(len)
     }
 
     /// Export snapshot `id` as one self-contained `.pzm` holding all logical
@@ -2442,8 +3012,10 @@ impl Vault {
     }
 
     /// Delete exactly what [`Vault::gc_dry_run`] reports as orphaned
-    /// (packs, manifests, temp files) and prune deleted packs from the index.
+    /// (packs, manifests, temp files), checkpoint any pending `commit.wal`,
+    /// and prune deleted packs from the index.
     pub fn cleanup_orphans(&self) -> Result<GcReport> {
+        let _ = metadata_v3::checkpoint_commit_wal(&self.root);
         let report = self.gc_dry_run()?;
         for p in report
             .orphan_packs
@@ -2459,6 +3031,181 @@ impl Vault {
         sync_dir(&self.root.join(index::INDEX_REL_DIR));
         sync_dir(&self.root);
         Ok(report)
+    }
+
+    /// Dry-run scan for pack compaction (repacking mixed retained packs that
+    /// still contain unreachable chunks after unpinning/rollback).
+    pub fn compact_dry_run(&self) -> Result<CompactReport> {
+        let (_retained_ids, referenced_packs, reachable_chunks, _pins, chunk_index) =
+            self.compute_reachability()?;
+        let mut mixed_set: HashSet<String> = HashSet::new();
+        let mut unreachable = 0usize;
+        for (digest, loc) in chunk_index.iter() {
+            if referenced_packs.contains(&loc.pack_id) && !reachable_chunks.contains(digest) {
+                mixed_set.insert(loc.pack_id.clone());
+                unreachable += 1;
+            }
+        }
+        let mut chunks_repacked = 0usize;
+        for (digest, loc) in chunk_index.iter() {
+            if mixed_set.contains(&loc.pack_id) && reachable_chunks.contains(digest) {
+                chunks_repacked += 1;
+            }
+        }
+        let bytes_before: u64 = mixed_set
+            .iter()
+            .map(|pid| fs::metadata(self.pack_path(pid)).map(|m| m.len()).unwrap_or(0))
+            .sum();
+        Ok(CompactReport {
+            mixed_packs: mixed_set.len(),
+            packs_removed: 0,
+            packs_stubbed: 0,
+            chunks_repacked,
+            unreachable_chunks_reclaimed: unreachable,
+            new_pack_id: None,
+            bytes_before,
+            bytes_after: bytes_before,
+        })
+    }
+
+    /// Repack mixed retained packs containing unreachable chunks into a single
+    /// fresh pack, materialize any cross-pack delta chunks safely, update
+    /// `chunks.idx` atomically, verify every retained snapshot, and reclaim
+    /// dead bytes (replacing retained manifest `own_pack` headers with valid
+    /// 36-byte empty `PV7P` stubs when needed so `verify_snapshot` &
+    /// `rebuild_index` always pass).
+    pub fn compact(&self) -> Result<CompactReport> {
+        let _ = metadata_v3::checkpoint_commit_wal(&self.root);
+        let (retained_ids, referenced_packs, reachable_chunks, _pins, mut chunk_index) =
+            self.compute_reachability()?;
+
+        // Find retained snapshots' own_pack headers so we know which old packs
+        // require a 36-byte empty stub for `verify_snapshot`'s existence check.
+        let mut own_packs: HashSet<String> = HashSet::new();
+        for sid_str in &retained_ids {
+            let sid = SnapshotId(sid_str.clone());
+            let (pm, _) = self.load_manifest_any(&sid)?;
+            own_packs.insert(pm.pack_id().to_string());
+        }
+
+        let mut mixed_set: HashSet<String> = HashSet::new();
+        let mut unreachable = 0usize;
+        for (digest, loc) in chunk_index.iter() {
+            if referenced_packs.contains(&loc.pack_id) && !reachable_chunks.contains(digest) {
+                mixed_set.insert(loc.pack_id.clone());
+                unreachable += 1;
+            }
+        }
+        if mixed_set.is_empty() {
+            return Ok(CompactReport::default());
+        }
+        let bytes_before: u64 = mixed_set
+            .iter()
+            .map(|pid| fs::metadata(self.pack_path(pid)).map(|m| m.len()).unwrap_or(0))
+            .sum();
+
+        let mut to_repack: Vec<([u8; 32], ChunkLoc)> = chunk_index
+            .iter()
+            .filter(|(d, loc)| mixed_set.contains(&loc.pack_id) && reachable_chunks.contains(*d))
+            .map(|(&d, loc)| (d, loc.clone()))
+            .collect();
+        to_repack.sort_by_key(|(d, _)| *d);
+
+        let mut readers = PackReaderCache::new(self.packs_dir(), MAX_OPEN_PACK_READERS);
+        let mut inputs = Vec::with_capacity(to_repack.len());
+        let mut keys = Vec::with_capacity(to_repack.len());
+        let mut new_locs = Vec::with_capacity(to_repack.len());
+        for (digest, loc) in &to_repack {
+            // Reconstruct standalone bytes (resolves any PVDL deltas safely!).
+            let full_bytes = if delta::parse_delta_path(&loc.pack_path).is_some() {
+                let blob = readers.read_entry_unverified(&loc.pack_id, &loc.pack_path, "compact")?;
+                let hdr = delta::parse_delta_header(&blob)
+                    .map_err(|e| VaultError::ChecksumMismatch(format!("compact delta: {e}")))?;
+                readers.read_chunk(&chunk_index, digest, hdr.target_len, "compact")?
+            } else {
+                readers.read_entry(&loc.pack_id, &loc.pack_path, loc.raw_len, digest, "compact")?
+            };
+            let entry_path = format!("chunks/{}", hex_sha256(digest));
+            let raw_len = full_bytes.len() as u64;
+            keys.push((entry_path.clone(), *digest));
+            new_locs.push((*digest, entry_path.clone(), raw_len));
+            inputs.push(InputMemFile {
+                path: entry_path,
+                bytes: full_bytes,
+                mode: 0o644,
+                mtime: 0,
+            });
+        }
+
+        let compact_codec = match self.config.pack_codec {
+            PackCodec::LegacyPzm => PackCodec::V7Auto,
+            other => other,
+        };
+        let pack_bytes = v7_pack::encode_pack(&inputs, compact_codec)?;
+        let (level, _) = compact_codec.v7_level_and_flags().unwrap_or((3, 0));
+        let new_pack_id = compute_pack_id_v7(&None, &keys, level);
+        let new_pack_dest = self.pack_path(&new_pack_id);
+        let tmp = write_temp_sibling(&new_pack_dest, &pack_bytes, "compact")?;
+        {
+            let r = V7PackReader::open(&tmp)?;
+            r.verify_all_hashes()?;
+        }
+        publish_temp(&tmp, &new_pack_dest)?;
+
+        // Update chunk index atomically to point repacked chunks at `new_pack_id`.
+        let mut updated_idx = chunk_index.clone();
+        updated_idx.prune_packs(&mixed_set);
+        for (digest, entry_path, raw_len) in new_locs {
+            updated_idx.insert_if_absent(
+                digest,
+                ChunkLoc {
+                    pack_id: new_pack_id.clone(),
+                    pack_path: entry_path,
+                    raw_len,
+                },
+            );
+        }
+        save_index(&self.root, &updated_idx)?;
+        chunk_index = updated_idx;
+        let _ = chunk_index;
+
+        let empty_stub = v7_pack::encode_pack(&[], compact_codec)?;
+        let mut packs_removed = 0usize;
+        let mut packs_stubbed = 0usize;
+        let mut bytes_after = pack_bytes.len() as u64;
+        let mut sorted_mixed: Vec<String> = mixed_set.into_iter().collect();
+        sorted_mixed.sort();
+        for old_pid in sorted_mixed {
+            if old_pid == new_pack_id {
+                continue;
+            }
+            let p = self.pack_path(&old_pid);
+            if own_packs.contains(&old_pid) {
+                write_atomic(&p, &empty_stub, "stub")?;
+                packs_stubbed += 1;
+                bytes_after = bytes_after.saturating_add(empty_stub.len() as u64);
+            } else {
+                let _ = fs::remove_file(&p);
+                packs_removed += 1;
+            }
+        }
+        sync_dir(&self.packs_dir());
+
+        // Verify every retained snapshot after compaction!
+        for sid_str in &retained_ids {
+            self.verify_snapshot(&SnapshotId(sid_str.clone()))?;
+        }
+
+        Ok(CompactReport {
+            mixed_packs: packs_removed + packs_stubbed,
+            packs_removed,
+            packs_stubbed,
+            chunks_repacked: to_repack.len(),
+            unreachable_chunks_reclaimed: unreachable,
+            new_pack_id: Some(new_pack_id),
+            bytes_before,
+            bytes_after,
+        })
     }
 
     /// Move orphaned packs/manifests/temp files into `quarantine_dir`
@@ -2495,6 +3242,9 @@ impl Vault {
         let pack_bytes = dir_files_bytes(&self.packs_dir());
         let manifest_bytes = dir_files_bytes(&self.manifests_dir());
         let index_bytes = index_file_size(&self.root);
+        let sim_index_bytes = similarity::sim_index_size(&self.root);
+        let stat_cache_bytes = stat_cache::stat_cache_total_bytes(&self.root);
+        let wal_bytes = metadata_v3::commit_wal_size(&self.root);
         let pins_bytes = pins_file_size(&self.root);
         let head_bytes = fs::metadata(self.root.join("HEAD"))
             .map(|m| m.len())
@@ -2502,6 +3252,9 @@ impl Vault {
         let physical_bytes = pack_bytes
             .saturating_add(manifest_bytes)
             .saturating_add(index_bytes)
+            .saturating_add(sim_index_bytes)
+            .saturating_add(stat_cache_bytes)
+            .saturating_add(wal_bytes)
             .saturating_add(pins_bytes)
             .saturating_add(head_bytes);
 
@@ -2574,6 +3327,9 @@ impl Vault {
             pack_bytes,
             manifest_bytes,
             index_bytes,
+            sim_index_bytes,
+            stat_cache_bytes,
+            wal_bytes,
             pins_bytes,
             physical_bytes,
             unique_chunks: unique_chunks_set.len(),

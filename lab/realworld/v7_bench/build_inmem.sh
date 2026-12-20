@@ -45,8 +45,24 @@ rustc "${flags[@]}" --crate-type=rlib --crate-name prism_lzx \
   crates/prism-lzx/src/lib.rs -o "$out_dir/libprism_lzx.rlib"
 
 read -r -a libs <<< "$(pkg-config --libs libbrotlienc libbrotlidec libzstd liblz4 liblzma)"
+opt_libs=()
+if pkg-config --exists zlib 2>/dev/null; then
+  cfg_flags+=(--cfg has_zlib)
+  read -r -a zlibs <<< "$(pkg-config --libs zlib)"
+  opt_libs+=("${zlibs[@]}")
+fi
+if pkg-config --exists bzip2 2>/dev/null; then
+  cfg_flags+=(--cfg has_bzip2)
+  read -r -a bzlibs <<< "$(pkg-config --libs bzip2)"
+  opt_libs+=("${bzlibs[@]}")
+fi
+if [[ "$(uname -s)" == "Darwin" ]] && [[ -f /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include/compression.h || -f /usr/include/compression.h ]]; then
+  cfg_flags+=(--cfg has_lzfse)
+  opt_libs+=(-lcompression)
+fi
+
 rustc "${flags[@]}" "${cfg_flags[@]}" lab/realworld/v7_bench/inmem_bench.rs \
   --extern prism_lzx="$out_dir/libprism_lzx.rlib" \
-  "${libs[@]}" -o "$out_dir/inmem_bench"
+  "${libs[@]}" "${opt_libs[@]}" -o "$out_dir/inmem_bench"
 
-echo "Built $out_dir/inmem_bench (v7=$enable_v7 bwt=$enable_bwt mt=$enable_mt)"
+echo "Built $out_dir/inmem_bench (v7=$enable_v7 bwt=$enable_bwt mt=$enable_mt opt=[${opt_libs[*]:-}])"

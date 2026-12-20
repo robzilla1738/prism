@@ -1,0 +1,5502 @@
+{
+  "generated_utc": "2026-12-20T21:14:17Z",
+  "campaign": "phase8_r2_real_v7",
+  "elapsed_s": 35.15,
+  "dev_files": 23,
+  "val_files": 16,
+  "dev_bytes": 2895833,
+  "val_bytes": 1835722,
+  "refs": {
+    "zstd3": {
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 1010883,
+        "ratio": 2.8647,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 124622,
+            "ratio": 1.0518
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 70363,
+            "ratio": 1.8628
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 47785,
+            "ratio": 2.743
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 81459,
+            "ratio": 1.6091
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 57568,
+            "ratio": 6.8305
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 157895,
+            "ratio": 2.5679
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 148674,
+            "ratio": 1.7632
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 48892,
+            "ratio": 2.6808
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 92907,
+            "ratio": 1.4108
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37551,
+            "ratio": 3.4905
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 50981,
+            "ratio": 5.142
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 48923,
+            "ratio": 5.3583
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 29415,
+            "ratio": 4.456
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 13848,
+            "ratio": 18.9301
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 505263,
+        "ratio": 3.6332,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 67528,
+            "ratio": 1.941
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 58290,
+            "ratio": 6.7459
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 139345,
+            "ratio": 2.7408
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59220,
+            "ratio": 3.1513
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 134936,
+            "ratio": 3.5628
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27860,
+            "ratio": 4.7047
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18084,
+            "ratio": 7.248
+          }
+        }
+      }
+    },
+    "br11": {
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 771928,
+        "ratio": 3.7514,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 105110,
+            "ratio": 1.247
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 61295,
+            "ratio": 2.1384
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 39702,
+            "ratio": 3.3014
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 69667,
+            "ratio": 1.8814
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 38194,
+            "ratio": 10.2952
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 129035,
+            "ratio": 3.1423
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 84962,
+            "ratio": 3.0854
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 40859,
+            "ratio": 3.2079
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 76577,
+            "ratio": 1.7116
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 30398,
+            "ratio": 4.3119
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 26601,
+            "ratio": 9.8547
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 37584,
+            "ratio": 6.9749
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 22206,
+            "ratio": 5.9025
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 9738,
+            "ratio": 26.9197
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 402356,
+        "ratio": 4.5624,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 58724,
+            "ratio": 2.232
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 41208,
+            "ratio": 9.5422
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 109953,
+            "ratio": 3.4735
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 48037,
+            "ratio": 3.885
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 111708,
+            "ratio": 4.3036
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 20426,
+            "ratio": 6.4169
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 12300,
+            "ratio": 10.6563
+          }
+        }
+      }
+    }
+  },
+  "pareto": {
+    "prism_v7_l3": [
+      "identity"
+    ],
+    "prism_v7_l8": [
+      "identity"
+    ],
+    "prism_v7_l9": [
+      "identity"
+    ]
+  },
+  "category_winners": {
+    "prism_v7_l3": {
+      "multilingual_utf8": {
+        "transform": "utf8_cp_id+json_key_hoist",
+        "dev_delta_pct": -11.03,
+        "val_delta_pct": -5.85,
+        "dev_bytes": 143492,
+        "base_dev_bytes": 161288,
+        "val_bytes": 133067,
+        "base_val_bytes": 141337
+      },
+      "web_css_js_min": {
+        "transform": "phrase_dict_128+utf8_cp_id",
+        "dev_delta_pct": -3.34,
+        "val_delta_pct": -0.83,
+        "dev_bytes": 47070,
+        "base_dev_bytes": 48696,
+        "val_bytes": 134531,
+        "base_val_bytes": 135663
+      },
+      "web_html": {
+        "transform": "phrase_dict_128",
+        "dev_delta_pct": -5.12,
+        "val_delta_pct": -3.76,
+        "dev_bytes": 27813,
+        "base_dev_bytes": 29313,
+        "val_bytes": 26866,
+        "base_val_bytes": 27917
+      },
+      "web_json": {
+        "transform": "utf8_cp_id+phrase_dict_64",
+        "dev_delta_pct": -0.91,
+        "val_delta_pct": -0.92,
+        "dev_bytes": 13789,
+        "base_dev_bytes": 13915,
+        "val_bytes": 17951,
+        "base_val_bytes": 18118
+      }
+    },
+    "prism_v7_l8": {
+      "multilingual_utf8": {
+        "transform": "utf8_cp_id",
+        "dev_delta_pct": -1.23,
+        "val_delta_pct": -0.33,
+        "dev_bytes": 132128,
+        "base_dev_bytes": 133770,
+        "val_bytes": 114168,
+        "base_val_bytes": 114551
+      },
+      "web_css_js_min": {
+        "transform": "utf8_cp_id",
+        "dev_delta_pct": -2.14,
+        "val_delta_pct": -0.42,
+        "dev_bytes": 40774,
+        "base_dev_bytes": 41667,
+        "val_bytes": 120798,
+        "base_val_bytes": 121304
+      },
+      "web_html": {
+        "transform": "phrase_dict_64+utf8_cp_id",
+        "dev_delta_pct": -0.52,
+        "val_delta_pct": -1.7,
+        "dev_bytes": 24862,
+        "base_dev_bytes": 24993,
+        "val_bytes": 23571,
+        "base_val_bytes": 23978
+      }
+    },
+    "prism_v7_l9": {}
+  },
+  "counts": {
+    "kept": 22,
+    "rejected_dominated": 12,
+    "rejected_overfit": 3
+  },
+  "experiments": [
+    {
+      "ts_utc": "2026-12-20T21:13:48Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "identity",
+      "pipeline": [
+        "identity"
+      ],
+      "status": "kept",
+      "reason": "baseline",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 834799,
+        "ratio": 3.4689,
+        "enc_mbs": 239.79,
+        "dec_mbs": 1034.67,
+        "peak_rss_bytes": 46776320,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 73157,
+            "ratio": 1.7917
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71401,
+            "ratio": 1.8357
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48282,
+            "ratio": 2.7147
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83029,
+            "ratio": 1.5786
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 43912,
+            "ratio": 8.9546
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 161288,
+            "ratio": 2.5139
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 29321,
+            "ratio": 8.9405
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 49887,
+            "ratio": 2.6274
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95567,
+            "ratio": 1.3715
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37786,
+            "ratio": 3.4688
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49245,
+            "ratio": 5.3233
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 48696,
+            "ratio": 5.3833
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 29313,
+            "ratio": 4.4715
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 13915,
+            "ratio": 18.839
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 509576,
+        "ratio": 3.6024,
+        "enc_mbs": 317.64,
+        "dec_mbs": 1354.11,
+        "peak_rss_bytes": 54050816,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68588,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 58346,
+            "ratio": 6.7394
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 141337,
+            "ratio": 2.7022
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59607,
+            "ratio": 3.1309
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 135663,
+            "ratio": 3.5437
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27917,
+            "ratio": 4.6951
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18118,
+            "ratio": 7.2344
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:48Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "byte_plane_2",
+      "pipeline": [
+        "byte_plane_2"
+      ],
+      "status": "rejected_dominated",
+      "reason": "dev +45.65%, val +35.53%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 1215885,
+        "ratio": 2.3817,
+        "enc_mbs": 248.63,
+        "dec_mbs": 809.55,
+        "peak_rss_bytes": 67731456,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 124712,
+            "ratio": 1.051
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 81053,
+            "ratio": 1.6171
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 57782,
+            "ratio": 2.2684
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 95278,
+            "ratio": 1.3757
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 73672,
+            "ratio": 5.3374
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 215494,
+            "ratio": 1.8816
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 149624,
+            "ratio": 1.752
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 70016,
+            "ratio": 1.872
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 99081,
+            "ratio": 1.3229
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 53760,
+            "ratio": 2.4381
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 57900,
+            "ratio": 4.5275
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 76268,
+            "ratio": 3.4371
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 43256,
+            "ratio": 3.0301
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 17989,
+            "ratio": 14.5725
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 690608,
+        "ratio": 2.6581,
+        "enc_mbs": 237.9,
+        "dec_mbs": 879.26,
+        "peak_rss_bytes": 71680000,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 79994,
+            "ratio": 1.6385
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 75879,
+            "ratio": 5.1821
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 189936,
+            "ratio": 2.0108
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 87697,
+            "ratio": 2.128
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 190991,
+            "ratio": 2.5171
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 40083,
+            "ratio": 3.27
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 26028,
+            "ratio": 5.0358
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:48Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "byte_plane_4",
+      "pipeline": [
+        "byte_plane_4"
+      ],
+      "status": "rejected_dominated",
+      "reason": "dev +55.38%, val +67.28%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 1297113,
+        "ratio": 2.2325,
+        "enc_mbs": 287.37,
+        "dec_mbs": 804.04,
+        "peak_rss_bytes": 71778304,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 88964,
+            "ratio": 1.4733
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 88109,
+            "ratio": 1.4876
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 66583,
+            "ratio": 1.9686
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 105310,
+            "ratio": 1.2446
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 88096,
+            "ratio": 4.4635
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 241313,
+            "ratio": 1.6802
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 120050,
+            "ratio": 2.1836
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 75673,
+            "ratio": 1.7321
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 103019,
+            "ratio": 1.2723
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 66433,
+            "ratio": 1.973
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 63999,
+            "ratio": 4.0961
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 109479,
+            "ratio": 2.3945
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 56764,
+            "ratio": 2.3091
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 23321,
+            "ratio": 11.2407
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 852435,
+        "ratio": 2.1535,
+        "enc_mbs": 275.5,
+        "dec_mbs": 846.7,
+        "peak_rss_bytes": 71892992,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 86894,
+            "ratio": 1.5084
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 91724,
+            "ratio": 4.2869
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 230820,
+            "ratio": 1.6546
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 112574,
+            "ratio": 1.6578
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 244797,
+            "ratio": 1.9639
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 51246,
+            "ratio": 2.5577
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 34380,
+            "ratio": 3.8124
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:48Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "byte_plane_8",
+      "pipeline": [
+        "byte_plane_8"
+      ],
+      "status": "rejected_dominated",
+      "reason": "dev +72.71%, val +82.87%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 1441750,
+        "ratio": 2.0086,
+        "enc_mbs": 293.02,
+        "dec_mbs": 766.22,
+        "peak_rss_bytes": 79216640,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 101362,
+            "ratio": 1.2931
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 92212,
+            "ratio": 1.4214
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 77436,
+            "ratio": 1.6926
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 108154,
+            "ratio": 1.2119
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 107925,
+            "ratio": 3.6434
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 255318,
+            "ratio": 1.5881
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 126562,
+            "ratio": 2.0713
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 75672,
+            "ratio": 1.7321
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 106179,
+            "ratio": 1.2344
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 73391,
+            "ratio": 1.7859
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 68672,
+            "ratio": 3.8173
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 149633,
+            "ratio": 1.7519
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 69294,
+            "ratio": 1.8915
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 29940,
+            "ratio": 8.7556
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 931865,
+        "ratio": 1.9699,
+        "enc_mbs": 309.21,
+        "dec_mbs": 786.25,
+        "peak_rss_bytes": 87703552,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 87298,
+            "ratio": 1.5014
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 110416,
+            "ratio": 3.5612
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 239849,
+            "ratio": 1.5923
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 113971,
+            "ratio": 1.6375
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 273897,
+            "ratio": 1.7552
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 61704,
+            "ratio": 2.1242
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 44730,
+            "ratio": 2.9303
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:48Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "delta_1",
+      "pipeline": [
+        "delta_1"
+      ],
+      "status": "rejected_dominated",
+      "reason": "dev +36.68%, val +24.36%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 1140977,
+        "ratio": 2.538,
+        "enc_mbs": 29.94,
+        "dec_mbs": 26.88,
+        "peak_rss_bytes": 97665024,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 131089,
+            "ratio": 0.9999
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 86542,
+            "ratio": 1.5145
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 63897,
+            "ratio": 2.0513
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 102866,
+            "ratio": 1.2742
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 64485,
+            "ratio": 6.0978
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 204874,
+            "ratio": 1.9791
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 137873,
+            "ratio": 1.9013
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 63076,
+            "ratio": 2.078
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 73585,
+            "ratio": 1.7812
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 46759,
+            "ratio": 2.8031
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 56859,
+            "ratio": 4.6104
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 57587,
+            "ratio": 4.5521
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 35668,
+            "ratio": 3.6748
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 15817,
+            "ratio": 16.5736
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 633684,
+        "ratio": 2.8969,
+        "enc_mbs": 30.14,
+        "dec_mbs": 27.11,
+        "peak_rss_bytes": 97730560,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 91941,
+            "ratio": 1.4256
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 68487,
+            "ratio": 5.7415
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 171774,
+            "ratio": 2.2234
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 74522,
+            "ratio": 2.5043
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 173805,
+            "ratio": 2.766
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 32860,
+            "ratio": 3.9888
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 20295,
+            "ratio": 6.4583
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:48Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "delta_2",
+      "pipeline": [
+        "delta_2"
+      ],
+      "status": "rejected_dominated",
+      "reason": "dev +45.79%, val +39.88%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 1217029,
+        "ratio": 2.3794,
+        "enc_mbs": 30.49,
+        "dec_mbs": 27.49,
+        "peak_rss_bytes": 97878016,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 80092,
+            "ratio": 1.6365
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 95780,
+            "ratio": 1.3685
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 69295,
+            "ratio": 1.8915
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 110910,
+            "ratio": 1.1818
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 68425,
+            "ratio": 5.7467
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 231361,
+            "ratio": 1.7525
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 164861,
+            "ratio": 1.5901
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 76038,
+            "ratio": 1.7238
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 80555,
+            "ratio": 1.6271
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 53588,
+            "ratio": 2.4459
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 62710,
+            "ratio": 4.1803
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 65656,
+            "ratio": 3.9927
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 40769,
+            "ratio": 3.215
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 16989,
+            "ratio": 15.4302
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 712808,
+        "ratio": 2.5753,
+        "enc_mbs": 29.81,
+        "dec_mbs": 27.03,
+        "peak_rss_bytes": 97910784,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 99087,
+            "ratio": 1.3228
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 76166,
+            "ratio": 5.1626
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 194245,
+            "ratio": 1.9662
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 87863,
+            "ratio": 2.124
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 195089,
+            "ratio": 2.4643
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 38185,
+            "ratio": 3.4326
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 22173,
+            "ratio": 5.9113
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:49Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "delta_4",
+      "pipeline": [
+        "delta_4"
+      ],
+      "status": "rejected_dominated",
+      "reason": "dev +61.46%, val +69.16%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 1347828,
+        "ratio": 2.1485,
+        "enc_mbs": 30.51,
+        "dec_mbs": 27.38,
+        "peak_rss_bytes": 98074624,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 73744,
+            "ratio": 1.7774
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 99703,
+            "ratio": 1.3146
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 82554,
+            "ratio": 1.5877
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 119925,
+            "ratio": 1.0929
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 76320,
+            "ratio": 5.1522
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 276292,
+            "ratio": 1.4675
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 154387,
+            "ratio": 1.698
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 95094,
+            "ratio": 1.3783
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 88785,
+            "ratio": 1.4763
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 63571,
+            "ratio": 2.0618
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 69504,
+            "ratio": 3.7716
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 80444,
+            "ratio": 3.2587
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 48454,
+            "ratio": 2.7051
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 19051,
+            "ratio": 13.7601
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 862019,
+        "ratio": 2.1296,
+        "enc_mbs": 30.58,
+        "dec_mbs": 27.91,
+        "peak_rss_bytes": 98205696,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 119639,
+            "ratio": 1.0956
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 85905,
+            "ratio": 4.5773
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 242328,
+            "ratio": 1.576
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 109206,
+            "ratio": 1.7089
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 232597,
+            "ratio": 2.0669
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 46669,
+            "ratio": 2.8085
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 25675,
+            "ratio": 5.105
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:49Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "xor_4",
+      "pipeline": [
+        "xor_4"
+      ],
+      "status": "rejected_dominated",
+      "reason": "dev +58.77%, val +59.37%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 1325436,
+        "ratio": 2.1848,
+        "enc_mbs": 39.57,
+        "dec_mbs": 26.09,
+        "peak_rss_bytes": 98336768,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 85533,
+            "ratio": 1.5324
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 99486,
+            "ratio": 1.3175
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 80954,
+            "ratio": 1.6191
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 118808,
+            "ratio": 1.1032
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 77803,
+            "ratio": 5.054
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 259991,
+            "ratio": 1.5595
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 150621,
+            "ratio": 1.7404
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 89281,
+            "ratio": 1.4681
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 93084,
+            "ratio": 1.4081
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 58562,
+            "ratio": 2.2382
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 71951,
+            "ratio": 3.6434
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 75785,
+            "ratio": 3.459
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 45065,
+            "ratio": 2.9085
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 18512,
+            "ratio": 14.1608
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 812125,
+        "ratio": 2.2604,
+        "enc_mbs": 40.13,
+        "dec_mbs": 26.56,
+        "peak_rss_bytes": 98435072,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 112907,
+            "ratio": 1.1609
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 85085,
+            "ratio": 4.6214
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 229441,
+            "ratio": 1.6646
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 101914,
+            "ratio": 1.8312
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 214658,
+            "ratio": 2.2396
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 43623,
+            "ratio": 3.0047
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 24497,
+            "ratio": 5.3505
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:49Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "utf8_plane",
+      "pipeline": [
+        "utf8_plane"
+      ],
+      "status": "rejected_dominated",
+      "reason": "dev +47.73%, val +12.76%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 1233272,
+        "ratio": 2.3481,
+        "enc_mbs": 14.88,
+        "dec_mbs": 58.52,
+        "peak_rss_bytes": 106954752,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 146554,
+            "ratio": 0.8944
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 100188,
+            "ratio": 1.3083
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 59610,
+            "ratio": 2.1988
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 116716,
+            "ratio": 1.123
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 56757,
+            "ratio": 6.9281
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 204923,
+            "ratio": 1.9786
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 210649,
+            "ratio": 1.2445
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 49907,
+            "ratio": 2.6263
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 107049,
+            "ratio": 1.2244
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37790,
+            "ratio": 3.4684
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49249,
+            "ratio": 5.3228
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 48701,
+            "ratio": 5.3827
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 29314,
+            "ratio": 4.4713
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 15865,
+            "ratio": 16.5234
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 574592,
+        "ratio": 3.1948,
+        "enc_mbs": 25.75,
+        "dec_mbs": 86.43,
+        "peak_rss_bytes": 107364352,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 82581,
+            "ratio": 1.5872
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 58359,
+            "ratio": 6.7379
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 192353,
+            "ratio": 1.9855
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59613,
+            "ratio": 3.1306
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 135663,
+            "ratio": 3.5437
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27904,
+            "ratio": 4.6972
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18119,
+            "ratio": 7.234
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:50Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "utf8_cp_id",
+      "pipeline": [
+        "utf8_cp_id"
+      ],
+      "status": "kept",
+      "reason": "specialist: multilingual_utf8: -11.0%/-4.8%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 887079,
+        "ratio": 3.2645,
+        "enc_mbs": 15.72,
+        "dec_mbs": 192.21,
+        "peak_rss_bytes": 111263744,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 71998,
+            "ratio": 1.8205
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71402,
+            "ratio": 1.8357
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48277,
+            "ratio": 2.715
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83065,
+            "ratio": 1.5779
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 56757,
+            "ratio": 6.9281
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 143509,
+            "ratio": 2.8254
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 87659,
+            "ratio": 2.9905
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 49907,
+            "ratio": 2.6263
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95575,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37790,
+            "ratio": 3.4684
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49249,
+            "ratio": 5.3228
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 48701,
+            "ratio": 5.3827
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 29314,
+            "ratio": 4.4713
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 13876,
+            "ratio": 18.8919
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 502843,
+        "ratio": 3.6507,
+        "enc_mbs": 25.3,
+        "dec_mbs": 179.07,
+        "peak_rss_bytes": 111263744,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68588,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 58359,
+            "ratio": 6.7379
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 134597,
+            "ratio": 2.8375
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59613,
+            "ratio": 3.1306
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 135663,
+            "ratio": 3.5437
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27904,
+            "ratio": 4.6972
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18119,
+            "ratio": 7.234
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:50Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "phrase_dict_64",
+      "pipeline": [
+        "phrase_dict_64"
+      ],
+      "status": "kept",
+      "reason": "specialist: web_css_js_min: -2.6%/-0.8%; web_html: -4.8%/-3.6%; web_json: -0.7%/-0.9%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 899603,
+        "ratio": 3.219,
+        "enc_mbs": 39.36,
+        "dec_mbs": 71.11,
+        "peak_rss_bytes": 111263744,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 71998,
+            "ratio": 1.8205
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71823,
+            "ratio": 1.8249
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48369,
+            "ratio": 2.7098
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83065,
+            "ratio": 1.5779
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 53381,
+            "ratio": 7.3662
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 161593,
+            "ratio": 2.5092
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 87659,
+            "ratio": 2.9905
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 49967,
+            "ratio": 2.6232
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95575,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37792,
+            "ratio": 3.4682
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49249,
+            "ratio": 5.3228
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 47413,
+            "ratio": 5.5289
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27901,
+            "ratio": 4.6978
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 13818,
+            "ratio": 18.9712
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 505717,
+        "ratio": 3.6299,
+        "enc_mbs": 31.74,
+        "dec_mbs": 51.69,
+        "peak_rss_bytes": 111263744,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68588,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 56219,
+            "ratio": 6.9944
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 142127,
+            "ratio": 2.6872
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59302,
+            "ratio": 3.147
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 134610,
+            "ratio": 3.5714
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 26920,
+            "ratio": 4.8689
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 17951,
+            "ratio": 7.3017
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:50Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "phrase_dict_128",
+      "pipeline": [
+        "phrase_dict_128"
+      ],
+      "status": "kept",
+      "reason": "specialist: web_css_js_min: -3.3%/-0.9%; web_html: -5.1%/-3.8%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 899651,
+        "ratio": 3.2188,
+        "enc_mbs": 40.04,
+        "dec_mbs": 73.93,
+        "peak_rss_bytes": 111263744,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 71998,
+            "ratio": 1.8205
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71893,
+            "ratio": 1.8232
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48369,
+            "ratio": 2.7098
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83065,
+            "ratio": 1.5779
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 53379,
+            "ratio": 7.3665
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 161930,
+            "ratio": 2.504
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 87659,
+            "ratio": 2.9905
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 49897,
+            "ratio": 2.6269
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95575,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37750,
+            "ratio": 3.4721
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49249,
+            "ratio": 5.3228
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 47071,
+            "ratio": 5.5691
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27813,
+            "ratio": 4.7126
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 14003,
+            "ratio": 18.7206
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 506282,
+        "ratio": 3.6259,
+        "enc_mbs": 31.76,
+        "dec_mbs": 53.59,
+        "peak_rss_bytes": 111263744,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68588,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 56559,
+            "ratio": 6.9523
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 142545,
+            "ratio": 2.6793
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59174,
+            "ratio": 3.1538
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 134493,
+            "ratio": 3.5745
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 26866,
+            "ratio": 4.8787
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18057,
+            "ratio": 7.2588
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:50Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "phrase_dict_255",
+      "pipeline": [
+        "phrase_dict_255"
+      ],
+      "status": "kept",
+      "reason": "specialist: web_html: -3.9%/-2.5%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 902374,
+        "ratio": 3.2091,
+        "enc_mbs": 38.43,
+        "dec_mbs": 72.36,
+        "peak_rss_bytes": 111263744,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 71998,
+            "ratio": 1.8205
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71893,
+            "ratio": 1.8232
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48369,
+            "ratio": 2.7098
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83065,
+            "ratio": 1.5779
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 53985,
+            "ratio": 7.2838
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 162126,
+            "ratio": 2.5009
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 87659,
+            "ratio": 2.9905
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 50255,
+            "ratio": 2.6081
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95575,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 38255,
+            "ratio": 3.4263
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49249,
+            "ratio": 5.3228
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 47784,
+            "ratio": 5.486
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 28158,
+            "ratio": 4.6549
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 14003,
+            "ratio": 18.7206
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 511495,
+        "ratio": 3.5889,
+        "enc_mbs": 31.98,
+        "dec_mbs": 54.86,
+        "peak_rss_bytes": 111263744,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68588,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 57537,
+            "ratio": 6.8341
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 142733,
+            "ratio": 2.6758
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59935,
+            "ratio": 3.1137
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 136799,
+            "ratio": 3.5143
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27232,
+            "ratio": 4.8132
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18671,
+            "ratio": 7.0201
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:50Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "json_key_hoist",
+      "pipeline": [
+        "json_key_hoist"
+      ],
+      "status": "rejected_dominated",
+      "reason": "dev +8.24%, val +0.02%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 903616,
+        "ratio": 3.2047,
+        "enc_mbs": 149.99,
+        "dec_mbs": 255.34,
+        "peak_rss_bytes": 111280128,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 71998,
+            "ratio": 1.8205
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71402,
+            "ratio": 1.8357
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48277,
+            "ratio": 2.715
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83065,
+            "ratio": 1.5779
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 55485,
+            "ratio": 7.0869
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 161309,
+            "ratio": 2.5136
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 87659,
+            "ratio": 2.9905
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 49907,
+            "ratio": 2.6263
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95575,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37790,
+            "ratio": 3.4684
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49249,
+            "ratio": 5.3228
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 48701,
+            "ratio": 5.3827
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 29314,
+            "ratio": 4.4713
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 13885,
+            "ratio": 18.8797
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 509700,
+        "ratio": 3.6016,
+        "enc_mbs": 192.76,
+        "dec_mbs": 233.39,
+        "peak_rss_bytes": 111329280,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68588,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 58359,
+            "ratio": 6.7379
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 141286,
+            "ratio": 2.7032
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59613,
+            "ratio": 3.1306
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 135699,
+            "ratio": 3.5428
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27904,
+            "ratio": 4.6972
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18251,
+            "ratio": 7.1816
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:50Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 0,
+      "backend": "prism_v7_l3",
+      "name": "entropy_split_16k",
+      "pipeline": [
+        "entropy_split_16k"
+      ],
+      "status": "rejected_dominated",
+      "reason": "dev +8.42%, val -0.01%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 905067,
+        "ratio": 3.1996,
+        "enc_mbs": 58.33,
+        "dec_mbs": 1112.16,
+        "peak_rss_bytes": 111329280,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 72144,
+            "ratio": 1.8168
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71402,
+            "ratio": 1.8357
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48277,
+            "ratio": 2.715
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83065,
+            "ratio": 1.5779
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 56757,
+            "ratio": 6.9281
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 161309,
+            "ratio": 2.5136
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 87659,
+            "ratio": 2.9905
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 49907,
+            "ratio": 2.6263
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95575,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37790,
+            "ratio": 3.4684
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49249,
+            "ratio": 5.3228
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 48701,
+            "ratio": 5.3827
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 29314,
+            "ratio": 4.4713
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 13918,
+            "ratio": 18.8349
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 509532,
+        "ratio": 3.6028,
+        "enc_mbs": 61.16,
+        "dec_mbs": 1313.97,
+        "peak_rss_bytes": 111329280,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68588,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 58359,
+            "ratio": 6.7379
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 141286,
+            "ratio": 2.7032
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59613,
+            "ratio": 3.1306
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 135663,
+            "ratio": 3.5437
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27904,
+            "ratio": 4.6972
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18119,
+            "ratio": 7.234
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:51Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 1,
+      "backend": "prism_v7_l3",
+      "name": "utf8_cp_id+phrase_dict_64",
+      "pipeline": [
+        "utf8_cp_id",
+        "phrase_dict_64"
+      ],
+      "status": "kept",
+      "reason": "specialist: multilingual_utf8: -10.5%/-9.2%; web_css_js_min: -2.6%/-0.8%; web_html: -4.8%/-3.6%; web_json: -0.9%/-0.9%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 885031,
+        "ratio": 3.272,
+        "enc_mbs": 11.58,
+        "dec_mbs": 55.75,
+        "peak_rss_bytes": 111656960,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 73157,
+            "ratio": 1.7917
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71823,
+            "ratio": 1.8249
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48385,
+            "ratio": 2.7089
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83048,
+            "ratio": 1.5783
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 53383,
+            "ratio": 7.3659
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 144384,
+            "ratio": 2.8082
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 89154,
+            "ratio": 2.9404
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 49968,
+            "ratio": 2.6231
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95576,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37796,
+            "ratio": 3.4679
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49252,
+            "ratio": 5.3225
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 47414,
+            "ratio": 5.5288
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27902,
+            "ratio": 4.6976
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 13789,
+            "ratio": 19.0111
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 491910,
+        "ratio": 3.7318,
+        "enc_mbs": 14.56,
+        "dec_mbs": 42.18,
+        "peak_rss_bytes": 111656960,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68589,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 56222,
+            "ratio": 6.994
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 128295,
+            "ratio": 2.9769
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59303,
+            "ratio": 3.1469
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 134628,
+            "ratio": 3.5709
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 26922,
+            "ratio": 4.8686
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 17951,
+            "ratio": 7.3017
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:51Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 1,
+      "backend": "prism_v7_l3",
+      "name": "utf8_cp_id+phrase_dict_128",
+      "pipeline": [
+        "utf8_cp_id",
+        "phrase_dict_128"
+      ],
+      "status": "kept",
+      "reason": "specialist: multilingual_utf8: -10.2%/-7.0%; web_css_js_min: -3.3%/-0.9%; web_html: -5.1%/-3.8%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 885083,
+        "ratio": 3.2718,
+        "enc_mbs": 11.69,
+        "dec_mbs": 57.12,
+        "peak_rss_bytes": 111656960,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 73157,
+            "ratio": 1.7917
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71894,
+            "ratio": 1.8231
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48385,
+            "ratio": 2.7089
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83048,
+            "ratio": 1.5783
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 53382,
+            "ratio": 7.3661
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 144790,
+            "ratio": 2.8004
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 89154,
+            "ratio": 2.9404
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 49899,
+            "ratio": 2.6267
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95576,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37752,
+            "ratio": 3.4719
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49252,
+            "ratio": 5.3225
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 47073,
+            "ratio": 5.5689
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27813,
+            "ratio": 4.7126
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 13908,
+            "ratio": 18.8484
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 495150,
+        "ratio": 3.7074,
+        "enc_mbs": 15.15,
+        "dec_mbs": 44.7,
+        "peak_rss_bytes": 111673344,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68589,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 56560,
+            "ratio": 6.9522
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 131406,
+            "ratio": 2.9064
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59174,
+            "ratio": 3.1538
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 134497,
+            "ratio": 3.5744
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 26865,
+            "ratio": 4.8789
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18059,
+            "ratio": 7.258
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:52Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 1,
+      "backend": "prism_v7_l3",
+      "name": "utf8_cp_id+phrase_dict_255",
+      "pipeline": [
+        "utf8_cp_id",
+        "phrase_dict_255"
+      ],
+      "status": "kept",
+      "reason": "specialist: multilingual_utf8: -10.1%/-7.0%; web_html: -3.9%/-2.4%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 887812,
+        "ratio": 3.2618,
+        "enc_mbs": 11.61,
+        "dec_mbs": 58.77,
+        "peak_rss_bytes": 111673344,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 73157,
+            "ratio": 1.7917
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71894,
+            "ratio": 1.8231
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48385,
+            "ratio": 2.7089
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83048,
+            "ratio": 1.5783
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 53980,
+            "ratio": 7.2845
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 145001,
+            "ratio": 2.7963
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 89154,
+            "ratio": 2.9404
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 50255,
+            "ratio": 2.6081
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95576,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 38255,
+            "ratio": 3.4263
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49252,
+            "ratio": 5.3225
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 47787,
+            "ratio": 5.4857
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 28160,
+            "ratio": 4.6545
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 13908,
+            "ratio": 18.8484
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 500161,
+        "ratio": 3.6703,
+        "enc_mbs": 14.44,
+        "dec_mbs": 44.64,
+        "peak_rss_bytes": 111689728,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68589,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 57542,
+            "ratio": 6.8335
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 131382,
+            "ratio": 2.9069
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59939,
+            "ratio": 3.1135
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 136803,
+            "ratio": 3.5142
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27235,
+            "ratio": 4.8126
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18671,
+            "ratio": 7.0201
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:52Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 1,
+      "backend": "prism_v7_l3",
+      "name": "utf8_cp_id+json_key_hoist",
+      "pipeline": [
+        "utf8_cp_id",
+        "json_key_hoist"
+      ],
+      "status": "kept",
+      "reason": "specialist: multilingual_utf8: -11.0%/-5.9%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 888646,
+        "ratio": 3.2587,
+        "enc_mbs": 14.7,
+        "dec_mbs": 127.22,
+        "peak_rss_bytes": 111689728,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 73157,
+            "ratio": 1.7917
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71402,
+            "ratio": 1.8357
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48285,
+            "ratio": 2.7145
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83048,
+            "ratio": 1.5783
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 55497,
+            "ratio": 7.0854
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 143492,
+            "ratio": 2.8257
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 89154,
+            "ratio": 2.9404
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 49893,
+            "ratio": 2.6271
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95576,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37791,
+            "ratio": 3.4683
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49252,
+            "ratio": 5.3225
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 48706,
+            "ratio": 5.3822
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 29316,
+            "ratio": 4.471
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 14077,
+            "ratio": 18.6221
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 501536,
+        "ratio": 3.6602,
+        "enc_mbs": 21.99,
+        "dec_mbs": 97.06,
+        "peak_rss_bytes": 112705536,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68589,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 58365,
+            "ratio": 6.7372
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 133067,
+            "ratio": 2.8701
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59617,
+            "ratio": 3.1303
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 135723,
+            "ratio": 3.5421
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27922,
+            "ratio": 4.6942
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18253,
+            "ratio": 7.1808
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:53Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 1,
+      "backend": "prism_v7_l3",
+      "name": "phrase_dict_64+utf8_cp_id",
+      "pipeline": [
+        "phrase_dict_64",
+        "utf8_cp_id"
+      ],
+      "status": "kept",
+      "reason": "specialist: multilingual_utf8: -10.3%/-10.2%; web_css_js_min: -2.6%/-0.7%; web_html: -4.8%/-3.6%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 885485,
+        "ratio": 3.2703,
+        "enc_mbs": 9.64,
+        "dec_mbs": 53.17,
+        "peak_rss_bytes": 112705536,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 73157,
+            "ratio": 1.7917
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71823,
+            "ratio": 1.8249
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48385,
+            "ratio": 2.7089
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83048,
+            "ratio": 1.5783
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 53392,
+            "ratio": 7.3647
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 144623,
+            "ratio": 2.8036
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 89154,
+            "ratio": 2.9404
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 50066,
+            "ratio": 2.618
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95576,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37822,
+            "ratio": 3.4655
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49252,
+            "ratio": 5.3225
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 47409,
+            "ratio": 5.5294
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27902,
+            "ratio": 4.6976
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 13876,
+            "ratio": 18.8919
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 490602,
+        "ratio": 3.7418,
+        "enc_mbs": 10.0,
+        "dec_mbs": 41.0,
+        "peak_rss_bytes": 112705536,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68589,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 56216,
+            "ratio": 6.9947
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 126974,
+            "ratio": 3.0079
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59303,
+            "ratio": 3.1469
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 134647,
+            "ratio": 3.5704
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 26922,
+            "ratio": 4.8686
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 17951,
+            "ratio": 7.3017
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:53Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 1,
+      "backend": "prism_v7_l3",
+      "name": "phrase_dict_64+phrase_dict_128",
+      "pipeline": [
+        "phrase_dict_64",
+        "phrase_dict_128"
+      ],
+      "status": "kept",
+      "reason": "specialist: web_html: -2.5%/-1.6%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 905299,
+        "ratio": 3.1988,
+        "enc_mbs": 24.43,
+        "dec_mbs": 46.15,
+        "peak_rss_bytes": 112705536,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 73157,
+            "ratio": 1.7917
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71823,
+            "ratio": 1.8249
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48385,
+            "ratio": 2.7089
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83048,
+            "ratio": 1.5783
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 53993,
+            "ratio": 7.2827
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 161603,
+            "ratio": 2.509
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 89154,
+            "ratio": 2.9404
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 50629,
+            "ratio": 2.5889
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95576,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 38291,
+            "ratio": 3.423
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49252,
+            "ratio": 5.3225
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 47683,
+            "ratio": 5.4976
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 28588,
+            "ratio": 4.5849
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 14117,
+            "ratio": 18.5694
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 510020,
+        "ratio": 3.5993,
+        "enc_mbs": 18.66,
+        "dec_mbs": 30.6,
+        "peak_rss_bytes": 112705536,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68589,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 56817,
+            "ratio": 6.9207
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 142148,
+            "ratio": 2.6868
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 60087,
+            "ratio": 3.1059
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 136269,
+            "ratio": 3.5279
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27474,
+            "ratio": 4.7708
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18636,
+            "ratio": 7.0333
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:53Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 1,
+      "backend": "prism_v7_l3",
+      "name": "phrase_dict_64+phrase_dict_255",
+      "pipeline": [
+        "phrase_dict_64",
+        "phrase_dict_255"
+      ],
+      "status": "kept",
+      "reason": "specialist: web_html: -1.0%/-0.3%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 907941,
+        "ratio": 3.1895,
+        "enc_mbs": 24.94,
+        "dec_mbs": 48.33,
+        "peak_rss_bytes": 112705536,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 73157,
+            "ratio": 1.7917
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71823,
+            "ratio": 1.8249
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48385,
+            "ratio": 2.7089
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83048,
+            "ratio": 1.5783
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 54476,
+            "ratio": 7.2182
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 161603,
+            "ratio": 2.509
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 89154,
+            "ratio": 2.9404
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 50954,
+            "ratio": 2.5724
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95576,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 38761,
+            "ratio": 3.3815
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49252,
+            "ratio": 5.3225
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 48619,
+            "ratio": 5.3918
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 29016,
+            "ratio": 4.5172
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 14117,
+            "ratio": 18.5694
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 514806,
+        "ratio": 3.5659,
+        "enc_mbs": 19.52,
+        "dec_mbs": 32.34,
+        "peak_rss_bytes": 112705536,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68589,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 57439,
+            "ratio": 6.8458
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 142148,
+            "ratio": 2.6868
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 60977,
+            "ratio": 3.0605
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 138589,
+            "ratio": 3.4689
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27833,
+            "ratio": 4.7092
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 19231,
+            "ratio": 6.8157
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:54Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 1,
+      "backend": "prism_v7_l3",
+      "name": "phrase_dict_64+json_key_hoist",
+      "pipeline": [
+        "phrase_dict_64",
+        "json_key_hoist"
+      ],
+      "status": "kept",
+      "reason": "specialist: web_css_js_min: -2.6%/-0.7%; web_html: -4.8%/-3.6%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 902368,
+        "ratio": 3.2091,
+        "enc_mbs": 36.61,
+        "dec_mbs": 63.43,
+        "peak_rss_bytes": 112705536,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 73157,
+            "ratio": 1.7917
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71823,
+            "ratio": 1.8249
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48385,
+            "ratio": 2.7089
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83048,
+            "ratio": 1.5783
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 53275,
+            "ratio": 7.3809
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 161603,
+            "ratio": 2.509
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 89154,
+            "ratio": 2.9404
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 50066,
+            "ratio": 2.618
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95576,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37822,
+            "ratio": 3.4655
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49252,
+            "ratio": 5.3225
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 47409,
+            "ratio": 5.5294
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27902,
+            "ratio": 4.6976
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 13896,
+            "ratio": 18.8647
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 506061,
+        "ratio": 3.6275,
+        "enc_mbs": 30.26,
+        "dec_mbs": 44.8,
+        "peak_rss_bytes": 112705536,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68589,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 56216,
+            "ratio": 6.9947
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 142148,
+            "ratio": 2.6868
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59303,
+            "ratio": 3.1469
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 134685,
+            "ratio": 3.5694
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 26922,
+            "ratio": 4.8686
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18198,
+            "ratio": 7.2025
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:54Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 1,
+      "backend": "prism_v7_l3",
+      "name": "phrase_dict_128+utf8_cp_id",
+      "pipeline": [
+        "phrase_dict_128",
+        "utf8_cp_id"
+      ],
+      "status": "kept",
+      "reason": "specialist: multilingual_utf8: -10.0%/-5.2%; web_css_js_min: -3.3%/-0.8%; web_html: -5.1%/-3.8%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 885765,
+        "ratio": 3.2693,
+        "enc_mbs": 9.67,
+        "dec_mbs": 56.21,
+        "peak_rss_bytes": 112721920,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 73157,
+            "ratio": 1.7917
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71894,
+            "ratio": 1.8231
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48385,
+            "ratio": 2.7089
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83048,
+            "ratio": 1.5783
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 53383,
+            "ratio": 7.3659
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 145127,
+            "ratio": 2.7939
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 89154,
+            "ratio": 2.9404
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 50090,
+            "ratio": 2.6167
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95576,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37757,
+            "ratio": 3.4715
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49252,
+            "ratio": 5.3225
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 47070,
+            "ratio": 5.5692
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27813,
+            "ratio": 4.7126
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 14059,
+            "ratio": 18.646
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 497730,
+        "ratio": 3.6882,
+        "enc_mbs": 9.78,
+        "dec_mbs": 42.88,
+        "peak_rss_bytes": 112721920,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68589,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 56558,
+            "ratio": 6.9524
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 133952,
+            "ratio": 2.8512
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59176,
+            "ratio": 3.1537
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 134531,
+            "ratio": 3.5735
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 26865,
+            "ratio": 4.8789
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18059,
+            "ratio": 7.258
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:54Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 1,
+      "backend": "prism_v7_l3",
+      "name": "phrase_dict_128+phrase_dict_64",
+      "pipeline": [
+        "phrase_dict_128",
+        "phrase_dict_64"
+      ],
+      "status": "kept",
+      "reason": "specialist: web_css_js_min: -2.7%/-0.8%; web_html: -5.1%/-3.8%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 902841,
+        "ratio": 3.2075,
+        "enc_mbs": 29.13,
+        "dec_mbs": 69.9,
+        "peak_rss_bytes": 112721920,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 73157,
+            "ratio": 1.7917
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 71894,
+            "ratio": 1.8231
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 48385,
+            "ratio": 2.7089
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83048,
+            "ratio": 1.5783
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 53383,
+            "ratio": 7.3659
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 161932,
+            "ratio": 2.5039
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 89154,
+            "ratio": 2.9404
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 50090,
+            "ratio": 2.6167
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95576,
+            "ratio": 1.3714
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 37757,
+            "ratio": 3.4715
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49252,
+            "ratio": 5.3225
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 47394,
+            "ratio": 5.5312
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 27813,
+            "ratio": 4.7126
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 14006,
+            "ratio": 18.7166
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 506340,
+        "ratio": 3.6255,
+        "enc_mbs": 25.21,
+        "dec_mbs": 54.61,
+        "peak_rss_bytes": 112721920,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 68589,
+            "ratio": 1.911
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 56558,
+            "ratio": 6.9524
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 142562,
+            "ratio": 2.679
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 59176,
+            "ratio": 3.1537
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 134531,
+            "ratio": 3.5735
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 26865,
+            "ratio": 4.8789
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18059,
+            "ratio": 7.258
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:56Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 2,
+      "backend": "prism_v7_l8",
+      "name": "identity",
+      "pipeline": [
+        "identity"
+      ],
+      "status": "kept",
+      "reason": "baseline",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 698443,
+        "ratio": 4.1461,
+        "enc_mbs": 4.22,
+        "dec_mbs": 521.14,
+        "peak_rss_bytes": 138182656,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 52601,
+            "ratio": 2.4918
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 65128,
+            "ratio": 2.0125
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 43073,
+            "ratio": 3.043
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 73412,
+            "ratio": 1.7854
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 37480,
+            "ratio": 10.4914
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 133770,
+            "ratio": 3.0311
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 29321,
+            "ratio": 8.9405
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 45469,
+            "ratio": 2.8827
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 80357,
+            "ratio": 1.6311
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 32675,
+            "ratio": 4.0114
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 27106,
+            "ratio": 9.6711
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 41667,
+            "ratio": 6.2914
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 24993,
+            "ratio": 5.2443
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 11391,
+            "ratio": 23.0133
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 435130,
+        "ratio": 4.2188,
+        "enc_mbs": 3.65,
+        "dec_mbs": 452.15,
+        "peak_rss_bytes": 142393344,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 62079,
+            "ratio": 2.1114
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 46339,
+            "ratio": 8.4856
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 114551,
+            "ratio": 3.3341
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 53167,
+            "ratio": 3.5101
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 121304,
+            "ratio": 3.9632
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 23978,
+            "ratio": 5.4663
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 13712,
+            "ratio": 9.5589
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:57Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 2,
+      "backend": "prism_v7_l8",
+      "name": "utf8_cp_id+phrase_dict_64",
+      "pipeline": [
+        "utf8_cp_id",
+        "phrase_dict_64"
+      ],
+      "status": "kept",
+      "reason": "specialist: web_css_js_min: -2.0%/-1.3%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 735255,
+        "ratio": 3.9385,
+        "enc_mbs": 2.89,
+        "dec_mbs": 52.57,
+        "peak_rss_bytes": 158384128,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 52502,
+            "ratio": 2.4965
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 65569,
+            "ratio": 1.999
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 43212,
+            "ratio": 3.0332
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 73423,
+            "ratio": 1.7852
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 42076,
+            "ratio": 9.3454
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 132093,
+            "ratio": 3.0695
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 62836,
+            "ratio": 4.1719
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 45165,
+            "ratio": 2.9021
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 80376,
+            "ratio": 1.6307
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 32946,
+            "ratio": 3.9784
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 27159,
+            "ratio": 9.6522
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 40815,
+            "ratio": 6.4227
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 24871,
+            "ratio": 5.2701
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 12212,
+            "ratio": 21.4661
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 433550,
+        "ratio": 4.2342,
+        "enc_mbs": 2.63,
+        "dec_mbs": 34.28,
+        "peak_rss_bytes": 162725888,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 62065,
+            "ratio": 2.1119
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 46165,
+            "ratio": 8.5176
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 114865,
+            "ratio": 3.3249
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 53462,
+            "ratio": 3.4907
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 119754,
+            "ratio": 4.0145
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 23570,
+            "ratio": 5.561
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 13669,
+            "ratio": 9.589
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:13:59Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 2,
+      "backend": "prism_v7_l8",
+      "name": "utf8_cp_id+phrase_dict_128",
+      "pipeline": [
+        "utf8_cp_id",
+        "phrase_dict_128"
+      ],
+      "status": "kept",
+      "reason": "specialist: web_css_js_min: -1.5%/-1.2%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 736644,
+        "ratio": 3.9311,
+        "enc_mbs": 2.58,
+        "dec_mbs": 44.78,
+        "peak_rss_bytes": 176553984,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 52502,
+            "ratio": 2.4965
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 65696,
+            "ratio": 1.9951
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 43212,
+            "ratio": 3.0332
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 73423,
+            "ratio": 1.7852
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 42422,
+            "ratio": 9.2692
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 132466,
+            "ratio": 3.0609
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 62836,
+            "ratio": 4.1719
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 45268,
+            "ratio": 2.8955
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 80376,
+            "ratio": 1.6307
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 32993,
+            "ratio": 3.9727
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 27159,
+            "ratio": 9.6522
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 41055,
+            "ratio": 6.3852
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 24913,
+            "ratio": 5.2612
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 12323,
+            "ratio": 21.2727
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 435038,
+        "ratio": 4.2197,
+        "enc_mbs": 2.73,
+        "dec_mbs": 37.21,
+        "peak_rss_bytes": 177487872,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 62065,
+            "ratio": 2.1119
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 46971,
+            "ratio": 8.3715
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 115077,
+            "ratio": 3.3188
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 53497,
+            "ratio": 3.4885
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 119889,
+            "ratio": 4.01
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 23676,
+            "ratio": 5.5361
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 13863,
+            "ratio": 9.4548
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:14:02Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 2,
+      "backend": "prism_v7_l8",
+      "name": "phrase_dict_64+utf8_cp_id",
+      "pipeline": [
+        "phrase_dict_64",
+        "utf8_cp_id"
+      ],
+      "status": "kept",
+      "reason": "specialist: web_css_js_min: -2.0%/-1.3%; web_html: -0.5%/-1.7%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 735340,
+        "ratio": 3.9381,
+        "enc_mbs": 2.4,
+        "dec_mbs": 44.26,
+        "peak_rss_bytes": 181665792,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 52502,
+            "ratio": 2.4965
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 65562,
+            "ratio": 1.9992
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 43204,
+            "ratio": 3.0338
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 73423,
+            "ratio": 1.7852
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 42102,
+            "ratio": 9.3396
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 132199,
+            "ratio": 3.0671
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 62836,
+            "ratio": 4.1719
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 45169,
+            "ratio": 2.9018
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 80376,
+            "ratio": 1.6307
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 32922,
+            "ratio": 3.9813
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 27159,
+            "ratio": 9.6522
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 40820,
+            "ratio": 6.422
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 24862,
+            "ratio": 5.272
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 12204,
+            "ratio": 21.4802
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 433612,
+        "ratio": 4.2336,
+        "enc_mbs": 2.33,
+        "dec_mbs": 33.39,
+        "peak_rss_bytes": 182599680,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 62065,
+            "ratio": 2.1119
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 46166,
+            "ratio": 8.5174
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 114970,
+            "ratio": 3.3219
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 53443,
+            "ratio": 3.492
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 119733,
+            "ratio": 4.0152
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 23571,
+            "ratio": 5.5607
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 13664,
+            "ratio": 9.5925
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:14:04Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 2,
+      "backend": "prism_v7_l8",
+      "name": "phrase_dict_128+utf8_cp_id",
+      "pipeline": [
+        "phrase_dict_128",
+        "utf8_cp_id"
+      ],
+      "status": "kept",
+      "reason": "specialist: web_css_js_min: -1.5%/-1.2%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 736824,
+        "ratio": 3.9302,
+        "enc_mbs": 2.39,
+        "dec_mbs": 45.12,
+        "peak_rss_bytes": 186662912,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 52502,
+            "ratio": 2.4965
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 65668,
+            "ratio": 1.996
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 43204,
+            "ratio": 3.0338
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 73423,
+            "ratio": 1.7852
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 42432,
+            "ratio": 9.267
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 132639,
+            "ratio": 3.0569
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 62836,
+            "ratio": 4.1719
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 45280,
+            "ratio": 2.8947
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 80376,
+            "ratio": 1.6307
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 32997,
+            "ratio": 3.9722
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 27159,
+            "ratio": 9.6522
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 41052,
+            "ratio": 6.3857
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 24913,
+            "ratio": 5.2612
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 12343,
+            "ratio": 21.2383
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 435137,
+        "ratio": 4.2187,
+        "enc_mbs": 2.38,
+        "dec_mbs": 33.27,
+        "peak_rss_bytes": 187596800,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 62065,
+            "ratio": 2.1119
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 46970,
+            "ratio": 8.3716
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 115151,
+            "ratio": 3.3167
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 53520,
+            "ratio": 3.487
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 119890,
+            "ratio": 4.0099
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 23681,
+            "ratio": 5.5349
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 13860,
+            "ratio": 9.4569
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:14:06Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 2,
+      "backend": "prism_v7_l8",
+      "name": "utf8_cp_id",
+      "pipeline": [
+        "utf8_cp_id"
+      ],
+      "status": "kept",
+      "reason": "specialist: multilingual_utf8: -1.2%/-0.3%; web_css_js_min: -2.1%/-0.4%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 736496,
+        "ratio": 3.9319,
+        "enc_mbs": 2.3,
+        "dec_mbs": 140.38,
+        "peak_rss_bytes": 188743680,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 55431,
+            "ratio": 2.3646
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 65131,
+            "ratio": 2.0124
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 43075,
+            "ratio": 3.0429
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 73418,
+            "ratio": 1.7853
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 42055,
+            "ratio": 9.35
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 132128,
+            "ratio": 3.0687
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 62419,
+            "ratio": 4.1997
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 44947,
+            "ratio": 2.9161
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 80365,
+            "ratio": 1.631
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 32712,
+            "ratio": 4.0068
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 27159,
+            "ratio": 9.6522
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 40774,
+            "ratio": 6.4292
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 25056,
+            "ratio": 5.2312
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 11826,
+            "ratio": 22.1668
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 433574,
+        "ratio": 4.2339,
+        "enc_mbs": 2.22,
+        "dec_mbs": 129.02,
+        "peak_rss_bytes": 193036288,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 62062,
+            "ratio": 2.112
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 46298,
+            "ratio": 8.4932
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 114168,
+            "ratio": 3.3452
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 53248,
+            "ratio": 3.5048
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 120798,
+            "ratio": 3.9798
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 23716,
+            "ratio": 5.5267
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 13284,
+            "ratio": 9.8669
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:14:07Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 2,
+      "backend": "prism_v7_l9",
+      "name": "identity",
+      "pipeline": [
+        "identity"
+      ],
+      "status": "kept",
+      "reason": "baseline",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 678360,
+        "ratio": 4.2689,
+        "enc_mbs": 5.72,
+        "dec_mbs": 199.91,
+        "peak_rss_bytes": 193642496,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 52601,
+            "ratio": 2.4918
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 64446,
+            "ratio": 2.0338
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 41910,
+            "ratio": 3.1275
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 72235,
+            "ratio": 1.8145
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 36617,
+            "ratio": 10.7386
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 131265,
+            "ratio": 3.0889
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 29321,
+            "ratio": 8.9405
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 37704,
+            "ratio": 3.4763
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 80109,
+            "ratio": 1.6362
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 29610,
+            "ratio": 4.4266
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 31032,
+            "ratio": 8.4475
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 37793,
+            "ratio": 6.9363
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 23039,
+            "ratio": 5.6891
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 10678,
+            "ratio": 24.5499
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 415006,
+        "ratio": 4.4234,
+        "enc_mbs": 5.59,
+        "dec_mbs": 139.14,
+        "peak_rss_bytes": 197623808,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 60806,
+            "ratio": 2.1556
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 48399,
+            "ratio": 8.1245
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 112585,
+            "ratio": 3.3923
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 47976,
+            "ratio": 3.8899
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 113339,
+            "ratio": 4.2417
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 20102,
+            "ratio": 6.5203
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 11799,
+            "ratio": 11.1087
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:14:09Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 2,
+      "backend": "prism_v7_l9",
+      "name": "utf8_cp_id+phrase_dict_64",
+      "pipeline": [
+        "utf8_cp_id",
+        "phrase_dict_64"
+      ],
+      "status": "rejected_overfit",
+      "reason": "category overfit multilingual_utf8: -1.2%/+0.6%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 725880,
+        "ratio": 3.9894,
+        "enc_mbs": 2.46,
+        "dec_mbs": 42.93,
+        "peak_rss_bytes": 207814656,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 52502,
+            "ratio": 2.4965
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 64884,
+            "ratio": 2.0201
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 42057,
+            "ratio": 3.1165
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 72258,
+            "ratio": 1.8139
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 41222,
+            "ratio": 9.539
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 129636,
+            "ratio": 3.1277
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 62836,
+            "ratio": 4.1719
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 44120,
+            "ratio": 2.9708
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 80128,
+            "ratio": 1.6358
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 32802,
+            "ratio": 3.9959
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 27159,
+            "ratio": 9.6522
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 39347,
+            "ratio": 6.6624
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 24759,
+            "ratio": 5.2939
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 12170,
+            "ratio": 21.5402
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 428970,
+        "ratio": 4.2794,
+        "enc_mbs": 2.49,
+        "dec_mbs": 33.01,
+        "peak_rss_bytes": 208715776,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 60788,
+            "ratio": 2.1562
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 45342,
+            "ratio": 8.6722
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 113294,
+            "ratio": 3.371
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 53319,
+            "ratio": 3.5001
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 119399,
+            "ratio": 4.0264
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 23215,
+            "ratio": 5.646
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 13613,
+            "ratio": 9.6284
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:14:11Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 2,
+      "backend": "prism_v7_l9",
+      "name": "utf8_cp_id+phrase_dict_128",
+      "pipeline": [
+        "utf8_cp_id",
+        "phrase_dict_128"
+      ],
+      "status": "rejected_overfit",
+      "reason": "category overfit multilingual_utf8: -1.0%/+1.0%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 728258,
+        "ratio": 3.9764,
+        "enc_mbs": 2.43,
+        "dec_mbs": 42.97,
+        "peak_rss_bytes": 212746240,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 52502,
+            "ratio": 2.4965
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 65018,
+            "ratio": 2.0159
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 42057,
+            "ratio": 3.1165
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 72258,
+            "ratio": 1.8139
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 41316,
+            "ratio": 9.5173
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 129913,
+            "ratio": 3.1211
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 62836,
+            "ratio": 4.1719
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 44112,
+            "ratio": 2.9713
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 80128,
+            "ratio": 1.6358
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 32863,
+            "ratio": 3.9884
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 27159,
+            "ratio": 9.6522
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 41055,
+            "ratio": 6.3852
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 24877,
+            "ratio": 5.2688
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 12164,
+            "ratio": 21.5508
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 430588,
+        "ratio": 4.2633,
+        "enc_mbs": 2.56,
+        "dec_mbs": 33.72,
+        "peak_rss_bytes": 213663744,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 60788,
+            "ratio": 2.1562
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 46097,
+            "ratio": 8.5302
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 113670,
+            "ratio": 3.3599
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 53398,
+            "ratio": 3.4949
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 119387,
+            "ratio": 4.0268
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 23385,
+            "ratio": 5.605
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 13863,
+            "ratio": 9.4548
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:14:13Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 2,
+      "backend": "prism_v7_l9",
+      "name": "phrase_dict_64+utf8_cp_id",
+      "pipeline": [
+        "phrase_dict_64",
+        "utf8_cp_id"
+      ],
+      "status": "rejected_overfit",
+      "reason": "category overfit multilingual_utf8: -1.1%/+0.8%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 727454,
+        "ratio": 3.9808,
+        "enc_mbs": 2.27,
+        "dec_mbs": 41.99,
+        "peak_rss_bytes": 214384640,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 52502,
+            "ratio": 2.4965
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 64898,
+            "ratio": 2.0197
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 42056,
+            "ratio": 3.1166
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 72258,
+            "ratio": 1.8139
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 41279,
+            "ratio": 9.5258
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 129760,
+            "ratio": 3.1247
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 62836,
+            "ratio": 4.1719
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 44114,
+            "ratio": 2.9712
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 80128,
+            "ratio": 1.6358
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 32777,
+            "ratio": 3.9989
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 27159,
+            "ratio": 9.6522
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 40757,
+            "ratio": 6.4319
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 24762,
+            "ratio": 5.2933
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 12168,
+            "ratio": 21.5437
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 429146,
+        "ratio": 4.2776,
+        "enc_mbs": 2.23,
+        "dec_mbs": 30.93,
+        "peak_rss_bytes": 214384640,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 60788,
+            "ratio": 2.1562
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 45393,
+            "ratio": 8.6625
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 113460,
+            "ratio": 3.3661
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 53298,
+            "ratio": 3.5015
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 119389,
+            "ratio": 4.0267
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 23205,
+            "ratio": 5.6484
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 13613,
+            "ratio": 9.6284
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:14:15Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 2,
+      "backend": "prism_v7_l9",
+      "name": "phrase_dict_128+utf8_cp_id",
+      "pipeline": [
+        "phrase_dict_128",
+        "utf8_cp_id"
+      ],
+      "status": "rejected_dominated",
+      "reason": "dev +7.39%, val +3.82%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 728474,
+        "ratio": 3.9752,
+        "enc_mbs": 2.26,
+        "dec_mbs": 41.49,
+        "peak_rss_bytes": 214384640,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 52502,
+            "ratio": 2.4965
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 65003,
+            "ratio": 2.0164
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 42056,
+            "ratio": 3.1166
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 72258,
+            "ratio": 1.8139
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 41295,
+            "ratio": 9.5221
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 130145,
+            "ratio": 3.1155
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 62836,
+            "ratio": 4.1719
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 44111,
+            "ratio": 2.9714
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 80128,
+            "ratio": 1.6358
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 32859,
+            "ratio": 3.9889
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 27159,
+            "ratio": 9.6522
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 41052,
+            "ratio": 6.3857
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 24884,
+            "ratio": 5.2673
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 12186,
+            "ratio": 21.5119
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 430843,
+        "ratio": 4.2608,
+        "enc_mbs": 2.27,
+        "dec_mbs": 31.36,
+        "peak_rss_bytes": 214384640,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 60788,
+            "ratio": 2.1562
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 46116,
+            "ratio": 8.5267
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 113914,
+            "ratio": 3.3527
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 53403,
+            "ratio": 3.4946
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 119384,
+            "ratio": 4.0269
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 23378,
+            "ratio": 5.6066
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 13860,
+            "ratio": 9.4569
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:14:17Z",
+      "campaign": "phase8_r2_real_v7",
+      "generation": 2,
+      "backend": "prism_v7_l9",
+      "name": "utf8_cp_id",
+      "pipeline": [
+        "utf8_cp_id"
+      ],
+      "status": "rejected_dominated",
+      "reason": "dev +7.61%, val +3.59%",
+      "dev": {
+        "raw_bytes": 2895833,
+        "out_bytes": 729996,
+        "ratio": 3.9669,
+        "enc_mbs": 2.41,
+        "dec_mbs": 142.22,
+        "peak_rss_bytes": 214384640,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 55431,
+            "ratio": 2.3646
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 64447,
+            "ratio": 2.0338
+          },
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 41880,
+            "ratio": 3.1297
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 72261,
+            "ratio": 1.8139
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 41692,
+            "ratio": 9.4314
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 405465,
+            "out_bytes": 130235,
+            "ratio": 3.1133
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 62419,
+            "ratio": 4.1997
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 44420,
+            "ratio": 2.9507
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 80115,
+            "ratio": 1.636
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 32712,
+            "ratio": 4.0068
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 27159,
+            "ratio": 9.6522
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 40774,
+            "ratio": 6.4292
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 25056,
+            "ratio": 5.2312
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 11395,
+            "ratio": 23.0052
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1835722,
+        "out_bytes": 429916,
+        "ratio": 4.27,
+        "enc_mbs": 2.44,
+        "dec_mbs": 121.89,
+        "peak_rss_bytes": 214384640,
+        "byte_exact": true,
+        "by_category": {
+          "bin_wasm": {
+            "raw_bytes": 131072,
+            "out_bytes": 60801,
+            "ratio": 2.1558
+          },
+          "logs_jsonl": {
+            "raw_bytes": 393216,
+            "out_bytes": 45827,
+            "ratio": 8.5804
+          },
+          "multilingual_utf8": {
+            "raw_bytes": 381919,
+            "out_bytes": 112735,
+            "ratio": 3.3878
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 53248,
+            "ratio": 3.5048
+          },
+          "web_css_js_min": {
+            "raw_bytes": 480749,
+            "out_bytes": 120517,
+            "ratio": 3.9891
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 23504,
+            "ratio": 5.5766
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 13284,
+            "ratio": 9.8669
+          }
+        }
+      }
+    }
+  ]
+}

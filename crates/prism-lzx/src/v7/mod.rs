@@ -12,12 +12,15 @@ pub mod dense;
 pub mod entropy;
 pub mod fast;
 pub mod frame;
+pub mod grammar;
 pub mod match_finder;
 pub mod numeric_vec;
+pub mod query;
 pub mod raster_v2;
 pub mod records;
 pub mod router;
 pub mod table_v2;
+pub mod tensor;
 pub mod text_v2;
 
 pub use checksum::{crc32c, crc32c_portable, Crc32cHasher};

@@ -1,31 +1,26 @@
-# Prism roadmap
+# Prism Roadmap
 
-Prism is a [public source preview](README.md). The immediate compression goal is a single deployable encoder that saves bytes and CPU time across independent workloads. The archive, stream and snapshot products have different success criteria. Track them separately.
+Prism is an open-source (Apache-2.0) lossless compression engine and content-addressed storage workspace organized around four products: **Prism Core**, **Prism Vault**, **Prism Drive**, and **Prism Research**. The long-term research charter lives in [`docs/MOONSHOT.md`](docs/MOONSHOT.md).
 
-## Where the evidence points
+## Current Status: **Level 1 — Competitive** *(Phase 8 Underway)*
 
-| Track | What exists | What would change the conclusion |
-|---|---|---|
-| General streams | [PZS v1](docs/STREAMS.md) provides bounded blocks and CRC32. The [format 1.2 study](lab/RESULTS-1.2.md) records losses against Zstandard. [LZX v3](lab/realworld/LZX.md) is an opt-in alternative. | Measure the default and candidate on the same diverse files. Preserve integrity checks, bounded memory, latency and fallback costs. |
-| Time series | [Table v5](lab/realworld/speed/METHOD.md) matched the earlier Prism frames on 24 inputs. Its joint speed wins over Zstandard 3 were all predictions. | Start with the six observed water-level files. Profile parsing, numeric formatting, column reconstruction and LZX separately. Test irregular sampling, missing fields and unrelated providers. |
-| High compression | [Rain and tide study](lab/realworld/production/README.md) reproduced large gains over high settings. The control showed that other backends can compress the transformed columns more tightly. | Measure full round trips with alternative backends and identical transforms. Include the cost of selecting a representation. Keep the raw-input and transformed-input comparisons separate. |
-| Text and web assets | [Text v4](lab/realworld/text/README.md) reduced total bytes on the development set and lost on the holdout. | Improve per-file results on unrelated sites, languages, unminified and minified assets. Retain the original losses in the report. |
-| Images and other bytes | [Raster v6](lab/realworld/nontable/SOURCES.md) improves some raw images. Zstandard 3 encoded all eight test files faster. | Reduce the cost of trying two representations. Test photos, scans, binaries, audio and already compressed files. Publish expansion, time and fallback rates. |
-| Archives | [PZM](SPEC.md) can reconstruct supported containers, export TAR or ZIP and partially read direct chunks. | Validate large mixed archives, full restore costs, metadata fidelity and range requests that still require whole-file reconstruction. |
-| Revision storage | [Vault](crates/prism-vault/README.md) supports snapshots, chunk reuse, deltas, verification and archive export. | Compare full project histories at equal retention and restore guarantees. Encryption at rest, multi-writer coordination and remote synchronization remain open. |
+Verified baseline: `42b1bf8` (`phase7-checkpoint` `bcc4d33` + hotfixes `effd225`, `f188785`). See [`docs/BREAKTHROUGHS.md`](docs/BREAKTHROUGHS.md) and [`lab/realworld/v7_bench/evidence/phase8/frontier_baseline.md`](lab/realworld/v7_bench/evidence/phase8/frontier_baseline.md).
 
-## How to evaluate a release candidate
+| Product / Track | Shipped Baseline (`42b1bf8`) | Phase 8 Active Objective |
+| --- | --- | --- |
+| **General-purpose `v7:auto` vs `zstd-3`** | `-1.04%` bytes, `53/124` smaller, **`0/124` strict joint** on `holdout-v2`; `silesia.raw` `-T8` MT decode `5.75 GB/s` (`3.23×` vs `z3`) | Single-pass L1-hot `LzFast` + SIMD fast L3 audio/raster/table + speed-aware universal router |
+| **Dense / Ultra (`v7:l8`, `v7:ultra`)** | `-1.97%` / `-3.09%` vs `br:11` (`-9.05%` vs `z22`), **`+0.82%` / `-0.63%` ex-`audio_pcm`** | Input-learned grammar/phrase coding + UTF-8 codepoint planes + `bwt_cm` v5 MLP decode + structural WASM |
+| **Streaming `--v7`** | `+1.89%` size penalty (Phase 5) | `< 1%` breakthrough / `< 0.1%` moonshot via rolling cross-block history |
+| **ML Tensors & Compressed Queries** | `numeric_vec` (ALP floats / int stride) | Lossless BF16/FP16/FP32/FP64 `tensor.rs` + zero-full-decomp `query.rs` |
+| **Prism Vault** | `PV7P\x01` solid packs (`-18.7%` vs `git gc`), `91.4 ms` 1-file incremental | `< 15 ms` / `< 2 ms` commit path, similarity delta, GC, crash-recovery fault injection |
+| **Prism Drive & Inspector** | Architectural motivation only | OS-aware `inspector.rs` + pure-Rust `PrismDrive` temp-fixture VFS engine (`docs/PRISM-DRIVE.md`) |
+| **Prism Research & Ecosystem** | Manual experiments + `prism-ffi` (`.pzm` archive C ABI) | Autonomous MDL gap + Pareto discovery engine (`lab/prism_research/`), `v7` C ABI, Python/Go/`lzbench` adapters |
+| **Reliability & Verification** | `310/310` cross-arch bit-exact (Intel/AMD/ARM CI), `v7_adversarial.rs` | Expanded differential tests, continuous fuzzing, independent third-party replication |
 
-1. Freeze the candidate, baselines, complete input manifests and thresholds before opening a new holdout. The published fixtures are now regression tests. Separate provider, format and time period to expose leakage.
-2. Establish correctness with the [verification workflow](.github/workflows/verify.yml), byte comparisons in a separate decoder process, compatibility fixtures, malformed inputs and memory limits. Preserve old readers' ability to reject unsupported frames cleanly.
-3. Use the [lab protocols](lab/README.md). Include full frame bytes and every transform. Measure encode and decode separately, peak memory, first output latency and throughput. Test equal thread counts first. Compare native libraries and end-to-end CLI performance separately.
-4. Report per-file losses and category summaries on ARM64 and x86-64. Report ties and uncertainty. A single large file can reverse aggregate results. A 10× size and encode claim requires at most one tenth the bytes and one tenth the time against the same baseline on the same input.
-5. Obtain independent replication before claiming broad superiority. Keep [security review](SECURITY.md), [release preparation](docs/RELEASING.md) and performance evidence separate.
+## Release-Candidate Gate (Every Phase)
 
-## Adoption work
-
-- Make version detection, upgrade paths and resource limits explicit for each reader. Extend [cross-decoder tests](web/MATRIX.md) where supported. An independent implementation from the written specification is still a milestone.
-- Evaluate checkpointed extraction for stateful container formats. [Token Tape](docs/TOKEN-TAPE.md) records earlier experiments. The [v2 proposal](docs/V2-SPEC.md) is a design document.
-- Test actual deployment costs with an opt-in pilot and a rollback path. For Vault, use authorized project histories and preserve confidentiality. For streams, measure bandwidth savings alongside CPU, memory and compatibility.
-
-The [previous roadmap](https://github.com/robzilla1738/prism/blob/33335548e5ba56474d783919e542db241191e12b/ROADMAP.md) preserves the earlier phase history. Use the linked measurements above for current comparisons. The [research prompt](docs/RESEARCH-PROMPT.md) gives an AI coding agent a way to pursue these goals.
+1. Freeze candidate implementation & tag BEFORE opening fresh sealed holdout (`holdout-v3`, `2–5 GiB`, zero overlap with dev/`holdout-v1`/`holdout-v2`).
+2. Pass full workspace tests, `v7_adversarial.rs`, cross-arch `verify.yml` + `bench_v7.yml`, and fresh-process CLI SHA-256 verification.
+3. Publish uncontended Phase 8B scorecards covering all [`docs/MOONSHOT.md`](docs/MOONSHOT.md) §7 mandatory metrics (byte-weighted, equal-weight category, excl-largest, excl-each-category, tail percentiles, worst-10 regressions, memory-bandwidth %, RSS).
+4. Preserve every failure publicly in [`docs/FAILED-EXPERIMENTS.md`](docs/FAILED-EXPERIMENTS.md); reclassify any inspected holdout permanently as dev/validation.
+5. Never claim a breakthrough level beyond verified evidence ([`docs/BREAKTHROUGHS.md`](docs/BREAKTHROUGHS.md)).

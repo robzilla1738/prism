@@ -1,0 +1,605 @@
+//! Production-grade adversarial, corruption, bounds, differential, and cross-version
+//! verification suite for Prism PZS v1–v7 decoders and streaming APIs.
+//!
+//! Pure safe Rust, self-contained synthetic inputs (no external fixtures required).
+#![forbid(unsafe_code)]
+
+use std::io::{Cursor, Read, Write};
+
+use prism_lzx::v7::{
+    audio, bcj, bwt_cm, checksum, frame, numeric_vec, raster_v2, records, router, table_v2,
+    text_v2, FrameFlags, TransformId, V7Decoder, V7Encoder, V7Options, MAGIC,
+};
+
+struct Rng(u64);
+impl Rng {
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    fn next_usize(&mut self, n: usize) -> usize {
+        if n == 0 {
+            0
+        } else {
+            (self.next_u64() as usize) % n
+        }
+    }
+    fn fill_bytes(&mut self, buf: &mut [u8]) {
+        for chunk in buf.chunks_mut(8) {
+            let b = self.next_u64().to_le_bytes();
+            let k = chunk.len();
+            chunk.copy_from_slice(&b[..k]);
+        }
+    }
+}
+
+fn decode_stream(bytes: &[u8], max_out: usize) -> Result<Vec<u8>, String> {
+    let mut dec = V7Decoder::new_limited(Cursor::new(bytes), max_out).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    dec.read_to_end(&mut out).map_err(|e| e.to_string())?;
+    dec.ensure_eof().map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+fn make_csv() -> Vec<u8> {
+    let mut s = String::from("ts,sensor,lat,lon,temp,status\n");
+    for i in 0..400usize {
+        s.push_str(&format!(
+            "2026-01-01T{:02}:{:02}:{:02}Z,s{:02},{:.4},{:.4},{:.2},{}\n",
+            (i / 60) % 24,
+            i % 60,
+            (i * 7) % 60,
+            i % 5,
+            33.5 + (i as f64) * 0.001,
+            -86.8 - (i as f64) * 0.0005,
+            20.0 + ((i % 17) as f64) * 0.25,
+            if i % 3 == 0 { "ok" } else { "warn" }
+        ));
+    }
+    s.into_bytes()
+}
+
+fn make_jsonl() -> Vec<u8> {
+    let mut s = String::new();
+    for i in 0..240usize {
+        let u = format!("u-{i:04}-{:06x}", i.wrapping_mul(2654435761) & 0xFF_FFFF);
+        s.push_str(&format!(
+            "{{\"ts\":\"2026-01-01T00:{:02}:{:02}Z\",\"id\":\"{u}\",\"dup\":\"{u}\",\"n\":{},\"ok\":true}}\n",
+            (i / 60) % 60,
+            i % 60,
+            i * 3
+        ));
+    }
+    s.into_bytes()
+}
+
+fn make_html() -> Vec<u8> {
+    let mut s = String::from("<!doctype html><html><head><title>Test</title></head><body>\n");
+    for i in 0..160usize {
+        s.push_str(&format!(
+            "<div class=\"item\" data-id=\"{i}\"><a href=\"https://example.org/p/{i}\">Paragraph {i}: lorem ipsum dolor sit amet.</a></div>\n"
+        ));
+    }
+    s.push_str("</body></html>\n");
+    s.into_bytes()
+}
+
+fn make_pgm(w: usize, h: usize) -> Vec<u8> {
+    let mut v = format!("P5\n{w} {h}\n255\n").into_bytes();
+    for y in 0..h {
+        for x in 0..w {
+            let p = ((x * 3 + y * 5) ^ ((x ^ y) >> 1)) as u8;
+            v.push(p);
+        }
+    }
+    v
+}
+
+fn make_wav(samples: usize) -> Vec<u8> {
+    let data_bytes = (samples * 4) as u32; // stereo 16-bit
+    let mut v = Vec::with_capacity(44 + data_bytes as usize);
+    v.extend_from_slice(b"RIFF");
+    v.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    v.extend_from_slice(b"WAVEfmt ");
+    v.extend_from_slice(&16u32.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    v.extend_from_slice(&2u16.to_le_bytes()); // stereo
+    v.extend_from_slice(&44100u32.to_le_bytes());
+    v.extend_from_slice(&(44100u32 * 4).to_le_bytes());
+    v.extend_from_slice(&4u16.to_le_bytes());
+    v.extend_from_slice(&16u16.to_le_bytes());
+    v.extend_from_slice(b"data");
+    v.extend_from_slice(&data_bytes.to_le_bytes());
+    for i in 0..samples {
+        let t = i as f64 * 0.03;
+        let l = (t.sin() * 12000.0) as i16;
+        let r = ((t * 1.002).sin() * 11500.0) as i16;
+        v.extend_from_slice(&l.to_le_bytes());
+        v.extend_from_slice(&r.to_le_bytes());
+    }
+    v
+}
+
+fn make_f32_vec(count: usize) -> Vec<u8> {
+    let mut v = Vec::with_capacity(count * 4);
+    for i in 0..count {
+        let x = 100.0f32 + (i as f32) * 0.01 + ((i as f32) * 0.1).sin();
+        v.extend_from_slice(&x.to_le_bytes());
+    }
+    v
+}
+
+fn make_x86_stub(len: usize) -> Vec<u8> {
+    let mut v = vec![0x90u8; len];
+    v[..4].copy_from_slice(b"\x7fELF");
+    let mut i = 16;
+    while i + 5 < len {
+        v[i] = if (i & 8) == 0 { 0xE8 } else { 0xE9 };
+        let tgt = ((i.wrapping_mul(17)) & 0x3FF) as i32;
+        v[i + 1..i + 5].copy_from_slice(&tgt.wrapping_sub(i as i32).to_le_bytes());
+        i += 11;
+    }
+    v
+}
+
+fn wrap_single_block(tid: TransformId, raw_len: usize, payload: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    frame::write_varint(&mut body, raw_len as u64);
+    body.extend_from_slice(payload);
+    let mut out = Vec::new();
+    frame::write_header(
+        &mut out,
+        FrameFlags::HAS_CONTENT_SIZE | FrameFlags::HAS_CHECKSUM,
+        18,
+        Some(raw_len as u64),
+    );
+    frame::write_block(&mut out, tid, true, &body);
+    frame::write_footer(&mut out, true, 0);
+    out
+}
+
+fn all_seed_frames() -> Vec<(&'static str, Vec<u8>, Vec<u8>)> {
+    let mut seeds = Vec::new();
+    let mut rng = Rng(0xA5A5_1234_5678_9ABC);
+
+    // Raw incompressible
+    let mut rand_buf = vec![0u8; 8192];
+    rng.fill_bytes(&mut rand_buf);
+    seeds.push(("raw_l3", router::compress(&rand_buf, 3), rand_buf));
+
+    // RLE uniform
+    let rle_buf = vec![0x42u8; 16384];
+    seeds.push(("rle_l3", router::compress(&rle_buf, 3), rle_buf));
+
+    // Structured / domain inputs across L3 (auto) and L9 (ultra/BWT-CM)
+    let csv = make_csv();
+    seeds.push(("csv_l3", router::compress(&csv, 3), csv.clone()));
+    seeds.push(("csv_l9", router::compress(&csv, 9), csv));
+
+    let jsonl = make_jsonl();
+    seeds.push(("jsonl_l3", router::compress(&jsonl, 3), jsonl.clone()));
+    seeds.push(("jsonl_l9", router::compress(&jsonl, 9), jsonl));
+
+    let html = make_html();
+    seeds.push(("html_l3", router::compress(&html, 3), html.clone()));
+    seeds.push(("html_l8", router::compress(&html, 8), html.clone()));
+    seeds.push(("html_l9", router::compress(&html, 9), html));
+
+    let pgm = make_pgm(64, 64);
+    seeds.push(("pgm_l3", router::compress(&pgm, 3), pgm.clone()));
+    seeds.push(("pgm_l9", router::compress(&pgm, 9), pgm));
+
+    let wav = make_wav(2048);
+    seeds.push(("wav_l3", router::compress(&wav, 3), wav.clone()));
+    seeds.push(("wav_l9", router::compress(&wav, 9), wav));
+
+    let f32s = make_f32_vec(1024);
+    seeds.push(("f32_l3", router::compress(&f32s, 3), f32s));
+
+    let x86 = make_x86_stub(4096);
+    seeds.push(("x86_l3", router::compress(&x86, 3), x86));
+
+    // Streaming encoder frame (exercises cross-chunk V7Encoder path)
+    let mut mixed = make_csv();
+    mixed.extend_from_slice(&make_jsonl());
+    let mut s_out = Vec::new();
+    let mut enc = V7Encoder::new(&mut s_out, V7Options::for_level(3, 0));
+    enc.write_all(&mixed[..mixed.len() / 3]).unwrap();
+    enc.write_all(&mixed[mixed.len() / 3..]).unwrap();
+    enc.finish().unwrap();
+    seeds.push(("stream_l3", s_out, mixed));
+
+    // Segmented MT frame
+    let mut big = make_html();
+    while big.len() < 300_000 {
+        let len = big.len();
+        big.extend_from_within(0..len.min(64_000));
+    }
+    let mt_frame = router::compress_mt(&big, 3, 2);
+    seeds.push(("segmented_mt", mt_frame, big));
+
+    // Direct standalone BwtCm wrapper if probe/compress succeeds
+    let html2 = make_html();
+    if let Some(p) = bwt_cm::compress(&html2, 9) {
+        let mut f = Vec::new();
+        frame::write_header(&mut f, FrameFlags::HAS_CONTENT_SIZE | FrameFlags::HAS_CHECKSUM, 18, Some(html2.len() as u64));
+        let mut body = Vec::new();
+        frame::write_varint(&mut body, html2.len() as u64);
+        body.extend_from_slice(&p);
+        frame::write_block(&mut f, TransformId::BwtCm, true, &body);
+        frame::write_footer(&mut f, true, checksum::crc32c(&html2));
+        seeds.push(("bwt_cm_direct", f, html2));
+    }
+
+    // Legacy empty input
+    seeds.push(("empty_l3", router::compress(&[], 3), Vec::new()));
+
+    seeds
+}
+
+#[test]
+fn all_transforms_bitflip_truncation_and_trailing_bytes() {
+    let seeds = all_seed_frames();
+    for (name, encoded, expected) in &seeds {
+        let max_out = expected.len() + 1024;
+        // Baseline exact roundtrip across slice, stream, and MT decoders.
+        let s1 = router::decompress(encoded, max_out).unwrap_or_else(|e| panic!("{name} slice: {e}"));
+        let s2 = decode_stream(encoded, max_out).unwrap_or_else(|e| panic!("{name} stream: {e}"));
+        assert_eq!(&s1, expected, "{name} slice mismatch");
+        assert_eq!(&s2, expected, "{name} stream mismatch");
+        if encoded.len() >= 6 && (encoded[4] & FrameFlags::SEGMENTED) != 0 {
+            let s3 = router::decompress_mt(encoded, max_out, 2)
+                .unwrap_or_else(|e| panic!("{name} mt: {e}"));
+            assert_eq!(&s3, expected, "{name} mt mismatch");
+        }
+
+        // Trailing byte must be rejected by both slice and streaming decoders.
+        let mut trailing = encoded.clone();
+        trailing.push(0x00);
+        assert!(router::decompress(&trailing, max_out).is_err(), "{name} accepted trailing byte (slice)");
+        assert!(decode_stream(&trailing, max_out).is_err(), "{name} accepted trailing byte (stream)");
+
+        // Truncations: every prefix length for <= 4 KiB frames, full edges + stride for larger.
+        if encoded.len() <= 4096 {
+            for cut in 0..encoded.len() {
+                assert!(
+                    router::decompress(&encoded[..cut], max_out).is_err(),
+                    "{name} accepted truncated slice cut={cut}/{}",
+                    encoded.len()
+                );
+                assert!(
+                    decode_stream(&encoded[..cut], max_out).is_err(),
+                    "{name} accepted truncated stream cut={cut}/{}",
+                    encoded.len()
+                );
+            }
+        } else {
+            let step = (encoded.len() / 256).max(1);
+            let mut cuts: Vec<usize> = (0..encoded.len()).step_by(step).collect();
+            for e in 0..64.min(encoded.len()) {
+                cuts.push(e);
+                cuts.push(encoded.len() - 1 - e);
+            }
+            for cut in cuts {
+                assert!(router::decompress(&encoded[..cut], max_out).is_err(), "{name} cut={cut}");
+                assert!(decode_stream(&encoded[..cut], max_out).is_err(), "{name} stream cut={cut}");
+            }
+        }
+
+        // Bit flips: every byte offset for <= 4 KiB frames; header+footer+strided for larger.
+        let offsets: Vec<usize> = if encoded.len() <= 4096 {
+            (0..encoded.len()).collect()
+        } else {
+            let mut v: Vec<usize> = (0..64).collect();
+            let step = (encoded.len() / 256).max(1);
+            v.extend((64..encoded.len().saturating_sub(32)).step_by(step));
+            v.extend(encoded.len().saturating_sub(32)..encoded.len());
+            v
+        };
+        for idx in offsets {
+            let mut flipped = encoded.clone();
+            // Flip bit 0 (never advisory DENSE_HINT bit 4 on flags byte 4).
+            flipped[idx] ^= 0x01;
+            let r_slice = router::decompress(&flipped, max_out);
+            let r_stream = decode_stream(&flipped, max_out);
+            if idx == 5 {
+                // Header `wlog` byte is NOT covered by the plaintext CRC32C footer; raising
+                // `wlog` within 10..=27 can still yield exact plaintext without corruption.
+                if let Ok(plain) = &r_slice {
+                    assert_eq!(plain, expected, "{name} corrupted plaintext on wlog flip");
+                }
+                if let Ok(plain) = &r_stream {
+                    assert_eq!(plain, expected, "{name} corrupted stream plaintext on wlog flip");
+                }
+                continue;
+            }
+            // Any accepted single-byte flip (e.g. unused bit-padding inside an entropy tail)
+            // MUST decode to the exact original plaintext (never silent corruption!).
+            if let Ok(plain) = &r_slice {
+                assert_eq!(
+                    plain, expected,
+                    "{name} SILENT CORRUPTION on bit-flip at offset {idx}/{}",
+                    encoded.len()
+                );
+            }
+            if let Ok(plain) = &r_stream {
+                assert_eq!(
+                    plain, expected,
+                    "{name} SILENT CORRUPTION (stream) on bit-flip at offset {idx}/{}",
+                    encoded.len()
+                );
+            }
+            // Footer CRC32C bytes (last 4) and framing bytes (0..4, flags!=4) MUST strictly reject.
+            if idx < 4 || idx >= encoded.len().saturating_sub(4) {
+                assert!(r_slice.is_err(), "{name} accepted flipped magic/crc at {idx}");
+                assert!(r_stream.is_err(), "{name} stream accepted flipped magic/crc at {idx}");
+            }
+            if idx == 4 {
+                // Advisory DENSE_HINT (0x10) is defined non-fatal; reserved bits (0x08, 0x20..0x80) must fail.
+                let mut res_flag = encoded.clone();
+                res_flag[4] |= 0x08;
+                assert!(router::decompress(&res_flag, max_out).is_err(), "{name} accepted reserved flag 0x08");
+                assert!(decode_stream(&res_flag, max_out).is_err(), "{name} stream accepted reserved flag 0x08");
+            }
+        }
+    }
+}
+
+#[test]
+fn crafted_bombs_varints_and_direct_module_rejection() {
+    let cap = 64 * 1024;
+    let mut cases: Vec<Vec<u8>> = Vec::new();
+
+    // Bad flags & wlog values
+    for flags in [0x08u8, 0x20, 0x40, 0x80, 0xFF] {
+        let mut f = MAGIC.to_vec();
+        f.extend_from_slice(&[flags, 18, 0]);
+        cases.push(f);
+    }
+    for wlog in [0u8, 9, 28, 255] {
+        let mut f = MAGIC.to_vec();
+        f.extend_from_slice(&[0x00, wlog, 0]);
+        cases.push(f);
+    }
+
+    // Overflowing varint content size
+    let mut ov = MAGIC.to_vec();
+    ov.push(FrameFlags::HAS_CONTENT_SIZE);
+    ov.push(18);
+    ov.extend_from_slice(&[0xFF; 12]);
+    cases.push(ov);
+
+    // Giant declared content size / RLE bomb (1 TiB)
+    let mut rle_bomb = Vec::new();
+    frame::write_header(&mut rle_bomb, FrameFlags::HAS_CONTENT_SIZE, 18, Some(1u64 << 40));
+    let mut rle_body = Vec::new();
+    frame::write_varint(&mut rle_body, 1u64 << 40);
+    rle_body.push(0xAA);
+    frame::write_block(&mut rle_bomb, TransformId::Rle, true, &rle_body);
+    cases.push(rle_bomb);
+
+    // Giant declared raw_len on every non-Raw transform id (incl. unknown 11..=14)
+    for tid in 1u8..=15 {
+        let mut f = Vec::new();
+        frame::write_header(&mut f, 0, 18, None);
+        let mut body = Vec::new();
+        frame::write_varint(&mut body, 1u64 << 36);
+        body.extend_from_slice(&[0xFF, 0xFF, 0x01, 0x02, 0x03]);
+        frame::write_varint(&mut f, ((body.len() as u64) << 5) | (1 << 4) | tid as u64);
+        f.extend_from_slice(&body);
+        cases.push(f);
+    }
+
+    // Nested BcjLz -> BcjLz and TextV2Lz -> TextV2Lz wrapper recursion bombs
+    let mut nested_bcj = Vec::new();
+    frame::write_header(&mut nested_bcj, 0, 18, None);
+    let mut inner = vec![0u8, 0u8, TransformId::BcjLz as u8, 0x10, 0x00, 0x00];
+    inner.extend_from_slice(&[0, 0, TransformId::BcjLz as u8, 0x10, 0, 0]);
+    frame::write_block(&mut nested_bcj, TransformId::BcjLz, true, &inner);
+    cases.push(nested_bcj);
+
+    // Invalid SEGMENTED counts (0, MAX_SEGMENTS + 1, u64::MAX)
+    for seg_cnt in [0u64, (frame::MAX_SEGMENTS as u64) + 1, u64::MAX] {
+        let mut sf = Vec::new();
+        frame::write_header(&mut sf, FrameFlags::SEGMENTED, 18, None);
+        frame::write_varint(&mut sf, seg_cnt);
+        frame::write_varint(&mut sf, 128);
+        frame::write_varint(&mut sf, 16);
+        cases.push(sf);
+    }
+
+    // Crafted valid header with csize overflowing usize / buffer
+    let mut huge_csize = Vec::new();
+    frame::write_header(&mut huge_csize, 0, 18, None);
+    frame::write_varint(&mut huge_csize, u64::MAX);
+    cases.push(huge_csize);
+
+    for (i, c) in cases.iter().enumerate() {
+        assert!(router::decompress(c, cap).is_err(), "crafted bomb #{i} unexpectedly decoded (slice)");
+        assert!(decode_stream(c, cap).is_err(), "crafted bomb #{i} unexpectedly decoded (stream)");
+        assert!(router::decompress_mt(c, cap, 2).is_err(), "crafted bomb #{i} unexpectedly decoded (mt)");
+    }
+
+    // Tiny max_output guard on a valid compressed frame.
+    let html = make_html();
+    let enc = router::compress(&html, 3);
+    assert!(router::decompress(&enc, html.len() - 1).is_err());
+    assert!(decode_stream(&enc, html.len() - 1).is_err());
+
+    // Direct submodule malformed-input sanity checks (must return Err, never panic).
+    let garbage = [
+        &b""[..],
+        &[0x00],
+        &[0xFF; 16],
+        &[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F],
+        &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    ];
+    for g in garbage {
+        assert!(table_v2::decompress(g, 1024).is_err());
+        assert!(records::decompress(g, 1024).is_err());
+        assert!(bwt_cm::decompress(g, 1024).is_err());
+        assert!(raster_v2::decompress(g, 1024).is_err());
+        assert!(audio::decompress(g, 1024).is_err());
+        assert!(numeric_vec::decompress(g, 1024).is_err());
+        assert!(text_v2::inverse(g, g, 1024).is_err());
+        assert!(bcj::inverse(g, g, 1024).is_err());
+        assert!(router::decompress(&wrap_single_block(TransformId::LzFast, 1024, g), 1024).is_err());
+        assert!(router::decompress(&wrap_single_block(TransformId::LzDense, 1024, g), 1024).is_err());
+    }
+}
+
+#[test]
+fn crc32c_differential_simd_vs_portable() {
+    let mut rng = Rng(0xC3C3_5A5A_1111_2222);
+    let mut buf = vec![0u8; 512 * 1024 + 32];
+    rng.fill_bytes(&mut buf);
+
+    // Exhaustive small + medium lengths across 16 alignments.
+    for len in [
+        0usize, 1, 2, 3, 4, 7, 8, 15, 16, 31, 32, 48, 63, 64, 65, 127, 128, 255, 256, 511, 512,
+        1023, 1024, 1536, 2048, 4096, 65536,
+    ] {
+        for align in 0..16 {
+            let s = &buf[align..align + len];
+            assert_eq!(
+                checksum::crc32c(s),
+                checksum::crc32c_portable(s),
+                "crc32c mismatch at len={len} align={align}"
+            );
+        }
+    }
+
+    // Large buffer full + random split updates via Crc32cHasher.
+    let full = &buf[..512 * 1024];
+    let want = checksum::crc32c_portable(full);
+    assert_eq!(checksum::crc32c(full), want);
+
+    let mut h = checksum::Crc32cHasher::new();
+    let mut off = 0;
+    while off < full.len() {
+        let step = rng.next_usize(4097).max(1).min(full.len() - off);
+        h.update(&full[off..off + step]);
+        off += step;
+    }
+    assert_eq!(h.finish(), want);
+}
+
+#[test]
+fn cross_version_isolation_v3_to_v7() {
+    let data = make_html();
+    let v7 = router::compress(&data, 3);
+    let lzx = prism_lzx::compress(&data, 3);
+    let txt = prism_lzx::text::compress(&data);
+    let tbl = prism_lzx::table::compress(&make_csv());
+    let ras = prism_lzx::raster::compress(&make_pgm(32, 32));
+    let fake_v1 = b"PZS\x01\x06\x12\x00\x00\x00\x00".to_vec();
+
+    // v7 frame must be rejected by legacy decoders.
+    let mut tmp = Vec::new();
+    assert!(prism_lzx::dec::decompress_into_mt_limited(&v7, &mut tmp, 1, 1 << 20).is_err());
+    assert!(prism_lzx::text::decompress(&v7, 1 << 20).is_err());
+    assert!(prism_lzx::table::decompress(&v7, 1 << 20).is_err());
+    assert!(prism_lzx::raster::decompress(&v7, 1 << 20).is_err());
+
+    // Legacy v1/v3/v4/v5/v6 frames must be rejected by v7 decoders.
+    for (label, f) in [
+        ("v1", &fake_v1),
+        ("lzx_v3", &lzx),
+        ("text_v4", &txt),
+        ("table_v5", &tbl),
+        ("raster_v6", &ras),
+    ] {
+        assert!(router::decompress(f, 1 << 20).is_err(), "v7 accepted {label} frame (slice)");
+        assert!(decode_stream(f, 1 << 20).is_err(), "v7 accepted {label} frame (stream)");
+    }
+
+    // Legacy frames still roundtrip cleanly.
+    tmp.clear();
+    prism_lzx::dec::decompress_into_mt_limited(&lzx, &mut tmp, 1, 1 << 20).unwrap();
+    assert_eq!(tmp, data);
+    assert_eq!(prism_lzx::text::decompress(&txt, 1 << 20).unwrap(), data);
+    assert_eq!(prism_lzx::table::decompress(&tbl, 1 << 20).unwrap(), make_csv());
+    assert_eq!(prism_lzx::raster::decompress(&ras, 1 << 20).unwrap(), make_pgm(32, 32));
+}
+
+#[test]
+fn deterministic_mutation_fuzz_50k() {
+    const ITERS: usize = 50_000;
+    const MAX_OUT: usize = 256 * 1024;
+    let mut rng = Rng(0xF022_BADC_0FFE_E001);
+    let seeds: Vec<Vec<u8>> = all_seed_frames()
+        .into_iter()
+        .map(|(_, enc, _)| enc)
+        .chain([
+            prism_lzx::compress(&make_html(), 3),
+            prism_lzx::text::compress(&make_html()),
+            prism_lzx::table::compress(&make_csv()),
+            prism_lzx::raster::compress(&make_pgm(32, 32)),
+            b"PZS\x07\x03\x12".to_vec(),
+            b"PZS\x07\x06\x12\x02".to_vec(),
+        ])
+        .collect();
+
+    let mut buf = Vec::with_capacity(1024);
+    for iter in 0..ITERS {
+        let base = &seeds[rng.next_usize(seeds.len())];
+        buf.clear();
+        let take = base.len().min(256 + rng.next_usize(768));
+        buf.extend_from_slice(&base[..take]);
+        let muts = 1 + rng.next_usize(6);
+        for _ in 0..muts {
+            match rng.next_usize(5) {
+                0 if !buf.is_empty() => {
+                    let i = rng.next_usize(buf.len());
+                    buf[i] ^= 1u8 << rng.next_usize(8);
+                }
+                1 if !buf.is_empty() => {
+                    let i = rng.next_usize(buf.len());
+                    buf[i] = rng.next_u64() as u8;
+                }
+                2 if !buf.is_empty() => {
+                    let new_len = rng.next_usize(buf.len());
+                    buf.truncate(new_len);
+                }
+                3 if buf.len() < 1024 => {
+                    let i = rng.next_usize(buf.len() + 1);
+                    buf.insert(i, rng.next_u64() as u8);
+                }
+                _ if !buf.is_empty() => {
+                    let i = rng.next_usize(buf.len());
+                    let v = [0x00u8, 0x7F, 0x80, 0xFF][rng.next_usize(4)];
+                    buf[i] = v;
+                }
+                _ => {}
+            }
+        }
+        // Keep magic prefix intact 50% of the time to penetrate deeper parser branches.
+        if (iter & 1) == 0 && buf.len() >= 4 && base.len() >= 4 {
+            buf[..4].copy_from_slice(&base[..4]);
+        }
+
+        let s = router::decompress(&buf, MAX_OUT);
+        let st = decode_stream(&buf, MAX_OUT);
+        if let (Ok(a), Ok(b)) = (&s, &st) {
+            assert_eq!(a, b, "slice/stream divergence at fuzz iter {iter}");
+            assert!(a.len() <= MAX_OUT);
+        }
+        if let Ok(a) = &s {
+            assert!(a.len() <= MAX_OUT);
+        }
+        if let Ok(b) = &st {
+            assert!(b.len() <= MAX_OUT);
+        }
+        if (iter & 3) == 0 {
+            let _ = router::decompress_mt(&buf, MAX_OUT, 2);
+            let mut out = Vec::new();
+            let _ = prism_lzx::dec::decompress_into_mt_limited(&buf, &mut out, 1, MAX_OUT);
+            let _ = prism_lzx::text::decompress(&buf, MAX_OUT);
+            let _ = prism_lzx::table::decompress(&buf, MAX_OUT);
+            let _ = prism_lzx::raster::decompress(&buf, MAX_OUT);
+        }
+    }
+}

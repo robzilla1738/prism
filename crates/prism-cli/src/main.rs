@@ -48,18 +48,24 @@ fn print_usage() {
          \x20   PZS v7 auto-routed stream codec with CRC32C checksum (--v7 = fast L3, --ultra = dense L9).\n\
          \x20 prism decompress [<input.pzs>|-] [<output>|-] [-c] [-f]\n\
          \x20   Automatically detects PZS v1, v3, v4, v5, v6 and v7.\n\
+         \x20 prism query <file.pzs> (--cols c0,c1,... | --count | --agg op:col | --numeric f64|i32) [--where expr] [--min n] [--max n]\n\
+         \x20   Zero-full-decompression query on PZS v7 TableV2 (op=sum_i64|min_i64|max_i64|sum_f64|min_f64|max_f64) and NumericVec.\n\
          \x20 prism vault init <vault_dir> [--chunk-kb <avg>]\n\
-         \x20 prism vault snapshot <vault_dir> <input_dir> [--label <label>] [--json]\n\
+         \x20 prism vault snapshot <vault_dir> <input_dir> [--label <label>] [--legacy-meta] [--json]\n\
          \x20 prism vault list <vault_dir> [--json]\n\
          \x20 prism vault stats <vault_dir> [--json]\n\
          \x20 prism vault restore <vault_dir> <snapshot_id|HEAD> <dest_dir>\n\
+         \x20 prism vault restore-file <vault_dir> <snapshot_id|HEAD> <rel_path> <dest_file>\n\
          \x20 prism vault verify <vault_dir> [snapshot_id|HEAD] [--json]\n\
          \x20 prism vault export <vault_dir> <snapshot_id|HEAD> <output.pzm>\n\
          \x20 prism vault pin <vault_dir> <snapshot_id|HEAD> [--reason <text>]\n\
          \x20 prism vault unpin <vault_dir> <snapshot_id>\n\
          \x20 prism vault pins <vault_dir> [--json]\n\
          \x20 prism vault gc <vault_dir> [--apply] [--quarantine <dir>] [--json]\n\
+         \x20 prism vault compact <vault_dir> [--apply] [--json]\n\
          \x20 prism vault rebuild-index <vault_dir> [--json]\n\
+         \x20 prism vault inspect <dir> [--json]\n\
+         \x20 prism vault drive <mount_dir> <subcmd> [...]\n\
          Passwords: prefer --password-env VAR or the PRISM_PASSPHRASE environment variable;\n\
          --password is discouraged because it is visible in process listings.",
         env!("CARGO_PKG_VERSION")
@@ -344,6 +350,7 @@ fn main() {
         }
         "compress" => stream_cmd::cmd_compress(&args[1..]),
         "decompress" | "d" => stream_cmd::cmd_decompress(&args[1..]),
+        "query" => cmd_query(&args[1..]),
         "pack" => {
             if args.len() < 3 {
                 usage_error("pack requires <input_path> <output.pzm>");
@@ -1126,6 +1133,199 @@ fn run_cat(
             }
             eprintln!("cat: extract error for {}: {}", target, e);
             process::exit(EXIT_DATA_ERROR);
+        }
+    }
+}
+
+fn parse_query_where(expr: &str) -> Result<prism_lzx::v7::query::Predicate, String> {
+    use prism_lzx::v7::query::Predicate;
+    for (op, tag) in [(">=", 0u8), ("<=", 1), ("!=", 2), ("=", 3)] {
+        if let Some((col_s, val_s)) = expr.split_once(op) {
+            let col: usize = col_s
+                .trim()
+                .parse()
+                .map_err(|_| format!("invalid column index in --where: {col_s:?}"))?;
+            let val = val_s.trim();
+            return match tag {
+                0 => {
+                    if let Ok(n) = val.parse::<i64>() {
+                        Ok(Predicate::GeI64 { col, value: n })
+                    } else {
+                        let f = val.parse::<f64>().map_err(|_| format!("invalid number in --where: {val:?}"))?;
+                        Ok(Predicate::GeF64 { col, value: f })
+                    }
+                }
+                1 => {
+                    if let Ok(n) = val.parse::<i64>() {
+                        Ok(Predicate::LeI64 { col, value: n })
+                    } else {
+                        let f = val.parse::<f64>().map_err(|_| format!("invalid number in --where: {val:?}"))?;
+                        Ok(Predicate::LeF64 { col, value: f })
+                    }
+                }
+                2 => Ok(Predicate::NeBytes { col, value: val.as_bytes().to_vec() }),
+                _ => Ok(Predicate::EqBytes { col, value: val.as_bytes().to_vec() }),
+            };
+        }
+    }
+    Err(format!("invalid --where expression {expr:?} (expected col=val, col!=val, col>=n, or col<=n)"))
+}
+
+fn parse_query_agg(spec: &str) -> Result<(prism_lzx::v7::query::AggOp, usize), String> {
+    use prism_lzx::v7::query::AggOp;
+    let (op_s, col_s) = spec
+        .split_once(':')
+        .ok_or_else(|| format!("invalid --agg {spec:?} (expected op:col)"))?;
+    let op = match op_s {
+        "sum_i64" => AggOp::SumI64,
+        "min_i64" => AggOp::MinI64,
+        "max_i64" => AggOp::MaxI64,
+        "sum_f64" => AggOp::SumF64,
+        "min_f64" => AggOp::MinF64,
+        "max_f64" => AggOp::MaxF64,
+        _ => return Err(format!("unknown --agg op {op_s:?}")),
+    };
+    let col: usize = col_s.parse().map_err(|_| format!("invalid column index in --agg: {col_s:?}"))?;
+    Ok((op, col))
+}
+
+fn write_query_rows(rows: &[Vec<Vec<u8>>]) -> io::Result<()> {
+    let stdout = io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
+    for row in rows {
+        for (i, cell) in row.iter().enumerate() {
+            if i > 0 {
+                out.write_all(b",")?;
+            }
+            if cell.iter().any(|&b| matches!(b, b',' | b'"' | b'\n' | b'\r')) {
+                out.write_all(b"\"")?;
+                for &b in cell {
+                    if b == b'"' {
+                        out.write_all(b"\"\"")?;
+                    } else {
+                        out.write_all(&[b])?;
+                    }
+                }
+                out.write_all(b"\"")?;
+            } else {
+                out.write_all(cell)?;
+            }
+        }
+        out.write_all(b"\n")?;
+    }
+    out.flush()
+}
+
+fn cmd_query(args: &[String]) {
+    use prism_lzx::v7::query::{
+        aggregate_table, count_table_where, filter_table_rows, project_table_columns,
+        query_numeric_f64, query_numeric_i32, AggResult, Predicate,
+    };
+    if args.is_empty() {
+        usage_error("query requires <file.pzs> and one of --cols, --count, --agg, or --numeric");
+    }
+    let path = Path::new(&args[0]);
+    let mut cols: Option<Vec<usize>> = None;
+    let mut count = false;
+    let mut agg: Option<(prism_lzx::v7::query::AggOp, usize)> = None;
+    let mut numeric: Option<String> = None;
+    let mut pred = Predicate::All;
+    let mut min_s: Option<String> = None;
+    let mut max_s: Option<String> = None;
+    let mut i = 1;
+    while i < args.len() {
+        let (name, inline) = split_flag_value(&args[i]);
+        match name {
+            "--cols" => {
+                let v = flag_value(args, i, "--cols", inline);
+                if inline.is_none() { i += 1; }
+                let parsed: Result<Vec<usize>, _> = v.split(',').map(|s| s.trim().parse::<usize>()).collect();
+                match parsed {
+                    Ok(list) if !list.is_empty() => cols = Some(list),
+                    _ => usage_error("--cols must be a comma-separated list of column indices"),
+                }
+            }
+            "--count" => count = true,
+            "--agg" => {
+                let v = flag_value(args, i, "--agg", inline);
+                if inline.is_none() { i += 1; }
+                agg = Some(parse_query_agg(&v).unwrap_or_else(|e| usage_error(&e)));
+            }
+            "--numeric" => {
+                let v = flag_value(args, i, "--numeric", inline);
+                if inline.is_none() { i += 1; }
+                numeric = Some(v);
+            }
+            "--where" => {
+                let v = flag_value(args, i, "--where", inline);
+                if inline.is_none() { i += 1; }
+                pred = parse_query_where(&v).unwrap_or_else(|e| usage_error(&e));
+            }
+            "--min" => {
+                let v = flag_value(args, i, "--min", inline);
+                if inline.is_none() { i += 1; }
+                min_s = Some(v);
+            }
+            "--max" => {
+                let v = flag_value(args, i, "--max", inline);
+                if inline.is_none() { i += 1; }
+                max_s = Some(v);
+            }
+            _ => usage_error(&format!("unknown query flag: {}", args[i])),
+        }
+        i += 1;
+    }
+    let modes = usize::from(cols.is_some()) + usize::from(count) + usize::from(agg.is_some()) + usize::from(numeric.is_some());
+    if modes != 1 {
+        usage_error("query requires exactly one of --cols, --count, --agg, or --numeric");
+    }
+    let meta = fs::metadata(path).unwrap_or_else(|e| data_error(&format!("cannot stat {}: {e}", path.display())));
+    if meta.len() > (1u64 << 30) {
+        data_error("query input exceeds 1 GiB limit");
+    }
+    let frame = fs::read(path).unwrap_or_else(|e| data_error(&format!("cannot read {}: {e}", path.display())));
+    if let Some(dtype) = numeric {
+        let summary = match dtype.as_str() {
+            "f64" => {
+                let lo = min_s.as_deref().map(|s| s.parse::<f64>().unwrap_or_else(|_| usage_error("--min invalid f64")));
+                let hi = max_s.as_deref().map(|s| s.parse::<f64>().unwrap_or_else(|_| usage_error("--max invalid f64")));
+                query_numeric_f64(&frame, lo, hi)
+            }
+            "i32" => {
+                let lo = min_s.as_deref().map(|s| s.parse::<i32>().unwrap_or_else(|_| usage_error("--min invalid i32")));
+                let hi = max_s.as_deref().map(|s| s.parse::<i32>().unwrap_or_else(|_| usage_error("--max invalid i32")));
+                query_numeric_i32(&frame, lo, hi)
+            }
+            _ => usage_error("--numeric must be f64 or i32"),
+        }
+        .unwrap_or_else(|e| data_error(&e));
+        println!(
+            "{{\"count\":{},\"matching\":{},\"sum\":{},\"min\":{},\"max\":{}}}",
+            summary.count,
+            summary.matching,
+            summary.sum,
+            summary.min.map_or_else(|| "null".to_string(), |v| v.to_string()),
+            summary.max.map_or_else(|| "null".to_string(), |v| v.to_string()),
+        );
+    } else if count {
+        let n = count_table_where(&frame, &pred).unwrap_or_else(|e| data_error(&e));
+        println!("{n}");
+    } else if let Some((op, agg_col)) = agg {
+        match aggregate_table(&frame, &pred, agg_col, op).unwrap_or_else(|e| data_error(&e)) {
+            AggResult::Count(n) => println!("{n}"),
+            AggResult::I64(Some(v)) => println!("{v}"),
+            AggResult::F64(Some(v)) => println!("{v}"),
+            AggResult::I64(None) | AggResult::F64(None) => println!("null"),
+        }
+    } else if let Some(proj) = cols {
+        let rows = if matches!(pred, Predicate::All) {
+            project_table_columns(&frame, &proj)
+        } else {
+            filter_table_rows(&frame, &pred, &proj)
+        }
+        .unwrap_or_else(|e| data_error(&e));
+        if let Err(e) = write_query_rows(&rows) {
+            data_error(&format!("write output: {e}"));
         }
     }
 }

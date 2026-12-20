@@ -715,8 +715,17 @@ impl<W: Write> V7Encoder<W> {
 
     fn flush_chunk(&mut self, last: bool) -> io::Result<()> {
         let split_at = if !last && self.buf.len() >= 256 * 1024 {
-            let min_pos = self.buf.len() / 2;
-            self.buf[min_pos..].iter().rposition(|&b| b == b'\n').map(|p| min_pos + p + 1)
+            let probe = &self.buf[..self.buf.len().min(512)];
+            let printable = probe
+                .iter()
+                .filter(|&&b| (0x20..=0x7E).contains(&b) || matches!(b, b'\n' | b'\r' | b'\t'))
+                .count();
+            if printable * 4 >= probe.len() * 3 {
+                let min_pos = self.buf.len() / 2;
+                self.buf[min_pos..].iter().rposition(|&b| b == b'\n').map(|p| min_pos + p + 1)
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -749,13 +758,25 @@ impl<W: Write> V7Encoder<W> {
 impl<W: Write> Write for V7Encoder<W> {
     fn write(&mut self, mut src: &[u8]) -> io::Result<usize> {
         let total = src.len();
-        let target: usize = if self.opts.dense { 1024 * 1024 } else { 512 * 1024 };
         while !src.is_empty() {
+            let target: usize = if self.opts.dense || self.bcj_mode.is_some() {
+                4 * 1024 * 1024
+            } else {
+                512 * 1024
+            };
             let room = target.saturating_sub(self.buf.len());
             let take = room.min(src.len());
             self.buf.extend_from_slice(&src[..take]);
             src = &src[take..];
             if self.buf.len() >= target {
+                if !self.opts.dense && self.bcj_mode.is_none() {
+                    if let Some(m) = super::bcj::probe(&self.buf) {
+                        if m != 5 || self.opts.level >= 6 {
+                            self.bcj_mode = Some(m);
+                            continue;
+                        }
+                    }
+                }
                 self.flush_chunk(false)?;
             }
         }

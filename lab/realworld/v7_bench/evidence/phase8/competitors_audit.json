@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "host": {
+    "cpu": "Apple M5 Max",
+    "arch": "arm64",
+    "logical_cores": 18,
+    "perf_cores": 6,
+    "eff_cores": 12,
+    "ram_bytes": 137438953472,
+    "os": "macOS 27.2.1 (Build 26B131)",
+    "rustc": "1.100.0",
+    "bw_ceiling_64mib_probe": {
+      "memcpy_st_mbs": 67167.6,
+      "write_st_mbs": 130933.4,
+      "memcpy_mt4_mbs": 83369.4,
+      "write_mt4_mbs": 213072.4,
+      "note": "Measured via inmem_bench --bw-probe-mb 64 (touched 64 MiB src/dst buffers, 5 rounds median). Dec %BW compares payload raw_bytes/s against memcpy_mbs."
+    }
+  },
+  "installed": {
+    "zstd": {"cli": "1.6.0", "lib": "1.6.0", "mt": true, "inmem_bench": true, "cflags": "-I/opt/homebrew/opt/zstd/include", "libs": "-L/opt/homebrew/opt/zstd/lib -lzstd"},
+    "brotli": {"cli": "1.2.1", "lib": "1.2.1", "inmem_bench": true, "cflags": "-I/opt/homebrew/Cellar/brotli/1.2.1/include", "libs": "-L/opt/homebrew/Cellar/brotli/1.2.1/lib -lbrotlienc -lbrotlidec"},
+    "lz4": {"cli": "1.11.1", "lib": "1.11.1", "inmem_bench": true, "cflags": "-I/opt/homebrew/opt/lz4/include", "libs": "-L/opt/homebrew/opt/lz4/lib -llz4"},
+    "xz_lzma": {"cli": "5.8.5", "lib": "5.8.5", "inmem_bench": true, "cflags": "-I/opt/homebrew/opt/xz/include", "libs": "-L/opt/homebrew/opt/xz/lib -llzma"},
+    "gzip_zlib": {"cli": "Apple gzip 487.40.2", "lib": "zlib 1.2.12", "inmem_bench": true, "spec": "zlib:1..9 (RFC 1950 compress2/uncompress)", "libs": "-lz"},
+    "bzip2": {"cli": "1.0.8 (13-Jul-2019)", "lib": "1.0.8", "inmem_bench": true, "spec": "bz2:1..9 (BZ2_bzBuffToBuffCompress)", "libs": "-lbz2"},
+    "lzfse": {"cli": null, "lib": "macOS SDK libcompression (COMPRESSION_LZFSE=0x801)", "inmem_bench": true, "spec": "lzfse:1", "libs": "-lcompression"}
+  },
+  "missing_on_host": [
+    "lzfse CLI",
+    "snappy",
+    "libdeflate",
+    "7z / 7zz",
+    "zpaq / zpaqd",
+    "ppmd",
+    "cmix",
+    "flac",
+    "wavpack",
+    "pigz",
+    "pbzip2",
+    "restic",
+    "borg",
+    "kopia",
+    "lzbench"
+  ],
+  "notes": [
+    "Optional libs (zlib, bzip2, lzfse) are auto-detected in build_inmem.sh so Linux CI builds remain portable.",
+    "For Phase 8B, note that inmem_bench --bw-probe-mb 64 raises process ru_maxrss floor to ~138 MiB; measure per-codec peak RSS separately via /usr/bin/time -l or --bw-probe-mb 0.",
+    "Ubuntu 22.04 CI ships libzstd 1.4.8 (no ZSTD_c_nbWorkers MT); inmem_bench explicitly skips MT zstd with status=skipped_no_mt."
+  ]
+}

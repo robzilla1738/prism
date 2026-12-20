@@ -20,6 +20,7 @@ const MODE_FLOAT_P2_OSUB: u8 = 7; // pure-integer order-preserving float delta2 
 
 const FMT_ALP_F32: u8 = 0x84; // bit-exact ALP decimal-origin float32 stream
 const FMT_ALP_F64: u8 = 0x88; // bit-exact ALP decimal-origin float64 stream
+const FMT_TENSOR: u8 = 0x90;  // bit-exact ML tensor / safetensors / npy stream (`tensor.rs`)
 
 const POW10_F64: [f64; 16] = [
     1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
@@ -133,6 +134,17 @@ fn best_width_on_sample(sample: &[u8]) -> Option<usize> {
     if h_raw < 0.5 {
         return None;
     }
+    // Compare against 1-byte delta too so smooth 8-bit image pixels (e.g. CIFAR-10)
+    // do not masquerade as 2-byte numeric arrays.
+    let mut d1_raw = [0u8; 4096];
+    let n_raw = sample.len().min(d1_raw.len());
+    let mut prev_r = 0u8;
+    for i in 0..n_raw {
+        let b = sample[i];
+        d1_raw[i] = b.wrapping_sub(prev_r);
+        prev_r = b;
+    }
+    let h_base = h_raw.min(entropy_bpb_corrected(&d1_raw[..n_raw]));
     let mut best_w = 0usize;
     let mut best_gain = 0.75f64;
 
@@ -161,7 +173,7 @@ fn best_width_on_sample(sample: &[u8]) -> Option<usize> {
             h_xor += entropy_bpb_corrected(xplane);
         }
         let best_h = h_shuffle.min(h_delta).min(h_xor) / width as f64;
-        let gain = h_raw - best_h;
+        let gain = h_base - best_h;
         if gain > best_gain {
             best_gain = gain;
             best_w = width;
@@ -197,7 +209,7 @@ fn detect_width(input: &[u8]) -> Option<usize> {
 
 /// Fast O(1) sample probe (<=8 KiB).
 pub fn probe(input: &[u8]) -> bool {
-    detect_alp(input).is_some() || detect_width(input).is_some()
+    detect_alp(input).is_some() || super::tensor::probe(input) || detect_width(input).is_some()
 }
 
 fn detect_alp_on_sample(sample: &[u8]) -> Option<(usize, usize, [u8; 8], u8)> {
@@ -651,7 +663,15 @@ fn try_compress_alp(input: &[u8]) -> Option<Vec<u8>> {
     (out.len() * 10 < input.len() * 9).then_some(out)
 }
 
-fn decompress_alp(width: usize, payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+fn decompress_alp_stream<F>(
+    width: usize,
+    payload: &[u8],
+    expected_len: usize,
+    mut on_chunk: F,
+) -> Result<(), String>
+where
+    F: FnMut(&[u8]),
+{
     let mut pos = 1usize; // caller already consumed fmt byte
     let ch = *payload.get(pos).ok_or_else(|| "truncated alp ch".to_string())? as usize;
     let dmask = *payload.get(pos + 1).ok_or_else(|| "truncated alp dmask".to_string())?;
@@ -683,7 +703,7 @@ fn decompress_alp(width: usize, payload: &[u8], expected_len: usize) -> Result<V
     }
 
     let elems_per_block = BLOCK_BYTES / width;
-    let mut out = vec![0u8; expected_len];
+    let mut chunk_buf = vec![0u8; BLOCK_BYTES.min(body_len)];
     let mut planes = vec![0u8; BLOCK_BYTES];
     let mut p0_buf = Vec::with_capacity(elems_per_block);
     let cmask = ch - 1;
@@ -694,11 +714,13 @@ fn decompress_alp(width: usize, payload: &[u8], expected_len: usize) -> Result<V
         let chunk_len = chunk_elems * width;
         let bmode = *payload.get(pos).ok_or_else(|| "truncated alp bmode".to_string())?;
         pos += 1;
+        let dst = &mut chunk_buf[..chunk_len];
         if bmode == 0xFF {
             let end = pos.checked_add(chunk_len).ok_or_else(|| "alp raw overflow".to_string())?;
             let raw = payload.get(pos..end).ok_or_else(|| "truncated alp raw".to_string())?;
-            out[offset..offset + chunk_len].copy_from_slice(raw);
+            dst.copy_from_slice(raw);
             pos = end;
+            on_chunk(dst);
             offset += chunk_len;
             continue;
         }
@@ -707,7 +729,6 @@ fn decompress_alp(width: usize, payload: &[u8], expected_len: usize) -> Result<V
         }
         let pmask = *payload.get(pos).ok_or_else(|| "truncated alp pmask".to_string())?;
         pos += 1;
-        let dst = &mut out[offset..offset + chunk_len];
 
         // Fast 1-plane path (`pmask == 1`, common for decimal-rounded floats): zero multi-plane gather!
         if pmask == 0x01 {
@@ -835,13 +856,16 @@ fn decompress_alp(width: usize, payload: &[u8], expected_len: usize) -> Result<V
             }
             dst[idx * width..(idx + 1) * width].copy_from_slice(&val_sl[ei * width..(ei + 1) * width]);
         }
+        on_chunk(dst);
         offset += chunk_len;
     }
     if pos != payload.len() {
         return Err("trailing bytes in alp frame".to_string());
     }
-    out[body_len..].copy_from_slice(tail);
-    Ok(out)
+    if !tail.is_empty() {
+        on_chunk(tail);
+    }
+    Ok(())
 }
 
 fn transform_words_to_planes(src: &[u8], width: usize, mode: u8, planes: &mut [u8]) {
@@ -1616,6 +1640,16 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     if let Some(alp) = try_compress_alp(input) {
         return Some(alp);
     }
+    if super::tensor::probe(input) {
+        if let Some(ten) = super::tensor::compress(input) {
+            if ten.len() + 1 < input.len() {
+                let mut out = Vec::with_capacity(ten.len() + 1);
+                out.push(FMT_TENSOR);
+                out.extend_from_slice(&ten);
+                return Some(out);
+            }
+        }
+    }
     let width = detect_width(input)?;
     let n_elems = input.len() / width;
     let body_len = n_elems * width;
@@ -1754,14 +1788,24 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     (out.len() < input.len()).then_some(out)
 }
 
-pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+/// Stream decoded 64 KiB blocks without allocating the full uncompressed vector.
+/// Note: `FMT_TENSOR` falls back to one buffer passed once to `on_chunk`.
+pub(crate) fn stream_blocks<F>(payload: &[u8], expected_len: usize, mut on_chunk: F) -> Result<(), String>
+where
+    F: FnMut(&[u8]),
+{
     let mut pos = 0usize;
     let width = *payload.get(pos).ok_or_else(|| "truncated numeric width".to_string())? as usize;
     if width == FMT_ALP_F32 as usize {
-        return decompress_alp(4, payload, expected_len);
+        return decompress_alp_stream(4, payload, expected_len, on_chunk);
     }
     if width == FMT_ALP_F64 as usize {
-        return decompress_alp(8, payload, expected_len);
+        return decompress_alp_stream(8, payload, expected_len, on_chunk);
+    }
+    if width == FMT_TENSOR as usize {
+        let buf = super::tensor::decompress(&payload[1..], expected_len)?;
+        on_chunk(&buf);
+        return Ok(());
     }
     pos += 1;
     if !matches!(width, 2 | 4 | 8) {
@@ -1780,7 +1824,7 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         return Err("numeric body not aligned".to_string());
     }
     let elems_per_block = BLOCK_BYTES / width;
-    let mut out = vec![0u8; expected_len];
+    let mut chunk_buf = vec![0u8; BLOCK_BYTES.min(body_len)];
     let mut planes = Vec::with_capacity(BLOCK_BYTES);
 
     let mut offset = 0usize;
@@ -1789,10 +1833,11 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         let chunk_len = chunk_elems * width;
         let mode = *payload.get(pos).ok_or_else(|| "truncated numeric mode".to_string())?;
         pos += 1;
+        let dst = &mut chunk_buf[..chunk_len];
         if mode == 0xFF {
             let end = pos.checked_add(chunk_len).ok_or_else(|| "raw block overflow".to_string())?;
             let raw = payload.get(pos..end).ok_or_else(|| "truncated raw block".to_string())?;
-            out[offset..offset + chunk_len].copy_from_slice(raw);
+            dst.copy_from_slice(raw);
             pos = end;
         } else {
             let sidx = (mode >> 5) as usize;
@@ -1805,13 +1850,22 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
             for _ in 0..width {
                 col_entropy::read_block_into(payload, &mut pos, chunk_elems, &mut planes)?;
             }
-            inverse_strided(&planes, width, base_mode, stride, &mut out[offset..offset + chunk_len]);
+            inverse_strided(&planes, width, base_mode, stride, dst);
         }
+        on_chunk(dst);
         offset += chunk_len;
     }
     if pos != payload.len() {
         return Err("trailing bytes in numeric_vec frame".to_string());
     }
-    out[body_len..].copy_from_slice(tail);
+    if !tail.is_empty() {
+        on_chunk(tail);
+    }
+    Ok(())
+}
+
+pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(expected_len);
+    stream_blocks(payload, expected_len, |chunk| out.extend_from_slice(chunk))?;
     Ok(out)
 }

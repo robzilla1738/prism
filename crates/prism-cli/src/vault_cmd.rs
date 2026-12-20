@@ -5,7 +5,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use prism_vault::{CdcConfig, PackCodec, SnapshotId, Vault, VaultConfig};
+use prism_vault::{
+    inspect_path, inspector, CdcConfig, DriveConfig, MetadataFormat, PackCodec, PrismDrive,
+    SnapshotId, Vault, VaultConfig,
+};
 
 use crate::compare::json_escape;
 use crate::{data_error, flag_value, split_flag_value, usage_error};
@@ -30,6 +33,10 @@ pub fn run_vault(args: &[String]) {
         "unpin" => cmd_unpin(rest),
         "pins" => cmd_pins(rest),
         "gc" => cmd_gc(rest),
+        "compact" => cmd_compact(rest),
+        "restore-file" => cmd_restore_file(rest),
+        "inspect" => cmd_inspect(rest),
+        "drive" => cmd_drive(rest),
         "rebuild-index" => cmd_rebuild_index(rest),
         "--help" | "-h" | "help" => {
             crate::print_usage();
@@ -138,6 +145,15 @@ fn open_existing_vault_with(
     pack_codec: PackCodec,
     use_stat_cache: bool,
 ) -> Vault {
+    open_existing_vault_full(vault_dir, pack_codec, use_stat_cache, None)
+}
+
+fn open_existing_vault_full(
+    vault_dir: &Path,
+    pack_codec: PackCodec,
+    use_stat_cache: bool,
+    metadata_format: Option<MetadataFormat>,
+) -> Vault {
     if !vault_dir.is_dir() {
         data_error(&format!(
             "vault directory does not exist: {}",
@@ -153,6 +169,7 @@ fn open_existing_vault_with(
     let mut cfg = VaultConfig::default();
     cfg.pack_codec = pack_codec;
     cfg.use_stat_cache = use_stat_cache;
+    cfg.metadata_format = metadata_format;
     match read_cdc_config(vault_dir) {
         Ok(Some(cdc)) => cfg.cdc = cdc,
         Ok(None) => {}
@@ -274,6 +291,7 @@ fn cmd_snapshot(args: &[String]) {
     let mut use_v7 = false;
     let mut use_ultra = false;
     let mut use_stat_cache = true;
+    let mut legacy_meta = false;
     let mut i = 0;
     while i < args.len() {
         let (name, inline) = split_flag_value(&args[i]);
@@ -301,6 +319,12 @@ fn cmd_snapshot(args: &[String]) {
                     usage_error("--no-stat-cache does not take a value");
                 }
                 use_stat_cache = false;
+            }
+            "--legacy-meta" => {
+                if inline.is_some() {
+                    usage_error("--legacy-meta does not take a value");
+                }
+                legacy_meta = true;
             }
             "--json" => {
                 if inline.is_some() {
@@ -332,22 +356,37 @@ fn cmd_snapshot(args: &[String]) {
     };
     let vault_dir = Path::new(positionals[0]);
     let input_dir = Path::new(positionals[1]);
-    let vault = open_existing_vault_with(vault_dir, pack_codec, use_stat_cache);
+    let meta_fmt = if legacy_meta {
+        Some(MetadataFormat::LegacyTextV2)
+    } else {
+        None
+    };
+    let vault = open_existing_vault_full(vault_dir, pack_codec, use_stat_cache, meta_fmt);
     let (id, st) = match vault.create_snapshot_with_stats(input_dir, &label) {
         Ok(res) => res,
         Err(e) => data_error(&format!("vault snapshot failed: {}", e)),
     };
-    let manifest_v2 = vault.load_manifest_v2(&id).ok();
-    let unique_chunks = manifest_v2
-        .as_ref()
-        .map(|m| m.unique_chunks)
-        .unwrap_or(st.new_chunks);
+    let unique_chunks = st.unique_chunks;
     let index_bytes = index_file_bytes(vault_dir);
+    let wal_bytes = fs::metadata(vault_dir.join("commit.wal"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let sim_index_bytes = fs::metadata(vault_dir.join("index").join("sim.idx"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let stat_cache_bytes = fs::metadata(vault_dir.join("index").join("stat_cache.bin"))
+        .map(|m| m.len())
+        .unwrap_or(0)
+        .saturating_add(
+            fs::metadata(vault_dir.join("index").join("stat_cache.wal"))
+                .map(|m| m.len())
+                .unwrap_or(0),
+        );
     let incremental_bytes = st.pack_bytes;
 
     if json_mode {
         println!(
-            "{{\"snapshot_id\":\"{}\",\"label\":\"{}\",\"codec\":\"{}\",\"logical_bytes\":{},\"pack_bytes\":{},\"manifest_bytes\":{},\"index_bytes\":{},\"incremental_bytes\":{},\"unique_chunks\":{},\"new_chunks\":{},\"reused_chunks\":{},\"peeled_files\":{},\"raw_chunked_files\":{},\"empty_files\":{},\"files_reused_whole\":{},\"delta_chunks\":{},\"stat_cache_hits\":{},\"files_hashed\":{}}}",
+            "{{\"snapshot_id\":\"{}\",\"label\":\"{}\",\"codec\":\"{}\",\"logical_bytes\":{},\"pack_bytes\":{},\"manifest_bytes\":{},\"index_bytes\":{},\"sim_index_bytes\":{},\"stat_cache_bytes\":{},\"wal_bytes\":{},\"incremental_bytes\":{},\"unique_chunks\":{},\"new_chunks\":{},\"reused_chunks\":{},\"peeled_files\":{},\"raw_chunked_files\":{},\"empty_files\":{},\"files_reused_whole\":{},\"delta_chunks\":{},\"stat_cache_hits\":{},\"files_hashed\":{}}}",
             json_escape(id.as_str()),
             json_escape(&label),
             pack_codec.as_str(),
@@ -355,6 +394,9 @@ fn cmd_snapshot(args: &[String]) {
             st.pack_bytes,
             st.manifest_bytes,
             index_bytes,
+            sim_index_bytes,
+            stat_cache_bytes,
+            wal_bytes,
             incremental_bytes,
             unique_chunks,
             st.new_chunks,
@@ -496,13 +538,16 @@ fn cmd_stats(args: &[String]) {
     };
     if json_mode {
         println!(
-            "{{\"snapshot_count\":{},\"total_logical_bytes\":{},\"latest_logical_bytes\":{},\"pack_bytes\":{},\"manifest_bytes\":{},\"index_bytes\":{},\"pins_bytes\":{},\"physical_bytes\":{},\"unique_chunks\":{},\"reused_chunks\":{},\"latest_reused_chunks\":{},\"peeled_files\":{},\"raw_chunked_files\":{},\"total_peeled_files\":{},\"total_raw_chunked_files\":{},\"incremental_bytes_added\":{}}}",
+            "{{\"snapshot_count\":{},\"total_logical_bytes\":{},\"latest_logical_bytes\":{},\"pack_bytes\":{},\"manifest_bytes\":{},\"index_bytes\":{},\"sim_index_bytes\":{},\"stat_cache_bytes\":{},\"wal_bytes\":{},\"pins_bytes\":{},\"physical_bytes\":{},\"unique_chunks\":{},\"reused_chunks\":{},\"latest_reused_chunks\":{},\"peeled_files\":{},\"raw_chunked_files\":{},\"total_peeled_files\":{},\"total_raw_chunked_files\":{},\"incremental_bytes_added\":{}}}",
             st.snapshot_count,
             st.total_logical_bytes,
             st.latest_logical_bytes,
             st.pack_bytes,
             st.manifest_bytes,
             st.index_bytes,
+            st.sim_index_bytes,
+            st.stat_cache_bytes,
+            st.wal_bytes,
             st.pins_bytes,
             st.physical_bytes,
             st.unique_chunks,
@@ -876,6 +921,278 @@ fn cmd_gc(args: &[String]) {
         for p in &report.orphan_temps {
             println!("    [temp] {}", p.display());
         }
+    }
+}
+
+fn cmd_compact(args: &[String]) {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut apply = false;
+    let mut json_mode = false;
+    for arg in args {
+        let (name, inline) = split_flag_value(arg);
+        match name {
+            "--apply" => {
+                if inline.is_some() {
+                    usage_error("--apply does not take a value");
+                }
+                apply = true;
+            }
+            "--json" => {
+                if inline.is_some() {
+                    usage_error("--json does not take a value");
+                }
+                json_mode = true;
+            }
+            other if other.starts_with('-') => {
+                usage_error(&format!("unknown flag for vault compact: {}", arg));
+            }
+            other => positionals.push(other),
+        }
+    }
+    if positionals.len() != 1 {
+        usage_error("vault compact requires <vault_dir> [--apply] [--json]");
+    }
+    let vault = open_existing_vault(Path::new(positionals[0]));
+    let r = if apply {
+        vault.compact()
+    } else {
+        vault.compact_dry_run()
+    };
+    let r = match r {
+        Ok(x) => x,
+        Err(e) => data_error(&format!("vault compact failed: {}", e)),
+    };
+    if json_mode {
+        println!(
+            "{{\"applied\":{},\"mixed_packs\":{},\"packs_removed\":{},\"packs_stubbed\":{},\"chunks_repacked\":{},\"unreachable_chunks_reclaimed\":{},\"new_pack_id\":{},\"bytes_before\":{},\"bytes_after\":{}}}",
+            apply,
+            r.mixed_packs,
+            r.packs_removed,
+            r.packs_stubbed,
+            r.chunks_repacked,
+            r.unreachable_chunks_reclaimed,
+            json_opt_str(r.new_pack_id.as_deref()),
+            r.bytes_before,
+            r.bytes_after
+        );
+    } else {
+        println!(
+            "Vault compact ({}): mixed_packs={}, removed={}, stubbed={}, repacked_chunks={}, reclaimed_unreachable={}, {} B -> {} B",
+            if apply { "apply" } else { "dry-run" },
+            r.mixed_packs,
+            r.packs_removed,
+            r.packs_stubbed,
+            r.chunks_repacked,
+            r.unreachable_chunks_reclaimed,
+            r.bytes_before,
+            r.bytes_after
+        );
+    }
+}
+
+fn cmd_restore_file(args: &[String]) {
+    let mut positionals: Vec<&str> = Vec::new();
+    for arg in args {
+        if arg.starts_with('-') {
+            usage_error(&format!("unknown flag for vault restore-file: {}", arg));
+        }
+        positionals.push(arg);
+    }
+    if positionals.len() != 4 {
+        usage_error("vault restore-file requires <vault_dir> <snapshot_id|HEAD> <rel_path> <dest_file>");
+    }
+    let vault = open_existing_vault(Path::new(positionals[0]));
+    let id = resolve_snapshot_id(&vault, positionals[1]);
+    let rel = positionals[2];
+    let dest = Path::new(positionals[3]);
+    match vault.restore_file(&id, rel, dest) {
+        Ok(n) => println!("Restored {} ({} B) from {} to {}", rel, n, id, dest.display()),
+        Err(e) => data_error(&format!("vault restore-file failed: {}", e)),
+    }
+}
+
+fn cmd_inspect(args: &[String]) {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut vault_dir: Option<PathBuf> = None;
+    let mut json_mode = false;
+    let mut i = 0;
+    while i < args.len() {
+        let (name, inline) = split_flag_value(&args[i]);
+        match name {
+            "--vault" => {
+                let val = flag_value(args, i, "--vault", inline);
+                vault_dir = Some(PathBuf::from(val));
+                if inline.is_none() {
+                    i += 1;
+                }
+            }
+            "--json" => {
+                if inline.is_some() {
+                    usage_error("--json does not take a value");
+                }
+                json_mode = true;
+            }
+            other if other.starts_with('-') => {
+                usage_error(&format!("unknown flag for vault inspect: {}", args[i]));
+            }
+            other => positionals.push(other),
+        }
+        i += 1;
+    }
+    if positionals.len() != 1 {
+        usage_error("vault inspect requires <target_dir> [--vault <vault_dir>] [--json]");
+    }
+    let report = match inspect_path(Path::new(positionals[0]), vault_dir.as_deref()) {
+        Ok(r) => r,
+        Err(e) => data_error(&format!("vault inspect failed: {}", e)),
+    };
+    if json_mode {
+        println!("{}", inspector::format_json(&report));
+    } else {
+        print!("{}", inspector::format_table(&report));
+    }
+}
+
+fn cmd_drive(args: &[String]) {
+    let Some(sub) = args.first() else {
+        usage_error("vault drive requires <init|write|read|stat|ls|rename|rm|checkpoint|evict|restore-version|status>");
+    };
+    let rest = &args[1..];
+    let open = |dir: &str| -> PrismDrive {
+        match PrismDrive::open_or_init(Path::new(dir), DriveConfig::default()) {
+            Ok(d) => d,
+            Err(e) => data_error(&format!("vault drive open failed: {}", e)),
+        }
+    };
+    match sub.as_str() {
+        "init" => {
+            if rest.len() != 1 {
+                usage_error("vault drive init requires <drive_dir>");
+            }
+            let _ = open(rest[0].as_str());
+            println!("Initialized Prism Drive workspace at {}", rest[0]);
+        }
+        "write" => {
+            if rest.len() != 3 {
+                usage_error("vault drive write requires <drive_dir> <rel_path> <src_file>");
+            }
+            let d = open(&rest[0]);
+            let data = fs::read(&rest[2])
+                .unwrap_or_else(|e| data_error(&format!("failed to read {}: {}", rest[2], e)));
+            if let Err(e) = d.write_file(&rest[1], &data) {
+                data_error(&format!("vault drive write failed: {}", e));
+            }
+            println!("Wrote {} ({} B)", rest[1], data.len());
+        }
+        "read" => {
+            if rest.len() != 3 {
+                usage_error("vault drive read requires <drive_dir> <rel_path> <dest_file>");
+            }
+            let d = open(&rest[0]);
+            let bytes = d
+                .read_file(&rest[1])
+                .unwrap_or_else(|e| data_error(&format!("vault drive read failed: {}", e)));
+            fs::write(&rest[2], &bytes)
+                .unwrap_or_else(|e| data_error(&format!("failed to write {}: {}", rest[2], e)));
+            println!("Read {} ({} B) -> {}", rest[1], bytes.len(), rest[2]);
+        }
+        "stat" => {
+            if rest.len() != 2 {
+                usage_error("vault drive stat requires <drive_dir> <rel_path>");
+            }
+            let d = open(&rest[0]);
+            let e = d
+                .stat(&rest[1])
+                .unwrap_or_else(|err| data_error(&format!("vault drive stat failed: {}", err)));
+            println!("{:?}", e);
+        }
+        "ls" => {
+            if rest.len() != 1 {
+                usage_error("vault drive ls requires <drive_dir>");
+            }
+            let d = open(&rest[0]);
+            for e in d.list() {
+                println!("{}", e.rel_path);
+            }
+        }
+        "rename" => {
+            if rest.len() != 3 {
+                usage_error("vault drive rename requires <drive_dir> <from> <to>");
+            }
+            let d = open(&rest[0]);
+            if let Err(e) = d.rename(&rest[1], &rest[2]) {
+                data_error(&format!("vault drive rename failed: {}", e));
+            }
+            println!("Renamed {} -> {}", rest[1], rest[2]);
+        }
+        "rm" => {
+            if rest.len() != 2 {
+                usage_error("vault drive rm requires <drive_dir> <rel_path>");
+            }
+            let d = open(&rest[0]);
+            if let Err(e) = d.remove(&rest[1]) {
+                data_error(&format!("vault drive rm failed: {}", e));
+            }
+            println!("Removed {}", rest[1]);
+        }
+        "checkpoint" => {
+            if rest.is_empty() || rest.len() > 2 {
+                usage_error("vault drive checkpoint requires <drive_dir> [label]");
+            }
+            let d = open(&rest[0]);
+            let label = rest.get(1).map(|s| s.as_str()).unwrap_or("drive-ckpt");
+            let sid = d
+                .checkpoint(label)
+                .unwrap_or_else(|e| data_error(&format!("vault drive checkpoint failed: {}", e)));
+            println!("{}", sid);
+        }
+        "evict" => {
+            if rest.is_empty() || rest.len() > 2 {
+                usage_error("vault drive evict requires <drive_dir> [label]");
+            }
+            let d = open(&rest[0]);
+            let label = rest.get(1).map(|s| s.as_str()).unwrap_or("drive-evict");
+            let (sid, n) = d
+                .evict_cold(label)
+                .unwrap_or_else(|e| data_error(&format!("vault drive evict failed: {}", e)));
+            println!("Evicted {} file(s) to cold snapshot {}", n, sid);
+        }
+        "restore-version" => {
+            if rest.len() != 3 {
+                usage_error("vault drive restore-version requires <drive_dir> <rel_path> <snapshot_id>");
+            }
+            let d = open(&rest[0]);
+            let sid = SnapshotId::from_str(&rest[2])
+                .unwrap_or_else(|e| data_error(&e.to_string()));
+            let n = d
+                .restore_version(&rest[1], &sid)
+                .unwrap_or_else(|e| data_error(&format!("vault drive restore-version failed: {}", e)));
+            println!("Restored {} ({} B) from {}", rest[1], n, sid);
+        }
+        "status" => {
+            if rest.len() != 1 {
+                usage_error("vault drive status requires <drive_dir>");
+            }
+            let d = open(&rest[0]);
+            let rep = d
+                .space_report()
+                .unwrap_or_else(|e| data_error(&format!("vault drive status failed: {}", e)));
+            println!(
+                "{{\"entries\":{},\"hot_files\":{},\"cold_files\":{},\"sparse_files\":{},\"symlinks\":{},\"logical_bytes\":{},\"hot_physical_bytes\":{},\"sparse_allocated_bytes\":{},\"vault_physical_bytes\":{},\"meta_bytes\":{},\"total_physical_bytes\":{}}}",
+                rep.entries,
+                rep.hot_files,
+                rep.cold_files,
+                rep.sparse_files,
+                rep.symlinks,
+                rep.logical_bytes,
+                rep.hot_physical_bytes,
+                rep.sparse_allocated_bytes,
+                rep.vault_physical_bytes,
+                rep.meta_bytes,
+                rep.total_physical_bytes
+            );
+        }
+        other => usage_error(&format!("unknown vault drive subcommand: {}", other)),
     }
 }
 

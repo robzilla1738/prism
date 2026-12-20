@@ -379,8 +379,11 @@ fn raster_v2_roundtrips_and_edges() {
     }
     assert!(raster_v2::probe(&p6_16));
     let c16c = raster_v2::compress(&p6_16, 3).expect("p6 16-bit should compress");
-    assert_eq!(c16c[0], 6);
+    assert_eq!(c16c[0], 10);
     assert_eq!(raster_v2::decompress(&c16c, p6_16.len()).unwrap(), p6_16);
+    let c16c_l6 = raster_v2::compress(&p6_16, 6).expect("p6 16-bit L6 should compress");
+    assert_eq!(c16c_l6[0], 6);
+    assert_eq!(raster_v2::decompress(&c16c_l6, p6_16.len()).unwrap(), p6_16);
     assert!(!raster_v2::probe(b"P5\n2 2\n65535\n\x00\x01\x00\x02\x00\x03\x00\x04"));
 
     // Grayscale RGBA BMP (R==G==B, varying alpha) exercising CT_GRAY_DUP in MODE_CONT.
@@ -616,7 +619,7 @@ fn bcj_roundtrips_and_edges() {
     // probe() intentionally returns None until multi-stream entropy coding is wired.
     for with_simd in [false, true] {
         let wasm = make_synth_wasm(with_simd);
-        assert_eq!(bcj::probe(&wasm), None);
+        assert_eq!(bcj::probe(&wasm), Some(bcj::MODE_WASM_V2));
         let (tr, meta) = bcj::forward(&wasm, bcj::MODE_WASM).unwrap();
         assert_eq!(bcj::inverse(&tr, &meta, wasm.len()).unwrap(), wasm);
     }
@@ -1275,4 +1278,252 @@ fn benchmark_media_bin_local_realworld() {
             );
         }
     }
+}
+
+#[test]
+fn phase8_v4_pfor_fast_up_wasm_v2_and_adversarial() {
+    let mut rng = 0x5068_6173_6538_u64;
+    let mut next_u64 = || -> u64 {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+
+    // 1. Audio VER_V4_PFOR roundtrips (mono/stereo, 16/24-bit, odd lengths, spikes/exceptions).
+    for frames in [16usize, 63, 64, 65, 255, 256, 257, 4095, 4096, 4097, 8195] {
+        for (ch, bps) in [(1usize, 16u16), (2, 16), (1, 24), (2, 24)] {
+            let mut pcm = Vec::with_capacity(frames * ch * (bps as usize / 8));
+            for i in 0..frames {
+                for c in 0..ch {
+                    let base = ((i as f64 * 0.07 + c as f64 * 0.4).sin() * 9000.0) as i32;
+                    let spike = if i % 97 == 13 {
+                        if bps == 16 {
+                            if (i + c) % 2 == 0 { i16::MAX as i32 } else { i16::MIN as i32 }
+                        } else if (i + c) % 2 == 0 {
+                            (1 << 23) - 1
+                        } else {
+                            -(1 << 23)
+                        }
+                    } else {
+                        base
+                    };
+                    if bps == 16 {
+                        pcm.extend_from_slice(&(spike as i16).to_le_bytes());
+                    } else {
+                        pcm.extend_from_slice(&spike.to_le_bytes()[..3]);
+                    }
+                }
+            }
+            let wav = make_wav(ch as u16, bps, 44100, &pcm, false, false, b"");
+            if let Some(comp) = audio::compress(&wav, 3) {
+                assert_eq!(comp[0] & 0xF0, 0x40, "expected VER_V4_PFOR tag");
+                assert_eq!(audio::decompress(&comp, wav.len()).unwrap(), wav);
+            }
+            if let Some(comp6) = audio::compress(&wav, 6) {
+                assert_eq!(audio::decompress(&comp6, wav.len()).unwrap(), wav);
+            }
+        }
+    }
+    let mut spcm = Vec::with_capacity(8192 * 2);
+    for i in 0..8192 {
+        let v = ((i as f64 * 0.05).sin() * 14000.0) as i16;
+        spcm.extend_from_slice(&v.to_le_bytes());
+    }
+    let wav_pfor = make_wav(1, 16, 16000, &spcm, false, false, b"");
+    let c_pfor = audio::compress(&wav_pfor, 3).unwrap();
+    for cut in (0..c_pfor.len()).step_by(17) {
+        let _ = audio::decompress(&c_pfor[..cut], wav_pfor.len());
+    }
+    for _ in 0..1500 {
+        let mut bad = c_pfor.clone();
+        let idx = (next_u64() as usize) % bad.len();
+        bad[idx] ^= (next_u64() as u8).max(1);
+        let _ = audio::decompress(&bad, wav_pfor.len());
+    }
+    let mut adv = c_pfor.clone();
+    if let Some(p) = adv.iter().position(|&b| b == 1 || b == 2 || b == 3) {
+        adv[p] = 4;
+        let _ = audio::decompress(&adv, wav_pfor.len());
+    }
+
+    // 2. Raster MODE_FAST_UP (9) direct + branchless (zrun, lit) Zero-RLE (>512 zeros) + Sub-G RGBA + MODE_PNM16_FAST (10).
+    let (w, h) = (96usize, 64usize);
+    let mut ui_rgb = vec![0u8; w * h * 3];
+    for y in 0..h {
+        for x in 0..w {
+            let o = (y * w + x) * 3;
+            if y < 6 {
+                ui_rgb[o] = (x * 2 + y * 13) as u8;
+                ui_rgb[o + 1] = (x * 3 + y * 7) as u8;
+                ui_rgb[o + 2] = (x * 5 + y * 11) as u8;
+            } else {
+                ui_rgb[o] = ui_rgb[5 * w * 3 + x * 3];
+                ui_rgb[o + 1] = ui_rgb[5 * w * 3 + x * 3 + 1];
+                ui_rgb[o + 2] = ui_rgb[5 * w * 3 + x * 3 + 2];
+            }
+        }
+    }
+    let mut ppm_ui = format!("P6\n{w} {h}\n255\n").into_bytes();
+    ppm_ui.extend_from_slice(&ui_rgb);
+    let c_ui = raster_v2::compress(&ppm_ui, 3).unwrap();
+    assert_eq!(c_ui[0], 9, "expected MODE_FAST_UP (9) for ui_rgb");
+    assert_eq!(raster_v2::decompress(&c_ui, ppm_ui.len()).unwrap(), ppm_ui);
+    for _ in 0..1000 {
+        let mut bad = c_ui.clone();
+        let idx = (next_u64() as usize) % bad.len();
+        bad[idx] ^= (next_u64() as u8).max(1);
+        let _ = raster_v2::decompress(&bad, ppm_ui.len());
+    }
+    let mut rgba_hdr = Vec::new();
+    let stride = w * 4;
+    let pix_off = 54u32;
+    let total_sz = pix_off + (stride * h) as u32;
+    rgba_hdr.extend_from_slice(b"BM");
+    rgba_hdr.extend_from_slice(&total_sz.to_le_bytes());
+    rgba_hdr.extend_from_slice(&0u32.to_le_bytes());
+    rgba_hdr.extend_from_slice(&pix_off.to_le_bytes());
+    rgba_hdr.extend_from_slice(&40u32.to_le_bytes());
+    rgba_hdr.extend_from_slice(&(w as i32).to_le_bytes());
+    rgba_hdr.extend_from_slice(&(h as i32).to_le_bytes());
+    rgba_hdr.extend_from_slice(&1u16.to_le_bytes());
+    rgba_hdr.extend_from_slice(&32u16.to_le_bytes());
+    rgba_hdr.extend_from_slice(&[0u8; 24]);
+    for y in 0..h {
+        for x in 0..w {
+            let g = ((x * 5 + y * 3) ^ (x.wrapping_mul(y) >> 2)) as u8;
+            let r = g.wrapping_add((x % 7) as u8);
+            let b = g.wrapping_sub((y % 5) as u8);
+            let a = (200 + (x + y) % 56) as u8;
+            rgba_hdr.extend_from_slice(&[b, g, r, a]);
+        }
+    }
+    let c_rgba = raster_v2::compress(&rgba_hdr, 3).unwrap();
+    assert_eq!(raster_v2::decompress(&c_rgba, rgba_hdr.len()).unwrap(), rgba_hdr);
+    for _ in 0..500 {
+        let mut bad = c_rgba.clone();
+        let idx = (next_u64() as usize) % bad.len();
+        bad[idx] ^= (next_u64() as u8).max(1);
+        let _ = raster_v2::decompress(&bad, rgba_hdr.len());
+    }
+    let mut p16 = "P6\n48 48\n65535\n".as_bytes().to_vec();
+    for y in 0..48usize {
+        for x in 0..48usize {
+            let v0 = ((x * 900 + y * 400) & 0xFFFF) as u16;
+            let v1 = ((x * 600 + y * 700) & 0xFFFF) as u16;
+            let v2 = ((x * 300 + y * 1100) & 0xFFFF) as u16;
+            p16.extend_from_slice(&v0.to_be_bytes());
+            p16.extend_from_slice(&v1.to_be_bytes());
+            p16.extend_from_slice(&v2.to_be_bytes());
+        }
+    }
+    let c_p16_l3 = raster_v2::compress(&p16, 3).unwrap();
+    assert_eq!(c_p16_l3[0], 10, "expected MODE_PNM16_FAST (10)");
+    assert_eq!(raster_v2::decompress(&c_p16_l3, p16.len()).unwrap(), p16);
+    let c_p16_l6 = raster_v2::compress(&p16, 6).unwrap();
+    assert_eq!(c_p16_l6[0], 6, "expected MODE_PNM16 (6)");
+    assert_eq!(raster_v2::decompress(&c_p16_l6, p16.len()).unwrap(), p16);
+    for _ in 0..500 {
+        let mut bad = c_p16_l3.clone();
+        let idx = (next_u64() as usize) % bad.len();
+        bad[idx] ^= (next_u64() as u8).max(1);
+        let _ = raster_v2::decompress(&bad, p16.len());
+    }
+    assert!(raster_v2::decompress(&[9u8, 0, 1, 1, 1, 1, 1, 0, 4, 0], 100).is_err());
+
+    // 3. BCJ forward_fast (x86-64 E8/E9-only) + filtered SWAR ext_flag=1 + MODE_WASM_V2 (0xFC + noncanon + 0xFD raw).
+    let mut x86 = make_x86_pe_like();
+    let (tf, mf) = bcj::forward_fast(&x86, bcj::MODE_X86).unwrap();
+    assert_eq!(mf[1], 0, "forward_fast must set ext_flag=0");
+    assert_eq!(bcj::inverse(&tf, &mf, x86.len()).unwrap(), x86);
+    for o in [120usize, 127, 128, 129, 130, 136, 137] {
+        if o + 8 < x86.len() {
+            x86[o] = 0x48;
+            x86[o + 1] = 0x8D;
+            x86[o + 2] = 0x05;
+        }
+    }
+    let (te, me) = bcj::forward(&x86, bcj::MODE_X86).unwrap();
+    assert_eq!(bcj::inverse(&te, &me, x86.len()).unwrap(), x86);
+
+    let mut wasm_sec = Vec::new();
+    let n_funcs = 20u32;
+    wasm_sec.push(n_funcs as u8);
+    for fi in 0..n_funcs {
+        let mut body = vec![0u8];
+        if fi == 3 {
+            body.extend_from_slice(&[0xFD, 0x00, 0x0B]);
+        } else {
+            body.extend_from_slice(&[
+                0x20, 0x00, 0x41, 0x05, 0x28, 0x02, 0x04, 0x10, (fi % 5) as u8,
+                0xFC, 0x00,
+                0xFC, 0x0A, 0x00, 0x00,
+                0xFC, 0x0B, 0x00,
+                0x02, 0x40, 0x41, 0x01, 0x0B,
+                0x0B,
+            ]);
+        }
+        if fi == 2 {
+            wasm_sec.push((body.len() as u8) | 0x80);
+            wasm_sec.push(0x00);
+        } else {
+            wasm_sec.push(body.len() as u8);
+        }
+        wasm_sec.extend_from_slice(&body);
+    }
+    let mut wasm_v2 = b"\0asm\x01\0\0\0".to_vec();
+    wasm_v2.push(10);
+    let mut sl = wasm_sec.len();
+    while sl >= 0x80 {
+        wasm_v2.push((sl as u8) | 0x80);
+        sl >>= 7;
+    }
+    wasm_v2.push(sl as u8);
+    wasm_v2.extend_from_slice(&wasm_sec);
+    while wasm_v2.len() < 1100 {
+        wasm_v2.push(0);
+    }
+    assert_eq!(bcj::probe(&wasm_v2), Some(bcj::MODE_WASM_V2));
+    let (wtr, wmeta) = bcj::forward(&wasm_v2, bcj::MODE_WASM_V2).unwrap();
+    assert_eq!(wmeta[0], bcj::MODE_WASM_V2);
+    assert_eq!(bcj::inverse(&wtr, &wmeta, wasm_v2.len()).unwrap(), wasm_v2);
+    for _ in 0..1000 {
+        let mut bm = wmeta.clone();
+        let idx = (next_u64() as usize) % bm.len();
+        bm[idx] ^= (next_u64() as u8).max(1);
+        let _ = bcj::inverse(&wtr, &bm, wasm_v2.len());
+    }
+    for _ in 0..500 {
+        let mut bt = wtr.clone();
+        let idx = (next_u64() as usize) % bt.len();
+        bt[idx] ^= (next_u64() as u8).max(1);
+        let _ = bcj::inverse(&bt, &wmeta, wasm_v2.len());
+    }
+    assert!(bcj::inverse(&wtr, &[bcj::MODE_WASM_V2, 0xFF, 0xFF, 0xFF], wasm_v2.len()).is_err());
+    assert!(bcj::inverse(&wtr, &[bcj::MODE_WASM_V2, 0x80, 0x00], wasm_v2.len()).is_err());
+    let mut wmeta_trail = wmeta.clone();
+    wmeta_trail.push(0);
+    assert!(bcj::inverse(&wtr, &wmeta_trail, wasm_v2.len()).is_err());
+}
+
+fn make_x86_pe_like() -> Vec<u8> {
+    let mut v = vec![0x90u8; 4096];
+    v[0] = b'M'; v[1] = b'Z';
+    v[0x3C..0x40].copy_from_slice(&64u32.to_le_bytes());
+    v[64..68].copy_from_slice(b"PE\0\0");
+    v[68..70].copy_from_slice(&0x8664u16.to_le_bytes());
+    v[70..72].copy_from_slice(&1u16.to_le_bytes());
+    v[84..86].copy_from_slice(&0u16.to_le_bytes());
+    v[88..94].copy_from_slice(b".text\0");
+    v[104..108].copy_from_slice(&3584u32.to_le_bytes());
+    v[108..112].copy_from_slice(&256u32.to_le_bytes());
+    v[124..128].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+    for i in (256..3800).step_by(32) {
+        v[i] = 0xE8;
+        v[i + 1..i + 5].copy_from_slice(&(0x1000u32.wrapping_sub(i as u32)).to_le_bytes());
+        v[i + 10] = 0x0F;
+        v[i + 11] = 0x84;
+        v[i + 12..i + 16].copy_from_slice(&0x40u32.to_le_bytes());
+    }
+    v
 }

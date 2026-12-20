@@ -1,0 +1,3306 @@
+{
+  "generated_utc": "2026-12-20T21:08:19Z",
+  "campaign": "phase8",
+  "elapsed_s": 42.4,
+  "backend_note": "Self-contained Python reversible transforms + zlib:6 proxy coder (every dict/header byte charged); NOT shipped PZS v7 numbers.",
+  "dev_files": 17,
+  "val_files": 16,
+  "dev_bytes": 2228224,
+  "val_bytes": 1703392,
+  "pareto_frontier": [
+    "identity",
+    "phrase_dict_128",
+    "phrase_dict_255",
+    "json_key_hoist",
+    "json_key_hoist+phrase_dict_128"
+  ],
+  "category_winners": {
+    "logs_jsonl": {
+      "transform": "json_key_hoist+phrase_dict_128",
+      "dev_bytes": 24412,
+      "base_dev_bytes": 26553,
+      "dev_delta_pct": -8.06,
+      "val_bytes": 31182,
+      "base_val_bytes": 32696,
+      "val_delta_pct": -4.63,
+      "dev_enc_mbs": 23.67,
+      "dev_dec_mbs": 59.04
+    },
+    "web_css_js_min": {
+      "transform": "phrase_dict_128",
+      "dev_bytes": 43512,
+      "base_dev_bytes": 44332,
+      "dev_delta_pct": -1.85,
+      "val_bytes": 231429,
+      "base_val_bytes": 235370,
+      "val_delta_pct": -1.67,
+      "dev_enc_mbs": 25.36,
+      "dev_dec_mbs": 77.06
+    },
+    "web_html": {
+      "transform": "phrase_dict_128",
+      "dev_bytes": 25837,
+      "base_dev_bytes": 26660,
+      "dev_delta_pct": -3.09,
+      "val_bytes": 25274,
+      "base_val_bytes": 25923,
+      "val_delta_pct": -2.5,
+      "dev_enc_mbs": 25.36,
+      "dev_dec_mbs": 77.06
+    },
+    "web_json": {
+      "transform": "json_key_hoist",
+      "dev_bytes": 14293,
+      "base_dev_bytes": 15011,
+      "dev_delta_pct": -4.78,
+      "val_bytes": 15615,
+      "base_val_bytes": 15828,
+      "val_delta_pct": -1.35,
+      "dev_enc_mbs": 49.03,
+      "dev_dec_mbs": 227.7
+    }
+  },
+  "counts": {
+    "kept": 6,
+    "rejected_dominated": 19,
+    "rejected_overfit": 1
+  },
+  "experiments": [
+    {
+      "ts_utc": "2026-12-20T21:07:37Z",
+      "campaign": "phase8",
+      "round": 1,
+      "name": "identity",
+      "pipeline": [
+        "identity"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "kept",
+      "reason": "baseline",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 706113,
+        "ratio": 3.1556,
+        "enc_mbs": 56.49,
+        "dec_mbs": 1069.83,
+        "peak_rss_bytes": 29933568,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 122113,
+            "ratio": 1.0734
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 67277,
+            "ratio": 1.9482
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 76890,
+            "ratio": 1.7047
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 26553,
+            "ratio": 9.8725
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 107146,
+            "ratio": 2.4466
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 48132,
+            "ratio": 2.7232
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 87997,
+            "ratio": 1.4895
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 35348,
+            "ratio": 3.708
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 48654,
+            "ratio": 5.3879
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 44332,
+            "ratio": 5.9132
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 26660,
+            "ratio": 4.9164
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 15011,
+            "ratio": 17.4635
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 418586,
+        "ratio": 4.0694,
+        "enc_mbs": 72.56,
+        "dec_mbs": 1243.54,
+        "peak_rss_bytes": 29966336,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 52552,
+            "ratio": 2.4941
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 32696,
+            "ratio": 8.0176
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 56217,
+            "ratio": 3.3197
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 235370,
+            "ratio": 3.6598
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 25923,
+            "ratio": 5.0562
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 15828,
+            "ratio": 8.281
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:07:37Z",
+      "campaign": "phase8",
+      "round": 1,
+      "name": "byte_plane_2",
+      "pipeline": [
+        "byte_plane_2"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +18.79%, val +41.96%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 838787,
+        "ratio": 2.6565,
+        "enc_mbs": 55.25,
+        "dec_mbs": 733.62,
+        "peak_rss_bytes": 30408704,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 92026,
+            "ratio": 1.4243
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 78874,
+            "ratio": 1.6618
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 91259,
+            "ratio": 1.4363
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 33928,
+            "ratio": 7.7265
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 132432,
+            "ratio": 1.9795
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 68770,
+            "ratio": 1.9059
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 92078,
+            "ratio": 1.4235
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 54883,
+            "ratio": 2.3882
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 52623,
+            "ratio": 4.9815
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 77495,
+            "ratio": 3.3827
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 44144,
+            "ratio": 2.9692
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 20275,
+            "ratio": 12.9294
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 594206,
+        "ratio": 2.8667,
+        "enc_mbs": 56.89,
+        "dec_mbs": 689.34,
+        "peak_rss_bytes": 30588928,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 63753,
+            "ratio": 2.0559
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 41808,
+            "ratio": 6.2702
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 86506,
+            "ratio": 2.1573
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 337504,
+            "ratio": 2.5523
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 40168,
+            "ratio": 3.2631
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 24467,
+            "ratio": 5.3571
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:07:37Z",
+      "campaign": "phase8",
+      "round": 1,
+      "name": "byte_plane_4",
+      "pipeline": [
+        "byte_plane_4"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +37.81%, val +82.94%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 973124,
+        "ratio": 2.2898,
+        "enc_mbs": 49.38,
+        "dec_mbs": 664.27,
+        "peak_rss_bytes": 30654464,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 85902,
+            "ratio": 1.5258
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 87363,
+            "ratio": 1.5003
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 101934,
+            "ratio": 1.2859
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 43109,
+            "ratio": 6.081
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 148731,
+            "ratio": 1.7625
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 80791,
+            "ratio": 1.6224
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 96501,
+            "ratio": 1.3582
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 69693,
+            "ratio": 1.8807
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 58411,
+            "ratio": 4.4879
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 114287,
+            "ratio": 2.2937
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 60530,
+            "ratio": 2.1654
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 25872,
+            "ratio": 10.1323
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 765752,
+        "ratio": 2.2245,
+        "enc_mbs": 49.15,
+        "dec_mbs": 557.92,
+        "peak_rss_bytes": 30736384,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 73079,
+            "ratio": 1.7936
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 51598,
+            "ratio": 5.0805
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 108990,
+            "ratio": 1.7123
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 444701,
+            "ratio": 1.9371
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 53537,
+            "ratio": 2.4483
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 33847,
+            "ratio": 3.8725
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:07:37Z",
+      "campaign": "phase8",
+      "round": 1,
+      "name": "byte_plane_8",
+      "pipeline": [
+        "byte_plane_8"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +50.01%, val +111.94%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 1059229,
+        "ratio": 2.1036,
+        "enc_mbs": 45.43,
+        "dec_mbs": 626.54,
+        "peak_rss_bytes": 30752768,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 93565,
+            "ratio": 1.4009
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 93331,
+            "ratio": 1.4044
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 107507,
+            "ratio": 1.2192
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 58484,
+            "ratio": 4.4823
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 131708,
+            "ratio": 1.9903
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 83674,
+            "ratio": 1.5665
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 100629,
+            "ratio": 1.3025
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 78662,
+            "ratio": 1.6663
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 62085,
+            "ratio": 4.2223
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 144007,
+            "ratio": 1.8204
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 73234,
+            "ratio": 1.7898
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 32343,
+            "ratio": 8.1051
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 887131,
+        "ratio": 1.9201,
+        "enc_mbs": 45.4,
+        "dec_mbs": 515.65,
+        "peak_rss_bytes": 30785536,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 78814,
+            "ratio": 1.6631
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 63098,
+            "ratio": 4.1546
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 120597,
+            "ratio": 1.5475
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 516388,
+            "ratio": 1.6681
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 64550,
+            "ratio": 2.0305
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 43684,
+            "ratio": 3.0005
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:07:38Z",
+      "campaign": "phase8",
+      "round": 1,
+      "name": "delta_1",
+      "pipeline": [
+        "delta_1"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +20.49%, val +23.51%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 850776,
+        "ratio": 2.619,
+        "enc_mbs": 22.54,
+        "dec_mbs": 26.91,
+        "peak_rss_bytes": 30900224,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 130873,
+            "ratio": 1.0015
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 81731,
+            "ratio": 1.6037
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 95459,
+            "ratio": 1.3731
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 30388,
+            "ratio": 8.6266
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 176470,
+            "ratio": 1.4855
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 58168,
+            "ratio": 2.2533
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 74857,
+            "ratio": 1.751
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 43323,
+            "ratio": 3.0255
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 57062,
+            "ratio": 4.594
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 53188,
+            "ratio": 4.9286
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 32282,
+            "ratio": 4.0602
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 16975,
+            "ratio": 15.4429
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 517010,
+        "ratio": 3.2947,
+        "enc_mbs": 26.22,
+        "dec_mbs": 28.95,
+        "peak_rss_bytes": 30949376,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 64099,
+            "ratio": 2.0448
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 37590,
+            "ratio": 6.9738
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 68685,
+            "ratio": 2.7171
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 297819,
+            "ratio": 2.8924
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 30579,
+            "ratio": 4.2863
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18238,
+            "ratio": 7.1868
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:07:38Z",
+      "campaign": "phase8",
+      "round": 1,
+      "name": "delta_2",
+      "pipeline": [
+        "delta_2"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +31.86%, val +41.79%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 931078,
+        "ratio": 2.3932,
+        "enc_mbs": 24.45,
+        "dec_mbs": 28.71,
+        "peak_rss_bytes": 30965760,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 109618,
+            "ratio": 1.1957
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 90123,
+            "ratio": 1.4544
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 105504,
+            "ratio": 1.2423
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 33957,
+            "ratio": 7.7199
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 205696,
+            "ratio": 1.2744
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 70475,
+            "ratio": 1.8598
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 81197,
+            "ratio": 1.6142
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 51190,
+            "ratio": 2.5605
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 64624,
+            "ratio": 4.0564
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 62266,
+            "ratio": 4.2101
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 37972,
+            "ratio": 3.4518
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 18456,
+            "ratio": 14.2037
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 593493,
+        "ratio": 2.8701,
+        "enc_mbs": 26.33,
+        "dec_mbs": 28.78,
+        "peak_rss_bytes": 30965760,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 72234,
+            "ratio": 1.8145
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 42078,
+            "ratio": 6.23
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 82671,
+            "ratio": 2.2574
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 339559,
+            "ratio": 2.5368
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 36192,
+            "ratio": 3.6216
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 20759,
+            "ratio": 6.314
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:07:38Z",
+      "campaign": "phase8",
+      "round": 1,
+      "name": "delta_4",
+      "pipeline": [
+        "delta_4"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +36.23%, val +70.37%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 961938,
+        "ratio": 2.3164,
+        "enc_mbs": 23.45,
+        "dec_mbs": 28.67,
+        "peak_rss_bytes": 30982144,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 96141,
+            "ratio": 1.3633
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 96407,
+            "ratio": 1.3596
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 113437,
+            "ratio": 1.1555
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 42487,
+            "ratio": 6.17
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 148808,
+            "ratio": 1.7616
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 90105,
+            "ratio": 1.4547
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 88701,
+            "ratio": 1.4777
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 62449,
+            "ratio": 2.0989
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 77280,
+            "ratio": 3.3921
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 78459,
+            "ratio": 3.3412
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 46805,
+            "ratio": 2.8004
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 20859,
+            "ratio": 12.5674
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 713135,
+        "ratio": 2.3886,
+        "enc_mbs": 25.85,
+        "dec_mbs": 28.8,
+        "peak_rss_bytes": 30998528,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 80214,
+            "ratio": 1.634
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 49893,
+            "ratio": 5.2541
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 105114,
+            "ratio": 1.7754
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 407637,
+            "ratio": 2.1132
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 45505,
+            "ratio": 2.8804
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 24772,
+            "ratio": 5.2911
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:07:39Z",
+      "campaign": "phase8",
+      "round": 1,
+      "name": "xor_4",
+      "pipeline": [
+        "xor_4"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +36.33%, val +61.11%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 962645,
+        "ratio": 2.3147,
+        "enc_mbs": 27.65,
+        "dec_mbs": 27.15,
+        "peak_rss_bytes": 31031296,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 101369,
+            "ratio": 1.293
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 95932,
+            "ratio": 1.3663
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 112791,
+            "ratio": 1.1621
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 41435,
+            "ratio": 6.3266
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 158708,
+            "ratio": 1.6517
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 85697,
+            "ratio": 1.5295
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 92929,
+            "ratio": 1.4105
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 58054,
+            "ratio": 2.2578
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 77579,
+            "ratio": 3.3791
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 74123,
+            "ratio": 3.5366
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 43726,
+            "ratio": 2.9976
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 20302,
+            "ratio": 12.9122
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 674392,
+        "ratio": 2.5258,
+        "enc_mbs": 31.96,
+        "dec_mbs": 27.16,
+        "peak_rss_bytes": 31031296,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 79592,
+            "ratio": 1.6468
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 49019,
+            "ratio": 5.3478
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 98592,
+            "ratio": 1.8929
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 380596,
+            "ratio": 2.2633
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 42835,
+            "ratio": 3.0599
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 23758,
+            "ratio": 5.517
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:07:39Z",
+      "campaign": "phase8",
+      "round": 1,
+      "name": "nibble_plane",
+      "pipeline": [
+        "nibble_plane"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +28.13%, val +51.12%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 904712,
+        "ratio": 2.4629,
+        "enc_mbs": 11.84,
+        "dec_mbs": 31.44,
+        "peak_rss_bytes": 31883264,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 128184,
+            "ratio": 1.0225
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 87033,
+            "ratio": 1.506
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 100080,
+            "ratio": 1.3097
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 35064,
+            "ratio": 7.4762
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 142460,
+            "ratio": 1.8401
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 76137,
+            "ratio": 1.7215
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 84051,
+            "ratio": 1.5594
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 56904,
+            "ratio": 2.3034
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 52758,
+            "ratio": 4.9688
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 75348,
+            "ratio": 3.4791
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 45027,
+            "ratio": 2.911
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 21666,
+            "ratio": 12.0993
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 632583,
+        "ratio": 2.6928,
+        "enc_mbs": 10.88,
+        "dec_mbs": 31.67,
+        "peak_rss_bytes": 31916032,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 68988,
+            "ratio": 1.8999
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 38091,
+            "ratio": 6.882
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 91628,
+            "ratio": 2.0367
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 367116,
+            "ratio": 2.3464
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 42039,
+            "ratio": 3.1179
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 24721,
+            "ratio": 5.3021
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:07:39Z",
+      "campaign": "phase8",
+      "round": 1,
+      "name": "utf8_plane",
+      "pipeline": [
+        "utf8_plane"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +13.91%, val +4.32%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 804317,
+        "ratio": 2.7703,
+        "enc_mbs": 15.53,
+        "dec_mbs": 70.65,
+        "peak_rss_bytes": 32063488,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 124083,
+            "ratio": 1.0563
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 86952,
+            "ratio": 1.5074
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 97542,
+            "ratio": 1.3437
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 26554,
+            "ratio": 9.8721
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 161621,
+            "ratio": 1.622
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 48135,
+            "ratio": 2.723
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 87738,
+            "ratio": 1.4939
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 35350,
+            "ratio": 3.7078
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 48658,
+            "ratio": 5.3875
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 44335,
+            "ratio": 5.9128
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 26662,
+            "ratio": 4.9161
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 16687,
+            "ratio": 15.7095
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 436681,
+        "ratio": 3.9008,
+        "enc_mbs": 36.4,
+        "dec_mbs": 287.85,
+        "peak_rss_bytes": 32063488,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 70622,
+            "ratio": 1.856
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 32700,
+            "ratio": 8.0166
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 56220,
+            "ratio": 3.3195
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 235385,
+            "ratio": 3.6596
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 25924,
+            "ratio": 5.056
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 15830,
+            "ratio": 8.28
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:07:39Z",
+      "campaign": "phase8",
+      "round": 1,
+      "name": "phrase_dict_128",
+      "pipeline": [
+        "phrase_dict_128"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "kept",
+      "reason": "dev -0.59%, val -1.64% (generalizes)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 701940,
+        "ratio": 3.1744,
+        "enc_mbs": 25.36,
+        "dec_mbs": 77.06,
+        "peak_rss_bytes": 32735232,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 122115,
+            "ratio": 1.0733
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 67704,
+            "ratio": 1.936
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 76891,
+            "ratio": 1.7046
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 24860,
+            "ratio": 10.5448
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 107147,
+            "ratio": 2.4466
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 47479,
+            "ratio": 2.7606
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 88000,
+            "ratio": 1.4895
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 35239,
+            "ratio": 3.7195
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 48658,
+            "ratio": 5.3875
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 43512,
+            "ratio": 6.0246
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 25837,
+            "ratio": 5.073
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 14498,
+            "ratio": 18.0814
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 411714,
+        "ratio": 4.1373,
+        "enc_mbs": 22.16,
+        "dec_mbs": 51.39,
+        "peak_rss_bytes": 32735232,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 52554,
+            "ratio": 2.494
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 31179,
+            "ratio": 8.4077
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 55471,
+            "ratio": 3.3643
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 231429,
+            "ratio": 3.7221
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 25274,
+            "ratio": 5.186
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 15807,
+            "ratio": 8.292
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:07:40Z",
+      "campaign": "phase8",
+      "round": 1,
+      "name": "phrase_dict_255",
+      "pipeline": [
+        "phrase_dict_255"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "kept",
+      "reason": "dev -0.41%, val -0.75% (generalizes)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 703214,
+        "ratio": 3.1686,
+        "enc_mbs": 25.34,
+        "dec_mbs": 78.83,
+        "peak_rss_bytes": 32882688,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 122115,
+            "ratio": 1.0733
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 67704,
+            "ratio": 1.936
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 76891,
+            "ratio": 1.7046
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 24860,
+            "ratio": 10.5448
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 107147,
+            "ratio": 2.4466
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 47556,
+            "ratio": 2.7562
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 88000,
+            "ratio": 1.4895
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 35611,
+            "ratio": 3.6807
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 48658,
+            "ratio": 5.3875
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 43993,
+            "ratio": 5.9588
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 26181,
+            "ratio": 5.0064
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 14498,
+            "ratio": 18.0814
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 415437,
+        "ratio": 4.1002,
+        "enc_mbs": 22.26,
+        "dec_mbs": 54.06,
+        "peak_rss_bytes": 32882688,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 52554,
+            "ratio": 2.494
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 31179,
+            "ratio": 8.4077
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 55909,
+            "ratio": 3.338
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 233742,
+            "ratio": 3.6853
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 25528,
+            "ratio": 5.1344
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 16525,
+            "ratio": 7.9317
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:07:40Z",
+      "campaign": "phase8",
+      "round": 1,
+      "name": "json_key_hoist",
+      "pipeline": [
+        "json_key_hoist"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "kept",
+      "reason": "dev -0.22%, val -0.04% (generalizes)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 704534,
+        "ratio": 3.1627,
+        "enc_mbs": 49.03,
+        "dec_mbs": 227.7,
+        "peak_rss_bytes": 32882688,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 122115,
+            "ratio": 1.0733
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 67277,
+            "ratio": 1.9482
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 76891,
+            "ratio": 1.7046
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 25671,
+            "ratio": 10.2117
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 107147,
+            "ratio": 2.4466
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 48135,
+            "ratio": 2.723
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 88000,
+            "ratio": 1.4895
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 35350,
+            "ratio": 3.7078
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 48658,
+            "ratio": 5.3875
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 44335,
+            "ratio": 5.9128
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 26662,
+            "ratio": 4.9161
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 14293,
+            "ratio": 18.3407
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 418435,
+        "ratio": 4.0709,
+        "enc_mbs": 64.99,
+        "dec_mbs": 222.72,
+        "peak_rss_bytes": 32882688,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 52554,
+            "ratio": 2.494
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 32700,
+            "ratio": 8.0166
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 56220,
+            "ratio": 3.3195
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 235422,
+            "ratio": 3.659
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 25924,
+            "ratio": 5.056
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 15615,
+            "ratio": 8.394
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:07:46Z",
+      "campaign": "phase8",
+      "round": 1,
+      "name": "bwt32k_mtf",
+      "pipeline": [
+        "bwt32k_mtf"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +10.91%, val +20.83%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 783138,
+        "ratio": 2.8453,
+        "enc_mbs": 0.72,
+        "dec_mbs": 7.66,
+        "peak_rss_bytes": 37158912,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 122666,
+            "ratio": 1.0685
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 72603,
+            "ratio": 1.8053
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83499,
+            "ratio": 1.5697
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 29675,
+            "ratio": 8.8338
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 136836,
+            "ratio": 1.9158
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 54836,
+            "ratio": 2.3903
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 81075,
+            "ratio": 1.6167
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 42531,
+            "ratio": 3.0818
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 38168,
+            "ratio": 6.8682
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 59863,
+            "ratio": 4.3791
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 34920,
+            "ratio": 3.7535
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 26466,
+            "ratio": 9.9049
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 505782,
+        "ratio": 3.3678,
+        "enc_mbs": 0.69,
+        "dec_mbs": 8.03,
+        "peak_rss_bytes": 37257216,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 61195,
+            "ratio": 2.1419
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 38542,
+            "ratio": 6.8015
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 69182,
+            "ratio": 2.6976
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 284397,
+            "ratio": 3.0289
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 32588,
+            "ratio": 4.0221
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 19878,
+            "ratio": 6.5938
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:07:51Z",
+      "campaign": "phase8",
+      "round": 2,
+      "name": "phrase_dict_255+bwt32k_mtf",
+      "pipeline": [
+        "phrase_dict_255",
+        "bwt32k_mtf"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_overfit",
+      "reason": "logs_jsonl overfit (dev -7.8%, val +5.7%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 759832,
+        "ratio": 2.9325,
+        "enc_mbs": 0.79,
+        "dec_mbs": 7.13,
+        "peak_rss_bytes": 38043648,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 122678,
+            "ratio": 1.0684
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 73292,
+            "ratio": 1.7884
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83500,
+            "ratio": 1.5697
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 24476,
+            "ratio": 10.7102
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 136847,
+            "ratio": 1.9156
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 52084,
+            "ratio": 2.5166
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 81079,
+            "ratio": 1.6166
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 41361,
+            "ratio": 3.169
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 38176,
+            "ratio": 6.8667
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 54036,
+            "ratio": 4.8513
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 31367,
+            "ratio": 4.1787
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 20936,
+            "ratio": 12.5212
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 473335,
+        "ratio": 3.5987,
+        "enc_mbs": 0.87,
+        "dec_mbs": 8.21,
+        "peak_rss_bytes": 39223296,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 61208,
+            "ratio": 2.1414
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 34560,
+            "ratio": 7.5852
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 65191,
+            "ratio": 2.8627
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 265087,
+            "ratio": 3.2495
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 28974,
+            "ratio": 4.5238
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18315,
+            "ratio": 7.1565
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:08:00Z",
+      "campaign": "phase8",
+      "round": 2,
+      "name": "utf8_plane+bwt32k_mtf",
+      "pipeline": [
+        "utf8_plane",
+        "bwt32k_mtf"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +24.14%, val +26.20%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 876581,
+        "ratio": 2.5419,
+        "enc_mbs": 0.45,
+        "dec_mbs": 4.9,
+        "peak_rss_bytes": 39567360,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 127859,
+            "ratio": 1.0251
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 95779,
+            "ratio": 1.3685
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 109534,
+            "ratio": 1.1966
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 29715,
+            "ratio": 8.8219
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 169506,
+            "ratio": 1.5465
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 54857,
+            "ratio": 2.3893
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 86566,
+            "ratio": 1.5141
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 42534,
+            "ratio": 3.0816
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 38176,
+            "ratio": 6.8667
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 59866,
+            "ratio": 4.3788
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 34937,
+            "ratio": 3.7517
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 27252,
+            "ratio": 9.6193
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 528265,
+        "ratio": 3.2245,
+        "enc_mbs": 0.55,
+        "dec_mbs": 6.86,
+        "peak_rss_bytes": 39567360,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 83679,
+            "ratio": 1.5664
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 38546,
+            "ratio": 6.8008
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 69191,
+            "ratio": 2.6972
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 284366,
+            "ratio": 3.0292
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 32603,
+            "ratio": 4.0202
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 19880,
+            "ratio": 6.5932
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:08:00Z",
+      "campaign": "phase8",
+      "round": 2,
+      "name": "utf8_plane+phrase_dict_255",
+      "pipeline": [
+        "utf8_plane",
+        "phrase_dict_255"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "kept",
+      "reason": "category specialist: logs_jsonl: dev -6.4%/val -4.6%; web_html: dev -1.8%/val -1.5%",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 801524,
+        "ratio": 2.78,
+        "enc_mbs": 10.4,
+        "dec_mbs": 33.17,
+        "peak_rss_bytes": 39567360,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 124083,
+            "ratio": 1.0563
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 87322,
+            "ratio": 1.501
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 97542,
+            "ratio": 1.3437
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 24863,
+            "ratio": 10.5435
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 161623,
+            "ratio": 1.6219
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 47557,
+            "ratio": 2.7561
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 87740,
+            "ratio": 1.4939
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 35612,
+            "ratio": 3.6806
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 48662,
+            "ratio": 5.387
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 43996,
+            "ratio": 5.9584
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 26182,
+            "ratio": 5.0062
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 16342,
+            "ratio": 16.0411
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 433747,
+        "ratio": 3.9272,
+        "enc_mbs": 15.69,
+        "dec_mbs": 38.88,
+        "peak_rss_bytes": 39567360,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 70836,
+            "ratio": 1.8504
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 31182,
+            "ratio": 8.4069
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 55913,
+            "ratio": 3.3377
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 233761,
+            "ratio": 3.685
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 25529,
+            "ratio": 5.1342
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 16526,
+            "ratio": 7.9313
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:08:01Z",
+      "campaign": "phase8",
+      "round": 2,
+      "name": "json_key_hoist+phrase_dict_128",
+      "pipeline": [
+        "json_key_hoist",
+        "phrase_dict_128"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "kept",
+      "reason": "dev -0.68%, val -1.57% (generalizes)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 701320,
+        "ratio": 3.1772,
+        "enc_mbs": 23.67,
+        "dec_mbs": 59.04,
+        "peak_rss_bytes": 39567360,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 122115,
+            "ratio": 1.0733
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 67705,
+            "ratio": 1.9359
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 76892,
+            "ratio": 1.7046
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 24412,
+            "ratio": 10.7383
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 107149,
+            "ratio": 2.4465
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 47480,
+            "ratio": 2.7606
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 88000,
+            "ratio": 1.4895
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 35240,
+            "ratio": 3.7194
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 48662,
+            "ratio": 5.387
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 43515,
+            "ratio": 6.0242
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 25838,
+            "ratio": 5.0728
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 14312,
+            "ratio": 18.3164
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 412016,
+        "ratio": 4.1343,
+        "enc_mbs": 19.78,
+        "dec_mbs": 41.48,
+        "peak_rss_bytes": 39567360,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 52555,
+            "ratio": 2.494
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 31182,
+            "ratio": 8.4069
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 55474,
+            "ratio": 3.3641
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 231471,
+            "ratio": 3.7215
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 25274,
+            "ratio": 5.186
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 16060,
+            "ratio": 8.1614
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:08:08Z",
+      "campaign": "phase8",
+      "round": 2,
+      "name": "json_key_hoist+bwt32k_mtf",
+      "pipeline": [
+        "json_key_hoist",
+        "bwt32k_mtf"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +9.92%, val +20.48%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 776136,
+        "ratio": 2.8709,
+        "enc_mbs": 0.64,
+        "dec_mbs": 6.73,
+        "peak_rss_bytes": 39976960,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 122678,
+            "ratio": 1.0684
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 72607,
+            "ratio": 1.8052
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 83500,
+            "ratio": 1.5697
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 28002,
+            "ratio": 9.3616
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 136847,
+            "ratio": 1.9156
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 54857,
+            "ratio": 2.3893
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 81079,
+            "ratio": 1.6166
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 42534,
+            "ratio": 3.0816
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 38176,
+            "ratio": 6.8667
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 59866,
+            "ratio": 4.3788
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 34937,
+            "ratio": 3.7517
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 21053,
+            "ratio": 12.4516
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 504309,
+        "ratio": 3.3777,
+        "enc_mbs": 0.53,
+        "dec_mbs": 6.58,
+        "peak_rss_bytes": 40206336,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 61208,
+            "ratio": 2.1414
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 38546,
+            "ratio": 6.8008
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 69191,
+            "ratio": 2.6972
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 284454,
+            "ratio": 3.0283
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 32603,
+            "ratio": 4.0202
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 18307,
+            "ratio": 7.1597
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:08:08Z",
+      "campaign": "phase8",
+      "round": 2,
+      "name": "delta_1+byte_plane_4",
+      "pipeline": [
+        "delta_1",
+        "byte_plane_4"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +68.39%, val +124.64%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 1189054,
+        "ratio": 1.8739,
+        "enc_mbs": 17.9,
+        "dec_mbs": 24.46,
+        "peak_rss_bytes": 40206336,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 131123,
+            "ratio": 0.9996
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 101613,
+            "ratio": 1.2899
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 120457,
+            "ratio": 1.0881
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 55014,
+            "ratio": 4.765
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 188709,
+            "ratio": 1.3891
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 104269,
+            "ratio": 1.2571
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 79044,
+            "ratio": 1.6582
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 85710,
+            "ratio": 1.5292
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 88637,
+            "ratio": 2.9575
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 132666,
+            "ratio": 1.976
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 72651,
+            "ratio": 1.8041
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 29161,
+            "ratio": 8.9895
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 940307,
+        "ratio": 1.8115,
+        "enc_mbs": 18.29,
+        "dec_mbs": 23.73,
+        "peak_rss_bytes": 40222720,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 88263,
+            "ratio": 1.485
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 64571,
+            "ratio": 4.0598
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 133353,
+            "ratio": 1.3995
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 547961,
+            "ratio": 1.572
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 65395,
+            "ratio": 2.0043
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 40764,
+            "ratio": 3.2154
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:08:09Z",
+      "campaign": "phase8",
+      "round": 2,
+      "name": "delta_2+byte_plane_2",
+      "pipeline": [
+        "delta_2",
+        "byte_plane_2"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +36.57%, val +79.42%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 964354,
+        "ratio": 2.3106,
+        "enc_mbs": 19.03,
+        "dec_mbs": 23.76,
+        "peak_rss_bytes": 40222720,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 77934,
+            "ratio": 1.6818
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 95715,
+            "ratio": 1.3694
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 111139,
+            "ratio": 1.1794
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 39974,
+            "ratio": 6.5579
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 155650,
+            "ratio": 1.6842
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 91242,
+            "ratio": 1.4365
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 82461,
+            "ratio": 1.5895
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 69918,
+            "ratio": 1.8747
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 63158,
+            "ratio": 4.1506
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 97618,
+            "ratio": 2.6854
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 56511,
+            "ratio": 2.3194
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 23034,
+            "ratio": 11.3807
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 751023,
+        "ratio": 2.2681,
+        "enc_mbs": 20.74,
+        "dec_mbs": 24.28,
+        "peak_rss_bytes": 40222720,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 78944,
+            "ratio": 1.6603
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 49639,
+            "ratio": 5.281
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 112295,
+            "ratio": 1.6619
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 429945,
+            "ratio": 2.0035
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 50503,
+            "ratio": 2.5953
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 29697,
+            "ratio": 4.4136
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:08:09Z",
+      "campaign": "phase8",
+      "round": 2,
+      "name": "byte_plane_4+delta_1",
+      "pipeline": [
+        "byte_plane_4",
+        "delta_1"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +58.66%, val +132.98%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 1120350,
+        "ratio": 1.9889,
+        "enc_mbs": 18.5,
+        "dec_mbs": 23.93,
+        "peak_rss_bytes": 40222720,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 76099,
+            "ratio": 1.7224
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 104019,
+            "ratio": 1.2601
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 121840,
+            "ratio": 1.0758
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 50397,
+            "ratio": 5.2016
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 152441,
+            "ratio": 1.7196
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 108012,
+            "ratio": 1.2135
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 91624,
+            "ratio": 1.4305
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 89314,
+            "ratio": 1.4675
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 68236,
+            "ratio": 3.8417
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 149249,
+            "ratio": 1.7564
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 79097,
+            "ratio": 1.6571
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 30022,
+            "ratio": 8.7317
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 975205,
+        "ratio": 1.7467,
+        "enc_mbs": 19.2,
+        "dec_mbs": 23.46,
+        "peak_rss_bytes": 40222720,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 88909,
+            "ratio": 1.4742
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 62354,
+            "ratio": 4.2041
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 143734,
+            "ratio": 1.2984
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 569857,
+            "ratio": 1.5116
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 68630,
+            "ratio": 1.9098
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 41721,
+            "ratio": 3.1416
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:08:09Z",
+      "campaign": "phase8",
+      "round": 2,
+      "name": "byte_plane_8+delta_1",
+      "pipeline": [
+        "byte_plane_8",
+        "delta_1"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +73.49%, val +168.95%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 1225002,
+        "ratio": 1.819,
+        "enc_mbs": 18.43,
+        "dec_mbs": 23.88,
+        "peak_rss_bytes": 40222720,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 83174,
+            "ratio": 1.5759
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 109882,
+            "ratio": 1.1928
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 126858,
+            "ratio": 1.0332
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 68471,
+            "ratio": 3.8285
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 126656,
+            "ratio": 2.0697
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 111190,
+            "ratio": 1.1788
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 101030,
+            "ratio": 1.2974
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 101610,
+            "ratio": 1.29
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 71920,
+            "ratio": 3.6449
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 188746,
+            "ratio": 1.3889
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 96996,
+            "ratio": 1.3513
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 38469,
+            "ratio": 6.8144
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 1125773,
+        "ratio": 1.5131,
+        "enc_mbs": 18.98,
+        "dec_mbs": 23.89,
+        "peak_rss_bytes": 40222720,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 94761,
+            "ratio": 1.3832
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 78453,
+            "ratio": 3.3414
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 158682,
+            "ratio": 1.1761
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 654962,
+            "ratio": 1.3152
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 83948,
+            "ratio": 1.5613
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 54967,
+            "ratio": 2.3846
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:08:10Z",
+      "campaign": "phase8",
+      "round": 2,
+      "name": "xor_4+byte_plane_4",
+      "pipeline": [
+        "xor_4",
+        "byte_plane_4"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +57.06%, val +120.34%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 1109023,
+        "ratio": 2.0092,
+        "enc_mbs": 21.71,
+        "dec_mbs": 22.56,
+        "peak_rss_bytes": 40222720,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 81901,
+            "ratio": 1.6004
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 103710,
+            "ratio": 1.2638
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 121479,
+            "ratio": 1.079
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 50096,
+            "ratio": 5.2328
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 158450,
+            "ratio": 1.6544
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 102032,
+            "ratio": 1.2846
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 95641,
+            "ratio": 1.3705
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 83383,
+            "ratio": 1.5719
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 67974,
+            "ratio": 3.8565
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 141011,
+            "ratio": 1.859
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 73971,
+            "ratio": 1.7719
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 29375,
+            "ratio": 8.9241
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 922298,
+        "ratio": 1.8469,
+        "enc_mbs": 23.9,
+        "dec_mbs": 23.21,
+        "peak_rss_bytes": 40222720,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 88663,
+            "ratio": 1.4783
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 61870,
+            "ratio": 4.237
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 134711,
+            "ratio": 1.3854
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 531909,
+            "ratio": 1.6195
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 64704,
+            "ratio": 2.0257
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 40441,
+            "ratio": 3.2411
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:08:10Z",
+      "campaign": "phase8",
+      "round": 2,
+      "name": "delta_4+byte_plane_4",
+      "pipeline": [
+        "delta_4",
+        "byte_plane_4"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +58.67%, val +132.99%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 1120388,
+        "ratio": 1.9888,
+        "enc_mbs": 17.82,
+        "dec_mbs": 23.54,
+        "peak_rss_bytes": 40304640,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 76098,
+            "ratio": 1.7224
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 104019,
+            "ratio": 1.2601
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 121840,
+            "ratio": 1.0758
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 50402,
+            "ratio": 5.2011
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 152432,
+            "ratio": 1.7197
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 108013,
+            "ratio": 1.2135
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 91626,
+            "ratio": 1.4305
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 89319,
+            "ratio": 1.4675
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 68251,
+            "ratio": 3.8409
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 149258,
+            "ratio": 1.7563
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 79104,
+            "ratio": 1.657
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 30026,
+            "ratio": 8.7306
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 975257,
+        "ratio": 1.7466,
+        "enc_mbs": 18.03,
+        "dec_mbs": 23.7,
+        "peak_rss_bytes": 40321024,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 88908,
+            "ratio": 1.4742
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 62358,
+            "ratio": 4.2039
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 143742,
+            "ratio": 1.2983
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 569893,
+            "ratio": 1.5115
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 68635,
+            "ratio": 1.9097
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 41721,
+            "ratio": 3.1416
+          }
+        }
+      }
+    },
+    {
+      "ts_utc": "2026-12-20T21:08:19Z",
+      "campaign": "phase8",
+      "round": 2,
+      "name": "delta_1+bwt32k_mtf",
+      "pipeline": [
+        "delta_1",
+        "bwt32k_mtf"
+      ],
+      "backend": "zlib:6_proxy",
+      "status": "rejected_dominated",
+      "reason": "no aggregate or category win (dev +33.24%, val +46.50%)",
+      "dev": {
+        "raw_bytes": 2228224,
+        "out_bytes": 940820,
+        "ratio": 2.3684,
+        "enc_mbs": 0.42,
+        "dec_mbs": 4.57,
+        "peak_rss_bytes": 41091072,
+        "byte_exact": true,
+        "by_category": {
+          "audio_pcm": {
+            "raw_bytes": 131072,
+            "out_bytes": 120981,
+            "ratio": 1.0834
+          },
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 87992,
+            "ratio": 1.4896
+          },
+          "general": {
+            "raw_bytes": 131072,
+            "out_bytes": 103119,
+            "ratio": 1.2711
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 34886,
+            "ratio": 7.5143
+          },
+          "numeric_arrays": {
+            "raw_bytes": 262144,
+            "out_bytes": 200048,
+            "ratio": 1.3104
+          },
+          "prose": {
+            "raw_bytes": 131072,
+            "out_bytes": 63987,
+            "ratio": 2.0484
+          },
+          "raster_raw": {
+            "raw_bytes": 131072,
+            "out_bytes": 83535,
+            "ratio": 1.5691
+          },
+          "source_code": {
+            "raw_bytes": 131072,
+            "out_bytes": 51406,
+            "ratio": 2.5497
+          },
+          "tables_csv_tsv": {
+            "raw_bytes": 262144,
+            "out_bytes": 49943,
+            "ratio": 5.2489
+          },
+          "web_css_js_min": {
+            "raw_bytes": 262144,
+            "out_bytes": 71157,
+            "ratio": 3.684
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 41500,
+            "ratio": 3.1584
+          },
+          "web_json": {
+            "raw_bytes": 262144,
+            "out_bytes": 32266,
+            "ratio": 8.1245
+          }
+        }
+      },
+      "val": {
+        "raw_bytes": 1703392,
+        "out_bytes": 613236,
+        "ratio": 2.7777,
+        "enc_mbs": 0.55,
+        "dec_mbs": 5.51,
+        "peak_rss_bytes": 41091072,
+        "byte_exact": true,
+        "by_category": {
+          "bin_exec": {
+            "raw_bytes": 131072,
+            "out_bytes": 75766,
+            "ratio": 1.73
+          },
+          "logs_jsonl": {
+            "raw_bytes": 262144,
+            "out_bytes": 44812,
+            "ratio": 5.8499
+          },
+          "source_code": {
+            "raw_bytes": 186622,
+            "out_bytes": 82410,
+            "ratio": 2.2646
+          },
+          "web_css_js_min": {
+            "raw_bytes": 861410,
+            "out_bytes": 346691,
+            "ratio": 2.4847
+          },
+          "web_html": {
+            "raw_bytes": 131072,
+            "out_bytes": 38873,
+            "ratio": 3.3718
+          },
+          "web_json": {
+            "raw_bytes": 131072,
+            "out_bytes": 24684,
+            "ratio": 5.31
+          }
+        }
+      }
+    }
+  ]
+}

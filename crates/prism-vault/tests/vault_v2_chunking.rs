@@ -105,6 +105,9 @@ fn one_byte_edit_in_10mib_file_only_packs_changed_chunk() {
         st.pack_bytes
             + st.manifest_bytes
             + st.index_bytes
+            + st.sim_index_bytes
+            + st.stat_cache_bytes
+            + st.wal_bytes
             + st.pins_bytes
             + fs::metadata(vdir.join("HEAD")).unwrap().len()
     );
