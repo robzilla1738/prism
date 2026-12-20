@@ -1,11 +1,11 @@
-# Prism Technical Whitepaper (Draft — Post-Phase 8 `phase8-checkpoint`)
+# Prism Technical Whitepaper (Draft — Post-Phase 9 `phase9-checkpoint`)
 
-**Version:** `phase8-checkpoint` (`b1837e7`, Breakthrough Level 1 — Competitive)  
+**Version:** `phase9-checkpoint` (`8928447`, Breakthrough Level 1 — Competitive)  
 **License:** Apache-2.0 · **Core Workspace:** Pure Rust, zero external crates
 
 ## Abstract
 
-Prism is an open-source lossless compression engine and content-addressed storage workspace investigating whether a single zero-hint, self-contained format (`PZS\x07`) can combine domain-aware reversible transforms with modern LZ/tANS/BWT-rANS coding and fast parallel decoding. Evaluated after freeze on **sealed `holdout-v3` (`207` unseen real files, `2.547 GiB`, `21` categories, `0` failures, `b1837e7`)** and cross-architecture GitHub CI (`50684747489`: AMD EPYC 9V74, ARM Neoverse-N2; plus `f188785` Intel Xeon Platinum 8573C), Prism achieves bit-exact cross-architecture determinism (`310/310` pairs), **`-8.81%` bytes and faster aggregate encode (`592.71 > 589.32 MB/s`) vs `zstd-3` with `16/207` unseen strict joint wins** (up from `0/124` on `holdout-v2`, incl. `10/10` unseen HF `safetensors` at `-13.61%` / `6` joint), **`-9.82%` / `3.58×` enc / `+17.3%` dec vs `lzfse-1`**, **`-4.62%` (`-3.04%` ex-`audio_pcm`) `v7:l10` vs `brotli-11`**, `6.56 GB/s` 8-thread decode on `silesia.raw` (`3.40×` vs `zstd-3 -T8`), and `prism-vault` **`-11.2%` total physical bytes vs `.git/`** (ALL metadata charged). **Equally important, Prism has not yet achieved general-purpose superiority (Level 2):** `v7:auto` won `16/207` strict joint wins (far below `>= 90%`) and regressed severely on `fastapi_src.tar` (`+1.72 MB`), `scipy_test_44k_i32_le.wav` (`+346.1%`), and `jxl_grayscale_patches_on_splines.pfm` (`+298.1%`), while `v7:l8` (`+0.26%`) and `v7:ultra` (`+0.05%`) still depend on `audio_pcm` against `brotli-11` (and `v7:ultra` exhibits an `L9` vs `L10` regression on `tailwind_2219.min.css` and `ne_10m_time_zones.geojson`).
+Prism is an open-source lossless compression engine and content-addressed storage workspace investigating whether a single zero-hint, self-contained format (`PZS\x07`) can combine domain-aware reversible transforms with modern LZ/tANS/BWT-rANS coding and fast parallel decoding. Evaluated after freeze on **sealed `holdout-v4` (`227` unseen real files, `4.187 GiB`, `22` categories, `2,267/2,267` `0` failures, `8928447`)** and cross-architecture GitHub CI (`50691468399`: Intel Xeon 8573C, Intel Xeon 6975P-C, ARM Neoverse-N2; plus AMD EPYC 9V74 from `f188785`/`b1837e7`), Prism achieves bit-exact cross-architecture determinism (`310/310` pairs) and beats `zstd-3` on **all three aggregate axes**: **`-12.30%` bytes (eq `-4.92%`), `+42.0%` faster encode (`1,042.45 > 733.97 MB/s`), and `+16.1%` faster decode (`2,029.34 > 1,748.50 MB/s`)**, including **`9/10` unseen HF `safetensors` strict joint wins (`-14.03%`, `-351.1 MB`)**. Against `lzfse-1` it wins all three axes (`-13.33%`, `5.63×` enc, `1.64×` dec, `47/227` joint); `prism-vault` (`PVM3+WAL` + optional `PVAE` RFC 8439 AEAD at `+0.047%`) shrinks a 15-commit repo **`-16.5%` below total `.git/`** (`14.24 ms` in-process full-walk, `7.67–9.12 ms` warm `VaultSession`). **Equally important, Prism has not yet achieved unconditional general-purpose superiority (Level 2):** excluding `ml_tensors` (`217` files), `v7:auto` trails `zstd-3` on speed (`668.79 < 818.52` enc, `2,347.29 < 2,728.04` dec, `3/217` j, `p50 = +0.26%`), `difft_x64_archive.tar.gz` regresses `+670 KB (+7.07%)`, `hf_qwen25_05b` hits `7.89 GiB` RSS, and dense `v7:ultra` flips to `+0.30%` ex-`audio_pcm` at `190.3` vs `456.5 MB/s` dec.
 
 ## 1. Original Contributions vs Established Techniques
 
@@ -28,33 +28,27 @@ Every compressor output must satisfy exact invertibility $D(E(x)) = x$ with zero
 - Strict separation of **dev/regression**, **reclassified validation** (`holdout-v1`, `holdout-v2`), and **strictly sealed future holdout** (`holdout-v3`).
 - Full raw recalculation via [`lab/realworld/v7_bench/audit_frontier.py`](../lab/realworld/v7_bench/audit_frontier.py) → [`frontier_baseline.md`](../lab/realworld/v7_bench/evidence/phase8/frontier_baseline.md), including byte-weighted, equal-weight category, excl-largest, excl-each-category ablations, tail percentiles (p10/p50/p90/worst), and worst-10 regressions.
 
-## 4. Verified Results (Sealed `holdout-v3`, `b1837e7`, & Cross-Arch CI)
+## 4. Verified Results (Sealed `holdout-v4`, `8928447`, & Cross-Arch CI)
 
-See [`docs/BENCHMARKS.md`](BENCHMARKS.md), [`holdout_v3/scorecard.md`](../lab/realworld/v7_bench/evidence/phase8/holdout_v3/scorecard.md), and [`phase8/cross_arch/README.md`](../lab/realworld/v7_bench/evidence/phase8/cross_arch/README.md):
+See [`docs/BENCHMARKS.md`](BENCHMARKS.md), [`holdout_v4/scorecard.md`](../lab/realworld/v7_bench/evidence/phase9/holdout_v4/scorecard.md), and [`phase9/cross_arch/README.md`](../lab/realworld/v7_bench/evidence/phase9/cross_arch/README.md):
 
 | Evaluation | Comparison | Byte-Wtd Δ% | Eq-Cat Δ% | Excl. `audio_pcm` | Strict Joint |
 | --- | --- | ---: | ---: | ---: | ---: |
-| **Sealed `holdout-v3` (207, `2.547 GiB`, `0` fail)** | `v7:auto` vs `zstd:3` | **`-8.81%`** | **`-7.55%`** | `-8.78%` | **`16/207`** (`10` ex-ml, `10` ex-audio) |
-| **Sealed `holdout-v3` (207, `2.547 GiB`, `0` fail)** | `v7:auto` vs `lzfse:1` | **`-9.82%`** | **`-9.82%`** | — | **`37/207`** (`3.58×` enc, `+17.3%` dec) |
-| **Sealed `holdout-v3` (165 `<= 8 MiB`)** | `v7:l10` vs `br:11` | **`-4.62%`** | **`-5.88%`** | **`-3.04%`** | `18/165` (`10/151` ex-audio) |
-| **Sealed `holdout-v3` (165 `<= 8 MiB`)** | `v7:ultra` vs `br:11` | **`-1.68%`** | **`-4.30%`** | **`+0.05%`** | `18/165` (`-5.79%` ex-`geojson_gis`) |
-| **Sealed `holdout-v3` (165 `<= 8 MiB`)** | `v7:l8` vs `br:11` | `-1.48%` | `-0.42%` | **`+0.26%`** | `17/165` (`780.9 > 597.2` dec) |
-| **Sealed `holdout-v3` (165 `<= 8 MiB`)** | `v7:ultra` vs `zstd:22` | **`-6.62%`** | `-10.01%` | — | `0/165` (`115/165` sm) |
-| Cross-arch CI `holdout-v1` (40, `b1837e7`) | `v7:ultra` vs `br:11` | **`-4.25%`** | `-2.01%` | — | `1/40` (`16/40` s+e, `3.09–3.43×` enc) |
+| **Sealed `holdout-v4` (227, `4.187 GiB`, `0` fail)** | `v7:auto` vs `zstd:3` | **`-12.30%`** | **`-4.92%`** | `-12.30%` | **`12/227`** (`9` ml, `3` ex-ml) |
+| **Sealed `holdout-v4` (227, `4.187 GiB`, `0` fail)** | `v7:auto` vs `lzfse:1` | **`-13.33%`** | **`-7.65%`** | — | **`47/227`** (`5.63×` enc, `1.64×` dec) |
+| **Sealed `holdout-v4` (194 `<= 8 MiB`, `#320`)** | `v7:l8` vs `br:11` | `+1.92%` | `+4.82%` | `+2.97%` | `12/194` (**`669.5 > 456.5` dec**) |
+| **Sealed `holdout-v4` (194 `<= 8 MiB`)** | `v7:ultra` vs `br:11` | **`-0.53%`** | `+0.06%` | **`+0.30%`** | `12/194` (`8/177` ex-audio) |
+| **Sealed `holdout-v4` (194 `<= 8 MiB`)** | `v7:l10` vs `br:11` | **`-0.65%`** | **`-0.52%`** | `+0.17%` | `11/194` (`7/177` ex-audio) |
+| **Sealed `holdout-v4` (194 `<= 8 MiB`)** | `v7:ultra` vs `zstd:22` | **`-5.34%`** | `-6.79%` | — | `0/194` (`107/194` sm) |
+| Cross-arch CI `holdout-v1` (40, `8928447`) | `v7:ultra` vs `br:11` | **`-4.39%`** | — | — | `1/40` (`18/40` s+e, `3.80–3.96×` enc) |
 
-*(Prior Phase 7 `holdout-v2` figures remain archived under [`evidence/phase7/holdout_v2/scorecard.md`](../lab/realworld/v7_bench/evidence/phase7/holdout_v2/scorecard.md) and [`frontier_baseline.md`](../lab/realworld/v7_bench/evidence/phase8/frontier_baseline.md).)*
+*(Prior Phase 8 `holdout-v3` and Phase 7 `holdout-v2` archives remain under [`evidence/phase8/holdout_v3/scorecard.md`](../lab/realworld/v7_bench/evidence/phase8/holdout_v3/scorecard.md) and [`evidence/phase7/holdout_v2/scorecard.md`](../lab/realworld/v7_bench/evidence/phase7/holdout_v2/scorecard.md).)*
 
-## 5. Negative Results, Failures & Open Questions (Phase 9)
+## 5. Negative Results, Failures & Open Questions (Phase 10)
 
 All failures remain publicly archived in [`docs/FAILED-EXPERIMENTS.md`](FAILED-EXPERIMENTS.md) and [`docs/KNOWN-LIMITATIONS.md`](KNOWN-LIMITATIONS.md):
-- Historical bugs: `owid_co2_data.csv` `EqMask` crash on `bcc4d33` (fixed `effd225`), `usgs_eq_2025_01.csv` streaming `records.rs` `CopyPrev` crash caught by CI `50675057800` (fixed `f188785`).
-- Sealed `holdout-v3` regressions: `scipy_test_44k_i32_le.wav` (`+346.1%`), `jxl_grayscale_patches_on_splines.pfm` (`+298.1%`), `fastapi_src.tar` (`+1.72 MB`, `+11.34%`), `tiktoken_bg.wasm` (`+8.79%`), and `L9` vs `L10` gaps on `tailwind_2219.min.css` (`+36.3%` vs `-4.5%`) and `ne_10m_time_zones.geojson` (`+42.6%` vs `+1.5%`).
-- Key open questions for Phase 9 (on freshly sealed `holdout-v4`):
-  1. Why do `fastapi_src.tar`, `i32` WAV, `pfm`, and `wasm` regress, and how cheaply can guardrails eliminate worst-tail losses?
-  2. Can aligning `L9` (`v7:ultra`) with `L10` (`v7:l10`) plus fixing tiny-file `source_code` framing erase `audio_pcm` dependence vs `brotli-11`?
-  3. Can single-pass L1-hot coding + faster table transforms lift strict joint wins vs `zstd-3` broadly beyond `16/207`?
-  4. Can k-way parallel sub-block BWT LF-walking push `v7:ultra` ST decode from `233.7` to `450+ MB/s` and cover files `> 8 MiB`?
-  5. Can `prism-vault` cut cold-CLI 1-file commit latency from `32.7 ms` to `< 15 ms` / `< 2 ms`, and can independent third-party researchers replicate on unrelated hardware (`Level 3`)?
+- Historical bugs: `owid_co2_data.csv` `EqMask` crash (`effd225`), `usgs_eq_2025_01.csv` `CopyPrev` crash (`f188785`), `router.rs` `opts.level >= 9` leak into `v7:l7`/`v7:l8` (`#320`).
+- Sealed `holdout-v4` targets (`holdout-v5` required before evaluating Phase 10): `difft_x64_archive.tar.gz` (`+670 KB`, `+7.07%` raw bailout), `hf_qwen25_05b` peak RSS (`7.89 GiB`), `excl. ml_tensors` fast speed (`668.8 / 2,347.3` vs `z3 818.5 / 2,728.0`), dense `excl. audio_pcm` (`+0.30%` @ `190.3` vs `456.5 MB/s`), `skimg_astronaut_GRAY_hog_*.npy` (`+347 KB` dense), `sakila_master.db` (`+130.5 KB`), `pillow_16_bit_binary.pgm` (`+167.4%`), and `oiio_g08*.bmp` (`+52.6%–106.8%`).
 
 ## 6. Reproduction
 

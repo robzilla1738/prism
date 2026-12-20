@@ -1,29 +1,22 @@
 # Known Limitations
 
-Honest inventory of current Prism gaps as of `b1837e7` (`phase8-checkpoint` + sealed `holdout-v3`). Every item links to measured evidence rather than speculation.
+Honest inventory of current Prism gaps as of `8928447` (`phase9-checkpoint` + sealed `holdout-v4`). Every item links to measured evidence rather than speculation.
 
-## 1. General-Purpose Speed & Regressions vs `zstd-3` (Primary Barrier to Level 2)
+## 1. General-Purpose Speed, Peak RSS & Regressions vs `zstd-3` (Primary Barrier to Level 2)
 
-- **Sealed `holdout-v3` (`b1837e7`, `207` files, `2.547 GiB`, `0` fail, [`scorecard.md`](../lab/realworld/v7_bench/evidence/phase8/holdout_v3/scorecard.md)):** `v7:auto` beat `zstd:3` in aggregate bytes (`-8.81%`, `1,474.56` vs `1,617.07 MB`), aggregate encode (`592.71 > 589.32 MB/s`), and jumped from `0/124` (`holdout-v2`) to **`16/207` strict joint wins** (`79/207` smaller). **Still far below the `>= 90%` Level 2 target**, and excluding `ml_tensors` (`197` files) drops encode to `491.3` vs `566.7 MB/s` (`-1.70%` bytes, `10` j).
-- **Strongest `holdout-v3` `%` regressions (`v7:auto` vs `zstd:3`):**
-  - `scipy_test_44k_i32_le.wav`: **`+346.1%`** (`11,912` vs `2,670 B`; **`+359.4%`** vs `br:11` `2,593 B`)
-  - `jxl_grayscale_patches_on_splines.pfm`: **`+298.1%`** (`88,226` vs `22,164 B`)
-  - `pq_alp_extended.zstd.parquet`: `+78.9%` (`+94.6 KB`)
-  - `scipy_test_44k_i32_be.wav`: `+67.7%`, `imgrs_black_white.tga`: `+46.4%`, `elastic_auth.log`: `+39.7%`, `imgrs_cbw8.tga`: `+35.7%`
-- **Strongest `holdout-v3` byte regressions (`v7:auto` vs `zstd:3`):**
-  - `fastapi_src.tar`: **`+1,720,745 B` (`+11.34%`)** (#1 byte regression across `2.547 GiB`)
-  - `typst_x86_64`: `+656 KB` (`+2.80%`), `nushell_x86_64_archive.tar.gz`: `+392 KB` (`+0.34%`), `quickdraw_house.npy`: `+237 KB` (`+0.63%`), `tiktoken_bg.wasm`: `+192 KB` (`+8.79%`), `nga_ianFlooding.gpkg`: `+131 KB`, `duckdb_mvp.wasm`: `+122 KB`
-- **Cross-arch CI `holdout-v1` (`b1837e7`, [`phase8/cross_arch/README.md`](../lab/realworld/v7_bench/evidence/phase8/cross_arch/README.md)):** `v7:auto` ST scored `0/40` joint vs `zstd:3` (`21–24/40` smaller; `-T4` gave `2/40` s+e on 24.04/ARM).
-- **Specific fast-mode bottlenecks (`holdout-v3`):** `tables_csv_tsv` (`165/570` vs `650/2,193 MB/s`), `financial_ts` (`65/419` vs `434/1,403 MB/s`), `source_code` (`316/1,047` vs `536/1,562 MB/s`), `multilingual_utf8` (`286/1,102` vs `626/1,736 MB/s`), incompressible CSPRNG `4 MiB` decode (`44.7` vs `71.1 GB/s`, though encode is `22.8` vs `8.2 GB/s`).
+- **Sealed `holdout-v4` (`8928447`, `227` files, `4.187 GiB`, `2,267/2,267` `0` fail, [`scorecard.md`](../lab/realworld/v7_bench/evidence/phase9/holdout_v4/scorecard.md)):** `v7:auto` beat `zstd:3` on **all 3 aggregate axes** (`-12.30%`, `1,042.45 > 733.97 MB/s` enc, `2,029.34 > 1,748.50 MB/s` dec), **but** excluding `ml_tensors` (`217` files), `v7:auto` trails `zstd:3` on both encode (`668.79 < 818.52 MB/s`) and decode (`2,347.29 < 2,728.04 MB/s`), with `3/217` strict joint wins (`12/227` overall) and median per-file size delta **`+0.26%`**. *(Note: `load_after` spiked `{ 6.57 } → { 28.01 }` near end of run; raw timings preserved.)*
+- **Strongest `holdout-v4` byte regressions (`v7:auto` vs `zstd:3`):** `incompressible/difft_x64_archive.tar.gz` **`+670,208 B` (`+7.07%` — raw bailout skipped a partially compressible `tar.gz`)**, `zellij_x64_archive.tar.gz` `+184 KB`, `skimg_astronaut_GRAY_hog_L2-Hys.npy` `+153 KB` (`+7.72%`), `skimg_astronaut_GRAY_hog_L1.npy` `+71 KB` (`+3.44%`), `canvaskit_040.wasm` `+26 KB`.
+- **Strongest `holdout-v4` `%` regressions:** `pillow_16_bit_binary.pgm` **`+167.43%` (`+437 B`)**, `oiio_g08.bmp` `+106.83%`, `oiio_g08p256.bmp` `+106.36%`, `oiio_g08offs.bmp` `+68.39%`, `oiio_g08os2.bmp` `+52.57%`, `oiio_g01p1.bmp` `+51.72%`, `oiio_g04rle.bmp` `+37.50%`, `fpq_empty.parquet` `+21.15%`.
+- **Peak RSS on large ML tensors:** `fast_gt4m` hit **`8.472 GB` (`7.89 GiB` on `988 MB` `hf_qwen25_05b.safetensors` — ~8.6× raw)**; Phase 10 should target `<= 2–3×` raw.
+- **Cross-arch CI `holdout-v1` (`8928447`, [`phase9/cross_arch/README.md`](../lab/realworld/v7_bench/evidence/phase9/cross_arch/README.md)):** `v7:auto` ST scored `0/40` joint vs `zstd:3` (`21–27/40` smaller; `-T4` gave **`1/40` j on ARM64**).
+- **Fast category gaps (`holdout-v4`):** `tables_csv_tsv` (`626/2,356` vs `1,259/3,782 MB/s`), `logs_jsonl` (`+4.90%`, `301/492` vs `695/1,663`), `source_code` (`+4.00%`, `296/596` vs `514/1,334`), `bin_wasm` (`+0.45%`, `1/7` sm), `numeric_arrays` (`+5.52%`, `0/4` sm).
 
-## 2. Ultra-Mode Category Dependence, `L9` vs `L10` Anomaly & `> 8 MiB` Coverage
+## 2. Ultra-Mode Category Dependence, Decode Speed & `> 8 MiB` Coverage
 
-- **Sealed `holdout-v3` (`165` files `<= 8 MiB`):** `v7:l10` beat `br:11` by **`-4.62%`** (`-3.04%` ex-`audio_pcm`, `61/165` sm, `18` j), while **`v7:l8` flips to `+0.26%` (`eq +1.66%`)** and **`v7:ultra` moves to `+0.05%` (`eq -2.45%`)** excluding `audio_pcm` (`151` files).
-- **Categories where `v7:ultra` (`<= 8 MiB`) lost on size to `br:11`:** `geojson_gis` **`+13.73%`** (excl. `geojson_gis`, `v7:ultra` drops to **`-5.79%`** @ `397.4 MB/s` dec), `source_code` **`+8.21%`**, `web_css_js_min` **`+7.98%`**, `databases` `+4.24%`, `archives_tar` `+3.12%`, `bin_wasm` `+2.28%`.
-- **Specific `L9` (`v7:ultra`) vs `L10` (`v7:l10`) gaps:** `tailwind_2219.min.css` is `99,250 B` (**`+36.3%`** vs `br:11`) at `v7:ultra` vs **`69,521 B` (`-4.5%` smaller than `br:11`!)** at `v7:l10`; `ne_10m_time_zones.geojson` is `937,036 B` (**`+42.6%`**) at `v7:ultra` vs `666,950 B` (`+1.5%`) at `v7:l10`.
-- **Ultra ST decode & `> 8 MiB` coverage:** `v7:ultra` ST decode (`233.7 MB/s` on `holdout-v3`; `166.5–170.6 MB/s` on `holdout-v1`) trails `br:11` (`597.2` / `404.5–420.4 MB/s`) and `zstd:22` (`1,881.6` / `1,156.2–1,293.0 MB/s`). `42` `holdout-v3` files `> 8 MiB` (`2.603 GB`, incl. all `ml_tensors` and `numeric_arrays`) ran fast-only.
-- **Cross-arch `v7:ultra` encode tradeoff:** `holdout-v1` `v7:ultra` encode shifted from `3.67–4.22 MB/s` (Phase 7) to `2.11–2.32 MB/s` (Phase 8, still `3.09–3.43×` faster than `br:11`) for deeper `BLK_LZRC` density (`-3.65% → -4.25%` vs `br:11`).
-- *(Historical `holdout-v2` gaps preserved in [`phase7/holdout_v2/scorecard.md`](../lab/realworld/v7_bench/evidence/phase7/holdout_v2/scorecard.md) and [`frontier_baseline.md`](../lab/realworld/v7_bench/evidence/phase8/frontier_baseline.md).)*
+- **Sealed `holdout-v4` (`194` files `<= 8 MiB`, `#320` fix verified):** `v7:l8` regained fast decode (**`669.50 > 456.54 MB/s`, `+46.6%` vs `br:11`**), while `v7:ultra` (`-0.53%`) and `v7:l10` (`-0.65%`) flip to **`+0.30%`** and **`+0.17%`** (eq `-0.06%`) excluding `audio_pcm` (`177` files).
+- **Unseen dense gaps (`v7:ultra` vs `br:11`):** `databases +12.22%` (`sakila_master.db +130.5 KB`), `source_code +10.84%`, `numeric_arrays +8.81%` (`skimg_astronaut_GRAY_hog_*.npy` **`+347 KB` combined**), `prose +6.86%`, `logs_jsonl +5.97%`, `archives_tar +2.91%`, `financial_ts +2.79%`, `web_css_js_min +1.56%`.
+- **Ultra ST decode & `> 8 MiB` coverage:** `v7:ultra` ST decode (`190.28 MB/s` on `holdout-v4`; `126.7–146.6 MB/s` on `holdout-v1`) trails `br:11` (`456.54` / `349.3–430.2 MB/s`) and `zstd:22` (`1,637.0` / `1,145.1–1,310.2 MB/s`). `33` `holdout-v4` files `> 8 MiB` (`4.411 GB`) ran fast-only.
+- *(Historical `holdout-v3` and `holdout-v2` gaps preserved in [`phase8/holdout_v3/scorecard.md`](../lab/realworld/v7_bench/evidence/phase8/holdout_v3/scorecard.md) and [`phase7/holdout_v2/scorecard.md`](../lab/realworld/v7_bench/evidence/phase7/holdout_v2/scorecard.md).)*
 
 ## 3. Streaming, Format & Hardware Gaps
 
@@ -35,8 +28,8 @@ Honest inventory of current Prism gaps as of `b1837e7` (`phase8-checkpoint` + se
 
 ## 4. Vault, Security & Ecosystem Gaps
 
-- **Vault encryption at rest:** Not implemented yet. Protect snapshot directories with OS/disk encryption.
-- **Vault incremental latency:** Phase 8B.2 (`PVM3+WAL`) measured **`32.7 ms`** for a 1-file edit on a cold CLI run with `F_FULLFSYNC` (`2.0×` vs `git` `64.1 ms`, `4.4×` vs legacy `143.2 ms`), still above the `< 15 ms` / `< 2 ms` target due to APFS `lstat` walk + `F_FULLFSYNC`.
+- **Vault encryption at rest:** Optional RFC 8439 ChaCha20-Poly1305 (`PVAE\x01`) is now implemented via `--key-file` (no built-in passphrase prompt CLI UX yet; unencrypted vaults remain unprotected).
+- **Vault incremental latency:** Phase 9B.2 (`PVM3+WAL`) reached **`14.24 ms` in-process full-walk** (`< 15 ms`!) and **`7.67–9.12 ms` warm `VaultSession::snapshot_changed`** (cold CLI `--changed` `17.09 ms`, `min 15.73 ms`). Rust std `File::sync_data()` still invokes `F_FULLFSYNC` (`~4.04 ms` floor) on macOS (`#![forbid(unsafe_code)]` forbids raw `extern "C" { fn fsync }`), limiting warm snapshots above `< 2 ms`.
 - **Vault competitors:** `restic`, `borg`, `kopia`, `7z`, `zpaq`, `flac`, `wavpack` are not installed on the primary dev host; only `git gc` and `tar+zstd` have been measured locally so far.
 - **Prism Drive:** Pure-Rust temp-fixture prototype (`drive.rs`) and read-only `inspector.rs` only; not yet a mounted OS kernel filesystem (macOS FileProvider / FUSE-T, Linux FUSE3, Windows ProjFS/WinFsp remain future work).
 - **No independent professional security audit** of `.pzm` cryptography, `prism-lzx` `unsafe` hot loops, or `prism-ffi` C ABI.
