@@ -2,7 +2,7 @@
 
 use crate::huff::{self, EncTable};
 use crate::seq;
-use crate::{write_varint, BLOCK_MAX, MAGIC};
+use crate::{write_varint, BLOCK_CHUNK, BLOCK_MAX, MAGIC};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Params {
@@ -135,44 +135,105 @@ fn encode_body(data: &[u8], p: Params, tail: usize, out: &mut Vec<u8>) {
     let mut tabs = Tabs::default();
     let mut scratch = Scratch::default();
     let mut bs = 0usize;
-    let mut seqs: Vec<Seq> = Vec::new();
     let stop = data.len() - tail;
+    // The block coded so far but not yet written: it may still take in the
+    // next chunk. `st0` is the coder state before it, `reps`/`tabs` after.
+    struct Pend {
+        bs: usize,
+        be: usize,
+        seqs: Vec<Seq>,
+        body: Vec<u8>,
+        reps0: [u32; 3],
+        tabs0: Tabs,
+    }
+    let mut pend: Option<Pend> = None;
+    let emit = |out: &mut Vec<u8>, pd: Pend| {
+        let last = pd.be == data.len();
+        write_varint(out, ((pd.body.len() as u64) << 3) | ((last as u64) << 2) | 2);
+        out.extend_from_slice(&pd.body);
+    };
     while bs < stop {
-        let be = (bs + BLOCK_MAX).min(stop);
+        let be = (bs + BLOCK_CHUNK).min(stop);
         let last = be == data.len();
         let block = &data[bs..be];
         // RLE block?
         if block.iter().all(|&b| b == block[0]) {
+            if let Some(pd) = pend.take() {
+                emit(out, pd);
+            }
             write_varint(out, ((block.len() as u64) << 3) | ((last as u64) << 2) | 1);
             out.push(block[0]);
             parser.skip(bs, be);
             bs = be;
             continue;
         }
-        seqs.clear();
+        let mut seqs: Vec<Seq> = Vec::new();
         parser.parse(bs, be, &reps, &mut seqs);
         let saved = reps;
         let saved_tabs = tabs.clone();
         let body = encode_block(data, bs, be, &seqs, &mut reps, &mut tabs, &mut scratch);
-        match body {
-            Some(b) if b.len() < block.len() => {
-                write_varint(out, ((b.len() as u64) << 3) | ((last as u64) << 2) | 2);
-                out.extend_from_slice(&b);
-            }
+        let body = match body {
+            Some(b) if b.len() < block.len() => b,
             _ => {
                 reps = saved;
                 tabs = saved_tabs;
+                if let Some(pd) = pend.take() {
+                    emit(out, pd);
+                }
                 write_varint(out, ((block.len() as u64) << 3) | ((last as u64) << 2));
                 out.extend_from_slice(block);
+                bs = be;
+                continue;
+            }
+        };
+        // Only chunks that code to under a sixth of their size are tried
+        // together: there the table headers are a large share, and coding
+        // everything twice would slow the fast levels for nothing.
+        let dense = |b: usize, n: usize| b * 6 < n;
+        if let Some(pd) = pend.as_mut().filter(|pd| be - pd.bs <= BLOCK_MAX && dense(body.len(), be - bs) && dense(pd.body.len(), pd.be - pd.bs)) {
+            // one block for both: the pending block's trailing literals join
+            // the chunk's first sequence
+            let used: usize = pd.seqs.iter().map(|s| (s.ll + s.ml) as usize).sum();
+            let trail = (pd.be - pd.bs - used) as u32;
+            let mut ms = pd.seqs.clone();
+            let mut first = true;
+            for s in &seqs {
+                let mut s = *s;
+                if first {
+                    s.ll += trail;
+                    first = false;
+                }
+                ms.push(s);
+            }
+            let (mut r2, mut t2) = (pd.reps0, pd.tabs0.clone());
+            if let Some(mb) = encode_block(data, pd.bs, be, &ms, &mut r2, &mut t2, &mut scratch) {
+                let hdr = |n: usize| { let mut v = Vec::new(); write_varint(&mut v, (n as u64) << 3); v.len() };
+                if mb.len() + hdr(mb.len()) < pd.body.len() + hdr(pd.body.len()) + body.len() + hdr(body.len()) && mb.len() < be - pd.bs {
+                    pd.be = be;
+                    pd.seqs = ms;
+                    pd.body = mb;
+                    reps = r2;
+                    tabs = t2;
+                    bs = be;
+                    continue;
+                }
             }
         }
+        if let Some(pd) = pend.take() {
+            emit(out, pd);
+        }
+        pend = Some(Pend { bs, be, seqs, body, reps0: saved, tabs0: saved_tabs });
         bs = be;
+    }
+    if let Some(pd) = pend.take() {
+        emit(out, pd);
     }
     if tail > 0 {
         write_varint(out, ((tail as u64) << 3) | 4);
         out.extend_from_slice(&data[stop..]);
     }
 }
+
 
 // ---------------------------------------------------------------- entropy
 
@@ -218,14 +279,32 @@ fn bits_with(h: &[u32], lens: &[u8]) -> Option<u64> {
     Some(b)
 }
 
+/// Header bytes for fresh lengths `lens`: in full (mode 0), or as deltas
+/// from `prev` (mode 4) when that is shorter.
+fn fresh_header(lens: &[u8], prev: &Option<Vec<u8>>) -> (u8, Vec<u8>) {
+    let mut full = Vec::new();
+    huff::write_lengths(&mut full, lens);
+    if let Some(p) = prev {
+        if p.len() == lens.len() {
+            let dl: Vec<u8> = lens.iter().zip(p).map(|(&a, &b)| (a + 12 - b) % 12).collect();
+            let mut dh = Vec::new();
+            huff::write_lengths(&mut dh, &dl);
+            if dh.len() < full.len() {
+                return (4, dh);
+            }
+        }
+    }
+    (0, full)
+}
+
+
 /// Picks fresh lengths or the previous table, whichever codes `h` in fewer
 /// bits counting the table header. Returns (lengths, repeat).
 fn choose(h: &[u32], prev: &Option<Vec<u8>>, maxb: u32) -> (Vec<u8>, bool) {
     let lens = huff::build_lengths(h, maxb);
     if let Some(p) = prev {
         if let Some(pb) = bits_with(h, p) {
-            let mut hdr = Vec::new();
-            huff::write_lengths(&mut hdr, &lens);
+            let (_, hdr) = fresh_header(&lens, prev);
             let nb = bits_with(h, &lens).unwrap_or(u64::MAX) + hdr.len() as u64 * 8;
             if pb * 1000 <= nb * (1000 + rep_tol()) {
                 return (p.clone(), true);
@@ -254,8 +333,9 @@ fn write_table(out: &mut Vec<u8>, h: &[u32], prev: &mut Option<Vec<u8>>, maxb: u
         if rep {
             out.push(3);
         } else {
-            out.push(0);
-            huff::write_lengths(out, &lens);
+            let (mode, hdr) = fresh_header(&lens, prev);
+            out.push(mode);
+            out.extend_from_slice(&hdr);
             *prev = Some(lens.clone());
         }
         EncTable::from_lengths(lens)
@@ -279,7 +359,7 @@ pub struct Scratch {
 
 impl Default for Scratch {
     fn default() -> Self {
-        Scratch { lits: vec![0u8; BLOCK_MAX + 32], subs: vec![0u8; BLOCK_MAX + 32], samp: vec![0u8; BLOCK_MAX + 32], lbuf: Vec::new(), sbuf: Vec::new(), codes: Vec::new() }
+        Scratch { lits: vec![0u8; BLOCK_CHUNK + 32], subs: vec![0u8; BLOCK_CHUNK + 32], samp: vec![0u8; BLOCK_CHUNK + 32], lbuf: Vec::new(), sbuf: Vec::new(), codes: Vec::new() }
     }
 }
 
@@ -695,6 +775,12 @@ unsafe fn codes_pass(
     let cp = codes.as_mut_ptr();
     let mut n = 0usize;
     let (mut r0, mut r1, mut r2) = (reps[0], reps[1], reps[2]);
+    // The command and offset histograms take one increment per sequence;
+    // runs of equal symbols are common, so they are spread over four
+    // tables (by sequence number) to keep increments from waiting on each
+    // other, and summed at the end.
+    let mut hc = [[0u32; seq::CMD_ALPHA]; 4];
+    let mut ho = [[0u32; seq::OF_ALPHA]; 4];
     for s in seqs {
         let (ll, ml) = (s.ll, s.ml);
         // classes from small tables; escapes are rare and predictable
@@ -715,7 +801,8 @@ unsafe fn codes_pass(
             (seq::CMD_ESC, c, e, v)
         };
         let cmd = (lcl * 16 + mcl) as u8;
-        h.cmd[cmd as usize] += 1;
+        // SAFETY: n & 3 < 4 and cmd < 256 = CMD_ALPHA
+        unsafe { *hc.get_unchecked_mut(n & 3).get_unchecked_mut(cmd as usize) += 1 };
         // reps stay distinct, so at most one matches; written with selects
         // rather than branches, which miss often on real data
         let d = s.dist;
@@ -730,7 +817,7 @@ unsafe fn codes_pass(
         r0 = d;
         r1 = n1;
         r2 = n2;
-        h.of[ofc as usize] += 1;
+        ho[n & 3][ofc as usize] += 1;
         h.al[(ofv & 15) as usize] += (ofe >= seq::ALIGN_BITS) as u32;
         let w = cmd as u64 | (llc as u64) << 8 | (mlc as u64) << 16 | (ofc as u64) << 24 | (lle as u64) << 32 | (mle as u64) << 40 | (ofe as u64) << 48;
         // SAFETY: n < seqs.len() <= the capacity reserved above
@@ -740,6 +827,14 @@ unsafe fn codes_pass(
     // SAFETY: the first n entries were written above
     unsafe { codes.set_len(n) };
     *reps = [r0, r1, r2];
+    for t in 0..4 {
+        for i in 0..seq::CMD_ALPHA {
+            h.cmd[i] += hc[t][i];
+        }
+        for i in 0..seq::OF_ALPHA {
+            h.of[i] += ho[t][i];
+        }
+    }
 }
 
 /// Estimated Huffman-coded size in bits (Shannon bound from the histogram;
@@ -914,12 +1009,12 @@ pub struct Parser<'a> {
     depth: usize,
     lazy: u32,
     window: usize,
-    head: Vec<u32>,
-    chain: Vec<u32>,
+    head: crate::Table<u32>,
+    chain: crate::Table<u32>,
     chain_mask: usize,
     next_insert: usize,
     row_log: u32,
-    tags: Vec<u8>,
+    tags: crate::Table<u8>,
     /// Hashes of the next positions to insert, by position mod 32, so
     /// each is computed once (when its row is prefetched).
     hcache: [u32; 32],
@@ -938,20 +1033,47 @@ impl<'a> Parser<'a> {
             3 => (Strategy::DFast, 17, 5, 16, 0),
             4 => (Strategy::DFast, 18, 5, 18, 0),
             // lazy levels: hash bits, bytes hashed, candidates, lazy steps
-            5 => (Strategy::Lazy, 19, 5, 4, 0),
-            6 => (Strategy::Lazy, 19, 5, 4, 1),
-            7 => (Strategy::Lazy, 19, 5, 8, 1),
-            8 => (Strategy::Lazy, 20, 5, 8, 1),
-            9 => (Strategy::Lazy, 20, 5, 16, 1),
-            10 => (Strategy::Lazy, 21, 5, 24, 2),
-            11 => (Strategy::Lazy, 22, 5, 32, 2),
-            12 => (Strategy::Lazy, 22, 5, 64, 2),
+            5 => (Strategy::Lazy, 19, 5, 8, 0),
+            6 => (Strategy::Lazy, 20, 5, 8, 1),
+            7 => (Strategy::Lazy, 20, 5, 16, 1),
+            8 => (Strategy::Lazy, 20, 5, 16, 2),
+            9 => (Strategy::Lazy, 21, 5, 16, 2),
+            10 => (Strategy::Lazy, 22, 5, 32, 2),
+            11 => (Strategy::Lazy, 22, 5, 64, 2),
+            12 => (Strategy::Lazy, 23, 5, 64, 2),
             _ => (Strategy::Opt, 20, 4, 0, 0),
         };
         // The lazy levels use a row-hash match finder (zstd-style tag rows): each
         // hash row keeps the last 2^row_log positions plus an 8-bit tag, and
         // a SIMD tag compare skips almost every wrong candidate.
-        let row_log: u32 = if strat != Strategy::Lazy { 0 } else { match p.level { 5..=8 => 4, 9 | 10 => 5, 11 | 12 => 6, _ => 0 } };
+        let mut row_log: u32 = if strat != Strategy::Lazy { 0 } else { match p.level { 5..=9 => 4, 10 => 5, 11 | 12 => 6, _ => 0 } };
+        // Small inputs (as in zstd's tables for them): 4-byte matches pay,
+        // and a deeper search costs little. Row log 0 is the hash chain.
+        let (strat, hash_bits, mls, depth, lazy) = if strat == Strategy::Lazy && d.len() <= 256 << 10 {
+            let small = d.len() <= 128 << 10;
+            let (hb, mls, depth, lazy, rl) = match (small, p.level) {
+                (true, 5) => (17, 4, 8, 0, 4),
+                (true, 6) => (17, 4, 8, 1, 4),
+                (true, 7) => (17, 4, 8, 2, 4),
+                (true, 8) => (17, 4, 16, 2, 4),
+                (true, 9) => (17, 4, 32, 2, 5),
+                (true, 10) => (17, 4, 64, 2, 6),
+                (true, 11) => (17, 4, 96, 2, 0),
+                (true, _) => (17, 4, 128, 2, 0),
+                (false, 5) => (18, 5, 16, 0, 4),
+                (false, 6) => (19, 5, 8, 1, 4),
+                (false, 7) => (19, 4, 16, 1, 4),
+                (false, 8) => (19, 4, 16, 2, 4),
+                (false, 9) => (19, 4, 32, 2, 5),
+                (false, 10) => (19, 4, 64, 2, 6),
+                (false, 11) => (19, 4, 96, 2, 0),
+                (false, _) => (19, 4, 128, 2, 0),
+            };
+            row_log = rl;
+            (strat, hb, mls, depth, lazy)
+        } else {
+            (strat, hash_bits, mls, depth, lazy)
+        };
         let rows = row_log > 0;
         let chain_log = if strat == Strategy::Lazy && !rows { (p.window_log as u32).min(hash_bits + 2) } else { 0 };
         let opt = if strat == Strategy::Opt { Some(crate::opt::OptState::new(d, p)) } else { None };
@@ -963,18 +1085,18 @@ impl<'a> Parser<'a> {
             depth,
             lazy,
             window,
-            head: if strat == Strategy::Opt { Vec::new() } else { vec![u32::MAX; 1 << hash_bits] },
+            head: if strat == Strategy::Opt { crate::Table::empty() } else { crate::Table::new(1 << hash_bits, u32::MAX) },
             chain: if strat == Strategy::Lazy && !rows {
-                vec![u32::MAX; 1 << chain_log]
+                crate::Table::new(1 << chain_log, u32::MAX)
             } else if strat == Strategy::DFast {
-                vec![u32::MAX; 1 << depth]
+                crate::Table::new(1 << depth, u32::MAX)
             } else {
-                Vec::new()
+                crate::Table::empty()
             },
             chain_mask: if rows { usize::MAX >> 1 } else { (1 << chain_log) - 1 },
             next_insert: 0,
             row_log,
-            tags: if rows { vec![0u8; 1 << hash_bits] } else { Vec::new() },
+            tags: if rows { crate::Table::new(1 << hash_bits, 0u8) } else { crate::Table::empty() },
             hcache: [0; 32],
             hcache_from: usize::MAX,
             opt,
@@ -1463,6 +1585,10 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Lazy parse, following zstd's lazy matcher: after a match is found
+    /// at `start`, the next positions are tried while each one gives a
+    /// better match (by length against offset cost), and with `lazy == 2`
+    /// one more position is tried, with a higher bar, before giving up.
     fn parse_lazy(&mut self, bs: usize, be: usize, reps_in: &[u32; 3], seqs: &mut Vec<Seq>) {
         let d = self.d;
         let ilimit = be.saturating_sub(4).min(d.len().saturating_sub(8));
@@ -1473,78 +1599,97 @@ impl<'a> Parser<'a> {
         let mut rep1 = reps_in[1] as usize;
         let mut anchor = bs;
         let mut ip = bs + (bs == 0) as usize;
+        // offset cost in bits: 0 for a repeat, else highbit(dist + 3)
         #[inline(always)]
-        fn gain(ml: usize, dist: usize) -> isize {
-            (ml as isize) * 4 - (usize::BITS - dist.leading_zeros()) as isize
+        fn hb(x: usize) -> isize {
+            (usize::BITS - 1 - x.leading_zeros()) as isize
         }
         while ip < ilimit {
-            // rep0 at ip+1
-            let mut best_ml = 0usize;
-            let mut best_dist = 0usize;
-            let mut start = ip;
+            let mut ml = 0usize;
+            let mut dist = 0usize;
+            let mut ocost = 0isize;
+            let mut start = ip + 1;
             if rep0 <= ip + 1 && read32(d, ip + 1) == read32(d, ip + 1 - rep0) {
-                best_ml = 4 + count(d, ip + 1 + 4 - rep0, ip + 1 + 4, be);
-                best_dist = rep0;
-                start = ip + 1;
+                ml = 4 + count(d, ip + 1 + 4 - rep0, ip + 1 + 4, be);
+                dist = rep0;
+                ocost = 0;
             }
-            let (ml, dist) = self.find(ip, be);
-            if ml > best_ml || (start != ip && ml == best_ml && ml > 0 && gain(ml, dist) > gain(best_ml, 1) + 1) {
-                if best_ml == 0 || gain(ml, dist) > gain(best_ml, 1) + 4 {
-                    best_ml = ml;
-                    best_dist = dist;
-                    start = ip;
-                }
+            let (ml2, d2) = self.find(ip, be);
+            if ml2 > ml {
+                ml = ml2;
+                dist = d2;
+                ocost = if d2 == rep0 { 0 } else { hb(d2 + 3) };
+                start = ip;
             }
-            if best_ml < 4 {
+            if ml < 4 {
                 ip += 1 + ((ip - anchor) >> 8);
                 continue;
             }
-            // lazy evaluation
-            let mut depth = 0;
-            while depth < self.lazy && start + 1 < ilimit {
-                let p = start + 1;
-                let mut improved = false;
-                let cur_gain = gain(best_ml, if best_dist == rep0 { 1 } else { best_dist }) + 4;
-                if rep0 <= p && read32(d, p) == read32(d, p - rep0) {
-                    let l = 4 + count(d, p + 4 - rep0, p + 4, be);
-                    if gain(l, 1) > cur_gain {
-                        best_ml = l;
-                        best_dist = rep0;
-                        start = p;
-                        improved = true;
+            if self.lazy > 0 {
+                let mut p = ip;
+                'better: while p < ilimit {
+                    p += 1;
+                    if rep0 <= p && read32(d, p) == read32(d, p - rep0) {
+                        let l = 4 + count(d, p + 4 - rep0, p + 4, be);
+                        if (l * 3) as isize > (ml * 3) as isize - ocost + 1 {
+                            ml = l;
+                            dist = rep0;
+                            ocost = 0;
+                            start = p;
+                        }
                     }
-                }
-                let (l, dd) = self.find(p, be);
-                if l >= 4 && gain(l, dd) > gain(best_ml, if best_dist == rep0 { 1 } else { best_dist }) + 4 + (!improved) as isize * 0 {
-                    best_ml = l;
-                    best_dist = dd;
-                    start = p;
-                    improved = true;
-                }
-                if !improved {
+                    let (l, dd) = self.find(p, be);
+                    let oc = if dd == rep0 { 0 } else { hb(dd + 3) };
+                    if l >= 4 && (l * 4) as isize - oc > (ml * 4) as isize - ocost + 4 {
+                        ml = l;
+                        dist = dd;
+                        ocost = oc;
+                        start = p;
+                        continue 'better;
+                    }
+                    if self.lazy >= 2 && p < ilimit {
+                        p += 1;
+                        if rep0 <= p && read32(d, p) == read32(d, p - rep0) {
+                            let l = 4 + count(d, p + 4 - rep0, p + 4, be);
+                            if (l * 4) as isize > (ml * 4) as isize - ocost + 1 {
+                                ml = l;
+                                dist = rep0;
+                                ocost = 0;
+                                start = p;
+                            }
+                        }
+                        let (l, dd) = self.find(p, be);
+                        let oc = if dd == rep0 { 0 } else { hb(dd + 3) };
+                        if l >= 4 && (l * 4) as isize - oc > (ml * 4) as isize - ocost + 7 {
+                            ml = l;
+                            dist = dd;
+                            ocost = oc;
+                            start = p;
+                            continue 'better;
+                        }
+                    }
                     break;
                 }
-                depth += 1;
             }
-            // catch up
-            if best_dist != rep0 || start != ip + 1 {
-                while start > anchor && start > best_dist && d[start - 1] == d[start - 1 - best_dist] {
+            // catch up (a repeat match already starts as early as it can)
+            if ocost != 0 {
+                while start > anchor && start > dist && d[start - 1] == d[start - 1 - dist] {
                     start -= 1;
-                    best_ml += 1;
+                    ml += 1;
                 }
             }
-            seqs.push(Seq { ll: (start - anchor) as u32, ml: best_ml as u32, dist: best_dist as u32 });
-            if best_dist != rep0 {
+            seqs.push(Seq { ll: (start - anchor) as u32, ml: ml as u32, dist: dist as u32 });
+            if dist != rep0 {
                 rep1 = rep0;
-                rep0 = best_dist;
+                rep0 = dist;
             }
-            ip = start + best_ml;
+            ip = start + ml;
             anchor = ip;
             while ip < ilimit && rep1 <= ip && read32(d, ip) == read32(d, ip - rep1) {
-                let ml = 4 + count(d, ip + 4 - rep1, ip + 4, be);
+                let l = 4 + count(d, ip + 4 - rep1, ip + 4, be);
                 core::mem::swap(&mut rep0, &mut rep1);
-                seqs.push(Seq { ll: 0, ml: ml as u32, dist: rep0 as u32 });
-                ip += ml;
+                seqs.push(Seq { ll: 0, ml: l as u32, dist: rep0 as u32 });
+                ip += l;
                 anchor = ip;
             }
         }
@@ -1562,7 +1707,7 @@ pub fn parse_blocks(data: &[u8], level: i32) -> Vec<(usize, usize, Vec<Seq>)> {
     let mut out = Vec::new();
     let mut bs = 0;
     while bs < data.len() {
-        let be = (bs + BLOCK_MAX).min(data.len());
+        let be = (bs + BLOCK_CHUNK).min(data.len());
         let mut seqs = Vec::new();
         parser.parse(bs, be, &reps, &mut seqs);
         let _ = encode_block(data, bs, be, &seqs, &mut reps, &mut tabs, &mut scratch);

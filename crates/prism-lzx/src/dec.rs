@@ -2,7 +2,7 @@
 
 use crate::huff::{self, DecTable};
 use crate::seq::{self, MIN_MATCH};
-use crate::{read_varint, Error, BLOCK_MAX, FLAG_SEGMENTED, MAGIC, MAX_WINDOW_LOG, MIN_WINDOW_LOG, SEG_LOG_MAX, SEG_LOG_MIN};
+use crate::{hint_huge_pages, read_varint, Error, BLOCK_MAX, FLAG_SEGMENTED, MAGIC, MAX_WINDOW_LOG, MIN_WINDOW_LOG, SEG_LOG_MAX, SEG_LOG_MIN};
 
 const SLACK: usize = 64;
 const LONG_OFF: u32 = 1 << 16;
@@ -79,7 +79,7 @@ fn reserve_out(out: &mut Vec<u8>, total: usize) {
 fn new_state() -> State {
     State {
         reps: [1, 4, 8],
-        lits: vec![0u8; BLOCK_MAX + SLACK],
+        lits: Vec::new(),
         sbuf: Vec::new(),
         ll_base: seq::code_table(seq::LL_DIRECT, seq::LL_ALPHA),
         ml_base: seq::code_table(seq::ML_DIRECT, seq::ML_ALPHA),
@@ -91,6 +91,7 @@ fn new_state() -> State {
         lit_tab: None,
         tab: Box::new(SeqTab { cmd: [0; TN], of: [Fused::default(); TN], al: [0; TN] }),
         has_cmd: false,
+        prev_lens: Default::default(),
         c_ll: None,
         c_ml: None,
         of_pf: None,
@@ -266,6 +267,9 @@ struct State {
     lit_tab: Option<DecTable>,
     tab: Box<SeqTab>,
     has_cmd: bool,
+    /// lengths of each sequence table as last sent in full (mode 0 or 4),
+    /// which a delta table (mode 4) is relative to
+    prev_lens: [Option<Vec<u8>>; 5],
     c_ll: Option<(Vec<Fused>, u32)>,
     c_ml: Option<(Vec<Fused>, u32)>,
     /// whether the offset table calls for the prefetch pipeline
@@ -316,13 +320,14 @@ fn esc_table(c: &Code, bases: &[(u32, u8)], add: u32) -> (Vec<Fused>, u32) {
     (v, c.max)
 }
 
-fn read_table(body: &[u8], pos: &mut usize, alpha: usize) -> Result<Option<Code>, Error> {
+fn read_table(body: &[u8], pos: &mut usize, alpha: usize, prev: &mut Option<Vec<u8>>) -> Result<Option<Code>, Error> {
     let mode = *body.get(*pos).ok_or(Error::Corrupt("table mode"))?;
     *pos += 1;
     match mode {
         0 => {
             let lens = huff::read_lengths(body, pos, alpha)?;
             let max = huff::check_lengths(&lens)?;
+            *prev = Some(lens.clone());
             Ok(Some(Code { lens, max }))
         }
         1 => {
@@ -331,10 +336,26 @@ fn read_table(body: &[u8], pos: &mut usize, alpha: usize) -> Result<Option<Code>
             if s >= alpha {
                 return Err(Error::Corrupt("table symbol"));
             }
+            *prev = None;
             Ok(Some(Code::single(s)))
         }
-        2 => Ok(Some(Code::single(0))),
+        2 => {
+            *prev = None;
+            Ok(Some(Code::single(0)))
+        }
         3 => Ok(None),
+        4 => {
+            // each length is the previous table's plus a delta, mod 12
+            let dl = huff::read_lengths(body, pos, alpha)?;
+            let p = prev.as_ref().ok_or(Error::Corrupt("delta table without a base"))?;
+            if p.len() != alpha {
+                return Err(Error::Corrupt("delta table base"));
+            }
+            let lens: Vec<u8> = p.iter().zip(&dl).map(|(&a, &b)| (a + b) % 12).collect();
+            let max = huff::check_lengths(&lens)?;
+            *prev = Some(lens.clone());
+            Ok(Some(Code { lens, max }))
+        }
         _ => Err(Error::Corrupt("table mode")),
     }
 }
@@ -500,7 +521,7 @@ unsafe fn seqs_base<const SUB: bool, const PF: bool, const AL: bool>(r: &mut Seq
 /// # Safety
 /// The tables, literals and streams in `r` must be valid for the block, the
 /// streams padded with PAD readable bytes, the literal buffer must hold
-/// BLOCK_MAX + 32 bytes, and `outp` must have SLACK bytes of room past
+/// the block's raw size + 32 bytes, and `outp` must have SLACK bytes of room past
 /// `block_end` with everything below `op` written.
 ///
 /// Literal positions are not checked per sequence: `lp` never exceeds the
@@ -763,6 +784,11 @@ unsafe fn decode_block_impl<const BMI: bool>(data: &[u8], start: usize, end: usi
         return Err(Error::Corrupt("block raw size"));
     }
     let block_end = op0 + raw_size;
+    // the literal buffer holds the block's literals plus SLACK bytes that
+    // wild copies may read
+    if st.lits.len() < raw_size + SLACK {
+        st.lits.resize(raw_size + SLACK, 0);
+    }
     // literals
     let lmode = *body.get(pos).ok_or(Error::Corrupt("lit mode"))?;
     pos += 1;
@@ -808,7 +834,7 @@ unsafe fn decode_block_impl<const BMI: bool>(data: &[u8], start: usize, end: usi
         // tables: cmd, offset and align are expanded to a fixed 2^11 entries
         // in one arena, so the hot loop indexes them with a constant mask off
         // one base pointer; the rarely used ll/ml escape tables stay as is.
-        if let Some(c) = read_table(body, &mut pos, seq::CMD_ALPHA)? {
+        if let Some(c) = read_table(body, &mut pos, seq::CMD_ALPHA, &mut st.prev_lens[0])? {
             huff::fill_table(&c.lens, c.max, &mut st.tab.cmd[..], |sym, len| {
                 let (lb, le) = seq::LL_CLASS.get(sym >> 4).copied().unwrap_or((0xff, 0));
                 let (mb, me) = seq::ML_CLASS.get(sym & 15).copied().unwrap_or((0xff, 0));
@@ -820,15 +846,15 @@ unsafe fn decode_block_impl<const BMI: bool>(data: &[u8], start: usize, end: usi
         if !st.has_cmd {
             return Err(Error::Corrupt("repeated table missing"));
         }
-        if let Some(c) = read_table(body, &mut pos, seq::LL_ALPHA)? {
+        if let Some(c) = read_table(body, &mut pos, seq::LL_ALPHA, &mut st.prev_lens[1])? {
             st.c_ll = Some(esc_table(&c, &st.ll_base, 0));
         }
         let (fll, ll_bits) = st.c_ll.as_ref().ok_or(Error::Corrupt("repeated table missing"))?;
-        if let Some(c) = read_table(body, &mut pos, seq::ML_ALPHA)? {
+        if let Some(c) = read_table(body, &mut pos, seq::ML_ALPHA, &mut st.prev_lens[2])? {
             st.c_ml = Some(esc_table(&c, &st.ml_base, MIN_MATCH));
         }
         let (fml, ml_bits) = st.c_ml.as_ref().ok_or(Error::Corrupt("repeated table missing"))?;
-        if let Some(c) = read_table(body, &mut pos, seq::OF_ALPHA)? {
+        if let Some(c) = read_table(body, &mut pos, seq::OF_ALPHA, &mut st.prev_lens[3])? {
             // prefetch pipeline only pays when many matches reach far back:
             // weigh each far code by its share of the table
             let mut far = 0usize;
@@ -844,7 +870,7 @@ unsafe fn decode_block_impl<const BMI: bool>(data: &[u8], start: usize, end: usi
         let pf = st.of_pf.ok_or(Error::Corrupt("repeated table missing"))?;
         // an empty align table means offsets carry their low bits raw
         let tal_empty = body.get(pos) == Some(&2);
-        if let Some(c) = read_table(body, &mut pos, 16)? {
+        if let Some(c) = read_table(body, &mut pos, 16, &mut st.prev_lens[4])? {
             huff::fill_table(&c.lens, c.max, &mut st.tab.al[..], |sym, len| sym as u16 | (len as u16) << 8);
             st.al = Some(!tal_empty);
         }
@@ -922,42 +948,3 @@ unsafe fn decode_block_impl<const BMI: bool>(data: &[u8], start: usize, end: usi
     Ok(raw_size)
 }
 
-/// Asks Linux to back a large output buffer with 2 MiB pages where the
-/// system allows it (transparent huge pages in "madvise" mode, the default
-/// on many distributions). A fresh buffer is otherwise filled one 4 KiB
-/// page fault at a time, which costs a large share of the decode time for
-/// big outputs. Only a hint: any error is ignored and nothing else changes.
-#[inline]
-fn hint_huge_pages(p: *mut u8, len: usize) {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    {
-        const MIN: usize = 8 << 20;
-        const HUGE: usize = 2 << 20;
-        if len < MIN {
-            return;
-        }
-        let start = (p as usize + HUGE - 1) & !(HUGE - 1);
-        let end = (p as usize + len) & !(HUGE - 1);
-        if end <= start {
-            return;
-        }
-        const SYS_MADVISE: usize = 28;
-        const MADV_HUGEPAGE: usize = 14;
-        // SAFETY: madvise only changes how the kernel backs these pages,
-        // which lie inside the buffer we own; it reads or writes no memory
-        unsafe {
-            core::arch::asm!(
-                "syscall",
-                inlateout("rax") SYS_MADVISE => _,
-                in("rdi") start,
-                in("rsi") end - start,
-                in("rdx") MADV_HUGEPAGE,
-                lateout("rcx") _,
-                lateout("r11") _,
-                options(nostack),
-            );
-        }
-    }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-    let _ = (p, len);
-}

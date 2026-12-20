@@ -115,3 +115,36 @@ fn segmented_roundtrip() {
         }
     }
 }
+
+/// Highly repetitive records with small changes: chunks code to a few
+/// hundred bytes each, so the encoder merges them into blocks larger than
+/// a chunk, and tables are sent as deltas.
+#[test]
+fn merged_blocks_roundtrip() {
+    let mut s = 0x9e37_79b9_7f4a_7c15u64;
+    let mut d = Vec::new();
+    let mut id = 1000u64;
+    while d.len() < 2_500_000 {
+        id += 1 + rng(&mut s) % 3;
+        let rec = format!(
+            "{{\n  \"id\": {},\n  \"name\": null,\n  \"logo\": \"/images/{:08X}\",\n  \"prices\": [{{\"amount\": {}, \"zone\": {}}}],\n  \"tags\": [\"a\", \"b\"]\n}},\n",
+            id,
+            id * 3,
+            (rng(&mut s) % 8) * 250,
+            rng(&mut s) % 3
+        );
+        d.extend_from_slice(rec.as_bytes());
+    }
+    for level in [1, 3, 5, 9, 12, 13, 19] {
+        let c = compress(&d, level);
+        assert!(c.len() * 6 < d.len(), "level {level}: {} bytes", c.len());
+        assert_eq!(decompress(&c).unwrap(), d, "level {level}");
+        let m = prism_lzx::compress_mt(&d, level, 3);
+        let mut out = Vec::new();
+        prism_lzx::decompress_into_mt(&m, &mut out, 2).unwrap();
+        assert_eq!(out, d, "segmented level {level}");
+        for cut in [c.len() / 3, c.len() - 1] {
+            assert!(decompress(&c[..cut]).is_err());
+        }
+    }
+}

@@ -9,7 +9,11 @@ fn main() {
     let mut rnd = move || { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x };
     let mut frames = Vec::new();
     for &lvl in &[1, 3, 5, 9, 19] {
-        for &len in &[300usize, 5000, 70000, 300000] {
+        // the largest slices let repetitive data merge chunks into big blocks
+        for &len in &[300usize, 5000, 70000, 300000, 1_500_000] {
+            if len >= data.len() {
+                continue;
+            }
             let st = (rnd() as usize) % (data.len() - len);
             frames.push(prism_lzx::compress(&data[st..st + len], lvl));
         }
@@ -18,6 +22,9 @@ fn main() {
     let nplain = frames.len();
     for &lvl in &[1, 5, 13] {
         for &len in &[200_000usize, 700_000] {
+            if len >= data.len() {
+                continue;
+            }
             let st = (rnd() as usize) % (data.len() - len);
             let p = prism_lzx::Params::for_level(lvl, len);
             frames.push(prism_lzx::compress_segmented(&data[st..st + len], p, 17, 2));

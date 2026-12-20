@@ -217,6 +217,231 @@ pub fn canonical_codes(lens: &[u8]) -> Vec<u16> {
 /// Format: count of symbols up to the last nonzero length (byte, or 0 + 2 bytes for
 /// > 255), then lengths as nibbles with a zero-run escape (nibble 15 + count nibble).
 pub fn write_lengths(out: &mut Vec<u8>, lens: &[u8]) {
+    // both forms are tried and the shorter one kept
+    let mut a = Vec::new();
+    write_lengths_nib(&mut a, lens);
+    let mut b = Vec::new();
+    write_lengths_cl(&mut b, lens);
+    out.extend_from_slice(if b.len() < a.len() { &b } else { &a });
+}
+
+/// Marker in place of the symbol count: the lengths follow in the
+/// Huffman-coded form of `write_lengths_cl`. It is above every alphabet,
+/// so a nibble-form count can never equal it.
+const CL_MARK: u64 = 511;
+/// Code-length alphabet: 0..=11 a length, 12 the previous length again
+/// 3 to 6 times (2 extra bits), 13 a zero run of 3 to 10 (3 bits), 14 a
+/// zero run of 11 to 138 (7 bits).
+const CL_ALPHA: usize = 15;
+const CL_MAX: u32 = 7;
+/// Order in which the code-length code's lengths are sent; trailing zeros
+/// are left off.
+const CL_ORDER: [u8; CL_ALPHA] = [0, 13, 14, 12, 7, 6, 8, 5, 9, 4, 10, 3, 11, 2, 1];
+
+/// Canonical codes (MSB-first values) for `lens`.
+fn canon_codes(lens: &[u8]) -> Vec<u32> {
+    let mut count = [0u32; 16];
+    for &l in lens {
+        count[l as usize] += 1;
+    }
+    count[0] = 0;
+    let mut next = [0u32; 16];
+    let mut code = 0u32;
+    for l in 1..16 {
+        code = (code + count[l - 1]) << 1;
+        next[l] = code;
+    }
+    lens.iter()
+        .map(|&l| {
+            if l == 0 {
+                0
+            } else {
+                let c = next[l as usize];
+                next[l as usize] += 1;
+                c
+            }
+        })
+        .collect()
+}
+
+/// Lengths as a Huffman-coded run-length stream (as in Deflate):
+/// varint CL_MARK, varint symbol count, then bits: 4 for how many
+/// code-length lengths follow, 3 each, then the coded lengths.
+fn write_lengths_cl(out: &mut Vec<u8>, lens: &[u8]) {
+    let last = lens.iter().rposition(|&l| l > 0).map(|p| p + 1).unwrap_or(0);
+    crate::write_varint(out, CL_MARK);
+    crate::write_varint(out, last as u64);
+    // (symbol, extra bits, extra value)
+    let mut syms: Vec<(u8, u32, u32)> = Vec::new();
+    let mut i = 0;
+    while i < last {
+        let l = lens[i];
+        let mut run = 1;
+        while i + run < last && lens[i + run] == l {
+            run += 1;
+        }
+        if l == 0 && run >= 3 {
+            let mut r = run;
+            while r >= 3 {
+                if r >= 11 {
+                    let t = r.min(138);
+                    syms.push((14, 7, (t - 11) as u32));
+                    r -= t;
+                } else {
+                    let t = r.min(10);
+                    syms.push((13, 3, (t - 3) as u32));
+                    r -= t;
+                }
+            }
+            for _ in 0..r {
+                syms.push((0, 0, 0));
+            }
+        } else if l != 0 && run >= 4 {
+            syms.push((l, 0, 0));
+            let mut r = run - 1;
+            while r >= 3 {
+                let t = r.min(6);
+                syms.push((12, 2, (t - 3) as u32));
+                r -= t;
+            }
+            for _ in 0..r {
+                syms.push((l, 0, 0));
+            }
+        } else {
+            for _ in 0..run {
+                syms.push((l, 0, 0));
+            }
+        }
+        i += run;
+    }
+    let mut h = [0u32; CL_ALPHA];
+    for s in &syms {
+        h[s.0 as usize] += 1;
+    }
+    let cl = if syms.is_empty() { vec![0u8; CL_ALPHA] } else { build_lengths(&h, CL_MAX) };
+    let codes = canon_codes(&cl);
+    let ncl = CL_ORDER.iter().rposition(|&s| cl[s as usize] > 0).map(|p| p + 1).unwrap_or(0);
+    let mut acc = 0u64;
+    let mut n = 0u32;
+    let mut put = |out: &mut Vec<u8>, v: u32, b: u32| {
+        acc |= (v as u64) << n;
+        n += b;
+        while n >= 8 {
+            out.push(acc as u8);
+            acc >>= 8;
+            n -= 8;
+        }
+    };
+    put(out, ncl as u32, 4);
+    for &s in &CL_ORDER[..ncl] {
+        put(out, cl[s as usize] as u32, 3);
+    }
+    for &(s, eb, ev) in &syms {
+        let l = cl[s as usize] as u32;
+        let c = codes[s as usize];
+        // MSB of the code first, one bit at a time
+        for k in (0..l).rev() {
+            put(out, (c >> k) & 1, 1);
+        }
+        if eb > 0 {
+            put(out, ev, eb);
+        }
+    }
+    if n > 0 {
+        out.push(acc as u8);
+    }
+}
+
+fn read_lengths_cl(data: &[u8], pos: &mut usize, alpha: usize) -> Result<Vec<u8>, Error> {
+    let last = crate::read_varint(data, pos)? as usize;
+    if last > alpha {
+        return Err(Error::Corrupt("huffman alphabet"));
+    }
+    let start = *pos;
+    let mut bit = 0usize;
+    let mut get = |b: u32| -> Result<u32, Error> {
+        let mut v = 0u32;
+        for k in 0..b {
+            let byte = *data.get(start + (bit >> 3)).ok_or(Error::Corrupt("huffman lengths"))?;
+            v |= (((byte >> (bit & 7)) & 1) as u32) << k;
+            bit += 1;
+        }
+        Ok(v)
+    };
+    let ncl = get(4)? as usize;
+    let mut cl = [0u8; CL_ALPHA];
+    for &s in &CL_ORDER[..ncl] {
+        cl[s as usize] = get(3)? as u8;
+    }
+    // canonical decode: first code and first index per length
+    let mut count = [0u32; 8];
+    for &l in &cl {
+        count[l as usize] += 1;
+    }
+    count[0] = 0;
+    let mut kraft = 0u32;
+    for l in 1..8 {
+        kraft += count[l] << (CL_MAX as usize - l);
+    }
+    if last > 0 && (kraft == 0 || kraft > 1 << CL_MAX) {
+        return Err(Error::Corrupt("code-length code"));
+    }
+    let mut sorted: Vec<u8> = Vec::with_capacity(CL_ALPHA);
+    for l in 1..8u8 {
+        for s in 0..CL_ALPHA {
+            if cl[s] == l {
+                sorted.push(s as u8);
+            }
+        }
+    }
+    let mut lens = vec![0u8; alpha];
+    let mut i = 0usize;
+    let mut prev = 0u8;
+    while i < last {
+        // walk the canonical code one bit at a time
+        let (mut code, mut first, mut idx) = (0u32, 0u32, 0u32);
+        let mut sym = None;
+        for l in 1..8 {
+            code |= get(1)?;
+            let c = count[l];
+            if code < first + c {
+                sym = Some(sorted[(idx + code - first) as usize]);
+                break;
+            }
+            idx += c;
+            first = (first + c) << 1;
+            code <<= 1;
+        }
+        let s = sym.ok_or(Error::Corrupt("code-length code"))?;
+        match s {
+            0..=11 => {
+                lens[i] = s;
+                prev = s;
+                i += 1;
+            }
+            12 => {
+                let r = get(2)? as usize + 3;
+                if prev == 0 || i + r > last {
+                    return Err(Error::Corrupt("huffman length run"));
+                }
+                lens[i..i + r].fill(prev);
+                i += r;
+            }
+            _ => {
+                let r = if s == 13 { get(3)? as usize + 3 } else { get(7)? as usize + 11 };
+                if i + r > last {
+                    return Err(Error::Corrupt("huffman zero run"));
+                }
+                i += r;
+                prev = 0;
+            }
+        }
+    }
+    *pos = start + bit.div_ceil(8);
+    Ok(lens)
+}
+
+fn write_lengths_nib(out: &mut Vec<u8>, lens: &[u8]) {
     let last = lens.iter().rposition(|&l| l > 0).map(|p| p + 1).unwrap_or(0);
     crate::write_varint(out, last as u64);
     let mut nibs: Vec<u8> = Vec::with_capacity(last);
@@ -245,7 +470,11 @@ pub fn write_lengths(out: &mut Vec<u8>, lens: &[u8]) {
 }
 
 pub fn read_lengths(data: &[u8], pos: &mut usize, alpha: usize) -> Result<Vec<u8>, Error> {
-    let last = crate::read_varint(data, pos)? as usize;
+    let last = crate::read_varint(data, pos)?;
+    if last == CL_MARK {
+        return read_lengths_cl(data, pos, alpha);
+    }
+    let last = last as usize;
     if last > alpha {
         return Err(Error::Corrupt("huffman alphabet"));
     }
