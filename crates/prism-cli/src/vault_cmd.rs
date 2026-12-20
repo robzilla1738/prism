@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use prism_vault::{CdcConfig, SnapshotId, Vault, VaultConfig};
+use prism_vault::{CdcConfig, PackCodec, SnapshotId, Vault, VaultConfig};
 
 use crate::compare::json_escape;
 use crate::{data_error, flag_value, split_flag_value, usage_error};
@@ -130,6 +130,14 @@ fn read_cdc_config(vault_dir: &Path) -> Result<Option<CdcConfig>, String> {
 }
 
 fn open_existing_vault(vault_dir: &Path) -> Vault {
+    open_existing_vault_with(vault_dir, PackCodec::LegacyPzm, true)
+}
+
+fn open_existing_vault_with(
+    vault_dir: &Path,
+    pack_codec: PackCodec,
+    use_stat_cache: bool,
+) -> Vault {
     if !vault_dir.is_dir() {
         data_error(&format!(
             "vault directory does not exist: {}",
@@ -143,6 +151,8 @@ fn open_existing_vault(vault_dir: &Path) -> Vault {
         ));
     }
     let mut cfg = VaultConfig::default();
+    cfg.pack_codec = pack_codec;
+    cfg.use_stat_cache = use_stat_cache;
     match read_cdc_config(vault_dir) {
         Ok(Some(cdc)) => cfg.cdc = cdc,
         Ok(None) => {}
@@ -261,6 +271,9 @@ fn cmd_snapshot(args: &[String]) {
     let mut positionals: Vec<&str> = Vec::new();
     let mut label = String::new();
     let mut json_mode = false;
+    let mut use_v7 = false;
+    let mut use_ultra = false;
+    let mut use_stat_cache = true;
     let mut i = 0;
     while i < args.len() {
         let (name, inline) = split_flag_value(&args[i]);
@@ -270,6 +283,24 @@ fn cmd_snapshot(args: &[String]) {
                 if inline.is_none() {
                     i += 1;
                 }
+            }
+            "--v7" => {
+                if inline.is_some() {
+                    usage_error("--v7 does not take a value");
+                }
+                use_v7 = true;
+            }
+            "--ultra" => {
+                if inline.is_some() {
+                    usage_error("--ultra does not take a value");
+                }
+                use_ultra = true;
+            }
+            "--no-stat-cache" => {
+                if inline.is_some() {
+                    usage_error("--no-stat-cache does not take a value");
+                }
+                use_stat_cache = false;
             }
             "--json" => {
                 if inline.is_some() {
@@ -284,12 +315,24 @@ fn cmd_snapshot(args: &[String]) {
         }
         i += 1;
     }
-    if positionals.len() != 2 {
-        usage_error("vault snapshot requires <vault_dir> <input_dir> [--label <label>] [--json]");
+    if use_v7 && use_ultra {
+        usage_error("--v7 and --ultra cannot be combined");
     }
+    if positionals.len() != 2 {
+        usage_error(
+            "vault snapshot requires <vault_dir> <input_dir> [--label <label>] [--v7 | --ultra] [--no-stat-cache] [--json]",
+        );
+    }
+    let pack_codec = if use_ultra {
+        PackCodec::V7Ultra
+    } else if use_v7 {
+        PackCodec::V7Auto
+    } else {
+        PackCodec::LegacyPzm
+    };
     let vault_dir = Path::new(positionals[0]);
     let input_dir = Path::new(positionals[1]);
-    let vault = open_existing_vault(vault_dir);
+    let vault = open_existing_vault_with(vault_dir, pack_codec, use_stat_cache);
     let (id, st) = match vault.create_snapshot_with_stats(input_dir, &label) {
         Ok(res) => res,
         Err(e) => data_error(&format!("vault snapshot failed: {}", e)),
@@ -304,9 +347,10 @@ fn cmd_snapshot(args: &[String]) {
 
     if json_mode {
         println!(
-            "{{\"snapshot_id\":\"{}\",\"label\":\"{}\",\"logical_bytes\":{},\"pack_bytes\":{},\"manifest_bytes\":{},\"index_bytes\":{},\"incremental_bytes\":{},\"unique_chunks\":{},\"new_chunks\":{},\"reused_chunks\":{},\"peeled_files\":{},\"raw_chunked_files\":{},\"empty_files\":{},\"files_reused_whole\":{},\"delta_chunks\":{}}}",
+            "{{\"snapshot_id\":\"{}\",\"label\":\"{}\",\"codec\":\"{}\",\"logical_bytes\":{},\"pack_bytes\":{},\"manifest_bytes\":{},\"index_bytes\":{},\"incremental_bytes\":{},\"unique_chunks\":{},\"new_chunks\":{},\"reused_chunks\":{},\"peeled_files\":{},\"raw_chunked_files\":{},\"empty_files\":{},\"files_reused_whole\":{},\"delta_chunks\":{},\"stat_cache_hits\":{},\"files_hashed\":{}}}",
             json_escape(id.as_str()),
             json_escape(&label),
+            pack_codec.as_str(),
             st.logical_bytes,
             st.pack_bytes,
             st.manifest_bytes,
@@ -319,10 +363,12 @@ fn cmd_snapshot(args: &[String]) {
             st.raw_chunked_files,
             st.empty_files,
             st.files_reused_whole,
-            st.delta_chunks
+            st.delta_chunks,
+            st.stat_cache_hits,
+            st.files_hashed
         );
     } else {
-        println!("Snapshot: {}", id);
+        println!("Snapshot: {} ({})", id, pack_codec.as_str());
         if !label.is_empty() {
             println!("  Label: {}", label);
         }
@@ -331,7 +377,7 @@ fn cmd_snapshot(args: &[String]) {
             st.logical_bytes, st.pack_bytes, st.manifest_bytes, index_bytes
         );
         println!(
-            "  Chunks: {} unique ({} new, {} as deltas, {} reused) | Files: {} peeled, {} raw ({} empty, {} reused whole)",
+            "  Chunks: {} unique ({} new, {} as deltas, {} reused) | Files: {} peeled, {} raw ({} empty, {} reused whole, {} stat-cache hits, {} hashed)",
             unique_chunks,
             st.new_chunks,
             st.delta_chunks,
@@ -339,7 +385,9 @@ fn cmd_snapshot(args: &[String]) {
             st.peeled_files,
             st.raw_chunked_files,
             st.empty_files,
-            st.files_reused_whole
+            st.files_reused_whole,
+            st.stat_cache_hits,
+            st.files_hashed
         );
     }
 }

@@ -1375,17 +1375,9 @@ fn decode_fast_chan(
     let s2 = take_slice(src, pos, l2)?;
     let s3 = take_slice(src, pos, l3)?;
 
-    let mut br0 = BitReader::new(s0);
-    let mut br1 = BitReader::new(s1);
-    let mut br2 = BitReader::new(s2);
-    let mut br3 = BitReader::new(s3);
     let (k0, k1, k2, k3) = (ks[0] as u32, ks[1] as u32, ks[2] as u32, ks[3] as u32);
-    let (m0, m1, m2, m3) = (
-        (1u64 << k0) - 1,
-        (1u64 << k1) - 1,
-        (1u64 << k2) - 1,
-        (1u64 << k3) - 1,
-    );
+    let ss = [s0, s1, s2, s3];
+    let ks_arr = [k0, k1, k2, k3];
     let (d0, rest) = dst.split_at_mut(q_len);
     let (d1, rest) = rest.split_at_mut(q_len);
     let (d2, d3) = rest.split_at_mut(q_len);
@@ -1405,103 +1397,6 @@ fn decode_fast_chan(
         d3[j] = read_seed(3, j);
     }
 
-    let (mut bp0, mut bp1, mut bp2, mut bp3) = (0usize, 0usize, 0usize, 0usize);
-    let can_fast = (k0 | k1 | k2 | k3) <= 24
-        && s0.len() >= 8
-        && s1.len() >= 8
-        && s2.len() >= 8
-        && s3.len() >= 8;
-    let can_fast2 = (k0 | k1 | k2 | k3) <= 8
-        && s0.len() >= 8
-        && s1.len() >= 8
-        && s2.len() >= 8
-        && s3.len() >= 8;
-    let lim0 = s0.len().saturating_sub(8);
-    let lim1 = s1.len().saturating_sub(8);
-    let lim2 = s2.len().saturating_sub(8);
-    let lim3 = s3.len().saturating_sub(8);
-
-    // Branchless sliding-window u64 Rice reader (1-sym or 2-sym per load when k<=8: 2*(15+1+8)=48 <= 57).
-    macro_rules! fast_pull4 {
-        ($r0:ident, $r1:ident, $r2:ident, $r3:ident, $brk:block) => {
-            let p0 = bp0 >> 3;
-            let p1 = bp1 >> 3;
-            let p2 = bp2 >> 3;
-            let p3 = bp3 >> 3;
-            if p0 > lim0 || p1 > lim1 || p2 > lim2 || p3 > lim3 {
-                $brk
-            }
-            let b0 = u64::from_be_bytes(s0[p0..p0 + 8].try_into().unwrap()) << (bp0 & 7);
-            let b1 = u64::from_be_bytes(s1[p1..p1 + 8].try_into().unwrap()) << (bp1 & 7);
-            let b2 = u64::from_be_bytes(s2[p2..p2 + 8].try_into().unwrap()) << (bp2 & 7);
-            let b3 = u64::from_be_bytes(s3[p3..p3 + 8].try_into().unwrap()) << (bp3 & 7);
-            let q0 = b0.leading_zeros();
-            let q1 = b1.leading_zeros();
-            let q2 = b2.leading_zeros();
-            let q3 = b3.leading_zeros();
-            if (q0 | q1 | q2 | q3) >= 16 {
-                $brk
-            }
-            let $r0 = (q0 << k0) | (((b0 << (q0 + 1)).rotate_left(k0) & m0) as u32);
-            let $r1 = (q1 << k1) | (((b1 << (q1 + 1)).rotate_left(k1) & m1) as u32);
-            let $r2 = (q2 << k2) | (((b2 << (q2 + 1)).rotate_left(k2) & m2) as u32);
-            let $r3 = (q3 << k3) | (((b3 << (q3 + 1)).rotate_left(k3) & m3) as u32);
-            bp0 += (q0 + 1 + k0) as usize;
-            bp1 += (q1 + 1 + k1) as usize;
-            bp2 += (q2 + 1 + k2) as usize;
-            bp3 += (q3 + 1 + k3) as usize;
-        };
-    }
-    macro_rules! fast_pull4_2 {
-        ($a0:ident, $a1:ident, $a2:ident, $a3:ident, $b0:ident, $b1:ident, $b2:ident, $b3:ident, $brk:block) => {
-            let p0 = bp0 >> 3;
-            let p1 = bp1 >> 3;
-            let p2 = bp2 >> 3;
-            let p3 = bp3 >> 3;
-            if p0 > lim0 || p1 > lim1 || p2 > lim2 || p3 > lim3 {
-                $brk
-            }
-            let w0 = u64::from_be_bytes(s0[p0..p0 + 8].try_into().unwrap()) << (bp0 & 7);
-            let w1 = u64::from_be_bytes(s1[p1..p1 + 8].try_into().unwrap()) << (bp1 & 7);
-            let w2 = u64::from_be_bytes(s2[p2..p2 + 8].try_into().unwrap()) << (bp2 & 7);
-            let w3 = u64::from_be_bytes(s3[p3..p3 + 8].try_into().unwrap()) << (bp3 & 7);
-            let q0a = w0.leading_zeros();
-            let q1a = w1.leading_zeros();
-            let q2a = w2.leading_zeros();
-            let q3a = w3.leading_zeros();
-            if (q0a | q1a | q2a | q3a) >= 16 {
-                $brk
-            }
-            let t0 = (w0 << (q0a + 1)).rotate_left(k0);
-            let t1 = (w1 << (q1a + 1)).rotate_left(k1);
-            let t2 = (w2 << (q2a + 1)).rotate_left(k2);
-            let t3 = (w3 << (q3a + 1)).rotate_left(k3);
-            let $a0 = (q0a << k0) | ((t0 & m0) as u32);
-            let $a1 = (q1a << k1) | ((t1 & m1) as u32);
-            let $a2 = (q2a << k2) | ((t2 & m2) as u32);
-            let $a3 = (q3a << k3) | ((t3 & m3) as u32);
-            let n0 = t0 & !m0;
-            let n1 = t1 & !m1;
-            let n2 = t2 & !m2;
-            let n3 = t3 & !m3;
-            let q0b = n0.leading_zeros();
-            let q1b = n1.leading_zeros();
-            let q2b = n2.leading_zeros();
-            let q3b = n3.leading_zeros();
-            if (q0b | q1b | q2b | q3b) >= 16 {
-                $brk
-            }
-            let $b0 = (q0b << k0) | (((n0 << (q0b + 1)).rotate_left(k0) & m0) as u32);
-            let $b1 = (q1b << k1) | (((n1 << (q1b + 1)).rotate_left(k1) & m1) as u32);
-            let $b2 = (q2b << k2) | (((n2 << (q2b + 1)).rotate_left(k2) & m2) as u32);
-            let $b3 = (q3b << k3) | (((n3 << (q3b + 1)).rotate_left(k3) & m3) as u32);
-            bp0 += (q0a + q0b + 2 + 2 * k0) as usize;
-            bp1 += (q1a + q1b + 2 + 2 * k1) as usize;
-            bp2 += (q2a + q2b + 2 + 2 * k2) as usize;
-            bp3 += (q3a + q3b + 2 + 2 * k3) as usize;
-        };
-    }
-
     let sync_br = |br: &mut BitReader<'_>, bp: usize| {
         br.pos = bp >> 3;
         br.buf = 0;
@@ -1514,182 +1409,186 @@ fn decode_fast_chan(
         }
     };
 
-    match order {
-        1 => {
-            let (mut a0, mut a1, mut a2, mut a3) = (d0[0], d1[0], d2[0], d3[0]);
-            let mut i = 1usize;
-            if can_fast2 {
-                while i + 1 < q_len {
-                    fast_pull4_2!(ra0, ra1, ra2, ra3, rb0, rb1, rb2, rb3, { break; });
-                    a0 = a0.wrapping_add(unzig32(ra0));
-                    a1 = a1.wrapping_add(unzig32(ra1));
-                    a2 = a2.wrapping_add(unzig32(ra2));
-                    a3 = a3.wrapping_add(unzig32(ra3));
-                    d0[i] = a0; d1[i] = a1; d2[i] = a2; d3[i] = a3;
-                    a0 = a0.wrapping_add(unzig32(rb0));
-                    a1 = a1.wrapping_add(unzig32(rb1));
-                    a2 = a2.wrapping_add(unzig32(rb2));
-                    a3 = a3.wrapping_add(unzig32(rb3));
-                    d0[i + 1] = a0; d1[i + 1] = a1; d2[i + 1] = a2; d3[i + 1] = a3;
-                    i += 2;
-                }
-            }
-            if can_fast {
-                while i < q_len {
-                    fast_pull4!(r0, r1, r2, r3, { break; });
-                    a0 = a0.wrapping_add(unzig32(r0));
-                    a1 = a1.wrapping_add(unzig32(r1));
-                    a2 = a2.wrapping_add(unzig32(r2));
-                    a3 = a3.wrapping_add(unzig32(r3));
-                    d0[i] = a0;
-                    d1[i] = a1;
-                    d2[i] = a2;
-                    d3[i] = a3;
-                    i += 1;
-                }
-                sync_br(&mut br0, bp0);
-                sync_br(&mut br1, bp1);
-                sync_br(&mut br2, bp2);
-                sync_br(&mut br3, bp3);
-            }
-            for j in i..q_len {
-                a0 = a0.wrapping_add(unzig32(br0.read_rice_fast32(k0)?));
-                a1 = a1.wrapping_add(unzig32(br1.read_rice_fast32(k1)?));
-                a2 = a2.wrapping_add(unzig32(br2.read_rice_fast32(k2)?));
-                a3 = a3.wrapping_add(unzig32(br3.read_rice_fast32(k3)?));
-                d0[j] = a0;
-                d1[j] = a1;
-                d2[j] = a2;
-                d3[j] = a3;
-            }
-            for slot in &mut d3[q_len..] {
-                a3 = a3.wrapping_add(unzig32(br3.read_rice_fast32(k3)?));
-                *slot = a3;
-            }
+    // Process 2 quarters at a time so all state stays in ARM64/x86-64 registers (zero stack spills).
+    let mut ds = [d0, d1, d2, d3];
+    let [ref mut da0, ref mut da1, ref mut da2, ref mut da3] = ds;
+    let pairs = [(0usize, 1usize, &mut **da0, &mut **da1), (2usize, 3usize, &mut **da2, &mut **da3)];
+    for (q0, q1, d_a, d_b) in pairs {
+        let sa = ss[q0];
+        let sb = ss[q1];
+        let ka = ks_arr[q0];
+        let kb = ks_arr[q1];
+        let ma = (1u64 << ka) - 1;
+        let mb = (1u64 << kb) - 1;
+        let can_fast = (ka | kb) <= 24 && sa.len() >= 8 && sb.len() >= 8;
+        let can_fast2 = (ka | kb) <= 8 && sa.len() >= 8 && sb.len() >= 8;
+        let lima = sa.len().saturating_sub(8);
+        let limb = sb.len().saturating_sub(8);
+        let (mut bpa, mut bpb) = (0usize, 0usize);
+        let mut bra = BitReader::new(sa);
+        let mut brb = BitReader::new(sb);
+
+        macro_rules! pull2_pair {
+            ($r0a:ident, $r1a:ident, $r0b:ident, $r1b:ident) => {
+                let pa = bpa >> 3;
+                let pb = bpb >> 3;
+                if pa > lima || pb > limb { break; }
+                let wa = u64::from_be_bytes(sa[pa..pa + 8].try_into().unwrap()) << (bpa & 7);
+                let wb = u64::from_be_bytes(sb[pb..pb + 8].try_into().unwrap()) << (bpb & 7);
+                let q0a = wa.leading_zeros();
+                let q1a = wb.leading_zeros();
+                if (q0a | q1a) >= 16 { break; }
+                let ta = (wa << (q0a + 1)).rotate_left(ka);
+                let tb = (wb << (q1a + 1)).rotate_left(kb);
+                let $r0a = (q0a << ka) | ((ta & ma) as u32);
+                let $r1a = (q1a << kb) | ((tb & mb) as u32);
+                let na = ta & !ma;
+                let nb = tb & !mb;
+                let q0b = na.leading_zeros();
+                let q1b = nb.leading_zeros();
+                if (q0b | q1b) >= 16 { break; }
+                let $r0b = (q0b << ka) | (((na << (q0b + 1)).rotate_left(ka) & ma) as u32);
+                let $r1b = (q1b << kb) | (((nb << (q1b + 1)).rotate_left(kb) & mb) as u32);
+                bpa += (q0a + q0b + 2 + 2 * ka) as usize;
+                bpb += (q1a + q1b + 2 + 2 * kb) as usize;
+            };
         }
-        2 => {
-            let (mut q2_0, mut q1_0) = (d0[0], d0[1]);
-            let (mut q2_1, mut q1_1) = (d1[0], d1[1]);
-            let (mut q2_2, mut q1_2) = (d2[0], d2[1]);
-            let (mut q2_3, mut q1_3) = (d3[0], d3[1]);
-            let mut i = 2usize;
-            if can_fast2 {
-                while i + 1 < q_len {
-                    fast_pull4_2!(ra0, ra1, ra2, ra3, rb0, rb1, rb2, rb3, { break; });
-                    let v0 = q1_0.wrapping_mul(2).wrapping_sub(q2_0).wrapping_add(unzig32(ra0));
-                    let v1 = q1_1.wrapping_mul(2).wrapping_sub(q2_1).wrapping_add(unzig32(ra1));
-                    let v2 = q1_2.wrapping_mul(2).wrapping_sub(q2_2).wrapping_add(unzig32(ra2));
-                    let v3 = q1_3.wrapping_mul(2).wrapping_sub(q2_3).wrapping_add(unzig32(ra3));
-                    d0[i] = v0; d1[i] = v1; d2[i] = v2; d3[i] = v3;
-                    let w0 = v0.wrapping_mul(2).wrapping_sub(q1_0).wrapping_add(unzig32(rb0));
-                    let w1 = v1.wrapping_mul(2).wrapping_sub(q1_1).wrapping_add(unzig32(rb1));
-                    let w2 = v2.wrapping_mul(2).wrapping_sub(q1_2).wrapping_add(unzig32(rb2));
-                    let w3 = v3.wrapping_mul(2).wrapping_sub(q1_3).wrapping_add(unzig32(rb3));
-                    d0[i + 1] = w0; d1[i + 1] = w1; d2[i + 1] = w2; d3[i + 1] = w3;
-                    q2_0 = v0; q1_0 = w0;
-                    q2_1 = v1; q1_1 = w1;
-                    q2_2 = v2; q1_2 = w2;
-                    q2_3 = v3; q1_3 = w3;
-                    i += 2;
-                }
-            }
-            if can_fast {
-                while i < q_len {
-                    fast_pull4!(r0, r1, r2, r3, { break; });
-                    let v0 = q1_0.wrapping_mul(2).wrapping_sub(q2_0).wrapping_add(unzig32(r0));
-                    let v1 = q1_1.wrapping_mul(2).wrapping_sub(q2_1).wrapping_add(unzig32(r1));
-                    let v2 = q1_2.wrapping_mul(2).wrapping_sub(q2_2).wrapping_add(unzig32(r2));
-                    let v3 = q1_3.wrapping_mul(2).wrapping_sub(q2_3).wrapping_add(unzig32(r3));
-                    d0[i] = v0; d1[i] = v1; d2[i] = v2; d3[i] = v3;
-                    q2_0 = q1_0; q1_0 = v0;
-                    q2_1 = q1_1; q1_1 = v1;
-                    q2_2 = q1_2; q1_2 = v2;
-                    q2_3 = q1_3; q1_3 = v3;
-                    i += 1;
-                }
-                sync_br(&mut br0, bp0);
-                sync_br(&mut br1, bp1);
-                sync_br(&mut br2, bp2);
-                sync_br(&mut br3, bp3);
-            }
-            for j in i..q_len {
-                let v0 = q1_0.wrapping_mul(2).wrapping_sub(q2_0).wrapping_add(unzig32(br0.read_rice_fast32(k0)?));
-                let v1 = q1_1.wrapping_mul(2).wrapping_sub(q2_1).wrapping_add(unzig32(br1.read_rice_fast32(k1)?));
-                let v2 = q1_2.wrapping_mul(2).wrapping_sub(q2_2).wrapping_add(unzig32(br2.read_rice_fast32(k2)?));
-                let v3 = q1_3.wrapping_mul(2).wrapping_sub(q2_3).wrapping_add(unzig32(br3.read_rice_fast32(k3)?));
-                d0[j] = v0; d1[j] = v1; d2[j] = v2; d3[j] = v3;
-                q2_0 = q1_0; q1_0 = v0;
-                q2_1 = q1_1; q1_1 = v1;
-                q2_2 = q1_2; q1_2 = v2;
-                q2_3 = q1_3; q1_3 = v3;
-            }
-            for slot in &mut d3[q_len..] {
-                let v3 = q1_3.wrapping_mul(2).wrapping_sub(q2_3).wrapping_add(unzig32(br3.read_rice_fast32(k3)?));
-                *slot = v3;
-                q2_3 = q1_3;
-                q1_3 = v3;
-            }
+        macro_rules! pull1_pair {
+            ($r0:ident, $r1:ident) => {
+                let pa = bpa >> 3;
+                let pb = bpb >> 3;
+                if pa > lima || pb > limb { break; }
+                let wa = u64::from_be_bytes(sa[pa..pa + 8].try_into().unwrap()) << (bpa & 7);
+                let wb = u64::from_be_bytes(sb[pb..pb + 8].try_into().unwrap()) << (bpb & 7);
+                let q0 = wa.leading_zeros();
+                let q1 = wb.leading_zeros();
+                if (q0 | q1) >= 16 { break; }
+                let $r0 = (q0 << ka) | (((wa << (q0 + 1)).rotate_left(ka) & ma) as u32);
+                let $r1 = (q1 << kb) | (((wb << (q1 + 1)).rotate_left(kb) & mb) as u32);
+                bpa += (q0 + 1 + ka) as usize;
+                bpb += (q1 + 1 + kb) as usize;
+            };
         }
-        _ => {
-            let (mut q3_0, mut q2_0, mut q1_0) = (d0[0], d0[1], d0[2]);
-            let (mut q3_1, mut q2_1, mut q1_1) = (d1[0], d1[1], d1[2]);
-            let (mut q3_2, mut q2_2, mut q1_2) = (d2[0], d2[1], d2[2]);
-            let (mut q3_3, mut q2_3, mut q1_3) = (d3[0], d3[1], d3[2]);
-            let mut i = 3usize;
-            if can_fast2 {
-                while i + 1 < q_len {
-                    fast_pull4_2!(ra0, ra1, ra2, ra3, rb0, rb1, rb2, rb3, { break; });
-                    let v0 = q1_0.wrapping_sub(q2_0).wrapping_mul(3).wrapping_add(q3_0).wrapping_add(unzig32(ra0));
-                    let v1 = q1_1.wrapping_sub(q2_1).wrapping_mul(3).wrapping_add(q3_1).wrapping_add(unzig32(ra1));
-                    let v2 = q1_2.wrapping_sub(q2_2).wrapping_mul(3).wrapping_add(q3_2).wrapping_add(unzig32(ra2));
-                    let v3 = q1_3.wrapping_sub(q2_3).wrapping_mul(3).wrapping_add(q3_3).wrapping_add(unzig32(ra3));
-                    d0[i] = v0; d1[i] = v1; d2[i] = v2; d3[i] = v3;
-                    let w0 = v0.wrapping_sub(q1_0).wrapping_mul(3).wrapping_add(q2_0).wrapping_add(unzig32(rb0));
-                    let w1 = v1.wrapping_sub(q1_1).wrapping_mul(3).wrapping_add(q2_1).wrapping_add(unzig32(rb1));
-                    let w2 = v2.wrapping_sub(q1_2).wrapping_mul(3).wrapping_add(q2_2).wrapping_add(unzig32(rb2));
-                    let w3 = v3.wrapping_sub(q1_3).wrapping_mul(3).wrapping_add(q2_3).wrapping_add(unzig32(rb3));
-                    d0[i + 1] = w0; d1[i + 1] = w1; d2[i + 1] = w2; d3[i + 1] = w3;
-                    q3_0 = q1_0; q2_0 = v0; q1_0 = w0;
-                    q3_1 = q1_1; q2_1 = v1; q1_1 = w1;
-                    q3_2 = q1_2; q2_2 = v2; q1_2 = w2;
-                    q3_3 = q1_3; q2_3 = v3; q1_3 = w3;
-                    i += 2;
+
+        match order {
+            1 => {
+                let (mut aa, mut ab) = (d_a[0], d_b[0]);
+                let mut i = 1usize;
+                if can_fast2 {
+                    while i + 1 < q_len {
+                        pull2_pair!(r0a, r1a, r0b, r1b);
+                        aa = aa.wrapping_add(unzig32(r0a)); ab = ab.wrapping_add(unzig32(r1a));
+                        d_a[i] = aa; d_b[i] = ab;
+                        aa = aa.wrapping_add(unzig32(r0b)); ab = ab.wrapping_add(unzig32(r1b));
+                        d_a[i + 1] = aa; d_b[i + 1] = ab;
+                        i += 2;
+                    }
+                }
+                if can_fast {
+                    while i < q_len {
+                        pull1_pair!(r0, r1);
+                        aa = aa.wrapping_add(unzig32(r0)); ab = ab.wrapping_add(unzig32(r1));
+                        d_a[i] = aa; d_b[i] = ab;
+                        i += 1;
+                    }
+                    sync_br(&mut bra, bpa);
+                    sync_br(&mut brb, bpb);
+                }
+                for j in i..q_len {
+                    aa = aa.wrapping_add(unzig32(bra.read_rice_fast32(ka)?));
+                    ab = ab.wrapping_add(unzig32(brb.read_rice_fast32(kb)?));
+                    d_a[j] = aa; d_b[j] = ab;
+                }
+                if q1 == 3 {
+                    for slot in &mut d_b[q_len..] {
+                        ab = ab.wrapping_add(unzig32(brb.read_rice_fast32(kb)?));
+                        *slot = ab;
+                    }
                 }
             }
-            if can_fast {
-                while i < q_len {
-                    fast_pull4!(r0, r1, r2, r3, { break; });
-                    let v0 = q1_0.wrapping_sub(q2_0).wrapping_mul(3).wrapping_add(q3_0).wrapping_add(unzig32(r0));
-                    let v1 = q1_1.wrapping_sub(q2_1).wrapping_mul(3).wrapping_add(q3_1).wrapping_add(unzig32(r1));
-                    let v2 = q1_2.wrapping_sub(q2_2).wrapping_mul(3).wrapping_add(q3_2).wrapping_add(unzig32(r2));
-                    let v3 = q1_3.wrapping_sub(q2_3).wrapping_mul(3).wrapping_add(q3_3).wrapping_add(unzig32(r3));
-                    d0[i] = v0; d1[i] = v1; d2[i] = v2; d3[i] = v3;
-                    q3_0 = q2_0; q2_0 = q1_0; q1_0 = v0;
-                    q3_1 = q2_1; q2_1 = q1_1; q1_1 = v1;
-                    q3_2 = q2_2; q2_2 = q1_2; q1_2 = v2;
-                    q3_3 = q2_3; q2_3 = q1_3; q1_3 = v3;
-                    i += 1;
+            2 => {
+                let (mut a2, mut a1) = (d_a[0], d_a[1]);
+                let (mut b2, mut b1) = (d_b[0], d_b[1]);
+                let mut i = 2usize;
+                if can_fast2 {
+                    while i + 1 < q_len {
+                        pull2_pair!(r0a, r1a, r0b, r1b);
+                        let va = a1.wrapping_mul(2).wrapping_sub(a2).wrapping_add(unzig32(r0a));
+                        let vb = b1.wrapping_mul(2).wrapping_sub(b2).wrapping_add(unzig32(r1a));
+                        let ua = va.wrapping_mul(2).wrapping_sub(a1).wrapping_add(unzig32(r0b));
+                        let ub = vb.wrapping_mul(2).wrapping_sub(b1).wrapping_add(unzig32(r1b));
+                        d_a[i] = va; d_b[i] = vb; d_a[i + 1] = ua; d_b[i + 1] = ub;
+                        a2 = va; a1 = ua; b2 = vb; b1 = ub;
+                        i += 2;
+                    }
                 }
-                sync_br(&mut br0, bp0);
-                sync_br(&mut br1, bp1);
-                sync_br(&mut br2, bp2);
-                sync_br(&mut br3, bp3);
+                if can_fast {
+                    while i < q_len {
+                        pull1_pair!(r0, r1);
+                        let va = a1.wrapping_mul(2).wrapping_sub(a2).wrapping_add(unzig32(r0));
+                        let vb = b1.wrapping_mul(2).wrapping_sub(b2).wrapping_add(unzig32(r1));
+                        d_a[i] = va; d_b[i] = vb;
+                        a2 = a1; a1 = va; b2 = b1; b1 = vb;
+                        i += 1;
+                    }
+                    sync_br(&mut bra, bpa);
+                    sync_br(&mut brb, bpb);
+                }
+                for j in i..q_len {
+                    let va = a1.wrapping_mul(2).wrapping_sub(a2).wrapping_add(unzig32(bra.read_rice_fast32(ka)?));
+                    let vb = b1.wrapping_mul(2).wrapping_sub(b2).wrapping_add(unzig32(brb.read_rice_fast32(kb)?));
+                    d_a[j] = va; d_b[j] = vb;
+                    a2 = a1; a1 = va; b2 = b1; b1 = vb;
+                }
+                if q1 == 3 {
+                    for slot in &mut d_b[q_len..] {
+                        let vb = b1.wrapping_mul(2).wrapping_sub(b2).wrapping_add(unzig32(brb.read_rice_fast32(kb)?));
+                        *slot = vb;
+                        b2 = b1; b1 = vb;
+                    }
+                }
             }
-            for j in i..q_len {
-                let v0 = q1_0.wrapping_mul(3).wrapping_sub(q2_0.wrapping_mul(3)).wrapping_add(q3_0).wrapping_add(unzig32(br0.read_rice_fast32(k0)?));
-                let v1 = q1_1.wrapping_mul(3).wrapping_sub(q2_1.wrapping_mul(3)).wrapping_add(q3_1).wrapping_add(unzig32(br1.read_rice_fast32(k1)?));
-                let v2 = q1_2.wrapping_mul(3).wrapping_sub(q2_2.wrapping_mul(3)).wrapping_add(q3_2).wrapping_add(unzig32(br2.read_rice_fast32(k2)?));
-                let v3 = q1_3.wrapping_mul(3).wrapping_sub(q2_3.wrapping_mul(3)).wrapping_add(q3_3).wrapping_add(unzig32(br3.read_rice_fast32(k3)?));
-                d0[j] = v0; d1[j] = v1; d2[j] = v2; d3[j] = v3;
-                q3_0 = q2_0; q2_0 = q1_0; q1_0 = v0;
-                q3_1 = q2_1; q2_1 = q1_1; q1_1 = v1;
-                q3_2 = q2_2; q2_2 = q1_2; q1_2 = v2;
-                q3_3 = q2_3; q2_3 = q1_3; q1_3 = v3;
-            }
-            for slot in &mut d3[q_len..] {
-                let v3 = q1_3.wrapping_mul(3).wrapping_sub(q2_3.wrapping_mul(3)).wrapping_add(q3_3).wrapping_add(unzig32(br3.read_rice_fast32(k3)?));
-                *slot = v3;
-                q3_3 = q2_3; q2_3 = q1_3; q1_3 = v3;
+            _ => {
+                let (mut a3, mut a2, mut a1) = (d_a[0], d_a[1], d_a[2]);
+                let (mut b3, mut b2, mut b1) = (d_b[0], d_b[1], d_b[2]);
+                let mut i = 3usize;
+                if can_fast2 {
+                    while i + 1 < q_len {
+                        pull2_pair!(r0a, r1a, r0b, r1b);
+                        let va = a1.wrapping_sub(a2).wrapping_mul(3).wrapping_add(a3).wrapping_add(unzig32(r0a));
+                        let vb = b1.wrapping_sub(b2).wrapping_mul(3).wrapping_add(b3).wrapping_add(unzig32(r1a));
+                        let ua = va.wrapping_sub(a1).wrapping_mul(3).wrapping_add(a2).wrapping_add(unzig32(r0b));
+                        let ub = vb.wrapping_sub(b1).wrapping_mul(3).wrapping_add(b2).wrapping_add(unzig32(r1b));
+                        d_a[i] = va; d_b[i] = vb; d_a[i + 1] = ua; d_b[i + 1] = ub;
+                        a3 = a1; a2 = va; a1 = ua; b3 = b1; b2 = vb; b1 = ub;
+                        i += 2;
+                    }
+                }
+                if can_fast {
+                    while i < q_len {
+                        pull1_pair!(r0, r1);
+                        let va = a1.wrapping_sub(a2).wrapping_mul(3).wrapping_add(a3).wrapping_add(unzig32(r0));
+                        let vb = b1.wrapping_sub(b2).wrapping_mul(3).wrapping_add(b3).wrapping_add(unzig32(r1));
+                        d_a[i] = va; d_b[i] = vb;
+                        a3 = a2; a2 = a1; a1 = va; b3 = b2; b2 = b1; b1 = vb;
+                        i += 1;
+                    }
+                    sync_br(&mut bra, bpa);
+                    sync_br(&mut brb, bpb);
+                }
+                for j in i..q_len {
+                    let va = a1.wrapping_sub(a2).wrapping_mul(3).wrapping_add(a3).wrapping_add(unzig32(bra.read_rice_fast32(ka)?));
+                    let vb = b1.wrapping_sub(b2).wrapping_mul(3).wrapping_add(b3).wrapping_add(unzig32(brb.read_rice_fast32(kb)?));
+                    d_a[j] = va; d_b[j] = vb;
+                    a3 = a2; a2 = a1; a1 = va; b3 = b2; b2 = b1; b1 = vb;
+                }
+                if q1 == 3 {
+                    for slot in &mut d_b[q_len..] {
+                        let vb = b1.wrapping_sub(b2).wrapping_mul(3).wrapping_add(b3).wrapping_add(unzig32(brb.read_rice_fast32(kb)?));
+                        *slot = vb;
+                        b3 = b2; b2 = b1; b1 = vb;
+                    }
+                }
             }
         }
     }

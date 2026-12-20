@@ -27,7 +27,7 @@ thread_local! {
 }
 
 fn take_dfast2(opts: V7Options, input_len: usize) -> DFast2Tables {
-    if input_len > 64 << 10 {
+    if input_len > 4 << 10 {
         let pooled = DFAST2_POOL.with(|c| c.borrow_mut().take());
         if let Some(mut t) = pooled {
             t.ensure_for_level_size(opts.level, input_len, opts.window_log);
@@ -850,8 +850,10 @@ pub struct FastEncoder {
 
 impl Drop for FastEncoder {
     fn drop(&mut self) {
-        if let Some(t) = self.tables.take() {
-            put_dfast2(t);
+        if !self.stream_init {
+            if let Some(t) = self.tables.take() {
+                put_dfast2(t);
+            }
         }
     }
 }
@@ -864,20 +866,20 @@ impl FastEncoder {
             win_buf: Vec::new(),
             stream_init: false,
             reps: [1, 4, 8],
-            lits: Vec::with_capacity(FAST_BLOCK_MAX + 32),
+            lits: Vec::new(),
             subs: Vec::new(),
-            lit_sec: Vec::with_capacity(FAST_BLOCK_MAX + 128),
-            toks0: Vec::with_capacity(FAST_BLOCK_MAX / 16),
-            toks1: Vec::with_capacity(FAST_BLOCK_MAX / 16),
-            a0_esc: Vec::with_capacity(FAST_BLOCK_MAX / 64),
-            a1_esc: Vec::with_capacity(FAST_BLOCK_MAX / 64),
-            cb_items: Vec::with_capacity(FAST_BLOCK_MAX / 16),
+            lit_sec: Vec::new(),
+            toks0: Vec::new(),
+            toks1: Vec::new(),
+            a0_esc: Vec::new(),
+            a1_esc: Vec::new(),
+            cb_items: Vec::new(),
             entropy: EntropyScratch::default(),
-            rwa0: RawBitWriter::new(FAST_BLOCK_MAX / 4),
-            rwa1: RawBitWriter::new(FAST_BLOCK_MAX / 4),
-            rwb: RawBitWriter::new(FAST_BLOCK_MAX / 4),
-            rwc0: RawBitWriter::new(FAST_BLOCK_MAX / 4),
-            rwc1: RawBitWriter::new(FAST_BLOCK_MAX / 4),
+            rwa0: RawBitWriter::new(0),
+            rwa1: RawBitWriter::new(0),
+            rwb: RawBitWriter::new(0),
+            rwc0: RawBitWriter::new(0),
+            rwc1: RawBitWriter::new(0),
             prev_huff_lens: None,
             ph_cmd: PrevHuffTab::new(),
             ph_ll: PrevHuffTab::new(),
@@ -920,7 +922,7 @@ impl FastEncoder {
         self.reset_prev_tables();
 
         let mut bs = 0usize;
-        let mut block_body = Vec::with_capacity(FAST_BLOCK_MAX + 64);
+        let mut block_body = Vec::with_capacity(data.len().min(FAST_BLOCK_MAX) + 64);
         while bs < data.len() {
             let be = (bs + FAST_BLOCK_MAX).min(data.len());
             let last = be == data.len();
@@ -1053,6 +1055,7 @@ impl FastEncoder {
         let est_half = raw_len / 6 + 16;
         self.toks0.reserve(est_half);
         self.toks1.reserve(est_half);
+        self.cb_items.reserve(raw_len / 12 + 16);
 
         let mut packer = FastPacker {
             data,

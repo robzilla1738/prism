@@ -1,0 +1,3 @@
+file,category,raw_bytes,codec,out_bytes,ratio,enc_med_ms,enc_iqr_ms,enc_mbs,dec_med_ms,dec_iqr_ms,dec_mbs,roundtrip_ok,joint_vs_zstd3,joint_vs_br11,joint_vs_zstd22
+silesia.raw,silesia_t4,211938580,v7:auto,65138821,3.254,155.0374,0.6271,1367.02,136.3059,0.9112,1554.87,true,no,-,-
+silesia.raw,silesia_t4,211938580,zstd:3,66209343,3.201,130.7063,4.3237,1621.49,116.3597,2.1908,1821.41,true,no,-,-

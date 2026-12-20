@@ -222,10 +222,16 @@ pub struct DFast2Tables {
 
 impl DFast2Tables {
     fn table_bits(level: u8, input_len: usize, window_log: u8) -> (u32, u32) {
-        if input_len <= 16 << 10 {
-            (13, 13)
+        if input_len <= 4 << 10 {
+            (12, 11)
+        } else if input_len <= 16 << 10 {
+            (13, 12)
         } else if input_len <= 64 << 10 {
+            (14, 13)
+        } else if input_len <= 256 << 10 {
             (15, 14)
+        } else if input_len <= 512 << 10 {
+            (16, 15)
         } else if level <= 3 {
             (17, 16)
         } else {
@@ -245,28 +251,23 @@ impl DFast2Tables {
         }
     }
 
-    /// Reuses existing allocations when `(hl_bits, hs_bits)` matches (or shrinks zero-free for pooled tables).
+    /// Reuses existing allocations when `(hl_bits, hs_bits)` changes (O(1) stamp eviction in `prepare`).
     pub fn ensure_for_level_size(&mut self, level: u8, input_len: usize, window_log: u8) {
         let (hl_bits, hs_bits) = Self::table_bits(level, input_len, window_log);
         if self.hl_bits != hl_bits || self.hs_bits != hs_bits {
             if self.long.len() < (1 << hl_bits) {
                 self.long.resize(1 << hl_bits, 0);
-            } else {
-                self.long.fill(0);
             }
             if self.short.len() < (1 << hs_bits) {
                 self.short.resize(1 << hs_bits, 0);
-            } else {
-                self.short.fill(0);
             }
             self.hl_bits = hl_bits;
             self.hs_bits = hs_bits;
-            self.base = 1;
         }
     }
 
     pub fn is_poolable(&self) -> bool {
-        self.hl_bits >= 17 && self.hs_bits >= 16
+        self.long.len() >= (1 << 17) && self.short.len() >= (1 << 16)
     }
 
     pub fn prepare(&mut self, data_len: usize, window: usize) -> u32 {
@@ -393,6 +394,20 @@ impl DFast2Tables {
                         ms = ip;
                         src = c;
                         l = 8 + count_simd(d, c + 8, ip + 8, be);
+                        if l < 16 && step == 1 {
+                            let st1 = base.wrapping_add((ip + 1) as u32);
+                            if let Some(c3) = ok(st1, il1) {
+                                if r64(d, c3) == w1 {
+                                    let l3 = 8 + count_simd(d, c3 + 8, ip + 9, be);
+                                    if l3 >= l + 2 {
+                                        unsafe { *hl.add(h_l1) = st1 };
+                                        ms = ip + 1;
+                                        src = c3;
+                                        l = l3;
+                                    }
+                                }
+                            }
+                        }
                         break;
                     }
                 }

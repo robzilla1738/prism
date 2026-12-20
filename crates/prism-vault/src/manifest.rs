@@ -14,6 +14,7 @@ use crate::{Manifest, ManifestEntry, Result, SnapshotId, VaultError};
 pub(crate) const MANIFEST_V1_HEADER: &str = "PRISM_VAULT_MANIFEST_V1";
 pub(crate) const MANIFEST_V2_HEADER: &str = "PRISM_VAULT_MANIFEST_V2";
 pub(crate) const PACK_ID_V2_DOMAIN: &[u8] = b"prism-vault-pack-v2\0";
+pub(crate) const PACK_ID_V7_DOMAIN: &[u8] = b"prism-vault-pack-v7\0";
 
 /// Reference to one content-addressed chunk in exact stream order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,6 +261,27 @@ pub(crate) fn compute_pack_id_v2(
     };
     let mut h = Sha256::new();
     h.update(PACK_ID_V2_DOMAIN);
+    h.update(&parent_digest);
+    for (path, digest) in packed {
+        h.update(path.as_bytes());
+        h.update(&[0u8]);
+        h.update(digest);
+    }
+    hex_sha256(&h.finalize())
+}
+
+pub(crate) fn compute_pack_id_v7(
+    parent: &Option<SnapshotId>,
+    packed: &[(String, [u8; 32])],
+    level: u8,
+) -> String {
+    let parent_digest = match parent {
+        Some(p) => decode_hex64(p.as_str()).unwrap_or([0u8; 32]),
+        None => [0u8; 32],
+    };
+    let mut h = Sha256::new();
+    h.update(PACK_ID_V7_DOMAIN);
+    h.update(&[level]);
     h.update(&parent_digest);
     for (path, digest) in packed {
         h.update(path.as_bytes());

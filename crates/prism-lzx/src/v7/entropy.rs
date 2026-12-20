@@ -638,6 +638,36 @@ const MODE_RAW: u8 = 2;
 const MODE_TANS4: u8 = 3;
 const MODE_TANS1: u8 = 4;
 const MODE_CTX_TANS4: u8 = 5;
+const MODE_CTX2_TANS4: u8 = 6;
+const MAX_CTX2: usize = 32;
+
+/// Fixed 8-class lexical table for the second preceding byte (`p2`) in `MODE_CTX2_TANS4`.
+const LEX8_MAP: [u8; 256] = {
+    let mut t = [0u8; 256];
+    let mut i = 0;
+    while i < 256 {
+        let b = i as u8;
+        t[i] = if b == b' ' || b == b'\t' || b == b'\n' || b == b'\r' {
+            0
+        } else if b < 32 {
+            1
+        } else if b == b'<' || b == b'>' || b == b'{' || b == b'}' || b == b'(' || b == b')' {
+            2
+        } else if b == b'/' || b == b'=' || b == b':' || b == b'"' || b == b'\'' || b == b'.' || b == b',' || b == b'-' || b == b'_' {
+            3
+        } else if b >= b'0' && b <= b'9' {
+            4
+        } else if b >= b'A' && b <= b'Z' {
+            5
+        } else if b >= b'a' && b <= b'z' {
+            6
+        } else {
+            7
+        };
+        i += 1;
+    }
+    t
+};
 
 /// Reusable scratch buffers for zero-alloc entropy encoding.
 #[derive(Default)]
@@ -871,6 +901,7 @@ pub fn decode_tans4_into(src: &[u8], expected_len: usize, dec: &mut TansDec, out
             Ok(())
         }
         MODE_CTX_TANS4 => decode_ctx_tans4_body(&src[1..], expected_len, out),
+        MODE_CTX2_TANS4 => decode_ctx2_tans4_body(&src[1..], expected_len, out),
         _ => Err(format!("unknown tANS mode {mode}")),
     }
 }
@@ -1222,6 +1253,227 @@ pub fn encode_ctx_tans4_into(data: &[u8], max_k: usize, max_log: u32, scratch: &
             out.extend_from_slice(&cand);
         }
     }
+
+    if max_k >= 16 && data.len() >= 4096 {
+        for try_k in [MAX_CTX2, 24usize] {
+            cand.clear();
+            if encode_ctx2_tans4_cand(data, try_k, max_log.min(10), scratch, &mut cand)
+                && cand.len() + 2 < out.len() - start_len
+            {
+                out.truncate(start_len);
+                out.extend_from_slice(&cand);
+            }
+        }
+    }
+}
+
+fn learn_ctx2_map(data: &[u8], max_k: usize) -> (usize, usize, [u8; 256], Vec<u8>) {
+    let (k1, map1) = learn_context_map(data, MAX_CTX);
+    let nrows = k1 * 8;
+    let mut cond = vec![[0u32; 256]; nrows];
+    let mut row_tot = vec![0u32; nrows];
+    let n = data.len();
+    let q = n.div_ceil(4);
+    for lane in 0..4 {
+        let s = (lane * q).min(n);
+        let e = ((lane + 1) * q).min(n);
+        let (mut p1, mut p2) = (0u8, 0u8);
+        for &b in &data[s..e] {
+            let r = ((map1[p1 as usize] as usize) << 3) | (LEX8_MAP[p2 as usize] as usize);
+            cond[r][b as usize] += 1;
+            row_tot[r] += 1;
+            p2 = p1;
+            p1 = b;
+        }
+    }
+    let mut active: Vec<usize> = (0..nrows).filter(|&i| row_tot[i] >= 12).collect();
+    active.sort_unstable_by_key(|&i| core::cmp::Reverse(row_tot[i]));
+    if active.len() < 2 {
+        return (k1, 1, map1, vec![0u8; nrows]);
+    }
+    let k = active.len().min(max_k.clamp(2, MAX_CTX2));
+    let mut clusters: Vec<[u32; 256]> = active.iter().take(k).map(|&c| cond[c]).collect();
+    let mut c_tot: Vec<u32> = active.iter().take(k).map(|&c| row_tot[c]).collect();
+    let mut pmap = vec![0u8; nrows];
+    let mut used_all: Vec<usize> = (0..nrows).filter(|&i| row_tot[i] > 0).collect();
+    used_all.sort_unstable_by_key(|&i| core::cmp::Reverse(row_tot[i]));
+    for _ in 0..2 {
+        let mut costs: Vec<[u32; 256]> = Vec::with_capacity(clusters.len());
+        for (ci, ch) in clusters.iter().enumerate() {
+            let d = log2_q8(c_tot[ci] * 4 + 256);
+            let mut row = [0u32; 256];
+            for s in 0..256 {
+                row[s] = d.saturating_sub(log2_q8(ch[s] * 4 + 1));
+            }
+            costs.push(row);
+        }
+        let mut next_cl = vec![[0u32; 256]; clusters.len()];
+        let mut next_tot = vec![0u32; clusters.len()];
+        for &r in &used_all {
+            let row = &cond[r];
+            let mut best_c = 0usize;
+            let mut best_cost = u64::MAX;
+            for (ci, ck) in costs.iter().enumerate() {
+                let mut sum = 0u64;
+                for s in 0..256 {
+                    let v = row[s];
+                    if v > 0 {
+                        sum += v as u64 * ck[s] as u64;
+                    }
+                }
+                if sum < best_cost {
+                    best_cost = sum;
+                    best_c = ci;
+                }
+            }
+            pmap[r] = best_c as u8;
+            for s in 0..256 {
+                next_cl[best_c][s] += row[s];
+            }
+            next_tot[best_c] += row_tot[r];
+        }
+        let mut ren = [0u8; MAX_CTX2];
+        let mut out_cl = Vec::with_capacity(clusters.len());
+        let mut out_tot = Vec::with_capacity(clusters.len());
+        for ci in 0..next_cl.len() {
+            if next_tot[ci] > 0 {
+                ren[ci] = out_cl.len() as u8;
+                out_cl.push(next_cl[ci]);
+                out_tot.push(next_tot[ci]);
+            }
+        }
+        for v in &mut pmap {
+            *v = ren[*v as usize];
+        }
+        clusters = out_cl;
+        c_tot = out_tot;
+    }
+    // Map unseen `(c1, c2)` slots to the first seen slot for that `c1` (fallback 0).
+    for c1 in 0..k1 {
+        let base = c1 * 8;
+        let fallback = (0..8).find(|&c2| row_tot[base + c2] > 0).map_or(0, |c2| pmap[base + c2]);
+        for c2 in 0..8 {
+            if row_tot[base + c2] == 0 {
+                pmap[base + c2] = fallback;
+            }
+        }
+    }
+    (k1, clusters.len(), map1, pmap)
+}
+
+fn write_rle_map5(out: &mut Vec<u8>, map: &[u8]) {
+    let mut i = 0;
+    while i < map.len() {
+        let v = map[i];
+        let mut n = 1;
+        while i + n < map.len() && n < 8 && map[i + n] == v {
+            n += 1;
+        }
+        out.push((v & 0x1F) | (((n - 1) as u8) << 5));
+        i += n;
+    }
+}
+
+fn read_rle_map5(data: &[u8], pos: &mut usize, len: usize, k: usize) -> Result<Vec<u8>, String> {
+    let mut out = vec![0u8; len];
+    let mut i = 0;
+    while i < len {
+        let b = *data.get(*pos).ok_or_else(|| "truncated ctx2 pair map".to_string())?;
+        *pos += 1;
+        let v = b & 0x1F;
+        let n = ((b >> 5) as usize) + 1;
+        if v as usize >= k || i + n > len {
+            return Err("invalid ctx2 pair map entry".to_string());
+        }
+        out[i..i + n].fill(v);
+        i += n;
+    }
+    Ok(out)
+}
+
+fn encode_ctx2_tans4_cand(
+    data: &[u8],
+    max_k: usize,
+    max_log: u32,
+    scratch: &mut EntropyScratch,
+    cand: &mut Vec<u8>,
+) -> bool {
+    let (k1, k, map1, pmap) = learn_ctx2_map(data, max_k);
+    if k < 2 || k > MAX_CTX2 {
+        return false;
+    }
+    let n = data.len();
+    let q = n.div_ceil(4);
+    let mut hists = vec![[0u32; 256]; k];
+    let mut lens = vec![0usize; k];
+    for lane in 0..4 {
+        let s = (lane * q).min(n);
+        let e = ((lane + 1) * q).min(n);
+        let (mut p1, mut p2) = (0u8, 0u8);
+        for &b in &data[s..e] {
+            let r = ((map1[p1 as usize] as usize) << 3) | (LEX8_MAP[p2 as usize] as usize);
+            let c = pmap[r] as usize;
+            hists[c][b as usize] += 1;
+            lens[c] += 1;
+            p2 = p1;
+            p1 = b;
+        }
+    }
+    let mut tlogs = vec![0u32; k];
+    for c in 0..k {
+        let active = hists[c].iter().filter(|&&x| x > 0).count();
+        tlogs[c] = if active <= 1 { 0 } else { pick_tans_log(lens[c], active, max_log) };
+    }
+    let common_log = tlogs.iter().copied().filter(|&x| x > 0).max().unwrap_or(8);
+    if !(5..=TANS_MAX_LOG).contains(&common_log) {
+        return false;
+    }
+    let mut norms = vec![[0u16; 256]; k];
+    let mut encs = vec![TansEnc::default(); k];
+    let m = 1u32 << common_log;
+    cand.push(MODE_CTX2_TANS4);
+    cand.push(((k - 1) as u8 & 0x1F) | (((common_log - 5) as u8) << 5));
+    cand.push(k1 as u8);
+    write_ctx_map(cand, &map1);
+    write_rle_map5(cand, &pmap);
+    for c in 0..k {
+        if tlogs[c] == 0 {
+            let sym = hists[c].iter().position(|&x| x > 0).unwrap_or(0) as u8;
+            cand.push(0);
+            cand.push(sym);
+        } else {
+            normalize_tans(&hists[c], 256, common_log, &mut norms[c]);
+            encs[c].build(&norms[c], 256, common_log);
+            write_tans_norm(cand, &norms[c], 256, common_log);
+        }
+    }
+    for lane in 0..4 {
+        let s = (lane * q).min(n);
+        let e = ((lane + 1) * q).min(n);
+        let slice = &data[s..e];
+        let sb = &mut scratch.sbuf[lane];
+        sb.clear();
+        let mut st = m;
+        let mut bw = FwdBitWriter::new(sb);
+        for i in (0..slice.len()).rev() {
+            let p1 = if i >= 1 { slice[i - 1] } else { 0 };
+            let p2 = if i >= 2 { slice[i - 2] } else { 0 };
+            let r = ((map1[p1 as usize] as usize) << 3) | (LEX8_MAP[p2 as usize] as usize);
+            let c = pmap[r] as usize;
+            if tlogs[c] != 0 {
+                encs[c].encode_sym(&mut st, slice[i] as usize, &mut bw);
+            }
+        }
+        bw.put((st - m) as u64, common_log);
+        bw.finish_with_sentinel();
+    }
+    for lane in 0..3 {
+        write_varint(cand, scratch.sbuf[lane].len() as u64);
+    }
+    for lane in 0..4 {
+        cand.extend_from_slice(&scratch.sbuf[lane]);
+    }
+    true
 }
 
 fn decode_ctx_tans4_body(src: &[u8], expected_len: usize, out: &mut [u8]) -> Result<(), String> {
@@ -1353,6 +1605,144 @@ fn decode_ctx_tans4_body(src: &[u8], expected_len: usize, out: &mut [u8]) -> Res
     for i in common..n3 { cstep!(st3, pv3, r3, q3 + i); }
     if !r0.ok() || !r1.ok() || !r2.ok() || !r3.ok() {
         return Err("ctx-tANS4 bitstream overrun".to_string());
+    }
+    Ok(())
+}
+
+fn decode_ctx2_tans4_body(src: &[u8], expected_len: usize, out: &mut [u8]) -> Result<(), String> {
+    let mut pos = 0usize;
+    let hdr = *src.get(pos).ok_or_else(|| "truncated ctx2-tANS header".to_string())?;
+    pos += 1;
+    let k = (hdr & 0x1F) as usize + 1;
+    let common_log = (hdr >> 5) as u32 + 5;
+    if !(2..=MAX_CTX2).contains(&k) || !(5..=TANS_MAX_LOG).contains(&common_log) {
+        return Err("invalid ctx2-tANS params".to_string());
+    }
+    let k1 = *src.get(pos).ok_or_else(|| "truncated ctx2-tANS k1".to_string())? as usize;
+    pos += 1;
+    if !(1..=MAX_CTX).contains(&k1) {
+        return Err("invalid ctx2-tANS k1".to_string());
+    }
+    let map1 = read_ctx_map(src, &mut pos, k1)?;
+    let pmap = read_rle_map5(src, &mut pos, k1 * 8, k)?;
+    let m = 1usize << common_log;
+    let mut tabs = vec![0u32; k * m];
+    let mut norm = [0u16; 256];
+    let mut tmp = TansDec::default();
+    for c in 0..k {
+        let peek = *src.get(pos).ok_or_else(|| "truncated ctx2-tANS table".to_string())?;
+        if peek == 0 {
+            pos += 1;
+            let sym = *src.get(pos).ok_or_else(|| "truncated ctx2-tANS const sym".to_string())?;
+            pos += 1;
+            for s in 0..m {
+                tabs[c * m + s] = (sym as u32) | ((s as u32) << 16);
+            }
+        } else {
+            let tl = read_tans_norm(src, &mut pos, 256, &mut norm)?;
+            if tl != common_log {
+                return Err("ctx2-tANS table_log mismatch".to_string());
+            }
+            tmp.build(&norm, 256, common_log)?;
+            tabs[c * m..(c + 1) * m].copy_from_slice(&tmp.tab);
+        }
+    }
+
+    let mut lens = [0usize; 4];
+    let mut sum3 = 0usize;
+    for l in lens.iter_mut().take(3) {
+        let v = usize::try_from(read_varint(src, &mut pos)?).map_err(|_| "ctx2-tANS lane len overflow".to_string())?;
+        sum3 = sum3.checked_add(v).ok_or_else(|| "ctx2-tANS lane len overflow".to_string())?;
+        *l = v;
+    }
+    let rest = src.len().checked_sub(pos).ok_or_else(|| "truncated ctx2-tANS lanes".to_string())?;
+    if sum3 > rest {
+        return Err("ctx2-tANS lanes exceed stream".to_string());
+    }
+    lens[3] = rest - sum3;
+
+    let s0 = &src[pos..pos + lens[0]];
+    let p1 = pos + lens[0];
+    let s1 = &src[p1..p1 + lens[1]];
+    let p2 = p1 + lens[1];
+    let s2 = &src[p2..p2 + lens[2]];
+    let p3 = p2 + lens[2];
+    let s3 = &src[p3..p3 + lens[3]];
+
+    let q = expected_len.div_ceil(4);
+    let b0 = q.min(expected_len);
+    let b1 = (2 * q).min(expected_len);
+    let b2 = (3 * q).min(expected_len);
+    let (n0, n1, n2, n3) = (b0, b1 - b0, b2 - b1, expected_len.saturating_sub(b2));
+
+    let mut r0 = BwdBitReader::init(s0)?;
+    let mut r1 = BwdBitReader::init(s1)?;
+    let mut r2 = BwdBitReader::init(s2)?;
+    let mut r3 = BwdBitReader::init(s3)?;
+    r0.refill();
+    r1.refill();
+    r2.refill();
+    r3.refill();
+    let mut st0 = r0.read(common_log) as usize;
+    let mut st1 = r1.read(common_log) as usize;
+    let mut st2 = r2.read(common_log) as usize;
+    let mut st3 = r3.read(common_log) as usize;
+    let (mut a0, mut b0_p, mut a1, mut b1_p) = (0usize, 0usize, 0usize, 0usize);
+    let (mut a2, mut b2_p, mut a3, mut b3_p) = (0usize, 0usize, 0usize, 0usize);
+
+    let common = n0.min(n1).min(n2).min(n3);
+    let tptr = tabs.as_ptr();
+    let pm_ptr = pmap.as_ptr();
+    let op = out.as_mut_ptr();
+    let (q1, q2, q3) = (q, 2 * q, 3 * q);
+    macro_rules! c2step_nr {
+        ($st:ident, $p1:ident, $p2:ident, $r:ident, $dst:expr) => {{
+            let r = ((map1[$p1] as usize) << 3) | (LEX8_MAP[$p2] as usize);
+            // SAFETY: `map1[$p1] < k1` and `LEX8_MAP[$p2] < 8` => `r < k1 * 8 == pmap.len()`;
+            // `pmap[r] < k` (validated in `read_rle_map5`) and `$st < m` => `(c << common_log) + $st < k * m`.
+            let c = unsafe { *pm_ptr.add(r) } as usize;
+            let e = unsafe { *tptr.add((c << common_log) + $st) };
+            let nb = (e >> 8) & 0xFF;
+            $st = (e >> 16) as usize + $r.read_fast(nb) as usize;
+            let sym = e as u8;
+            // SAFETY: `$dst < expected_len <= out.len()`.
+            unsafe { *op.add($dst) = sym };
+            $p2 = $p1;
+            $p1 = sym as usize;
+        }};
+    }
+    macro_rules! c2step {
+        ($st:ident, $p1:ident, $p2:ident, $r:ident, $dst:expr) => {{
+            $r.refill();
+            c2step_nr!($st, $p1, $p2, $r, $dst);
+        }};
+    }
+    let pairs = common & !1;
+    let mut i = 0usize;
+    while i < pairs {
+        r0.refill(); r1.refill(); r2.refill(); r3.refill();
+        c2step_nr!(st0, a0, b0_p, r0, i);
+        c2step_nr!(st1, a1, b1_p, r1, q1 + i);
+        c2step_nr!(st2, a2, b2_p, r2, q2 + i);
+        c2step_nr!(st3, a3, b3_p, r3, q3 + i);
+        c2step_nr!(st0, a0, b0_p, r0, i + 1);
+        c2step_nr!(st1, a1, b1_p, r1, q1 + i + 1);
+        c2step_nr!(st2, a2, b2_p, r2, q2 + i + 1);
+        c2step_nr!(st3, a3, b3_p, r3, q3 + i + 1);
+        i += 2;
+    }
+    if i < common {
+        c2step!(st0, a0, b0_p, r0, i);
+        c2step!(st1, a1, b1_p, r1, q1 + i);
+        c2step!(st2, a2, b2_p, r2, q2 + i);
+        c2step!(st3, a3, b3_p, r3, q3 + i);
+    }
+    for i in common..n0 { c2step!(st0, a0, b0_p, r0, i); }
+    for i in common..n1 { c2step!(st1, a1, b1_p, r1, q1 + i); }
+    for i in common..n2 { c2step!(st2, a2, b2_p, r2, q2 + i); }
+    for i in common..n3 { c2step!(st3, a3, b3_p, r3, q3 + i); }
+    if !r0.ok() || !r1.ok() || !r2.ok() || !r3.ok() {
+        return Err("ctx2-tANS4 bitstream overrun".to_string());
     }
     Ok(())
 }

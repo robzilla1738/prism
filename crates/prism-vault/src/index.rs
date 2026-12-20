@@ -303,39 +303,67 @@ pub(crate) fn rebuild_index_from_packs(
     };
 
     for (is_unpreferred, pack_id, path) in pack_files {
-        let reader = match StreamArchiveReader::open(&path) {
-            Ok(r) => r,
-            Err(err) => {
-                if !is_unpreferred {
-                    return Err(VaultError::Pack(format!(
-                        "retained pack {pack_id} unreadable during index rebuild: {err}"
-                    )));
+        let pack_entries: Vec<(String, [u8; 32], u64)> = if crate::v7_pack::is_v7_pack_path(&path) {
+            let res = crate::v7_pack::V7PackReader::open(&path).and_then(|r| {
+                r.verify_all_hashes()?;
+                Ok(r.entries
+                    .into_iter()
+                    .map(|e| (e.path, e.sha256, e.original_size))
+                    .collect())
+            });
+            match res {
+                Ok(entries) => entries,
+                Err(err) => {
+                    if !is_unpreferred {
+                        return Err(VaultError::Pack(format!(
+                            "retained pack {pack_id} unreadable during index rebuild: {err}"
+                        )));
+                    }
+                    stats.packs_skipped += 1;
+                    continue;
                 }
-                stats.packs_skipped += 1;
-                continue;
             }
+        } else {
+            let reader = match StreamArchiveReader::open(&path) {
+                Ok(r) => r,
+                Err(err) => {
+                    if !is_unpreferred {
+                        return Err(VaultError::Pack(format!(
+                            "retained pack {pack_id} unreadable during index rebuild: {err}"
+                        )));
+                    }
+                    stats.packs_skipped += 1;
+                    continue;
+                }
+            };
+            reader
+                .index
+                .files
+                .iter()
+                .map(|fe| (fe.path.clone(), fe.sha256, fe.original_size))
+                .collect()
         };
         stats.packs_scanned += 1;
-        for fe in &reader.index.files {
-            if safe_rel_path(&fe.path).is_err() {
+        for (entry_path, entry_sha256, original_size) in pack_entries {
+            if safe_rel_path(&entry_path).is_err() {
                 if !is_unpreferred {
                     return Err(VaultError::Pack(format!(
                         "retained pack {pack_id} contains unsafe path {:?}",
-                        fe.path
+                        entry_path
                     )));
                 }
                 continue;
             }
             let loc = ChunkLoc {
                 pack_id: pack_id.clone(),
-                pack_path: fe.path.clone(),
-                raw_len: fe.original_size,
+                pack_path: entry_path.clone(),
+                raw_len: original_size,
             };
             // `deltas/<target>.<base>` entries reconstruct `target`; the pack's
             // own entry hash is the hash of the delta blob.
-            let key = crate::delta::parse_delta_path(&fe.path)
+            let key = crate::delta::parse_delta_path(&entry_path)
                 .map(|(target, _)| target)
-                .unwrap_or(fe.sha256);
+                .unwrap_or(entry_sha256);
             if idx.insert_if_absent(key, loc) {
                 stats.chunks_indexed += 1;
             } else {

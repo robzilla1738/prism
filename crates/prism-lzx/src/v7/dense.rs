@@ -161,6 +161,7 @@ struct DpNode {
 
 struct DensePrices {
     lit_o1: Box<[[u32; 256]; 16]>,
+    lit_map: [u8; 256],
     cmd: [u32; CMD_ALPHA],
     ll_est: Vec<u32>,
     ll_ext: Vec<u32>,
@@ -177,6 +178,7 @@ impl Default for DensePrices {
     fn default() -> Self {
         Self {
             lit_o1: Box::new([[0u32; 256]; 16]),
+            lit_map: LEX16_MAP,
             cmd: [1600; CMD_ALPHA],
             ll_est: Vec::new(),
             ll_ext: Vec::new(),
@@ -248,6 +250,7 @@ impl DensePrices {
 
     fn from_stats(
         lit_o1_h: &[[u32; 256]; 16],
+        lit_map: [u8; 256],
         lit_glob: &[u32; 256],
         cmd_h: &[u32; CMD_ALPHA],
         ll_h: &[u32; LL_ALPHA],
@@ -263,6 +266,7 @@ impl DensePrices {
             }
         }
         let mut p = Self::default();
+        p.lit_map = lit_map;
         let gsum: u32 = lit_glob.iter().map(|&x| x + 1).sum();
         let gdl = log2_q8(gsum);
         for c in 0..16 {
@@ -865,8 +869,8 @@ impl DenseEncoder {
         }
         let (depth, nice, passes) = match self.opts.level {
             10..=14 => (16, 128, 1),
-            15..=17 => (32, 192, 2),
-            18..=19 => (64, 256, 3),
+            15..=16 => (32, 192, 2),
+            17..=19 => (64, 256, 3),
             _ => (128, 512, 3),
         };
         let mut matcher = DenseMatcher::new(data.len(), self.opts.window_log, depth, nice);
@@ -933,8 +937,8 @@ impl DenseEncoder {
         let win_data = core::mem::take(&mut self.win_buf);
         let (depth, nice, passes) = match self.opts.level {
             10..=14 => (16, 128, 1),
-            15..=17 => (32, 192, 2),
-            18..=19 => (64, 256, 3),
+            15..=16 => (32, 192, 2),
+            17..=19 => (64, 256, 3),
             _ => (128, 512, 3),
         };
         let mut matcher = self
@@ -999,11 +1003,11 @@ impl DenseEncoder {
             let pos = bs + i;
             let cap = be - pos;
 
-            // Literal transition priced by true Order-1 `LEX16_MAP[prev_byte]` + marginal `ll_est`.
+            // Literal transition priced by learned Order-1 `pr.lit_map[prev_byte]` + marginal `ll_est`.
             {
                 let prev = if pos == bs { 0 } else { d[pos - 1] };
                 let l = cur.litlen as usize;
-                let lp = pr.lit_o1[LEX16_MAP[prev as usize] as usize][d[pos] as usize];
+                let lp = pr.lit_o1[pr.lit_map[prev as usize] as usize][d[pos] as usize];
                 let p = cur
                     .price
                     .saturating_add(lp)
@@ -1206,8 +1210,8 @@ impl DenseEncoder {
         for pass in 0..passes {
             self.dp_pass(d, bs, be, &prices);
             if pass + 1 < passes && raw_len >= 4096 {
-                let mut lit_o1 = [[0u32; 256]; 16];
-                let mut lit_glob = [0u32; 256];
+                self.lits.clear();
+                self.lit_ctx.clear();
                 let mut cmd_h = [0u32; CMD_ALPHA];
                 let mut ll_h = [0u32; LL_ALPHA];
                 let mut ml_h = [0u32; DENSE_ML_ALPHA];
@@ -1218,10 +1222,8 @@ impl DenseEncoder {
                 for s in &self.seqs {
                     for k in 0..s.ll as usize {
                         let idx = p + k;
-                        let prev = if idx == bs { 0 } else { d[idx - 1] };
-                        let b = d[idx] as usize;
-                        lit_o1[LEX16_MAP[prev as usize] as usize][b] += 1;
-                        lit_glob[b] += 1;
+                        self.lit_ctx.push(if idx == bs { 0 } else { d[idx - 1] });
+                        self.lits.push(d[idx]);
                     }
                     p += (s.ll + s.ml) as usize;
                     let lcl = ll_class(s.ll).0;
@@ -1245,12 +1247,23 @@ impl DenseEncoder {
                     r = ring_update(r, s.dist);
                 }
                 for idx in p..be {
-                    let prev = if idx == bs { 0 } else { d[idx - 1] };
-                    let b = d[idx] as usize;
-                    lit_o1[LEX16_MAP[prev as usize] as usize][b] += 1;
+                    self.lit_ctx.push(if idx == bs { 0 } else { d[idx - 1] });
+                    self.lits.push(d[idx]);
+                }
+                let (k_lit, lit_map) = if self.lits.len() >= 1024 {
+                    learn_prev_map(&self.lits, &self.lit_ctx, MAX_LIT_CTX)
+                } else {
+                    (0, LEX16_MAP)
+                };
+                let lit_map = if k_lit >= 2 { lit_map } else { LEX16_MAP };
+                let mut lit_o1 = [[0u32; 256]; 16];
+                let mut lit_glob = [0u32; 256];
+                for i in 0..self.lits.len() {
+                    let b = self.lits[i] as usize;
+                    lit_o1[lit_map[self.lit_ctx[i] as usize] as usize][b] += 1;
                     lit_glob[b] += 1;
                 }
-                prices = DensePrices::from_stats(&lit_o1, &lit_glob, &cmd_h, &ll_h, &ml_h, &of_h, &al_h);
+                prices = DensePrices::from_stats(&lit_o1, lit_map, &lit_glob, &cmd_h, &ll_h, &ml_h, &of_h, &al_h);
             }
         }
 

@@ -8,5 +8,6 @@ license.workspace = true
 [dependencies]
 prism-archive = { path = "../prism-archive" }
 prism-isa = { path = "../prism-isa" }
+prism-lzx = { path = "../prism-lzx" }
 prism-peel = { path = "../prism-peel" }
 prism-vm = { path = "../prism-vm" }

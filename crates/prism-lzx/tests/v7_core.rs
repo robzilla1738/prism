@@ -1090,3 +1090,114 @@ fn mt_segmented_bwt_and_streaming_parity() {
         );
     }
 }
+
+#[test]
+fn phase7_ctx2_tans_for_level_and_tiled_raw_crc() {
+    use v7::entropy::{decode_tans4_into, encode_ctx_tans4_into, EntropyScratch, TansDec};
+    use v7::frame::{decompress_into, FrameFlags, V7Options};
+
+    // 1. `V7Options::for_level` monotonicity (`L10..=L19 >= L9`, fixing Phase 6 `arm64_bin.macho` regression).
+    let o9 = V7Options::for_level(9, 100 << 20);
+    for l in 10..=22u8 {
+        let ol = V7Options::for_level(l, 100 << 20);
+        assert!(ol.dense, "level {l} must stay dense");
+        assert!(ol.level >= o9.level, "level {l} enc_level {} < L9 {}", ol.level, o9.level);
+        assert!(ol.window_log >= o9.window_log, "level {l} wlog {} < L9 {}", ol.window_log, o9.window_log);
+    }
+
+    // 2. `MODE_CTX2_TANS4` (6) roundtrip + adversarial corrupt-header & mutation fuzzing.
+    let mut text = Vec::new();
+    for i in 0..400u32 {
+        text.extend_from_slice(
+            format!("<div class=\"item-{}\" data-id=\"{}\"><a href=\"/p/{}\">Hello world {}</a></div>\n", i % 17, i, i % 9, i * 3).as_bytes(),
+        );
+    }
+    let mut scratch = EntropyScratch::default();
+    let mut enc = Vec::new();
+    encode_ctx_tans4_into(&text, 16, 10, &mut scratch, &mut enc);
+    assert!(!enc.is_empty());
+    let mut dec = vec![0u8; text.len()];
+    let mut td = TansDec::default();
+    decode_tans4_into(&enc, text.len(), &mut td, &mut dec).unwrap();
+    assert_eq!(dec, text);
+
+    // Crafted invalid `MODE_CTX2_TANS4` headers must all return `Err` with zero panics.
+    for bad in [
+        vec![6u8],
+        vec![6u8, 0x00, 1], // k=1 (< 2)
+        vec![6u8, 0xE0, 1], // common_log=12 (> 10)
+        vec![6u8, 0x01, 0], // k1=0
+        vec![6u8, 0x01, 17], // k1=17 (> 16)
+        // k=2, common_log=5, k1=1, map1=all 0 (16*16=256), pair_map has v=2 >= k.
+        {
+            let mut v = vec![6u8, 0x01, 1];
+            v.extend(std::iter::repeat_n(0xF0u8, 16));
+            v.push(0xE2);
+            v
+        },
+        // Valid-looking header with truncated lane lengths.
+        {
+            let mut v = vec![6u8, 0x01, 1];
+            v.extend(std::iter::repeat_n(0xF0u8, 16));
+            v.push(0xE0);
+            v.extend_from_slice(&[0, 65, 0, 66]); // 2 const tables
+            v
+        },
+    ] {
+        let mut o = vec![0u8; 64];
+        assert!(decode_tans4_into(&bad, 64, &mut td, &mut o).is_err(), "expected Err for {bad:?}");
+    }
+    let mut rng = 0x7711_2233_4455_6677u64;
+    for _ in 0..250 {
+        let mut m = enc.clone();
+        let idx = (xorshift64(&mut rng) as usize) % m.len();
+        m[idx] ^= (xorshift64(&mut rng) as u8) | 1;
+        let mut o = vec![0u8; text.len()];
+        if decode_tans4_into(&m, text.len(), &mut td, &mut o).is_ok() {
+            // Only allowed if mutation hit unused padding; must never panic.
+            let _ = o.len();
+        }
+    }
+
+    // 3. Tiled 64 KiB raw-block copy + CRC32C (unaligned + multi-tile + bit-flip rejection).
+    for sz in [65_537usize, 131_071, 1_048_576] {
+        let data = gen_random(sz, 0xCAFE_BABE_0000_0000 ^ sz as u64);
+        let z = v7::compress(&data, 3);
+        let hdr = v7::frame::parse_header(&z).unwrap();
+        assert_ne!(hdr.flags & FrameFlags::HAS_CHECKSUM, 0);
+        let mut out = Vec::new();
+        decompress_into(&z, &mut out, sz).unwrap();
+        assert_eq!(out, data);
+        let mut bad = z.clone();
+        bad[hdr.body_offset + 5] ^= 0x40;
+        assert!(decompress_into(&bad, &mut out, sz).is_err());
+    }
+
+    // 4. Pooled `DFast2Tables` cross-size reuse without `.fill(0)` + streaming table Drop guard.
+    let sizes = [12 * 1024usize, 400 * 1024, 1_500_000, 60 * 1024, 1_800_000];
+    for sz in sizes {
+        let mut buf = Vec::with_capacity(sz);
+        for i in 0..(sz / 16) {
+            buf.extend_from_slice(format!("k{:06}_v{:06}\n", i % 500, (i * 7) % 1000).as_bytes());
+        }
+        buf.resize(sz, b'x');
+        let z = v7::compress(&buf, 3);
+        assert_eq!(v7::frame::decompress(&z).unwrap(), buf);
+    }
+    // Streaming encode followed immediately by pooled file encode must stay exact.
+    let sbuf = gen_random(128 * 1024, 0x1357_2468_ABCD_EF01)
+        .into_iter()
+        .map(|b| b & 0x0F)
+        .collect::<Vec<_>>();
+    let mut enc_s = v7::V7Encoder::new(Vec::new(), V7Options::for_level(3, 0));
+    enc_s.write_all(&sbuf).unwrap();
+    let zs = enc_s.finish().unwrap();
+    assert_eq!(v7::frame::decompress(&zs).unwrap(), sbuf);
+    let fbuf = vec![b'A'; 100_000]
+        .into_iter()
+        .enumerate()
+        .map(|(i, _)| b'a' + (i % 13) as u8)
+        .collect::<Vec<_>>();
+    let zf = v7::compress(&fbuf, 3);
+    assert_eq!(v7::frame::decompress(&zf).unwrap(), fbuf);
+}

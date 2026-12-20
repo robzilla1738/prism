@@ -500,7 +500,7 @@ fn compress_inner(input: &[u8], user_level: u8, checksum: bool) -> Vec<u8> {
         flags |= FrameFlags::DENSE_HINT;
     }
 
-    let mut out = Vec::with_capacity(input.len().min(64 * 1024) + 64);
+    let mut out = Vec::with_capacity(input.len().div_ceil(4).min(64 * 1024 * 1024) + 64);
     write_header(&mut out, flags, opts.window_log, Some(input.len() as u64));
 
     let decision = route_for_level(input, opts, user_level);

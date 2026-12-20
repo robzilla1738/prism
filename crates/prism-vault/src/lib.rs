@@ -69,7 +69,9 @@ mod index;
 mod manifest;
 mod peel;
 mod pins;
+mod stat_cache;
 mod stored;
+mod v7_pack;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -87,16 +89,19 @@ pub use cdc::{CdcConfig, CDC_ALGO_ID, DEFAULT_AVG_CHUNK, DEFAULT_MAX_CHUNK, DEFA
 pub use index::RebuildStats;
 pub use manifest::{ChunkRef, FileRepr, ManifestV2, ManifestV2Entry};
 pub use pins::PinEntry;
+pub use v7_pack::PackCodec;
 
 use index::{
     index_file_size, rebuild_index_from_packs, save_index, try_load_index, ChunkIndex, ChunkLoc,
 };
 use manifest::{
-    compute_pack_id_v2, compute_snapshot_id, is_hex64, parse_manifest_any, safe_rel_path,
-    serialize_manifest_v2, ParsedManifest,
+    compute_pack_id_v2, compute_pack_id_v7, compute_snapshot_id, is_hex64, parse_manifest_any,
+    safe_rel_path, serialize_manifest_v2, ParsedManifest,
 };
 use peel::{looks_peelable_candidate, reconstruct_from_recipe, try_peel_and_chunk};
 use pins::{load_pins, pins_file_size, save_pins};
+use stat_cache::{FileStatKey, StatCache, StatCacheEntry};
+use v7_pack::V7PackReader;
 
 const DEFAULT_PACK_LEVEL: u8 = 6;
 const DEFAULT_MAX_PEEL_BYTES: u64 = 32 * 1024 * 1024;
@@ -289,6 +294,11 @@ pub struct VaultConfig {
     /// Store a changed chunk as a `PVDL` delta against a similar chunk of the
     /// same path in the parent snapshot when that is much smaller.
     pub enable_delta: bool,
+    /// Pack compression backend for new snapshots (`LegacyPzm` by default).
+    pub pack_codec: PackCodec,
+    /// Skip re-reading/re-hashing unchanged files matching the local stat-cache
+    /// (`index/stat_cache.bin`). Ignored by `verify_snapshot`.
+    pub use_stat_cache: bool,
 }
 
 impl Default for VaultConfig {
@@ -299,6 +309,8 @@ impl Default for VaultConfig {
             max_peel_bytes: DEFAULT_MAX_PEEL_BYTES,
             pack_level: DEFAULT_PACK_LEVEL,
             enable_delta: true,
+            pack_codec: PackCodec::LegacyPzm,
+            use_stat_cache: true,
         }
     }
 }
@@ -318,6 +330,10 @@ pub struct SnapshotCreateStats {
     pub files_reused_whole: usize,
     /// New chunks stored as `PVDL` deltas against an earlier revision.
     pub delta_chunks: usize,
+    /// Unchanged files skipped without reading via the local stat-cache.
+    pub stat_cache_hits: usize,
+    /// Files opened and hashed with SHA-256 during this snapshot.
+    pub files_hashed: usize,
 }
 
 /// Aggregate vault storage, deduplication, and chunk-representation metrics.
@@ -488,15 +504,39 @@ fn check_dest_conflicts(dest: &Path, entries: &[ManifestEntry]) -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
-// Bounded LRU cache of open StreamArchiveReader handles
+// Bounded LRU cache of open pack readers (`PZM\x01` and `PV7P\x01`)
 // ---------------------------------------------------------------------------
+
+const MAX_CACHED_V7_BYTES: usize = 128 * 1024 * 1024;
+
+enum OpenPack {
+    Pzm(StreamArchiveReader),
+    V7(V7PackReader),
+}
+
+impl OpenPack {
+    fn cached_v7_bytes(&self) -> usize {
+        match self {
+            OpenPack::Pzm(_) => 0,
+            OpenPack::V7(r) => r.cached_bytes(),
+        }
+    }
+
+    fn extract_by_index(&mut self, idx: usize) -> std::result::Result<Vec<u8>, String> {
+        match self {
+            OpenPack::Pzm(r) => r.extract_file_by_index(idx).map_err(|e| format!("{e}")),
+            OpenPack::V7(r) => r.extract_by_index(idx).map_err(|e| format!("{e}")),
+        }
+    }
+}
 
 struct PackReaderCache {
     packs_dir: PathBuf,
-    readers: HashMap<String, (StreamArchiveReader, HashMap<String, usize>)>,
+    readers: HashMap<String, (OpenPack, HashMap<String, usize>)>,
     lru: VecDeque<String>,
     opened_packs: HashSet<String>,
     max_open: usize,
+    cached_v7_bytes: usize,
     /// Reconstructed chunks that are bases of delta chains (bounded memo).
     base_memo: HashMap<[u8; 32], Vec<u8>>,
     base_memo_bytes: usize,
@@ -510,6 +550,7 @@ impl PackReaderCache {
             lru: VecDeque::new(),
             opened_packs: HashSet::new(),
             max_open: max_open.max(1),
+            cached_v7_bytes: 0,
             base_memo: HashMap::new(),
             base_memo_bytes: 0,
         }
@@ -522,35 +563,67 @@ impl PackReaderCache {
         self.lru.push_back(pack_id.to_string());
     }
 
+    fn evict_one(&mut self) -> bool {
+        if let Some(oldest) = self.lru.pop_front() {
+            if let Some((old, _)) = self.readers.remove(&oldest) {
+                self.cached_v7_bytes = self.cached_v7_bytes.saturating_sub(old.cached_v7_bytes());
+                return true;
+            }
+        }
+        false
+    }
+
     fn ensure_open(&mut self, pack_id: &str) -> Result<()> {
         if self.readers.contains_key(pack_id) {
             self.touch_lru(pack_id);
             return Ok(());
         }
         let p = self.packs_dir.join(format!("{pack_id}.pzm"));
-        let reader = StreamArchiveReader::open(&p).map_err(|err| {
-            if !p.exists() {
-                VaultError::MissingPack(pack_id.to_string())
-            } else {
+        if !p.exists() {
+            return Err(VaultError::MissingPack(pack_id.to_string()));
+        }
+        let (open_pack, map) = if v7_pack::is_v7_pack_path(&p) {
+            let reader = V7PackReader::open(&p).map_err(|err| {
+                VaultError::Pack(format!("opening v7 pack {pack_id}: {err}"))
+            })?;
+            let mut map = HashMap::with_capacity(reader.entries.len());
+            for (idx, fe) in reader.entries.iter().enumerate() {
+                if map.insert(fe.path.clone(), idx).is_some() {
+                    return Err(VaultError::Pack(format!(
+                        "duplicate path {:?} inside pack {pack_id}",
+                        fe.path
+                    )));
+                }
+            }
+            (OpenPack::V7(reader), map)
+        } else {
+            let reader = StreamArchiveReader::open(&p).map_err(|err| {
                 VaultError::Pack(format!("opening pack {pack_id}: {err}"))
+            })?;
+            let mut map = HashMap::with_capacity(reader.index.files.len());
+            for (idx, fe) in reader.index.files.iter().enumerate() {
+                if map.insert(fe.path.clone(), idx).is_some() {
+                    return Err(VaultError::Pack(format!(
+                        "duplicate path {:?} inside pack {pack_id}",
+                        fe.path
+                    )));
+                }
             }
-        })?;
-        let mut map = HashMap::with_capacity(reader.index.files.len());
-        for (idx, fe) in reader.index.files.iter().enumerate() {
-            if map.insert(fe.path.clone(), idx).is_some() {
-                return Err(VaultError::Pack(format!(
-                    "duplicate path {:?} inside pack {pack_id}",
-                    fe.path
-                )));
+            (OpenPack::Pzm(reader), map)
+        };
+        let added_bytes = open_pack.cached_v7_bytes();
+        while !self.readers.is_empty()
+            && (self.readers.len() >= self.max_open
+                || (added_bytes > 0
+                    && self.cached_v7_bytes.saturating_add(added_bytes) > MAX_CACHED_V7_BYTES))
+        {
+            if !self.evict_one() {
+                break;
             }
         }
-        while self.readers.len() >= self.max_open {
-            if let Some(oldest) = self.lru.pop_front() {
-                self.readers.remove(&oldest);
-            }
-        }
+        self.cached_v7_bytes = self.cached_v7_bytes.saturating_add(added_bytes);
         self.opened_packs.insert(pack_id.to_string());
-        self.readers.insert(pack_id.to_string(), (reader, map));
+        self.readers.insert(pack_id.to_string(), (open_pack, map));
         self.lru.push_back(pack_id.to_string());
         Ok(())
     }
@@ -573,7 +646,7 @@ impl PackReaderCache {
                 "pack {pack_id} does not contain {pack_path:?} (needed for {label:?})"
             ))
         })?;
-        let bytes = reader.extract_file_by_index(idx).map_err(|err| {
+        let bytes = reader.extract_by_index(idx).map_err(|err| {
             VaultError::Pack(format!(
                 "extracting {pack_path:?} from pack {pack_id}: {err}"
             ))
@@ -600,7 +673,7 @@ impl PackReaderCache {
                 "pack {pack_id} does not contain {pack_path:?} (needed for {label:?})"
             ))
         })?;
-        reader.extract_file_by_index(idx).map_err(|err| {
+        reader.extract_by_index(idx).map_err(|err| {
             VaultError::Pack(format!("extracting {pack_path:?} from pack {pack_id}: {err}"))
         })
     }
@@ -696,16 +769,31 @@ struct ScannedFile {
     mode: u32,
     size: u64,
     mtime: u64,
+    stat: FileStatKey,
+    stat_cache_hit: bool,
 }
 
-fn scan_tree(src_dir: &Path) -> Result<Vec<ScannedFile>> {
+fn entry_chunks_present(pe: &ManifestV2Entry, chunk_index: &ChunkIndex) -> bool {
+    pe.chunks.iter().all(|c| chunk_index.contains_key(&c.sha256))
+        && match &pe.repr {
+            FileRepr::Raw => true,
+            FileRepr::Peeled { recipe } => chunk_index.contains_key(&recipe.sha256),
+        }
+}
+
+fn scan_tree_with_cache(
+    src_dir: &Path,
+    stat_cache: Option<&StatCache>,
+    parent_v2_by_path: &HashMap<String, ManifestV2Entry>,
+    chunk_index: &ChunkIndex,
+) -> Result<Vec<ScannedFile>> {
     if !src_dir.is_dir() {
         return Err(VaultError::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             format!("source directory does not exist: {}", src_dir.display()),
         )));
     }
-    let mut found: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut found: Vec<(PathBuf, PathBuf, FileStatKey)> = Vec::new();
     let mut stack: Vec<PathBuf> = vec![src_dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let mut rd: Vec<PathBuf> = Vec::new();
@@ -714,7 +802,8 @@ fn scan_tree(src_dir: &Path) -> Result<Vec<ScannedFile>> {
         }
         rd.sort();
         for p in rd {
-            let ft = fs::symlink_metadata(&p)?.file_type();
+            let meta = fs::symlink_metadata(&p)?;
+            let ft = meta.file_type();
             if ft.is_symlink() {
                 return Err(VaultError::Unsupported(format!(
                     "symlinks are not snapshotted (remove or replace): {}",
@@ -727,7 +816,7 @@ fn scan_tree(src_dir: &Path) -> Result<Vec<ScannedFile>> {
                     .strip_prefix(src_dir)
                     .map_err(|_| VaultError::InvalidPath(p.display().to_string()))?
                     .to_path_buf();
-                found.push((p, rel));
+                found.push((p, rel, FileStatKey::from_metadata(&meta)));
             } else {
                 return Err(VaultError::Unsupported(format!(
                     "special files are not snapshotted: {}",
@@ -739,7 +828,8 @@ fn scan_tree(src_dir: &Path) -> Result<Vec<ScannedFile>> {
     found.sort_by(|a, b| a.1.cmp(&b.1));
 
     let mut out = Vec::with_capacity(found.len());
-    for (abs, rel) in found {
+    let mut read_buf = vec![0u8; 256 * 1024];
+    for (abs, rel, stat) in found {
         let rel_utf8 = rel
             .to_str()
             .ok_or_else(|| {
@@ -749,36 +839,6 @@ fn scan_tree(src_dir: &Path) -> Result<Vec<ScannedFile>> {
                 ))
             })?
             .to_string();
-
-        let meta = fs::metadata(&abs)?;
-        #[cfg(unix)]
-        let mode = {
-            use std::os::unix::fs::PermissionsExt;
-            meta.permissions().mode() & 0o7777
-        };
-        #[cfg(not(unix))]
-        let mode = 0o644u32;
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-
-        let mut hasher = Sha256::new();
-        let mut size: u64 = 0;
-        {
-            let mut f = File::open(&abs)?;
-            let mut buf = vec![0u8; 256 * 1024];
-            loop {
-                let n = f.read(&mut buf)?;
-                if n == 0 {
-                    break;
-                }
-                hasher.update(&buf[..n]);
-                size += n as u64;
-            }
-        }
         #[cfg(windows)]
         let rel_path = rel_utf8.replace('\\', "/");
         #[cfg(not(windows))]
@@ -796,15 +856,57 @@ fn scan_tree(src_dir: &Path) -> Result<Vec<ScannedFile>> {
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
+
+        if let Some(cache) = stat_cache {
+            if let (Some(ce), Some(pe)) = (cache.get(&rel_path), parent_v2_by_path.get(&rel_path)) {
+                if ce.stat == stat
+                    && pe.size == stat.size
+                    && pe.sha256 == hex_sha256(&ce.file_sha256)
+                    && entry_chunks_present(pe, chunk_index)
+                {
+                    out.push(ScannedFile {
+                        rel_path,
+                        ext,
+                        digest: ce.file_sha256,
+                        mode: stat.mode,
+                        size: stat.size,
+                        mtime: stat.mtime_secs_u64(),
+                        stat,
+                        stat_cache_hit: true,
+                    });
+                    continue;
+                }
+            }
+        }
+
+        let mut hasher = Sha256::new();
+        let mut size: u64 = 0;
+        {
+            let mut f = File::open(&abs)?;
+            loop {
+                let n = f.read(&mut read_buf)?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&read_buf[..n]);
+                size += n as u64;
+            }
+        }
         out.push(ScannedFile {
             rel_path,
             ext,
             digest: hasher.finalize(),
-            mode,
+            mode: stat.mode,
             size,
-            mtime,
+            mtime: stat.mtime_secs_u64(),
+            stat,
+            stat_cache_hit: false,
         });
     }
+    // Sort by normalized UTF-8 rel_path string order (not PathBuf component order),
+    // matching manifest serialization/parsing when sibling names share a prefix
+    // (e.g., "linux/..." vs "linux-initial/...", where '-' < '/').
+    out.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     Ok(out)
 }
 
@@ -1308,7 +1410,17 @@ impl Vault {
         }
         let mut base_readers = PackReaderCache::new(self.packs_dir(), MAX_OPEN_PACK_READERS);
 
-        let scanned = scan_tree(src_dir)?;
+        let stat_cache = if self.config.use_stat_cache {
+            Some(stat_cache::load_or_empty(&self.root))
+        } else {
+            None
+        };
+        let scanned = scan_tree_with_cache(
+            src_dir,
+            stat_cache.as_ref(),
+            &parent_v2_by_path,
+            &chunk_index,
+        )?;
         let mut pending = PendingPackQueue::new();
         let mut entries: Vec<ManifestV2Entry> = Vec::with_capacity(scanned.len());
         let mut unique_chunk_hashes: HashSet<[u8; 32]> = HashSet::new();
@@ -1317,10 +1429,17 @@ impl Vault {
         let mut raw_chunked_files: usize = 0;
         let mut empty_files: usize = 0;
         let mut files_reused_whole: usize = 0;
+        let mut stat_cache_hits: usize = 0;
+        let mut files_hashed: usize = 0;
         let mut logical_bytes: u64 = 0;
 
         for f in &scanned {
             logical_bytes = logical_bytes.saturating_add(f.size);
+            if f.stat_cache_hit {
+                stat_cache_hits += 1;
+            } else {
+                files_hashed += 1;
+            }
             let file_hex = hex_sha256(&f.digest);
 
             if f.size == 0 {
@@ -1342,13 +1461,13 @@ impl Vault {
 
             // Fast path: unchanged or renamed file from a v2 parent, provided
             // all its chunks (and recipe, if peeled) exist in the chunk index.
-            if let Some(pe) = parent_v2_by_hash.get(&file_hex) {
-                let all_present = pe.chunks.iter().all(|c| chunk_index.contains_key(&c.sha256))
-                    && match &pe.repr {
-                        FileRepr::Raw => true,
-                        FileRepr::Peeled { recipe } => chunk_index.contains_key(&recipe.sha256),
-                    };
-                if all_present {
+            let reuse_candidate = if f.stat_cache_hit {
+                parent_v2_by_path.get(&f.rel_path)
+            } else {
+                parent_v2_by_hash.get(&file_hex)
+            };
+            if let Some(pe) = reuse_candidate {
+                if entry_chunks_present(pe, &chunk_index) {
                     files_reused_whole += 1;
                     match &pe.repr {
                         FileRepr::Peeled { recipe } => {
@@ -1584,7 +1703,10 @@ impl Vault {
             });
         }
 
-        let pack_id = compute_pack_id_v2(&parent_id, &pending.keys);
+        let pack_id = match self.config.pack_codec.v7_level_and_flags() {
+            None => compute_pack_id_v2(&parent_id, &pending.keys),
+            Some((level, _)) => compute_pack_id_v7(&parent_id, &pending.keys, level),
+        };
         for e in &mut entries {
             if e.pack_id.is_empty() {
                 e.pack_id = pack_id.clone();
@@ -1595,42 +1717,78 @@ impl Vault {
         let reused_chunks = total_chunk_refs.saturating_sub(packed_chunks);
 
         // 1) Pack (possibly empty), sync, verify, and rename into packs/.
-        let (pack_bytes_vec, _pstats) = pack_files_to_vec_with_options(
-            &pending.inputs,
-            &PackOptions {
-                level: self.config.pack_level,
-                verify_after: true,
-                passphrase: None,
-                parity: false,
-            },
-        )
-        .map_err(|e| VaultError::Pack(format!("packing new chunks: {e:?}")))?;
+        let pack_bytes_vec = match self.config.pack_codec {
+            PackCodec::LegacyPzm => {
+                let (bytes, _pstats) = pack_files_to_vec_with_options(
+                    &pending.inputs,
+                    &PackOptions {
+                        level: self.config.pack_level,
+                        verify_after: true,
+                        passphrase: None,
+                        parity: false,
+                    },
+                )
+                .map_err(|e| VaultError::Pack(format!("packing new chunks: {e:?}")))?;
+                bytes
+            }
+            codec @ (PackCodec::V7Auto | PackCodec::V7Ultra) => {
+                v7_pack::encode_pack(&pending.inputs, codec)?
+            }
+        };
         let pack_bytes_len = pack_bytes_vec.len() as u64;
 
         let pack_dest = self.pack_path(&pack_id);
         let pack_tmp = write_temp_sibling(&pack_dest, &pack_bytes_vec, &pack_id[..8])?;
         {
             let verify = (|| -> Result<()> {
-                let reader = StreamArchiveReader::open(&pack_tmp)
-                    .map_err(|e| VaultError::Pack(format!("new pack does not open: {e}")))?;
-                if reader.index.files.len() != packed_chunks {
-                    return Err(VaultError::Pack(format!(
-                        "new pack entry count {} != expected {packed_chunks}",
-                        reader.index.files.len()
-                    )));
-                }
                 let mut expected: HashMap<String, [u8; 32]> = HashMap::with_capacity(packed_chunks);
                 for (path, digest) in &pending.keys {
                     expected.insert(path.clone(), *digest);
                 }
-                for fe in &reader.index.files {
-                    match expected.get(&fe.path) {
-                        Some(want) if *want == fe.sha256 => {}
-                        _ => {
+                match self.config.pack_codec {
+                    PackCodec::LegacyPzm => {
+                        let reader = StreamArchiveReader::open(&pack_tmp).map_err(|e| {
+                            VaultError::Pack(format!("new pack does not open: {e}"))
+                        })?;
+                        if reader.index.files.len() != packed_chunks {
                             return Err(VaultError::Pack(format!(
-                                "packed chunk {:?} hash mismatch against snapshot plan",
-                                fe.path
-                            )))
+                                "new pack entry count {} != expected {packed_chunks}",
+                                reader.index.files.len()
+                            )));
+                        }
+                        for fe in &reader.index.files {
+                            match expected.get(&fe.path) {
+                                Some(want) if *want == fe.sha256 => {}
+                                _ => {
+                                    return Err(VaultError::Pack(format!(
+                                        "packed chunk {:?} hash mismatch against snapshot plan",
+                                        fe.path
+                                    )))
+                                }
+                            }
+                        }
+                    }
+                    PackCodec::V7Auto | PackCodec::V7Ultra => {
+                        let reader = V7PackReader::open(&pack_tmp).map_err(|e| {
+                            VaultError::Pack(format!("new v7 pack does not open: {e}"))
+                        })?;
+                        reader.verify_all_hashes()?;
+                        if reader.entries.len() != packed_chunks {
+                            return Err(VaultError::Pack(format!(
+                                "new v7 pack entry count {} != expected {packed_chunks}",
+                                reader.entries.len()
+                            )));
+                        }
+                        for fe in &reader.entries {
+                            match expected.get(&fe.path) {
+                                Some(want) if *want == fe.sha256 => {}
+                                _ => {
+                                    return Err(VaultError::Pack(format!(
+                                        "packed v7 chunk {:?} hash mismatch against snapshot plan",
+                                        fe.path
+                                    )))
+                                }
+                            }
                         }
                     }
                 }
@@ -1701,6 +1859,22 @@ impl Vault {
             "head",
         )?;
 
+        // 5) Best-effort local stat-cache update after HEAD commits.
+        if self.config.use_stat_cache {
+            let mut next_cache = StatCache::default();
+            for (f, e) in scanned.iter().zip(manifest.entries.iter()) {
+                next_cache.insert(
+                    f.rel_path.clone(),
+                    StatCacheEntry {
+                        stat: f.stat,
+                        file_sha256: f.digest,
+                        chunks: e.chunks.clone(),
+                    },
+                );
+            }
+            let _ = stat_cache::save(&self.root, &next_cache);
+        }
+
         let stats = SnapshotCreateStats {
             snapshot_id: snapshot_id.clone(),
             logical_bytes,
@@ -1713,6 +1887,8 @@ impl Vault {
             empty_files,
             files_reused_whole,
             delta_chunks: pending.delta_chunks,
+            stat_cache_hits,
+            files_hashed,
         };
         Ok((snapshot_id, stats))
     }
@@ -2552,6 +2728,17 @@ mod unit_tests {
             mode: 0o644,
             size: content_a.len() as u64,
             mtime: 0,
+            stat: FileStatKey {
+                mtime_sec: 0,
+                mtime_nsec: 0,
+                ctime_sec: 0,
+                ctime_nsec: 0,
+                size: content_a.len() as u64,
+                ino: 0,
+                dev: 0,
+                mode: 0o644,
+            },
+            stat_cache_hit: false,
         };
         let err = read_verified_file(&dir, &scanned).unwrap_err();
         assert!(matches!(err, VaultError::ChecksumMismatch(_)));

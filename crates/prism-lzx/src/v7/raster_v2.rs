@@ -3396,11 +3396,12 @@ fn huff11_decode_4way(src: &[u8], expected_len: usize) -> Result<Vec<u8>, String
                         let n1 = (e1 >> 8) as usize;
                         let n2 = (e2 >> 8) as usize;
                         let n3 = (e3 >> 8) as usize;
+                        let packed = ((e0 & 0xFF) as u32)
+                            | (((e1 & 0xFF) as u32) << 8)
+                            | (((e2 & 0xFF) as u32) << 16)
+                            | (((e3 & 0xFF) as u32) << 24);
                         let o = i + step * 4;
-                        out[o] = e0 as u8;
-                        out[o + 1] = e1 as u8;
-                        out[o + 2] = e2 as u8;
-                        out[o + 3] = e3 as u8;
+                        out[o..o + 4].copy_from_slice(&packed.to_le_bytes());
                         b0 <<= n0; b1 <<= n1; b2 <<= n2; b3 <<= n3;
                         t0 += n0; t1 += n1; t2 += n2; t3 += n3;
                     }
@@ -3486,9 +3487,11 @@ fn huff11_decode_4way(src: &[u8], expected_len: usize) -> Result<Vec<u8>, String
 }
 
 fn encode_fast_huff(data: &[u8], l: &Layout) -> Vec<u8> {
-    let (ct, mut preds) = probe_color_and_pred(data, l);
     let ch = l.channels;
     let w = l.width;
+    let mut res = vec![0u8; ch * w * l.height];
+    let mut counts = [0u32; 256];
+    let (ct, mut preds) = probe_color_and_pred(data, l);
     if l.height >= 16 && l.width >= 32 {
         let sample_rows = l.height.min(16);
         let step = (l.height / sample_rows).max(1);
@@ -3536,10 +3539,62 @@ fn encode_fast_huff(data: &[u8], l: &Layout) -> Vec<u8> {
         }
     }
 
+    if ch == 1 && preds[0] == PRED_UP {
+        // Zero-copy grayscale PRED_UP + 4-way split histogram (eliminates store-to-load stalls).
+        let mut h0 = [0u32; 256];
+        let mut h1 = [0u32; 256];
+        let mut h2 = [0u32; 256];
+        let mut h3 = [0u32; 256];
+        let r0 = &data[l.start..l.start + w];
+        res[0] = r0[0];
+        h0[r0[0] as usize] += 1;
+        for x in 1..w {
+            let v = r0[x].wrapping_sub(r0[x - 1]);
+            res[x] = v;
+            h0[v as usize] += 1;
+        }
+        let mut ri = w;
+        for y in 1..l.height {
+            let pr = &data[l.start + (y - 1) * l.stride..][..w];
+            let cr = &data[l.start + y * l.stride..][..w];
+            let rrow = &mut res[ri..ri + w];
+            ri += w;
+            let mut rc = rrow.chunks_exact_mut(4);
+            let mut cc = cr.chunks_exact(4);
+            let mut pc = pr.chunks_exact(4);
+            for ((d, cv), pv) in (&mut rc).zip(&mut cc).zip(&mut pc) {
+                let v0 = cv[0].wrapping_sub(pv[0]);
+                let v1 = cv[1].wrapping_sub(pv[1]);
+                let v2 = cv[2].wrapping_sub(pv[2]);
+                let v3 = cv[3].wrapping_sub(pv[3]);
+                d[0] = v0; d[1] = v1; d[2] = v2; d[3] = v3;
+                h0[v0 as usize] += 1;
+                h1[v1 as usize] += 1;
+                h2[v2 as usize] += 1;
+                h3[v3 as usize] += 1;
+            }
+            for ((d, &cv), &pv) in rc.into_remainder().iter_mut().zip(cc.remainder()).zip(pc.remainder()) {
+                let v = cv.wrapping_sub(pv);
+                *d = v;
+                h0[v as usize] += 1;
+            }
+        }
+        for i in 0..256 {
+            counts[i] = h0[i] + h1[i] + h2[i] + h3[i];
+        }
+        let comp = huff11_encode_4way(&res, &counts);
+        let mut out = Vec::with_capacity(comp.len() + 128);
+        out.push(MODE_FAST_HUFF);
+        write_frame_meta(&mut out, data, l);
+        out.push(ct);
+        out.extend_from_slice(&preds[..1]);
+        write_varint(&mut out, comp.len() as u64);
+        out.extend_from_slice(&comp);
+        return out;
+    }
+
     let mut prev = vec![0u8; ch * w];
     let mut cur = vec![0u8; ch * w];
-    let mut res = vec![0u8; ch * w * l.height];
-    let mut counts = [0u32; 256];
     let mut ri = 0usize;
     for y in 0..l.height {
         let row = &data[l.start + y * l.stride..][..w * ch];

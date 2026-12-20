@@ -505,11 +505,48 @@ fn unfold_single(body: &[u8], packed: &[u8], expected_len: usize) -> Result<Vec<
 
 // ---------- Mode 2 helper: zero-escape unused-byte word/tag dictionary ----------
 
-#[inline]
-fn is_word_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+const fn build_word_lut() -> [bool; 256] {
+    let mut t = [false; 256];
+    let mut b = 0usize;
+    while b < 256 {
+        let u = b as u8;
+        t[b] = u.is_ascii_alphanumeric() || u == b'_' || u == b'-';
+        b += 1;
+    }
+    t
 }
 
+const fn build_trail_lut(wide: bool) -> [bool; 256] {
+    let mut t = [false; 256];
+    t[b' ' as usize] = true;
+    t[b':' as usize] = true;
+    t[b'=' as usize] = true;
+    t[b'"' as usize] = true;
+    t[b'/' as usize] = true;
+    t[b'>' as usize] = true;
+    t[b'.' as usize] = true;
+    if wide {
+        t[b'\'' as usize] = true;
+        t[b';' as usize] = true;
+        t[b'(' as usize] = true;
+        t[b',' as usize] = true;
+        t[b'{' as usize] = true;
+        t[b'}' as usize] = true;
+        t[b'!' as usize] = true;
+    }
+    t
+}
+
+const WORD_LUT: [bool; 256] = build_word_lut();
+const TRAIL_NARROW: [bool; 256] = build_trail_lut(false);
+const TRAIL_WIDE: [bool; 256] = build_trail_lut(true);
+
+#[inline]
+fn is_word_byte(b: u8) -> bool {
+    WORD_LUT[b as usize]
+}
+
+#[inline]
 fn fnv1a(bytes: &[u8]) -> usize {
     let mut h = 0x811c_9dc5u32;
     for &b in bytes {
@@ -520,29 +557,12 @@ fn fnv1a(bytes: &[u8]) -> usize {
 }
 
 /// Extract modular boundary-aligned word/CSS/JS/HTML token slice at `data[pos..]`.
-/// When `wide` is true (minified / CSS-like inputs), also accepts leading `.` / `!`,
-/// extended trailing delimiters (`'`, `;`, `(`, `,`, `{`, `}`, `!`), and 26-byte stems.
 #[inline]
 fn is_trail_delim(b: u8, wide: bool) -> bool {
     if wide {
-        matches!(
-            b,
-            b' ' | b':'
-                | b'='
-                | b'"'
-                | b'\''
-                | b';'
-                | b'('
-                | b'/'
-                | b'.'
-                | b','
-                | b'>'
-                | b'{'
-                | b'}'
-                | b'!'
-        )
+        TRAIL_WIDE[b as usize]
     } else {
-        matches!(b, b' ' | b':' | b'=' | b'"' | b'/' | b'>' | b'.')
+        TRAIL_NARROW[b as usize]
     }
 }
 
@@ -633,13 +653,19 @@ fn word_dict_forward(input: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let min_tok = if wide { 4 } else { 3 };
     let max_tok = if wide { 28 } else { 23 };
     let min_cnt = if wide { 12 } else { 16 };
-    // Pass 1: find unused bytes + count boundary-aligned candidate tokens via fixed open-addressed table.
+
+    // 4-way unrolled byte-presence scan (zero-escape invariant requires scanning full input).
     let mut used = [false; 256];
-    for &b in input {
+    let mut uc = input.chunks_exact(4);
+    for c in &mut uc {
+        used[c[0] as usize] = true;
+        used[c[1] as usize] = true;
+        used[c[2] as usize] = true;
+        used[c[3] as usize] = true;
+    }
+    for &b in uc.remainder() {
         used[b as usize] = true;
     }
-    // Prefer non-printable bytes (0x80..=0xFF, then 0x00..=0x1F, 0x7F) so virtually all web/prose
-    // inputs hit the 8-byte SWAR inverse fast path skipping printable ASCII 0x20..=0x7E.
     let free: Vec<u8> = (0x80u8..=0xFF)
         .chain(0u8..0x20)
         .chain(0x7Fu8..0x80)
@@ -650,47 +676,72 @@ fn word_dict_forward(input: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         return None;
     }
 
-    const HT_SIZE: usize = 16_384; // power of two
-    let mut ht_off = vec![u32::MAX; HT_SIZE];
-    let mut ht_len = vec![0u8; HT_SIZE];
-    let mut ht_cnt = vec![0u32; HT_SIZE];
-
-    let mut pos = 0usize;
-    let mut prev_word = false;
-    while pos < input.len() {
-        let b = input[pos];
-        if !prev_word {
-            let tlen = match_word_token(input, pos, wide);
-            if tlen >= min_tok && tlen <= max_tok {
-                let tok = &input[pos..pos + tlen];
-                let mut slot = fnv1a(tok) & (HT_SIZE - 1);
-                let mut probes = 0;
-                while probes < 12 {
-                    let existing = ht_off[slot];
-                    if existing == u32::MAX {
-                        ht_off[slot] = pos as u32;
-                        ht_len[slot] = tlen as u8;
-                        ht_cnt[slot] = 1;
-                        break;
-                    }
-                    let eo = existing as usize;
-                    let el = ht_len[slot] as usize;
-                    if el == tlen && &input[eo..eo + el] == tok {
-                        ht_cnt[slot] += 1;
-                        break;
-                    }
-                    slot = (slot + 1) & (HT_SIZE - 1);
-                    probes += 1;
-                }
-                pos += tlen;
-                prev_word = is_word_byte(input[pos - 1]);
-                continue;
-            }
+    // Train dictionary on <=128 KiB (full input when <=128 KiB, else 4x32 KiB spread samples).
+    const HT_SIZE: usize = 4_096;
+    let mut ht_off = [u32::MAX; HT_SIZE];
+    let mut ht_len = [0u8; HT_SIZE];
+    let mut ht_cnt = [0u32; HT_SIZE];
+    let sampled = input.len() > 128 * 1024;
+    let sample_ranges: [(usize, usize); 4] = if sampled {
+        let len = input.len();
+        let w = 32 * 1024;
+        [
+            (0, w),
+            (len / 3, (len / 3 + w).min(len)),
+            ((len * 2) / 3, ((len * 2) / 3 + w).min(len)),
+            (len - w, len),
+        ]
+    } else {
+        [(0, input.len()), (0, 0), (0, 0), (0, 0)]
+    };
+    let mut sampled_bytes = 0usize;
+    for &(start, end) in &sample_ranges {
+        if start >= end {
+            continue;
         }
-        prev_word = is_word_byte(b);
-        pos += 1;
+        sampled_bytes += end - start;
+        let mut pos = start;
+        let mut prev_word = false;
+        while pos < end {
+            let b = input[pos];
+            if !prev_word {
+                let tlen = match_word_token(&input[..end], pos, wide);
+                if tlen >= min_tok && tlen <= max_tok {
+                    let tok = &input[pos..pos + tlen];
+                    let mut slot = fnv1a(tok) & (HT_SIZE - 1);
+                    let mut probes = 0;
+                    while probes < 12 {
+                        let existing = ht_off[slot];
+                        if existing == u32::MAX {
+                            ht_off[slot] = pos as u32;
+                            ht_len[slot] = tlen as u8;
+                            ht_cnt[slot] = 1;
+                            break;
+                        }
+                        let eo = existing as usize;
+                        let el = ht_len[slot] as usize;
+                        if el == tlen && &input[eo..eo + el] == tok {
+                            ht_cnt[slot] += 1;
+                            break;
+                        }
+                        slot = (slot + 1) & (HT_SIZE - 1);
+                        probes += 1;
+                    }
+                    pos += tlen;
+                    prev_word = is_word_byte(input[pos - 1]);
+                    continue;
+                }
+            }
+            prev_word = is_word_byte(b);
+            pos += 1;
+        }
     }
 
+    let eff_min_cnt = if sampled {
+        (min_cnt * sampled_bytes / input.len()).max(3)
+    } else {
+        min_cnt
+    };
     let mut occupied = 0usize;
     let mut cands: Vec<(usize, u32, u8)> = Vec::new();
     for slot in 0..HT_SIZE {
@@ -701,51 +752,61 @@ fn word_dict_forward(input: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         occupied += 1;
         let len = ht_len[slot] as usize;
         let cnt = ht_cnt[slot] as usize;
-        let gain = cnt.saturating_mul(len.saturating_sub(1));
-        if cnt >= min_cnt && gain > len + 32 {
+        let est_cnt = if sampled {
+            cnt.saturating_mul(input.len()) / sampled_bytes.max(1)
+        } else {
+            cnt
+        };
+        let gain = est_cnt.saturating_mul(len.saturating_sub(1));
+        if cnt >= eff_min_cnt && gain > len + 32 {
             cands.push((gain - (len + 2), off, len as u8));
         }
     }
-    // Ultra-repetitive template/JSON files (tiny distinct vocabulary relative to size)
-    // compress better directly via LZ77 than paying a dictionary metadata header.
-    if cands.is_empty() || (input.len() >= 131_072 && occupied < 350) {
+    if cands.is_empty() || (input.len() >= 131_072 && occupied < 180) {
         return None;
     }
     cands.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     let max_entries = free.len().min(128);
     cands.truncate(max_entries);
 
-    // Build lookup hash table for encode pass (only selected entries).
+    // Compact L1-resident open-addressed lookup table + start-byte filter for fast span-copy emit.
     const ENC_HT: usize = 512;
-    let mut enc_tok: [Option<(&[u8], u8)>; ENC_HT] = [None; ENC_HT];
+    let mut enc_slot = [u8::MAX; ENC_HT];
+    let mut enc_toks: Vec<(&[u8], u8)> = Vec::with_capacity(cands.len());
+    let mut start_mask = [false; 256];
     let mut dict_meta = Vec::with_capacity(1 + cands.len() * 10);
     dict_meta.push(cands.len() as u8);
     for (i, &(_, off, len)) in cands.iter().enumerate() {
         let code = free[i];
         let tok = &input[off as usize..off as usize + len as usize];
+        start_mask[tok[0] as usize] = true;
         dict_meta.push(code);
         dict_meta.push(len);
         dict_meta.extend_from_slice(tok);
         let mut slot = fnv1a(tok) & (ENC_HT - 1);
-        while enc_tok[slot].is_some() {
+        while enc_slot[slot] != u8::MAX {
             slot = (slot + 1) & (ENC_HT - 1);
         }
-        enc_tok[slot] = Some((tok, code));
+        enc_slot[slot] = i as u8;
+        enc_toks.push((tok, code));
     }
 
-    // Pass 2: emit transformed bytes with zero escapes!
+    // Pass 2: fast single-pass emit with zero escapes & bulk literal span copies!
     let mut out = Vec::with_capacity(input.len());
-    pos = 0;
-    prev_word = false;
-    while pos < input.len() {
+    let mut pos = 0usize;
+    let mut lit_start = 0usize;
+    let mut prev_word = false;
+    let in_len = input.len();
+    while pos < in_len {
         let b = input[pos];
-        if !prev_word {
+        if !prev_word && start_mask[b as usize] {
             let tlen = match_word_token(input, pos, wide);
             if tlen >= min_tok && tlen <= max_tok {
                 let tok = &input[pos..pos + tlen];
                 let mut slot = fnv1a(tok) & (ENC_HT - 1);
                 let mut hit = None;
-                while let Some((entry, code)) = enc_tok[slot] {
+                while enc_slot[slot] != u8::MAX {
+                    let (entry, code) = enc_toks[enc_slot[slot] as usize];
                     if entry == tok {
                         hit = Some(code);
                         break;
@@ -753,16 +814,22 @@ fn word_dict_forward(input: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
                     slot = (slot + 1) & (ENC_HT - 1);
                 }
                 if let Some(code) = hit {
+                    if pos > lit_start {
+                        out.extend_from_slice(&input[lit_start..pos]);
+                    }
                     out.push(code);
                     pos += tlen;
-                    prev_word = is_word_byte(input[pos - 1]);
+                    lit_start = pos;
+                    prev_word = WORD_LUT[input[pos - 1] as usize];
                     continue;
                 }
             }
         }
-        out.push(b);
-        prev_word = is_word_byte(b);
+        prev_word = WORD_LUT[b as usize];
         pos += 1;
+    }
+    if lit_start < in_len {
+        out.extend_from_slice(&input[lit_start..]);
     }
 
     // Require meaningful raw shrinkage (> 4%) so minified JS/CSS don't pay entropy overhead.

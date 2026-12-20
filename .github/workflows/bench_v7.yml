@@ -1,0 +1,78 @@
+name: Cross-Arch Benchmark (PZS v7)
+
+# Project-run GitHub CI benchmark matrix across x86-64 (Intel/AMD) and ARM64 runners.
+# Results from this workflow are automated CI measurements, distinct from independent
+# third-party human replication. Zero repository secrets are used.
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Benchmark suite to run (dev, holdout-v1, or all)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - holdout-v1
+          - dev
+      threads:
+        description: "Multi-thread count for MT sweep"
+        required: false
+        default: "4"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: bench (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            label: ubuntu-24.04-x86_64
+          - os: ubuntu-22.04
+            label: ubuntu-22.04-x86_64
+          - os: ubuntu-24.04-arm
+            label: ubuntu-24.04-arm64
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install native competitor libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libzstd-dev libbrotli-dev liblz4-dev liblzma-dev \
+            zstd brotli lz4 xz-utils gzip python3
+
+      - name: Run portable reproduction harness
+        run: |
+          bash lab/realworld/v7_bench/reproduce_anywhere.sh \
+            "target/repro-${{ matrix.label }}" \
+            --suite "${{ inputs.suite || 'all' }}" \
+            --threads "${{ inputs.threads || '4' }}"
+
+      - name: Publish CPU info and scorecard to job summary
+        run: |
+          {
+            echo "## Project-run GitHub CI: \`${{ matrix.label }}\`"
+            echo "_Automated CI run (not independent third-party human replication)._"
+            echo ""
+            cat "target/repro-${{ matrix.label }}/summary.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload CSV and Markdown artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-v7-${{ matrix.label }}
+          path: |
+            target/repro-${{ matrix.label }}/*.csv
+            target/repro-${{ matrix.label }}/*.md
+            target/repro-${{ matrix.label }}/environment.txt
+          retention-days: 30

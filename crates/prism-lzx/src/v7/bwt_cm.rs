@@ -10,16 +10,17 @@
 //!    integrity checks and zero extra build pass). Non-power-of-2 block sizing prevents 32-way
 //!    L1D cache-set aliasing across chains.
 //! 4. Fast default (`level <= 9`): 4-way interleaved multi-table alias-table `rANS` (`TLOG = 10`,
-//!    `RANS_L = 1 << 16`, zero tANS quantization redundancy, up to `16` EM/Viterbi-clustered
-//!    16-class tables over `G = 24`-token groups, adaptive Order-1 range-coded selector, inline
-//!    `u64`-register `MTF-0` + `RLE0` decode, and exact final-state integrity verification).
+//!    `RANS_L = 1 << 16`, zero tANS quantization redundancy, up to `24` EM/Viterbi-clustered
+//!    16-class tables over `G = 24`-token groups, 64-entry top-2-bit `rANS` offset coding,
+//!    adaptive Order-1 stay / Order-0 switch range-coded selector, inline `u64`-register `MTF-0` + `RLE0` + `hist`
+//!    decode, and exact final-state integrity verification).
 //!    Max-density (`level >= 10`): also evaluates the division-free 4096-sum `EMA16` multi-symbol
 //!    Range Coder (7 mixed contexts summing to `32768`) and picks the strictly smaller block.
 //!
 //! Zero static dictionaries, zero hardcoded corpus strings, zero external crates, zero float.
 #![forbid(unsafe_code)]
 
-pub const VERSION: u8 = 3;
+pub const VERSION: u8 = 4;
 pub const MAX_BLOCK_SIZE: usize = 4 * 1024 * 1024;
 const CKPT_LARGE: usize = 32;
 const CKPT_THRESH: usize = 64 * 1024;
@@ -36,8 +37,13 @@ const RANS_MASK: u32 = (RANS_SIZE - 1) as u32;
 const RANS_L: u32 = 1 << 16;
 const RANS_MAX: u32 = 1 << 24;
 const RANS_GSZ: usize = 24;
-const MAX_RANS_TABLES: usize = 16;
+const MAX_RANS_TABLES: usize = 24;
 const RANS_ITERS: usize = 5;
+
+const OFF_LOG: u32 = 6;
+const OFF_SIZE: usize = 1 << OFF_LOG; // 64
+const OFF_MASK: u32 = (OFF_SIZE - 1) as u32;
+const OFF_CLASSES: usize = 7; // token classes 9..=15
 
 const MIN_PROBE_LEN: usize = 1024;
 const LZP_HASH_BITS: usize = 18;
@@ -426,76 +432,25 @@ fn lzp_encode(input: &[u8], hist: &[u32; 256], min_match: usize) -> Option<(u8, 
     }
 }
 
-fn lzp_decode(src: &[u8], esc: u8, expected_len: usize, min_match: usize) -> Result<Vec<u8>, String> {
-    let mut ht = vec![u32::MAX; LZP_HASH_SIZE];
-    let mut out = Vec::with_capacity(expected_len.min(src.len().saturating_mul(64).max(64 * 1024)));
+fn lzp_decode_with_ht(
+    src: &[u8],
+    esc: u8,
+    expected_len: usize,
+    min_match: usize,
+    ht: &mut [u32],
+) -> Result<Vec<u8>, String> {
+    ht.fill(0);
+    let mut out = vec![0u8; expected_len];
+    let mut op = 0usize;
     let mut ip = 0usize;
-    while ip < src.len() {
-        if out.len() >= expected_len {
+
+    while op < LZP_MAX_CTX && ip < src.len() {
+        if op >= expected_len {
             return Err("bwt_cm lzp output exceeds expected length".to_string());
         }
         let b = src[ip];
         ip += 1;
-        if out.len() >= LZP_MAX_CTX {
-            let h = lzp_hash(&out, out.len());
-            let cand = ht[h];
-            ht[h] = out.len() as u32;
-            if b != esc {
-                out.push(b);
-                continue;
-            }
-            let code = *src
-                .get(ip)
-                .ok_or_else(|| "truncated bwt_cm lzp escape".to_string())?;
-            ip += 1;
-            if code == 0 {
-                out.push(esc);
-                continue;
-            }
-            if cand == u32::MAX {
-                return Err("bwt_cm lzp match with empty hash slot".to_string());
-            }
-            let mut extra = 0usize;
-            let mut c = code;
-            while c == 255 {
-                extra = extra
-                    .checked_add(254)
-                    .ok_or_else(|| "bwt_cm lzp len overflow".to_string())?;
-                if extra > expected_len {
-                    return Err("bwt_cm lzp len exceeds output".to_string());
-                }
-                c = *src
-                    .get(ip)
-                    .ok_or_else(|| "truncated bwt_cm lzp length".to_string())?;
-                ip += 1;
-                if c == 0 {
-                    return Err("invalid bwt_cm lzp length code".to_string());
-                }
-            }
-            let m = min_match
-                .checked_add(extra)
-                .and_then(|v| v.checked_add((c - 1) as usize))
-                .ok_or_else(|| "bwt_cm lzp match len overflow".to_string())?;
-            let next_len = out
-                .len()
-                .checked_add(m)
-                .filter(|&l| l <= expected_len)
-                .ok_or_else(|| "bwt_cm lzp match exceeds output length".to_string())?;
-            let mut cpos = cand as usize;
-            if cpos >= out.len() {
-                return Err("bwt_cm lzp invalid match offset".to_string());
-            }
-            if cpos + m <= out.len() {
-                out.extend_from_within(cpos..cpos + m);
-            } else {
-                out.reserve(m);
-                while out.len() < next_len {
-                    let byte = out[cpos];
-                    out.push(byte);
-                    cpos += 1;
-                }
-            }
-        } else if b == esc {
+        if b == esc {
             let code = *src
                 .get(ip)
                 .ok_or_else(|| "truncated bwt_cm lzp header escape".to_string())?;
@@ -503,12 +458,77 @@ fn lzp_decode(src: &[u8], esc: u8, expected_len: usize, min_match: usize) -> Res
             if code != 0 {
                 return Err("bwt_cm lzp match before context warm-up".to_string());
             }
-            out.push(esc);
-        } else {
-            out.push(b);
         }
+        out[op] = b;
+        op += 1;
     }
-    if out.len() != expected_len {
+
+    while ip < src.len() {
+        if op >= expected_len {
+            return Err("bwt_cm lzp output exceeds expected length".to_string());
+        }
+        let b = src[ip];
+        ip += 1;
+        let h = lzp_hash(&out, op);
+        let cand = ht[h];
+        ht[h] = op as u32;
+        if b != esc {
+            out[op] = b;
+            op += 1;
+            continue;
+        }
+        let code = *src
+            .get(ip)
+            .ok_or_else(|| "truncated bwt_cm lzp escape".to_string())?;
+        ip += 1;
+        if code == 0 {
+            out[op] = esc;
+            op += 1;
+            continue;
+        }
+        // Positions inserted into `ht` are always >= LZP_MAX_CTX (4), so 0 unambiguously means empty.
+        if cand == 0 {
+            return Err("bwt_cm lzp match with empty hash slot".to_string());
+        }
+        let mut extra = 0usize;
+        let mut c = code;
+        while c == 255 {
+            extra = extra
+                .checked_add(254)
+                .ok_or_else(|| "bwt_cm lzp len overflow".to_string())?;
+            if extra > expected_len {
+                return Err("bwt_cm lzp len exceeds output".to_string());
+            }
+            c = *src
+                .get(ip)
+                .ok_or_else(|| "truncated bwt_cm lzp length".to_string())?;
+            ip += 1;
+            if c == 0 {
+                return Err("invalid bwt_cm lzp length code".to_string());
+            }
+        }
+        let m = min_match
+            .checked_add(extra)
+            .and_then(|v| v.checked_add((c - 1) as usize))
+            .ok_or_else(|| "bwt_cm lzp match len overflow".to_string())?;
+        let next_op = op
+            .checked_add(m)
+            .filter(|&l| l <= expected_len)
+            .ok_or_else(|| "bwt_cm lzp match exceeds output length".to_string())?;
+        let cpos = cand as usize;
+        if cpos >= op {
+            return Err("bwt_cm lzp invalid match offset".to_string());
+        }
+        if cpos + m <= op {
+            out.copy_within(cpos..cpos + m, op);
+        } else {
+            for k in 0..m {
+                out[op + k] = out[cpos + k];
+            }
+        }
+        op = next_op;
+    }
+    if op != expected_len {
         return Err("bwt_cm lzp output length mismatch".to_string());
     }
     Ok(out)
@@ -914,8 +934,34 @@ pub fn bwt_forward(input: &[u8]) -> (Vec<u8>, u32, Vec<u32>) {
     (bwt, pid, ckpts)
 }
 
-/// 1-way (`< 64 KiB`) or 32-way parallel-ILP (`>= 64 KiB`) checkpointed inverse BWT.
-pub fn bwt_inverse(bwt: &[u8], pid: u32, ckpts: &[u32]) -> Result<Vec<u8>, String> {
+#[inline(always)]
+fn fill_lf_slice(s: &[u8], base: &mut [u32; 256], dst: &mut [u32]) {
+    if s.is_empty() {
+        return;
+    }
+    // Keep the active byte and running destination rank in registers to avoid
+    // store-to-load forwarding stalls across BWT byte runs (2.4-5.8x faster build).
+    let mut cur_b = s[0];
+    let mut nx = base[cur_b as usize];
+    for (&b, slot) in s.iter().zip(dst.iter_mut()) {
+        if b != cur_b {
+            base[cur_b as usize] = nx;
+            cur_b = b;
+            nx = base[b as usize];
+        }
+        *slot = (nx << 8) | b as u32;
+        nx += 1;
+    }
+    base[cur_b as usize] = nx;
+}
+
+fn bwt_inverse_inner(
+    bwt: &[u8],
+    pid: u32,
+    ckpts: &[u32],
+    hist_opt: Option<&[u32; 256]>,
+    threads: usize,
+) -> Result<Vec<u8>, String> {
     let n = bwt.len();
     if n == 0 {
         return Ok(Vec::new());
@@ -934,25 +980,30 @@ pub fn bwt_inverse(bwt: &[u8], pid: u32, ckpts: &[u32]) -> Result<Vec<u8>, Strin
         }
     }
 
-    let hist = hist256(bwt);
+    let computed_hist;
+    let hist = match hist_opt {
+        Some(h) => h,
+        None => {
+            computed_hist = hist256(bwt);
+            &computed_hist
+        }
+    };
     let mut base = [0u32; 256];
     let mut sum = 1u32; // row 0 is virtual end sentinel
     for (b, &cnt) in hist.iter().enumerate() {
         base[b] = sum;
-        sum += cnt;
+        sum = sum
+            .checked_add(cnt)
+            .ok_or_else(|| "bwt_cm histogram overflow".to_string())?;
+    }
+    if sum as usize != n + 1 {
+        return Err("bwt_cm histogram sum mismatch".to_string());
     }
 
     let mut lf = vec![0u32; n + 1];
-    for (i, &b) in bwt[..pid_u].iter().enumerate() {
-        let next = base[b as usize];
-        base[b as usize] = next + 1;
-        lf[i] = (next << 8) | b as u32;
-    }
-    for (i, &b) in bwt[pid_u..].iter().enumerate() {
-        let next = base[b as usize];
-        base[b as usize] = next + 1;
-        lf[pid_u + 1 + i] = (next << 8) | b as u32;
-    }
+    let (l0, l1) = lf.split_at_mut(pid_u);
+    fill_lf_slice(&bwt[..pid_u], &mut base, l0);
+    fill_lf_slice(&bwt[pid_u..], &mut base, &mut l1[1..]);
 
     let mut out = vec![0u8; n];
     if want_ckpts == 0 {
@@ -985,6 +1036,80 @@ pub fn bwt_inverse(bwt: &[u8], pid: u32, ckpts: &[u32]) -> Result<Vec<u8>, Strin
     }
     cur[CKPT_LARGE - 1] = 0;
     pos[CKPT_LARGE - 1] = n;
+
+    if threads >= 2 && n >= 4 * 1024 * 1024 {
+        let lf_ref = &lf;
+        let parts = if threads >= 4 { 4 } else { 2 };
+        let k_step = CKPT_LARGE / parts;
+        let mut slices = Vec::with_capacity(parts);
+        let mut rest = &mut out[..];
+        let mut prev_s = 0usize;
+        for p in 0..parts {
+            let k_lo = p * k_step;
+            let k_hi = if p + 1 == parts { CKPT_LARGE } else { k_lo + k_step };
+            let end_byte = starts[k_hi];
+            let (head, tail) = rest.split_at_mut(end_byte - prev_s);
+            slices.push((k_lo, k_hi, prev_s, head));
+            rest = tail;
+            prev_s = end_byte;
+        }
+        let mut results = Vec::with_capacity(parts);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(parts);
+            for (k_lo, k_hi, off, slice) in slices {
+                let c_cur = cur[k_lo..k_hi].to_vec();
+                let c_end = end_r[k_lo..k_hi].to_vec();
+                let c_starts = starts[k_lo..=k_hi].to_vec();
+                handles.push(scope.spawn(move || -> Result<(), String> {
+                    let count = k_hi - k_lo;
+                    let mut lcur = c_cur;
+                    let mut lpos: Vec<usize> = (0..count).map(|i| c_starts[i + 1] - off).collect();
+                    let lstarts: Vec<usize> = (0..count).map(|i| c_starts[i] - off).collect();
+                    let min_s = (0..count).map(|i| lpos[i] - lstarts[i]).min().unwrap_or(0);
+                    for _ in 0..min_s {
+                        for bk in (0..count).step_by(8) {
+                            let e0 = lf_ref[lcur[bk]];
+                            let e1 = lf_ref[lcur[bk + 1]];
+                            let e2 = lf_ref[lcur[bk + 2]];
+                            let e3 = lf_ref[lcur[bk + 3]];
+                            let e4 = lf_ref[lcur[bk + 4]];
+                            let e5 = lf_ref[lcur[bk + 5]];
+                            let e6 = lf_ref[lcur[bk + 6]];
+                            let e7 = lf_ref[lcur[bk + 7]];
+                            lpos[bk] -= 1; slice[lpos[bk]] = e0 as u8; lcur[bk] = (e0 >> 8) as usize;
+                            lpos[bk + 1] -= 1; slice[lpos[bk + 1]] = e1 as u8; lcur[bk + 1] = (e1 >> 8) as usize;
+                            lpos[bk + 2] -= 1; slice[lpos[bk + 2]] = e2 as u8; lcur[bk + 2] = (e2 >> 8) as usize;
+                            lpos[bk + 3] -= 1; slice[lpos[bk + 3]] = e3 as u8; lcur[bk + 3] = (e3 >> 8) as usize;
+                            lpos[bk + 4] -= 1; slice[lpos[bk + 4]] = e4 as u8; lcur[bk + 4] = (e4 >> 8) as usize;
+                            lpos[bk + 5] -= 1; slice[lpos[bk + 5]] = e5 as u8; lcur[bk + 5] = (e5 >> 8) as usize;
+                            lpos[bk + 6] -= 1; slice[lpos[bk + 6]] = e6 as u8; lcur[bk + 6] = (e6 >> 8) as usize;
+                            lpos[bk + 7] -= 1; slice[lpos[bk + 7]] = e7 as u8; lcur[bk + 7] = (e7 >> 8) as usize;
+                        }
+                    }
+                    for i in 0..count {
+                        while lpos[i] > lstarts[i] {
+                            let e = lf_ref[lcur[i]];
+                            lpos[i] -= 1;
+                            slice[lpos[i]] = e as u8;
+                            lcur[i] = (e >> 8) as usize;
+                        }
+                        if lcur[i] != c_end[i] {
+                            return Err("bwt_cm checkpoint integrity check failed".to_string());
+                        }
+                    }
+                    Ok(())
+                }));
+            }
+            for h in handles {
+                results.push(h.join().map_err(|_| "bwt_cm worker panicked".to_string())?);
+            }
+            Ok::<(), String>(())
+        })?;
+        for r in results {
+            r?;
+        }
+        return Ok(out);
+    }
 
     let min_steps = (0..CKPT_LARGE)
         .map(|k| starts[k + 1] - starts[k])
@@ -1022,6 +1147,12 @@ pub fn bwt_inverse(bwt: &[u8], pid: u32, ckpts: &[u32]) -> Result<Vec<u8>, Strin
         }
     }
     Ok(out)
+}
+
+/// 1-way (`< 64 KiB`) or 32-way parallel-ILP (`>= 64 KiB`) checkpointed inverse BWT.
+#[allow(dead_code)]
+pub fn bwt_inverse(bwt: &[u8], pid: u32, ckpts: &[u32]) -> Result<Vec<u8>, String> {
+    bwt_inverse_inner(bwt, pid, ckpts, None, 1)
 }
 
 // ---------- Division-free 4096-sum EMA16 RLE0/MTF-0 Range Coder ----------
@@ -1439,14 +1570,76 @@ fn build_rans_dec(norm: &[u16; NCLS], out: &mut [u32; RANS_SIZE]) {
 
 #[inline(always)]
 fn rans_renorm(st: &mut u32, data: &[u8], pos: &mut usize) -> bool {
-    while *st < RANS_L {
+    if *st < RANS_L {
         if *pos >= data.len() {
             return false;
         }
         *st = (*st << 8) | data[*pos] as u32;
         *pos += 1;
+        if *st < RANS_L {
+            if *pos >= data.len() {
+                return false;
+            }
+            *st = (*st << 8) | data[*pos] as u32;
+            *pos += 1;
+        }
     }
     true
+}
+
+#[inline(always)]
+fn normalize_off4(row: &[u32; 4]) -> [u16; 4] {
+    let tot: u64 = row.iter().map(|&c| c as u64).sum();
+    if tot == 0 {
+        return [OFF_SIZE as u16, 0, 0, 0];
+    }
+    let mut norm = [0u16; 4];
+    let mut sum = 0i32;
+    let mut max_i = 0usize;
+    let mut max_v = 0u16;
+    for s in 0..4 {
+        let v = if row[s] == 0 {
+            0
+        } else {
+            (((row[s] as u64 * OFF_SIZE as u64) + tot / 2) / tot).max(1) as u16
+        };
+        norm[s] = v;
+        sum += v as i32;
+        if v > max_v {
+            max_v = v;
+            max_i = s;
+        }
+    }
+    while sum > OFF_SIZE as i32 {
+        let mut bi = 0usize;
+        let mut bv = 1u16;
+        for s in 0..4 {
+            if norm[s] > bv {
+                bv = norm[s];
+                bi = s;
+            }
+        }
+        let take = (bv as i32 - 1).min(sum - OFF_SIZE as i32).max(1);
+        norm[bi] -= take as u16;
+        sum -= take;
+    }
+    if sum < OFF_SIZE as i32 {
+        norm[max_i] += (OFF_SIZE as i32 - sum) as u16;
+    }
+    norm
+}
+
+#[inline(always)]
+fn build_off_dec(norm: &[u16; 4], out: &mut [u16; OFF_SIZE]) {
+    let mut cum = 0usize;
+    for (hi, &f_u16) in norm.iter().enumerate() {
+        let f = f_u16 as usize;
+        for bias in 0..f {
+            // Pack: [13..15: hi (0..4)] [7..13: bias (0..64)] [0..7: f (1..=64)]
+            out[cum + bias] = ((hi as u16) << 13) | ((bias as u16) << 7) | (f as u16);
+        }
+        cum += f;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1468,7 +1661,7 @@ impl SelFreq {
 
     #[inline(always)]
     fn update(&mut self, sym: usize, nt: usize) {
-        let sh = (self.cnt as u32 + 1).min(3);
+        let sh = (self.cnt as u32 + 1).min(5);
         if self.cnt < 15 {
             self.cnt += 1;
         }
@@ -1489,7 +1682,7 @@ fn encode_sel_stream(sel: &[u8], nt: usize) -> Vec<u8> {
     let mut rc = RcEnc::with_capacity(sel.len() / 2 + 16);
     rc.out.push(sel[0]);
     let mut same_p = [3072u16; MAX_RANS_TABLES];
-    let mut chg = [SelFreq::uniform(nt); MAX_RANS_TABLES];
+    let mut chg = SelFreq::uniform(nt);
     let mut prev = sel[0] as usize;
     for &cur_b in &sel[1..] {
         let cur = cur_b as usize;
@@ -1500,7 +1693,7 @@ fn encode_sel_stream(sel: &[u8], nt: usize) -> Vec<u8> {
         same_p[prev] = (spi + if same { (PROB_SCALE - spi) >> 3 } else { -(spi >> 3) })
             .clamp(1, PROB_SCALE - 1) as u16;
         if !same {
-            let row = &chg[prev].p;
+            let row = &chg.p;
             let total = (PROB_SCALE as u32) - row[prev] as u32;
             let mut cum = 0u32;
             for (s, &w) in row[..cur].iter().enumerate() {
@@ -1509,7 +1702,7 @@ fn encode_sel_stream(sel: &[u8], nt: usize) -> Vec<u8> {
                 }
             }
             rc.encode_sym(cum, row[cur] as u32, total);
-            chg[prev].update(cur, nt);
+            chg.update(cur, nt);
             prev = cur;
         }
     }
@@ -1539,7 +1732,7 @@ fn decode_sel_stream(src: &[u8], ng: usize, nt: usize) -> Result<Vec<u8>, String
     }
     let mut rc = RcDec::new(&src[1..])?;
     let mut same_p = [3072u16; MAX_RANS_TABLES];
-    let mut chg = [SelFreq::uniform(nt); MAX_RANS_TABLES];
+    let mut chg = SelFreq::uniform(nt);
     let mut prev = first as usize;
     for _ in 1..ng {
         let sp = same_p[prev] as u32;
@@ -1548,7 +1741,7 @@ fn decode_sel_stream(src: &[u8], ng: usize, nt: usize) -> Result<Vec<u8>, String
         same_p[prev] = (spi + if same { (PROB_SCALE - spi) >> 3 } else { -(spi >> 3) })
             .clamp(1, PROB_SCALE - 1) as u16;
         if !same {
-            let row = &chg[prev].p;
+            let row = &chg.p;
             let total = (PROB_SCALE as u32) - row[prev] as u32;
             let (r_step, tgt) = rc.target(total);
             let mut cum = 0u32;
@@ -1568,7 +1761,7 @@ fn decode_sel_stream(src: &[u8], ng: usize, nt: usize) -> Result<Vec<u8>, String
                 return Err("bwt_cm invalid rans selector symbol".to_string());
             }
             rc.consume(r_step, cum, row[cur] as u32);
-            chg[prev].update(cur, nt);
+            chg.update(cur, nt);
             prev = cur;
         }
         if rc.overread > 4 {
@@ -1752,7 +1945,13 @@ fn rans_encode_with_nt(
     let mut dp_prev = vec![0u64; nt];
     let mut dp_cur = vec![0u64; nt];
     let mut back = vec![0u8; ng * nt];
-    let lambda = if nt >= 16 { 1050u64 } else { 750u64 };
+    let lambda = if nt >= 24 {
+        1150u64
+    } else if nt >= 16 {
+        1050u64
+    } else {
+        750u64
+    };
 
     for iter in 0..RANS_ITERS {
         update_costs(&mut cnts, &mut cost_q8, &sel, nt);
@@ -1812,6 +2011,27 @@ fn rans_encode_with_nt(
         }
     }
 
+    let mut off_cnts = [[0u32; 4]; OFF_CLASSES];
+    for (&tok, &off) in toks.iter().zip(offs.iter()) {
+        let s = tok as usize;
+        if s >= 9 {
+            let lo_bits = CLS_BITS[s] - 2;
+            let hi = ((off as usize) >> lo_bits) & 3;
+            off_cnts[s - 9][hi] += 1;
+        }
+    }
+    let mut off_norms = [[0u16; 4]; OFF_CLASSES];
+    let mut off_cums = [[0u16; 4]; OFF_CLASSES];
+    for k in 0..OFF_CLASSES {
+        let nr = normalize_off4(&off_cnts[k]);
+        off_norms[k] = nr;
+        let mut c = 0u16;
+        for j in 0..4 {
+            off_cums[k][j] = c;
+            c += nr[j];
+        }
+    }
+
     // Encode reverse order so decoder reads forward byte-aligned stream with zero BitReader.
     let mut st = [RANS_L; 4];
     let mut stream = Vec::with_capacity(n / 2 + 64);
@@ -1819,14 +2039,25 @@ fn rans_encode_with_nt(
         let s = toks[i] as usize;
         let lane = i & 3;
         let mut x = st[lane];
-        let ob = CLS_BITS[s];
-        if ob > 0 {
-            let off_lim = RANS_MAX >> ob;
-            while x >= off_lim {
+        if s >= 9 {
+            let lo_bits = CLS_BITS[s] - 2;
+            let off = offs[i] as u32;
+            if lo_bits > 0 {
+                let off_lim = RANS_MAX >> lo_bits;
+                while x >= off_lim {
+                    stream.push(x as u8);
+                    x >>= 8;
+                }
+                x = (x << lo_bits) | (off & ((1u32 << lo_bits) - 1));
+            }
+            let hi = ((off >> lo_bits) & 3) as usize;
+            let of = off_norms[s - 9][hi] as u32;
+            let ox_lim = of << 18; // ((RANS_L >> OFF_LOG) * of) << 8 == of << 18
+            while x >= ox_lim {
                 stream.push(x as u8);
                 x >>= 8;
             }
-            x = (x << ob) | offs[i] as u32;
+            x = ((x / of) << OFF_LOG) + (x % of) + off_cums[s - 9][hi] as u32;
         }
         let tid = sel[i / RANS_GSZ] as usize;
         let f = norms[tid][s] as u32;
@@ -1840,11 +2071,16 @@ fn rans_encode_with_nt(
     stream.reverse();
     let sel_bytes = encode_sel_stream(&sel, nt);
 
-    let mut out = Vec::with_capacity(32 + nt * 18 + sel_bytes.len() + stream.len());
+    let mut out = Vec::with_capacity(64 + nt * 18 + sel_bytes.len() + stream.len());
     write_varint(&mut out, n as u64);
     out.push(nt as u8);
     for norm in &norms {
         write_rans_norm(&mut out, norm);
+    }
+    for nr in &off_norms {
+        out.push(nr[0] as u8);
+        out.push(nr[1] as u8);
+        out.push(nr[2] as u8);
     }
     write_varint(&mut out, sel_bytes.len() as u64);
     out.extend_from_slice(&sel_bytes);
@@ -1917,12 +2153,16 @@ fn rans_encode_bwt(bwt: &[u8], present: &[u8; 32], alpha: usize) -> Vec<u8> {
         rans_encode_with_nt(&toks, &offs, &g_hist, 1)
     } else if ng < 32 {
         rans_encode_with_nt(&toks, &offs, &g_hist, 4)
-    } else if ng <= 6000 {
+    } else if ng < 2000 {
         let a = rans_encode_with_nt(&toks, &offs, &g_hist, 8);
         let b = rans_encode_with_nt(&toks, &offs, &g_hist, 16);
         if b.len() < a.len() { b } else { a }
+    } else if ng <= 6000 {
+        let a = rans_encode_with_nt(&toks, &offs, &g_hist, 16);
+        let b = rans_encode_with_nt(&toks, &offs, &g_hist, 24);
+        if b.len() < a.len() { b } else { a }
     } else {
-        rans_encode_with_nt(&toks, &offs, &g_hist, 16)
+        rans_encode_with_nt(&toks, &offs, &g_hist, 24)
     }
 }
 
@@ -1931,7 +2171,7 @@ fn rans_decode_bwt(
     out_len: usize,
     present: &[u8; 32],
     alpha: usize,
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, [u32; 256]), String> {
     if !(2..=256).contains(&alpha) {
         return Err("bwt_cm invalid alphabet size".to_string());
     }
@@ -1952,6 +2192,25 @@ fn rans_decode_bwt(
         let norm = read_rans_norm(src, &mut pos)?;
         build_rans_dec(&norm, tab);
     }
+
+    let off_end = pos
+        .checked_add(OFF_CLASSES * 3)
+        .filter(|&e| e <= src.len())
+        .ok_or_else(|| "truncated bwt_cm rans offset tables".to_string())?;
+    let mut off_lut = [[0u16; OFF_SIZE]; OFF_CLASSES];
+    for (k, lut) in off_lut.iter_mut().enumerate() {
+        let b = pos + k * 3;
+        let v0 = src[b] as u16;
+        let v1 = src[b + 1] as u16;
+        let v2 = src[b + 2] as u16;
+        let sum3 = v0.saturating_add(v1).saturating_add(v2);
+        if sum3 > OFF_SIZE as u16 {
+            return Err("bwt_cm rans offset norm overflow".to_string());
+        }
+        let norm = [v0, v1, v2, OFF_SIZE as u16 - sum3];
+        build_off_dec(&norm, lut);
+    }
+    pos = off_end;
 
     let ng = n_toks.div_ceil(RANS_GSZ);
     let sel_len = read_len(src, &mut pos)?;
@@ -1990,6 +2249,7 @@ fn rans_decode_bwt(
 
     let mut mtf = init_mtf(present, alpha)?;
     let mut mlo = u64::from_le_bytes(mtf[..8].try_into().unwrap());
+    let mut hist = [0u32; 256];
     let mut sp = 0usize;
     let mut bwt = vec![0u8; out_len];
     let mut op = 0usize;
@@ -2005,6 +2265,8 @@ fn rans_decode_bwt(
         sp: &mut usize,
         mlo: &mut u64,
         mtf: &mut [u8; 256],
+        hist: &mut [u32; 256],
+        off_lut: &[[u16; OFF_SIZE]; OFF_CLASSES],
         bwt: &mut [u8],
         op: &mut usize,
         rp: &mut u32,
@@ -2030,12 +2292,17 @@ fn rans_decode_bwt(
             } else {
                 bwt[*op..*op + cnt].fill(b0);
             }
+            hist[b0 as usize] += cnt as u32;
             *op += cnt;
             *rp += 1;
             return Ok(());
         }
         *rp = 0;
-        let b = if s < 9 {
+        let b = if s == 2 {
+            let b = (*mlo >> 8) as u8;
+            *mlo = (*mlo & !0xFFFF) | ((*mlo & 0xFF) << 8) | b as u64;
+            b
+        } else if s < 9 {
             let r = s - 1;
             if r >= alpha {
                 return Err("bwt_cm decoded rank out of alphabet bounds".to_string());
@@ -2051,13 +2318,26 @@ fn rans_decode_bwt(
             *mlo = hi | lo | b as u64;
             b
         } else {
-            let ob = e >> 25;
-            let off = (*st_l & ((1u32 << ob) - 1)) as usize;
-            *st_l >>= ob;
+            let oe = off_lut[s - 9][(*st_l & OFF_MASK) as usize];
+            let of = (oe & 0x7F) as u32;
+            let obias = ((oe >> 7) & 0x3F) as u32;
+            let hi = (oe >> 13) as usize;
+            *st_l = of * (*st_l >> OFF_LOG) + obias;
             if !rans_renorm(st_l, stream, sp) {
                 return Err("bwt_cm rans stream truncated".to_string());
             }
-            let r = CLS_BASE[s] + off;
+            let lo_bits = (e >> 25) - 2;
+            let lo = if lo_bits > 0 {
+                let lv = (*st_l & ((1u32 << lo_bits) - 1)) as usize;
+                *st_l >>= lo_bits;
+                if !rans_renorm(st_l, stream, sp) {
+                    return Err("bwt_cm rans stream truncated".to_string());
+                }
+                lv
+            } else {
+                0
+            };
+            let r = CLS_BASE[s] + ((hi << lo_bits) | lo);
             if r >= alpha {
                 return Err("bwt_cm decoded rank out of alphabet bounds".to_string());
             }
@@ -2074,6 +2354,7 @@ fn rans_decode_bwt(
             return Err("bwt_cm rans output overflow".to_string());
         }
         bwt[*op] = b;
+        hist[b as usize] += 1;
         *op += 1;
         Ok(())
     }
@@ -2092,17 +2373,17 @@ fn rans_decode_bwt(
             st[1] = (e1 & 0x7FF) * (st[1] >> RANS_LOG) + ((e1 >> 11) & 0x3FF);
             st[2] = (e2 & 0x7FF) * (st[2] >> RANS_LOG) + ((e2 >> 11) & 0x3FF);
             st[3] = (e3 & 0x7FF) * (st[3] >> RANS_LOG) + ((e3 >> 11) & 0x3FF);
-            finish_lane(e0, &mut st[0], stream, &mut sp, &mut mlo, &mut mtf, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
-            finish_lane(e1, &mut st[1], stream, &mut sp, &mut mlo, &mut mtf, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
-            finish_lane(e2, &mut st[2], stream, &mut sp, &mut mlo, &mut mtf, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
-            finish_lane(e3, &mut st[3], stream, &mut sp, &mut mlo, &mut mtf, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
+            finish_lane(e0, &mut st[0], stream, &mut sp, &mut mlo, &mut mtf, &mut hist, &off_lut, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
+            finish_lane(e1, &mut st[1], stream, &mut sp, &mut mlo, &mut mtf, &mut hist, &off_lut, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
+            finish_lane(e2, &mut st[2], stream, &mut sp, &mut mlo, &mut mtf, &mut hist, &off_lut, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
+            finish_lane(e3, &mut st[3], stream, &mut sp, &mut mlo, &mut mtf, &mut hist, &off_lut, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
             i += 4;
         }
         while i < g_end {
             let lane = i & 3;
             let e = tab[(st[lane] & RANS_MASK) as usize];
             st[lane] = (e & 0x7FF) * (st[lane] >> RANS_LOG) + ((e >> 11) & 0x3FF);
-            finish_lane(e, &mut st[lane], stream, &mut sp, &mut mlo, &mut mtf, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
+            finish_lane(e, &mut st[lane], stream, &mut sp, &mut mlo, &mut mtf, &mut hist, &off_lut, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
             i += 1;
         }
     }
@@ -2113,7 +2394,7 @@ fn rans_decode_bwt(
     if op != out_len {
         return Err("bwt_cm decoded BWT length mismatch".to_string());
     }
-    Ok(bwt)
+    Ok((bwt, hist))
 }
 
 // ---------- block codec & public API ----------
@@ -2269,8 +2550,30 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     }
 }
 
-/// Decompresses a `bwt_cm` payload with strict bounds, canonical-varint, and checkpoint checks.
-pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+enum ParsedBlock<'a> {
+    Raw(&'a [u8]),
+    Rle {
+        raw_len: usize,
+        use_lzp: bool,
+        esc: u8,
+        stage_len: usize,
+        byte: u8,
+    },
+    Bwt {
+        kind: u8,
+        raw_len: usize,
+        use_lzp: bool,
+        esc: u8,
+        stage_len: usize,
+        pid: u32,
+        ckpts: Vec<u32>,
+        present: [u8; 32],
+        alpha: usize,
+        body: &'a [u8],
+    },
+}
+
+fn parse_blocks(payload: &[u8], expected_len: usize) -> Result<Vec<ParsedBlock<'_>>, String> {
     if payload.is_empty() {
         return Err("empty bwt_cm payload".to_string());
     }
@@ -2283,7 +2586,8 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         return Err("invalid bwt_cm block count".to_string());
     }
 
-    let mut out = Vec::with_capacity(expected_len.min(payload.len().saturating_mul(32).max(64 * 1024)));
+    let mut blocks = Vec::with_capacity(nblocks.min(payload.len()));
+    let mut total_raw = 0usize;
     for _ in 0..nblocks {
         let tag = *payload
             .get(pos)
@@ -2299,10 +2603,11 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         if raw_len > MAX_BLOCK_SIZE {
             return Err("bwt_cm block exceeds MAX_BLOCK_SIZE".to_string());
         }
-        let rem = expected_len.saturating_sub(out.len());
+        let rem = expected_len.saturating_sub(total_raw);
         if raw_len > rem {
             return Err("bwt_cm block exceeds expected output length".to_string());
         }
+        total_raw += raw_len;
 
         match kind {
             BLK_RAW => {
@@ -2313,7 +2618,7 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
                     .checked_add(raw_len)
                     .filter(|&e| e <= payload.len())
                     .ok_or_else(|| "truncated raw bwt_cm block".to_string())?;
-                out.extend_from_slice(&payload[pos..end]);
+                blocks.push(ParsedBlock::Raw(&payload[pos..end]));
                 pos = end;
             }
             BLK_RLE => {
@@ -2334,13 +2639,13 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
                     .get(pos)
                     .ok_or_else(|| "truncated bwt_cm rle byte".to_string())?;
                 pos += 1;
-                if use_lzp {
-                    let stage = vec![byte; stage_len];
-                    let decoded = lzp_decode(&stage, esc, raw_len, LZP_MIN_MATCH)?;
-                    out.extend_from_slice(&decoded);
-                } else {
-                    out.resize(out.len() + raw_len, byte);
-                }
+                blocks.push(ParsedBlock::Rle {
+                    raw_len,
+                    use_lzp,
+                    esc,
+                    stage_len,
+                    byte,
+                });
             }
             BLK_BWT_EMA | BLK_BWT_RANS => {
                 let (esc, stage_len) = if use_lzp {
@@ -2381,21 +2686,20 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
                     .checked_add(body_len)
                     .filter(|&e| e <= payload.len())
                     .ok_or_else(|| "truncated bwt_cm entropy payload".to_string())?;
-                let body_slice = &payload[pos..body_end];
+                let body = &payload[pos..body_end];
                 pos = body_end;
-
-                let bwt = if kind == BLK_BWT_RANS {
-                    rans_decode_bwt(body_slice, stage_len, &present, alpha)?
-                } else {
-                    ema_decode_bwt(body_slice, stage_len, &present, alpha)?
-                };
-                let stage = bwt_inverse(&bwt, pid, &ckpts)?;
-                if use_lzp {
-                    let decoded = lzp_decode(&stage, esc, raw_len, LZP_MIN_MATCH)?;
-                    out.extend_from_slice(&decoded);
-                } else {
-                    out.extend_from_slice(&stage);
-                }
+                blocks.push(ParsedBlock::Bwt {
+                    kind,
+                    raw_len,
+                    use_lzp,
+                    esc,
+                    stage_len,
+                    pid,
+                    ckpts,
+                    present,
+                    alpha,
+                    body,
+                });
             }
             _ => return Err(format!("unknown bwt_cm block kind {kind}")),
         }
@@ -2403,6 +2707,121 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
 
     if pos != payload.len() {
         return Err("trailing bytes in bwt_cm payload".to_string());
+    }
+    if total_raw != expected_len {
+        return Err("bwt_cm decoded length mismatch".to_string());
+    }
+    Ok(blocks)
+}
+
+fn decode_parsed_block(
+    blk: &ParsedBlock<'_>,
+    ht: &mut Option<Vec<u32>>,
+    bwt_threads: usize,
+) -> Result<Vec<u8>, String> {
+    match blk {
+        ParsedBlock::Raw(data) => Ok(data.to_vec()),
+        ParsedBlock::Rle {
+            raw_len,
+            use_lzp,
+            esc,
+            stage_len,
+            byte,
+        } => {
+            if *use_lzp {
+                let stage = vec![*byte; *stage_len];
+                let h = ht.get_or_insert_with(|| vec![0u32; LZP_HASH_SIZE]);
+                lzp_decode_with_ht(&stage, *esc, *raw_len, LZP_MIN_MATCH, h)
+            } else {
+                Ok(vec![*byte; *raw_len])
+            }
+        }
+        ParsedBlock::Bwt {
+            kind,
+            raw_len,
+            use_lzp,
+            esc,
+            stage_len,
+            pid,
+            ckpts,
+            present,
+            alpha,
+            body,
+        } => {
+            let (bwt, hist_opt) = if *kind == BLK_BWT_RANS {
+                let (b, h) = rans_decode_bwt(body, *stage_len, present, *alpha)?;
+                (b, Some(h))
+            } else {
+                (ema_decode_bwt(body, *stage_len, present, *alpha)?, None)
+            };
+            let stage = bwt_inverse_inner(&bwt, *pid, ckpts, hist_opt.as_ref(), bwt_threads)?;
+            if *use_lzp {
+                let h = ht.get_or_insert_with(|| vec![0u32; LZP_HASH_SIZE]);
+                lzp_decode_with_ht(&stage, *esc, *raw_len, LZP_MIN_MATCH, h)
+            } else {
+                Ok(stage)
+            }
+        }
+    }
+}
+
+/// Decompresses a `bwt_cm` payload (single-threaded) with strict bounds, canonical-varint, and checkpoint checks.
+pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let blocks = parse_blocks(payload, expected_len)?;
+    let mut out = Vec::with_capacity(expected_len.min(payload.len().saturating_mul(32).max(64 * 1024)));
+    let mut ht = None;
+    for blk in &blocks {
+        let dec = decode_parsed_block(blk, &mut ht, 1)?;
+        out.extend_from_slice(&dec);
+    }
+    if out.len() != expected_len {
+        return Err("bwt_cm decoded length mismatch".to_string());
+    }
+    Ok(out)
+}
+
+/// Opt-in multi-threaded decompression across independent blocks (`nblocks >= 2`) or
+/// across the 32 independent inverse-BWT checkpoint chains on large single-block payloads.
+#[allow(dead_code)]
+pub fn decompress_mt(payload: &[u8], expected_len: usize, threads: usize) -> Result<Vec<u8>, String> {
+    if threads <= 1 || expected_len < 128 * 1024 {
+        return decompress(payload, expected_len);
+    }
+    let blocks = parse_blocks(payload, expected_len)?;
+    if blocks.len() == 1 {
+        let mut ht = None;
+        return decode_parsed_block(&blocks[0], &mut ht, threads.min(4));
+    }
+    let nworkers = threads.min(blocks.len()).min(8);
+    let mut results: Vec<Result<Vec<u8>, String>> = Vec::with_capacity(blocks.len());
+    let chunk_size = blocks.len().div_ceil(nworkers);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(nworkers);
+        for slice in blocks.chunks(chunk_size) {
+            handles.push(scope.spawn(move || -> Result<Vec<Vec<u8>>, String> {
+                let mut ht = None;
+                let mut out_parts = Vec::with_capacity(slice.len());
+                for blk in slice {
+                    out_parts.push(decode_parsed_block(blk, &mut ht, 1)?);
+                }
+                Ok(out_parts)
+            }));
+        }
+        for h in handles {
+            match h.join() {
+                Ok(Ok(parts)) => {
+                    for p in parts {
+                        results.push(Ok(p));
+                    }
+                }
+                Ok(Err(e)) => results.push(Err(e)),
+                Err(_) => results.push(Err("bwt_cm worker panicked".to_string())),
+            }
+        }
+    });
+    let mut out = Vec::with_capacity(expected_len);
+    for r in results {
+        out.extend_from_slice(&r?);
     }
     if out.len() != expected_len {
         return Err("bwt_cm decoded length mismatch".to_string());

@@ -123,9 +123,7 @@ impl V7Options {
             3..=6 => 21,
             7 => 22,
             8 => 23,
-            9 => 24,
-            10..=14 => 23,
-            15..=19 => 24,
+            9..=19 => 24,
             _ => 27,
         };
         if input_len > 0 {
@@ -135,7 +133,7 @@ impl V7Options {
         let enc_level = match level {
             7 => 15,
             8 => 17,
-            9 => 19,
+            9..=19 => 19,
             l => l,
         };
         Self {
@@ -383,7 +381,15 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>, max_output: usize) -> Res
                         return Err("PZS v7 decoded bytes exceed content_size".to_string());
                     }
                 }
-                out.extend_from_slice(body);
+                if has_crc {
+                    out.reserve(body.len());
+                    for tile in body.chunks(64 * 1024) {
+                        crc_hasher.update(tile);
+                        out.extend_from_slice(tile);
+                    }
+                } else {
+                    out.extend_from_slice(body);
+                }
             }
             TransformId::Rle => {
                 let mut bp = 0;
@@ -434,8 +440,8 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>, max_output: usize) -> Res
                 router::decode_transform_block(tid, body, out, window, remaining_budget, &mut fast_dec, &mut dense_dec)?;
             }
         }
-        // Hash each block immediately while still hot in L2 cache (identical outer CRC32C!).
-        if has_crc {
+        // Hash each block immediately while still hot in L2 cache (Raw already hashed in 64 KiB tiles).
+        if has_crc && tid != TransformId::Raw {
             crc_hasher.update(&out[blk_start..]);
         }
         if last {

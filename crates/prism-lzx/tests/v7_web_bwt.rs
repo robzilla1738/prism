@@ -186,8 +186,11 @@ fn bwt_cm_edges_and_multiblock() {
     big.truncate(1_250_000);
     let packed = bwt_cm::compress(&big, 6).unwrap();
     assert_eq!(bwt_cm::decompress(&packed, big.len()).unwrap(), big);
+    assert_eq!(bwt_cm::decompress_mt(&packed, big.len(), 4).unwrap(), big);
     let packed10 = bwt_cm::compress(&big, 10).unwrap();
     assert_eq!(bwt_cm::decompress(&packed10, big.len()).unwrap(), big);
+    assert_eq!(bwt_cm::decompress_mt(&packed10, big.len(), 3).unwrap(), big);
+    assert_eq!(bwt_cm::decompress_mt(&packed10, big.len(), 4).unwrap(), big);
 
     // High-entropy ~2 MiB block exercising u64 Viterbi DP (would overflow u32 on >4.29e9 Q8 cost).
     let mut he = Vec::with_capacity(2 * 1024 * 1024 - 1021);
@@ -239,15 +242,16 @@ fn bwt_cm_adversarial_and_fuzz_5000() {
     assert!(bwt_cm::decompress(&[], 10).is_err());
     assert!(bwt_cm::decompress(&[1, 1], 10).is_err()); // old v1 rejected
     assert!(bwt_cm::decompress(&[2, 1], 10).is_err()); // old v2 rejected
-    assert!(bwt_cm::decompress(&[4, 1], 10).is_err()); // bad version
-    assert!(bwt_cm::decompress(&[3, 0x81, 0x00], 10).is_err()); // non-canonical varint
-    assert!(bwt_cm::decompress(&[3, 0], 10).is_err()); // 0 blocks
-    assert!(bwt_cm::decompress(&[3, 1, 0x80], 10).is_err()); // unknown flag
-    assert!(bwt_cm::decompress(&[3, 1, 0, 0x80, 0x80, 0x80, 0x04], 100_000_000).is_err()); // OOM bomb
-    assert!(bwt_cm::decompress(&[3, 1, 0, 10, 1, 2, 3], 10).is_err()); // truncated raw
+    assert!(bwt_cm::decompress(&[3, 1], 10).is_err()); // old v3 rejected
+    assert!(bwt_cm::decompress(&[5, 1], 10).is_err()); // bad version
+    assert!(bwt_cm::decompress(&[4, 0x81, 0x00], 10).is_err()); // non-canonical varint
+    assert!(bwt_cm::decompress(&[4, 0], 10).is_err()); // 0 blocks
+    assert!(bwt_cm::decompress(&[4, 1, 0x80], 10).is_err()); // unknown flag
+    assert!(bwt_cm::decompress(&[4, 1, 0, 0x80, 0x80, 0x80, 0x04], 100_000_000).is_err()); // OOM bomb
+    assert!(bwt_cm::decompress(&[4, 1, 0, 10, 1, 2, 3], 10).is_err()); // truncated raw
 
     // Crafted 4 MiB BLK_BWT_EMA payload with 5-byte range stream must reject immediately (no 4 MiB spin/alloc).
-    let mut dos = vec![3u8, 1, 2, 0x80, 0x80, 0x80, 0x02]; // version=3, nblocks=1, BLK_BWT_EMA, raw_len=4MiB
+    let mut dos = vec![4u8, 1, 2, 0x80, 0x80, 0x80, 0x02]; // version=4, nblocks=1, BLK_BWT_EMA, raw_len=4MiB
     dos.push(1); // pid=1
     dos.extend_from_slice(&[0u8; 31]); // 31 checkpoints for >= 64 KiB
     let mut present = [0u8; 32];
@@ -263,9 +267,9 @@ fn bwt_cm_adversarial_and_fuzz_5000() {
         t_dos.elapsed()
     );
 
-    // Crafted 4 MiB BLK_BWT_RANS payloads: truncated stream, bad nt, empty mask, bad init_st (< 2^16 / >= 2^24), n_toks > raw_len.
+    // Crafted 4 MiB BLK_BWT_RANS payloads: truncated stream, bad nt, empty mask, bad off norm sum, bad init_st, n_toks > raw_len.
     let rans_wrap = |body: &[u8]| {
-        let mut p = vec![3u8, 1, 3, 0x80, 0x80, 0x80, 0x02, 1];
+        let mut p = vec![4u8, 1, 3, 0x80, 0x80, 0x80, 0x02, 1];
         p.extend_from_slice(&[0u8; 31]);
         let mut pres = [0u8; 32];
         pres[0] = 0x03;
@@ -275,13 +279,23 @@ fn bwt_cm_adversarial_and_fuzz_5000() {
         p
     };
     let t_dos2 = Instant::now();
-    // nt=1, mask=0x0001 (norm[0]=1024), sel_len=0, init_st=[RANS_L; 4], stream_len=0, n_toks=100
-    assert!(bwt_cm::decompress(&rans_wrap(&[100, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), bwt_cm::MAX_BLOCK_SIZE).is_err());
-    // nt=0, nt=17, empty mask, init_st=0 (< RANS_L), bad norm sum, n_toks > raw_len
+    // nt=1, mask=0x0001 (norm[0]=1024), valid 21B off norms, sel_len=0, init_st=[RANS_L; 4], stream_len=0, n_toks=100
+    let mut trunc_body = vec![100, 1, 1, 0];
+    trunc_body.extend_from_slice(&[0u8; 21]);
+    trunc_body.extend_from_slice(&[0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]);
+    assert!(bwt_cm::decompress(&rans_wrap(&trunc_body), bwt_cm::MAX_BLOCK_SIZE).is_err());
+    // nt=0, nt=25, empty mask, bad off norm sum (65 > 64), init_st=0 (< RANS_L), bad norm sum, n_toks > raw_len
     assert!(bwt_cm::decompress(&rans_wrap(&[10, 0]), bwt_cm::MAX_BLOCK_SIZE).is_err());
-    assert!(bwt_cm::decompress(&rans_wrap(&[10, 17]), bwt_cm::MAX_BLOCK_SIZE).is_err());
+    assert!(bwt_cm::decompress(&rans_wrap(&[10, 25]), bwt_cm::MAX_BLOCK_SIZE).is_err());
     assert!(bwt_cm::decompress(&rans_wrap(&[10, 1, 0, 0]), bwt_cm::MAX_BLOCK_SIZE).is_err());
-    assert!(bwt_cm::decompress(&rans_wrap(&[10, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), bwt_cm::MAX_BLOCK_SIZE).is_err());
+    let mut bad_off = vec![10, 1, 1, 0];
+    bad_off.extend_from_slice(&[30, 30, 5]);
+    bad_off.extend_from_slice(&[0u8; 18]);
+    assert!(bwt_cm::decompress(&rans_wrap(&bad_off), bwt_cm::MAX_BLOCK_SIZE).is_err());
+    let mut bad_init = vec![10, 1, 1, 0];
+    bad_init.extend_from_slice(&[0u8; 21]);
+    bad_init.extend_from_slice(&[0; 14]);
+    assert!(bwt_cm::decompress(&rans_wrap(&bad_init), bwt_cm::MAX_BLOCK_SIZE).is_err());
     assert!(bwt_cm::decompress(&rans_wrap(&[10, 1, 3, 0, 0x80, 0x08]), bwt_cm::MAX_BLOCK_SIZE).is_err());
     assert!(bwt_cm::decompress(&rans_wrap(&[0x81, 0x80, 0x80, 0x02, 1]), bwt_cm::MAX_BLOCK_SIZE).is_err());
     assert!(
@@ -361,7 +375,7 @@ fn bench_web_bwt_vs_baselines() {
         ("executable", "target/nontable/sqlite3.exe", 1257975, 1318809, 1213608),
     ];
 
-    println!("suite,file,raw,probe,br11,zstd22,v7_p4,l9_rans,l9_vs_br11,l9_enc_mbs,l9_dec_mbs,l10_max,l10_vs_br11,l10_dec_mbs,tv2_bwt,tv2_vs_br11");
+    println!("suite,file,raw,probe,br11,zstd22,v7_p4,l9_rans,l9_vs_br11,l9_enc_mbs,l9_st_dec,l9_mt_dec,l10_max,l10_vs_br11,l10_dec_mbs,tv2_bwt,tv2_vs_br11");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut dev_ex_bwt = 0usize;
     let mut dev_ex_l10 = 0usize;
@@ -386,6 +400,11 @@ fn bench_web_bwt_vs_baselines() {
         let dec_ms = t1.elapsed().as_secs_f64() * 1000.0;
         assert_eq!(back, data, "roundtrip L9 failed on {name}");
 
+        let tm = Instant::now();
+        let back_mt = bwt_cm::decompress_mt(&packed, data.len(), 4).unwrap();
+        let mt_ms = tm.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(back_mt, data, "roundtrip L9 MT failed on {name}");
+
         let packed10 = bwt_cm::compress(&data, 10).unwrap();
         let t10 = Instant::now();
         let back10 = bwt_cm::decompress(&packed10, data.len()).unwrap();
@@ -395,6 +414,7 @@ fn bench_web_bwt_vs_baselines() {
         let raw_mb = data.len() as f64 / 1_000_000.0;
         let bwt_enc = raw_mb / (enc_ms / 1000.0);
         let bwt_dec = raw_mb / (dec_ms / 1000.0);
+        let bwt_mt = raw_mb / (mt_ms / 1000.0);
         let l10_dec = raw_mb / (dec10_ms / 1000.0);
         let d_raw = (packed.len() as f64 - br11 as f64) * 100.0 / br11 as f64;
         let d_l10 = (packed10.len() as f64 - br11 as f64) * 100.0 / br11 as f64;
@@ -440,7 +460,7 @@ fn bench_web_bwt_vs_baselines() {
         }
 
         println!(
-            "{suite},{name},{},{probed},{br11},{z22},{v7p4},{},{d_raw:+.2}%,{bwt_enc:.2},{bwt_dec:.2},{},{d_l10:+.2}%,{l10_dec:.2},{tv2_bytes},{d_tv2:+.2}%",
+            "{suite},{name},{},{probed},{br11},{z22},{v7p4},{},{d_raw:+.2}%,{bwt_enc:.2},{bwt_dec:.2},{bwt_mt:.2},{},{d_l10:+.2}%,{l10_dec:.2},{tv2_bytes},{d_tv2:+.2}%",
             data.len(),
             packed.len(),
             packed10.len()
