@@ -454,6 +454,15 @@ impl FrameBuilder {
             }
         }
         let (op, params, bytes) = precomputed_entropy;
+        self.add_field_input(stream, op, params, bytes)
+    }
+
+    fn add_field_input(&mut self, stream: &[u8], op: Opcode, params: Vec<u8>, bytes: Vec<u8>) -> InputRef {
+        // A FieldLz input can reference the payload directly. An entropy
+        // node that doesn't shrink it only adds a header and a decode pass.
+        if bytes.len() >= stream.len() {
+            return self.add_raw_slice(stream);
+        }
         let s = self.add_raw_slice(&bytes);
         self.add_node(op, stream.len(), params, alloc::vec![s])
     }
@@ -547,14 +556,10 @@ impl FrameBuilder {
             let v1_off = rans_encode_4x(&lz1.offsets);
             let v1_tot = v1_lit.len() + v1_tok.len() + v1_ext.len() + v1_off.len() + 24;
             if v1_tot < best_lz_total && v1_tot < pure_best.len() {
-                let s0 = self.add_raw_slice(&v1_lit);
-                let n0 = self.add_node(Opcode::Rans4x8, lz1.literals.len(), Vec::new(), alloc::vec![s0]);
-                let s1 = self.add_raw_slice(&v1_tok);
-                let n1 = self.add_node(Opcode::Rans4x8, lz1.tokens.len(), Vec::new(), alloc::vec![s1]);
-                let s2 = self.add_raw_slice(&v1_ext);
-                let n2 = self.add_node(Opcode::Rans4x8, lz1.extras.len(), Vec::new(), alloc::vec![s2]);
-                let s3 = self.add_raw_slice(&v1_off);
-                let n3 = self.add_node(Opcode::Rans4x8, lz1.offsets.len(), Vec::new(), alloc::vec![s3]);
+                let n0 = self.add_field_input(&lz1.literals, Opcode::Rans4x8, Vec::new(), v1_lit);
+                let n1 = self.add_field_input(&lz1.tokens, Opcode::Rans4x8, Vec::new(), v1_tok);
+                let n2 = self.add_field_input(&lz1.extras, Opcode::Rans4x8, Vec::new(), v1_ext);
+                let n3 = self.add_field_input(&lz1.offsets, Opcode::Rans4x8, Vec::new(), v1_off);
                 return self.add_node(Opcode::FieldLz, raw.len(), Vec::new(), alloc::vec![n0, n1, n2, n3]);
             }
         } else {
@@ -589,8 +594,7 @@ impl FrameBuilder {
         let n_tok = self.encode_stream_leaf_or_lz(&lz2.tokens, tok_ent, nested_ok, nested_chain, CTX_MODE_HI4);
         let n_ext = self.encode_stream_leaf_or_lz(&lz2.extras, ext_ent, nested_ok, nested_chain, CTX_MODE_HI4);
         let n_dsl = self.encode_stream_leaf_or_lz(&lz2.dist_slots, dsl_ent, nested_ok, nested_chain, CTX_MODE_HI4);
-        let s_dbi = self.add_raw_slice(&c_dbi);
-        let n_dbi = self.add_node(Opcode::Rans4x8, lz2.dist_extra_bits.len(), Vec::new(), alloc::vec![s_dbi]);
+        let n_dbi = self.add_field_input(&lz2.dist_extra_bits, Opcode::Rans4x8, Vec::new(), c_dbi);
 
         if let Some((tc_mode, tc)) = best_truectx {
             let s_tc = self.add_raw_slice(&tc);
@@ -685,4 +689,18 @@ pub fn encode_basic_frame(raw: &[u8], chain_limit: usize) -> Vec<u8> {
     } else {
         id_frame
     }
+}
+
+#[test]
+fn field_inputs_skip_redundant_entropy_nodes() {
+    let mut builder = FrameBuilder::new();
+    for stream in [&[][..], &[3], &[1, 4, 8, 16]] {
+        let input = builder.add_field_input(stream, Opcode::Rans4x8, Vec::new(), rans_encode_4x(stream));
+        assert!(matches!(input, InputRef::RawSlice { .. }));
+        assert_eq!(resolve_input(input, &builder.payload, &[]), stream);
+    }
+    let repeated = [42; 512];
+    let input = builder.add_field_input(&repeated, Opcode::Rans4x8, Vec::new(), rans_encode_4x(&repeated));
+    assert!(matches!(input, InputRef::Node(_)));
+    assert_eq!(execute_cluster_frame(&builder.finish()).unwrap(), repeated);
 }

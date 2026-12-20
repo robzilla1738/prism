@@ -38,7 +38,13 @@ fn print_usage() {
          \x20 prism export <archive.pzm> <output.tar|output.zip> [--format tar|zip] [--password-env VAR | --password <pass>]\n\
          \x20 prism compare <input_path> [--profile <p> | --profiles p1,p2,...] [--json] [--redact-paths]\n\
          \x20 prism compress [<input>|-] [<output.pzs>|-] [-1..-9 | --level N] [--threads N] [--block-log 16..26] [-c] [-f]\n\
+         \x20 prism compress --lzx [<input>|-] [<output.pzs>|-] [-1..-22 | --level N] [--threads N] [-c] [-f]\n\
+         \x20   Experimental PZS v3, no checksum, whole frame in memory (1 GiB raw, 1025 MiB encoded).\n\
+         \x20   LZX encoding uses one thread by default (0 = all cores).\n\
+         \x20 prism compress --text [<input>|-] [<output.pzs>|-] [-c] [-f]\n\
+         \x20   Experimental single-thread preset, PZS v4 (1 GiB raw, 2 GiB encoded) with v3 fallback.\n\
          \x20 prism decompress [<input.pzs>|-] [<output>|-] [-c] [-f]\n\
+         \x20   Automatically detects PZS v1, v3 and v4.\n\
          \x20 prism vault init <vault_dir> [--chunk-kb <avg>]\n\
          \x20 prism vault snapshot <vault_dir> <input_dir> [--label <label>] [--json]\n\
          \x20 prism vault list <vault_dir> [--json]\n\

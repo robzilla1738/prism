@@ -31,6 +31,11 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
 /// frame is segmented (see `compress_mt`). A frame that is not segmented
 /// decodes on one thread whatever `threads` is.
 pub fn decompress_into_mt(data: &[u8], out: &mut Vec<u8>, threads: usize) -> Result<(), Error> {
+    decompress_into_mt_limited(data, out, threads, usize::MAX)
+}
+
+/// Reject frames exceeding the caller's output budget before allocation.
+pub fn decompress_into_mt_limited(data: &[u8], out: &mut Vec<u8>, threads: usize, max_output: usize) -> Result<(), Error> {
     out.clear();
     if data.len() < 6 || data[..4] != MAGIC {
         return Err(Error::Corrupt("bad magic"));
@@ -49,7 +54,10 @@ pub fn decompress_into_mt(data: &[u8], out: &mut Vec<u8>, threads: usize) -> Res
     if total > (data.len() as u64) * (BLOCK_MAX as u64) {
         return Err(Error::TooLarge);
     }
-    let total = total as usize;
+    let total = usize::try_from(total).map_err(|_| Error::TooLarge)?;
+    if total > max_output || total > isize::MAX as usize - SLACK {
+        return Err(Error::TooLarge);
+    }
     let window = 1usize << wlog;
     if flags & FLAG_SEGMENTED != 0 {
         return decode_segmented(data, pos, total, window, out, threads);

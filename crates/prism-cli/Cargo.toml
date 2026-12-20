@@ -14,3 +14,4 @@ prism-isa = { path = "../prism-isa" }
 prism-vm = { path = "../prism-vm" }
 prism-archive = { path = "../prism-archive" }
 prism-vault = { path = "../prism-vault" }
+prism-lzx = { path = "../prism-lzx" }

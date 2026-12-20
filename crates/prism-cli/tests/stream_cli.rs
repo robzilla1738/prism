@@ -52,27 +52,12 @@ fn compress_and_decompress_files_roundtrip() {
 #[test]
 fn pipes_roundtrip_and_trailing_garbage_is_rejected() {
     let data = sample();
-    let mut c = prism().args(["compress", "--level", "4", "--threads", "2"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    let mut stdin = c.stdin.take().unwrap();
-    let feed = data.clone();
-    let writer = std::thread::spawn(move || stdin.write_all(&feed).unwrap());
-    let out = c.wait_with_output().unwrap();
-    writer.join().unwrap();
+    let out = run_pipe(&["compress", "--level", "4", "--threads", "2"], &data);
     assert!(out.status.success());
     let z = out.stdout;
-    assert_eq!(&z[..3], b"PZS");
+    assert_eq!(&z[..4], b"PZS\x01");
 
-    let decode = |input: &[u8]| {
-        let mut d = prism().args(["decompress"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-        let mut stdin = d.stdin.take().unwrap();
-        let feed = input.to_vec();
-        let w = std::thread::spawn(move || {
-            let _ = stdin.write_all(&feed);
-        });
-        let o = d.wait_with_output().unwrap();
-        w.join().unwrap();
-        o
-    };
+    let decode = |input: &[u8]| run_pipe(&["decompress"], input);
     let ok = decode(&z);
     assert!(ok.status.success());
     assert_eq!(ok.stdout, data);
@@ -85,4 +70,90 @@ fn pipes_roundtrip_and_trailing_garbage_is_rejected() {
     flipped[mid] ^= 0x40;
     assert_eq!(decode(&flipped).status.code(), Some(1));
     assert_eq!(decode(&z[..z.len() - 3]).status.code(), Some(1));
+}
+
+fn run_pipe(args: &[&str], data: &[u8]) -> std::process::Output {
+    let mut child = prism()
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::scope(|scope| {
+        let mut stdin = child.stdin.take().unwrap();
+        let writer = scope.spawn(move || stdin.write_all(data));
+        let output = child.wait_with_output().unwrap();
+        if let Err(error) = writer.join().unwrap() {
+            assert!(!output.status.success());
+            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+        }
+        output
+    })
+}
+
+#[test]
+fn lzx_frames_are_opt_in_and_decode_automatically() {
+    let data = b"test prism lzx automatic decoding\n".repeat(500);
+    for level in ["-1", "-9", "-22"] {
+        let packed = run_pipe(&["compress", level, "--lzx"], &data);
+        assert!(packed.status.success());
+        assert_eq!(&packed.stdout[..4], b"PZS\x03");
+        let restored = run_pipe(&["decompress"], &packed.stdout);
+        assert!(restored.status.success());
+        assert_eq!(restored.stdout, data);
+    }
+    let large = data.repeat(150);
+    let packed = run_pipe(&["compress", "--lzx", "-1", "--threads", "2"], &large);
+    assert!(packed.status.success());
+    let restored = run_pipe(&["decompress"], &packed.stdout);
+    assert!(restored.status.success());
+    assert_eq!(restored.stdout, large);
+}
+
+#[test]
+fn lzx_rejects_invalid_options_and_frames() {
+    for args in [
+        &["compress", "--level", "10"][..],
+        &["compress", "--lzx", "-23"],
+        &["compress", "--lzx", "--block-log", "16"],
+    ] {
+        assert_eq!(prism().args(args).output().unwrap().status.code(), Some(2));
+    }
+    let mut frame = prism_lzx::enc::compress(b"test", 6);
+    frame.push(0);
+    let mut oversized = b"PZS\x03\x0a\x00".to_vec();
+    prism_lzx::write_varint(&mut oversized, (1 << 30) + 1);
+    oversized.resize(2048, 0);
+    let rejected = run_pipe(&["decompress"], &oversized);
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("exceeds size limit"));
+    for input in [&frame[..], &frame[..frame.len() - 2]] {
+        let output = run_pipe(&["decompress"], input);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn text_preset_roundtrips_and_rejects_overrides() {
+    let data = sample();
+    for input in [&data[..64_000], b"\x00\xff\x01"] {
+        let packed = run_pipe(&["compress", "--text"], input);
+        assert!(packed.status.success());
+        assert_eq!(packed.stdout, prism_lzx::text::compress(input));
+        let restored = run_pipe(&["decompress"], &packed.stdout);
+        assert!(restored.status.success());
+        assert_eq!(restored.stdout, input);
+    }
+    for args in [
+        &["compress", "--text", "--lzx"][..],
+        &["compress", "--lzx", "--text"],
+        &["compress", "-6", "--text"],
+        &["compress", "--text", "--level", "6"],
+        &["compress", "--text", "--threads", "1"],
+        &["compress", "--block-log", "16", "--text"],
+    ] {
+        assert_eq!(prism().args(args).output().unwrap().status.code(), Some(2));
+    }
 }

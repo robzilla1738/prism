@@ -633,8 +633,7 @@ fn encode_block_impl(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut
     codes.clear();
     codes.reserve(seqs.len());
     let mut hist = Hists::default();
-    // SAFETY: this build runs only where encode_block found BMI2 and LZCNT
-    unsafe { codes_pass(seqs, reps, codes, &mut hist) };
+    codes_pass(seqs, reps, codes, &mut hist);
     let Hists { cmd: hcmd, ll: hll, ml: hml, of: hof, al: mut hal } = hist;
     let plan = if tabs.ctx { ctx_plan(codes, &hcmd, &hof, tabs, &mut scratch.ckeys, be - bs) } else { None };
     let mut pkc = [0u32; 4 * seq::CMD_ALPHA];
@@ -711,8 +710,7 @@ fn encode_block_impl(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut
         pk[PK_OF..PK_OF + seq::OF_ALPHA].copy_from_slice(&t.packed[..seq::OF_ALPHA]);
     }
     pk[PK_AL..PK_AL + 16].copy_from_slice(&tal.packed[..16]);
-    // SAFETY: sbuf holds 3 * cap bytes, as write_seqs needs; this build
-    // runs only where encode_block found BMI2 and LZCNT
+    // SAFETY: sbuf holds 3 * cap bytes, as write_seqs requires.
     let (la, lb, lc) = if plan.is_some() {
         let cx = CtxTabs { cmd: &pkc, of: &pko, map: &cmap, of_split };
         unsafe { write_seqs::<true>(codes, &pk, &cx, use_al, scratch.sbuf.as_mut_ptr(), cap) }
@@ -738,13 +736,13 @@ const PK_AL: usize = PK_OF + seq::OF_ALPHA;
 const PK_LEN: usize = PK_AL + 16;
 
 /// Writes the sequence streams A, B and C to `base`, `base + cap` and
-/// `base + 2 cap` and returns their lengths. Kept out of line so its loop
-/// gets the registers to itself.
+/// `base + 2 cap` and returns their lengths.
 ///
 /// SAFETY: `base` must point to 3 * cap writable bytes, with cap at least
 /// 6 bytes per sequence plus 16.
-#[target_feature(enable = "bmi1,bmi2,lzcnt")]
-#[inline(never)]
+// Inherit the runtime-selected x86 features from encode_block.
+#[cfg_attr(target_arch = "x86_64", inline(always))]
+#[cfg_attr(not(target_arch = "x86_64"), inline(never))]
 unsafe fn write_seqs<const CTX: bool>(codes: &[Codes], pk: &[u32; PK_LEN], cx: &CtxTabs, use_al: bool, base: *mut u8, cap: usize) -> (usize, usize, usize) {
     // Each stream gets at most 11 + 5 + 11 + 15 (A: command, ml class
     // bits, ll escape), 11 + 17 + 11 (B) or 11 + 30 (C) bits per sequence,
@@ -1155,11 +1153,10 @@ impl Default for Hists {
 }
 
 /// Symbols, raw bits and histograms of a block's sequences, and the repeat
-/// offsets after it. Kept out of line so its loop gets the registers to
-/// itself.
-#[target_feature(enable = "bmi1,bmi2,lzcnt")]
-#[inline(never)]
-unsafe fn codes_pass(
+/// offsets after it.
+#[cfg_attr(target_arch = "x86_64", inline(always))]
+#[cfg_attr(not(target_arch = "x86_64"), inline(never))]
+fn codes_pass(
     seqs: &[Seq],
     reps: &mut [u32; 3],
     codes: &mut Vec<Codes>,
@@ -1362,6 +1359,21 @@ fn hash(v: u64, bits: u32, mls: u32) -> usize {
     (v.wrapping_mul(0x9E37_79B1_85EB_CA87) >> (64 - bits)) as usize
 }
 
+#[inline(always)]
+fn prefetch<T>(_ptr: *const T) {
+    // SAFETY: both hints are non-faulting and do not dereference the pointer.
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use core::arch::x86_64::*;
+        _mm_prefetch(_ptr.cast(), _MM_HINT_T0);
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        core::arch::asm!("prfm pldl1keep, [{ptr}]", ptr = in(reg) _ptr,
+                         options(readonly, nostack, preserves_flags));
+    }
+}
+
 /// Bit i set where `tags[i] == tag` (tags.len() is 16, 32 or 64).
 #[inline(always)]
 fn tag_mask(tags: &[u8], tag: u8) -> u64 {
@@ -1378,13 +1390,45 @@ fn tag_mask(tags: &[u8], tag: u8) -> u64 {
         }
         m
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    {
+        use core::arch::aarch64::*;
+        let mut mask = 0;
+        // Each group of eight lanes contributes distinct bit weights, so
+        // horizontal addition packs the comparison into a byte without carry.
+        let weights = [1u8, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
+        for (i, chunk) in tags.chunks_exact(16).enumerate() {
+            // SAFETY: both loads have 16 readable bytes and NEON is enabled.
+            let bits = unsafe {
+                let matches = vceqq_u8(vld1q_u8(chunk.as_ptr()), vdupq_n_u8(tag));
+                let lanes = vandq_u8(matches, vld1q_u8(weights.as_ptr()));
+                u16::from_le_bytes([vaddv_u8(vget_low_u8(lanes)), vaddv_u8(vget_high_u8(lanes))])
+            };
+            mask |= (bits as u64) << (16 * i);
+        }
+        mask
+    }
+    #[cfg(not(any(target_arch = "x86_64", all(target_arch = "aarch64", target_feature = "neon"))))]
     {
         let mut m = 0u64;
         for (i, &x) in tags.iter().enumerate() {
             m |= ((x == tag) as u64) << i;
         }
         m
+    }
+}
+
+#[test]
+fn tag_mask_preserves_lane_order() {
+    for size in [16, 32, 64] {
+        let mut tags = vec![0; size];
+        for i in 0..size {
+            tags[i] = 255;
+            assert_eq!(tag_mask(&tags, 255), 1u64 << i);
+            tags[i] = 0;
+        }
+        assert_eq!(tag_mask(&tags, 0), u64::MAX >> (64 - size));
+        assert_eq!(tag_mask(&tags, 255), 0);
     }
 }
 
@@ -1849,14 +1893,9 @@ impl<'a> Parser<'a> {
             if p + PFD < lim {
                 let hf = hash(read64(d, p + PFD), hb + 8, mls);
                 self.hcache[(p + PFD) & 31] = hf as u32;
-                let rf = hf >> (8 + rl);
-                #[cfg(target_arch = "x86_64")]
-                // SAFETY: prefetches never fault
-                unsafe {
-                    use core::arch::x86_64::*;
-                    _mm_prefetch(self.head.as_ptr().add(rf << rl) as *const i8, _MM_HINT_T0);
-                    _mm_prefetch(self.tags.as_ptr().add(rf << rl) as *const i8, _MM_HINT_T0);
-                }
+                let base = (hf >> (8 + rl)) << rl;
+                prefetch(self.head.as_ptr().wrapping_add(base));
+                prefetch(self.tags.as_ptr().wrapping_add(base));
             }
             let h = self.hcache[p & 31] as usize;
             let base = (h >> (8 + rl)) << rl;
@@ -1948,11 +1987,7 @@ impl<'a> Parser<'a> {
             if cand >= ip || cand < lowest {
                 continue;
             }
-            #[cfg(target_arch = "x86_64")]
-            // SAFETY: a prefetch never faults; cand < ip < d.len()
-            unsafe {
-                core::arch::x86_64::_mm_prefetch(d.as_ptr().add(cand) as *const i8, core::arch::x86_64::_MM_HINT_T0)
-            };
+            prefetch(d.as_ptr().wrapping_add(cand));
             // SAFETY: nc < 64
             unsafe { cp.add(nc).write(cand as u32) };
             nc += 1;

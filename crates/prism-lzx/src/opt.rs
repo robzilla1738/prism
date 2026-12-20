@@ -420,7 +420,7 @@ impl<'a> OptState<'a> {
             let mut best_rep_len = 0usize;
             for (ri, &r) in cur.reps.iter().enumerate() {
                 let r = r as usize;
-                if r == 0 || r > pos - 0 || (r > pos) {
+                if r == 0 || r > pos {
                     continue;
                 }
                 if d[pos] != d[pos - r] || d[pos + 1] != d[pos - r + 1] || d[pos + 2] != d[pos - r + 2] {
@@ -437,7 +437,6 @@ impl<'a> OptState<'a> {
                     _ => [cur.reps[2], cur.reps[0], cur.reps[1]],
                 };
                 let long = self.nice.max(JUMP_MIN);
-                let top = len.min(long);
                 let mut ml = if len > long { len } else { 3 };
                 while ml <= len {
                     let p = base + ofp + pr.ml(ml);
@@ -445,11 +444,7 @@ impl<'a> OptState<'a> {
                     if p < nx.price {
                         *nx = Node { price: p, litlen: 0, ml: ml as u32, dist: r as u32, reps: reps_after };
                     }
-                    if ml >= top && ml < len {
-                        ml = len;
-                    } else {
-                        ml += 1;
-                    }
+                    ml += 1;
                 }
                 best_rep_len = best_rep_len.max(len);
             }
@@ -459,24 +454,13 @@ impl<'a> OptState<'a> {
             for k in a..b {
                 let (len, dist) = self.mcache[k];
                 let len = len as usize;
-                let ofp = if dist == cur.reps[0] {
-                    pr.of[0]
-                } else if dist == cur.reps[1] {
-                    pr.of[1]
-                } else if dist == cur.reps[2] {
-                    pr.of[2]
-                } else {
-                    pr.of_dist(dist)
-                };
-                let reps_after = if dist == cur.reps[0] {
-                    cur.reps
-                } else if dist == cur.reps[1] {
-                    [dist, cur.reps[0], cur.reps[2]]
-                } else if dist == cur.reps[2] {
-                    [dist, cur.reps[0], cur.reps[1]]
-                } else {
-                    [dist, cur.reps[0], cur.reps[1]]
-                };
+                // Repeat candidates were already expanded above.
+                if cur.reps.contains(&dist) {
+                    prev = len;
+                    continue;
+                }
+                let ofp = pr.of_dist(dist);
+                let reps_after = [dist, cur.reps[0], cur.reps[1]];
                 let mut ml = prev + 1;
                 if len > self.nice.max(JUMP_MIN) {
                     ml = len; // long match: only its full length

@@ -3,11 +3,11 @@
 //!
 //! Frame:
 //! ```text
-//! frame  := "PZS" 0x02  window_log:u8  flags:u8  content_size:varint  block*
+//! frame  := "PZS" 0x03  window_log:u8  flags:u8  content_size:varint  block*
 //! block  := header:varint  body
 //! header := (size << 3) | (last << 2) | type     type: 0 raw, 1 rle, 2 compressed
 //! ```
-//! A compressed block holds up to 128 KiB of output (`raw_size` varint
+//! A compressed block holds up to 1 MiB of output (`raw_size` varint
 //! first), a literal section and a sequence section. Matches may reach back
 //! `1 << window_log` bytes into earlier blocks.
 //!
@@ -26,6 +26,7 @@ pub mod seq;
 pub mod enc;
 pub mod dec;
 pub mod opt;
+pub mod text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -73,7 +74,7 @@ pub fn read_varint(data: &[u8], pos: &mut usize) -> Result<u64, Error> {
     loop {
         let b = *data.get(*pos).ok_or(Error::Corrupt("truncated varint"))?;
         *pos += 1;
-        if shift >= 64 {
+        if shift >= 64 || (shift == 63 && b > 1) {
             return Err(Error::Corrupt("varint overflow"));
         }
         v |= ((b & 0x7f) as u64) << shift;
@@ -201,5 +202,5 @@ impl<T: Copy> core::ops::DerefMut for Table<T> {
     }
 }
 
-pub use dec::{decompress, decompress_into, decompress_into_mt};
+pub use dec::{decompress, decompress_into, decompress_into_mt, decompress_into_mt_limited};
 pub use enc::{compress, compress_mt, compress_segmented, compress_with, parse_blocks, Params, Seq};

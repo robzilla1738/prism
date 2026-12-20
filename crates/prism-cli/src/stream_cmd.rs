@@ -10,18 +10,27 @@ use prism_archive::stream::{StreamDecoder, StreamEncoder, StreamOptions};
 
 use crate::{usage_error, EXIT_DATA_ERROR};
 
+#[derive(PartialEq)]
+enum Codec {
+    Stream,
+    Lzx,
+    Text,
+}
+
 struct Args {
     input: Option<String>,
     output: Option<String>,
     level: u8,
-    threads: usize,
+    threads: Option<usize>,
+    codec: Codec,
     block_log: Option<u8>,
     force: bool,
     to_stdout: bool,
 }
 
 fn parse(cmd: &str, args: &[String], compress: bool) -> Args {
-    let mut a = Args { input: None, output: None, level: 6, threads: 0, block_log: None, force: false, to_stdout: false };
+    let mut a = Args { input: None, output: None, level: 6, threads: None, codec: Codec::Stream, block_log: None, force: false, to_stdout: false };
+    let mut level = None;
     let mut positional = Vec::new();
     let mut i = 0;
     let value = |i: usize, name: &str| -> String {
@@ -39,12 +48,19 @@ fn parse(cmd: &str, args: &[String], compress: bool) -> Args {
             }
             "-c" | "--stdout" => a.to_stdout = true,
             "-f" | "--force" => a.force = true,
+            "--lzx" | "--text" if compress => {
+                let codec = if s == "--lzx" { Codec::Lzx } else { Codec::Text };
+                if a.codec != Codec::Stream && a.codec != codec {
+                    usage_error("--lzx and --text are mutually exclusive");
+                }
+                a.codec = codec;
+            }
             "--level" | "-l" if compress => {
-                a.level = value(i, s).parse().ok().filter(|l| (1..=9).contains(l)).unwrap_or_else(|| usage_error("--level must be 1..9"));
+                level = Some(value(i, s).parse().unwrap_or_else(|_| usage_error("--level must be a number")));
                 i += 1;
             }
             "--threads" | "-T" if compress => {
-                a.threads = value(i, s).parse().unwrap_or_else(|_| usage_error("--threads must be a number (0 = all cores)"));
+                a.threads = Some(value(i, s).parse().unwrap_or_else(|_| usage_error("--threads must be a number (0 = all cores)")));
                 i += 1;
             }
             "--block-log" if compress => {
@@ -55,14 +71,25 @@ fn parse(cmd: &str, args: &[String], compress: bool) -> Args {
                 a.block_log = Some(b);
                 i += 1;
             }
-            _ if compress && s.len() == 2 && s.starts_with('-') && s.as_bytes()[1].is_ascii_digit() && s != "-0" => {
-                a.level = s[1..].parse().unwrap();
+            _ if compress && (2..=3).contains(&s.len()) && s.starts_with('-') && s[1..].bytes().all(|b| b.is_ascii_digit()) => {
+                level = Some(s[1..].parse().unwrap());
             }
             "-" => positional.push(s.to_string()),
             _ if s.starts_with('-') => usage_error(&format!("unknown flag for {}: {}", cmd, s)),
             _ => positional.push(s.to_string()),
         }
         i += 1;
+    }
+    if a.codec == Codec::Text && (level.is_some() || a.threads.is_some() || a.block_log.is_some()) {
+        usage_error("--text uses a fixed preset and cannot take a level, --threads or --block-log");
+    }
+    a.level = level.unwrap_or(a.level);
+    let max_level = if a.codec == Codec::Lzx { 22 } else { 9 };
+    if !(1..=max_level).contains(&a.level) {
+        usage_error(&format!("--level must be 1..{max_level}"));
+    }
+    if a.codec == Codec::Lzx && a.block_log.is_some() {
+        usage_error("--block-log cannot be used with --lzx");
     }
     match positional.len() {
         0 => {}
@@ -160,13 +187,49 @@ fn finish(tmp: Option<PathBuf>, final_path: &Option<PathBuf>, result: io::Result
     }
 }
 
+const LZX_MAX_RAW: usize = 1 << 30;
+const TEXT_MAX_FRAME: usize = 2 << 30;
+// Allow for block and segment headers on incompressible input.
+const LZX_MAX_FRAME: usize = LZX_MAX_RAW + (1 << 20);
+
+fn read_frame_input(input: impl Read, limit: usize) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    input.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("input exceeds {} MiB", limit >> 20)));
+    }
+    Ok(bytes)
+}
+
+fn lzx_threads(requested: usize) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    if requested == 0 { cores } else { requested.min(cores) }
+}
+
 pub fn cmd_compress(args: &[String]) {
     let a = parse("compress", args, true);
     let out_path = output_path(&a, true);
     let mut input = open_input(&a.input);
-    let (out, tmp) = create_output(&out_path, a.force);
-    let opts = StreamOptions { level: a.level, block_log: a.block_log, workers: a.threads };
+    let (mut out, tmp) = create_output(&out_path, a.force);
     let result = (|| -> io::Result<()> {
+        if a.codec == Codec::Text {
+            let bytes = read_frame_input(input, LZX_MAX_RAW)?;
+            out.write_all(&prism_lzx::text::compress(&bytes))?;
+            return out.flush();
+        }
+        if a.codec == Codec::Lzx {
+            let bytes = read_frame_input(input, LZX_MAX_RAW)?;
+            let threads = lzx_threads(a.threads.unwrap_or(1));
+            let level = i32::from(a.level);
+            let frame = if threads == 1 {
+                prism_lzx::compress(&bytes, level)
+            } else {
+                prism_lzx::compress_mt(&bytes, level, threads)
+            };
+            out.write_all(&frame)?;
+            return out.flush();
+        }
+        let opts = StreamOptions { level: a.level, block_log: a.block_log, workers: a.threads.unwrap_or(0) };
         let mut enc = StreamEncoder::new(out, opts)?;
         io::copy(&mut input, &mut enc)?;
         enc.finish()?.flush()
@@ -177,10 +240,28 @@ pub fn cmd_compress(args: &[String]) {
 pub fn cmd_decompress(args: &[String]) {
     let a = parse("decompress", args, false);
     let out_path = output_path(&a, false);
-    let input = open_input(&a.input);
+    let mut input = open_input(&a.input);
     let (mut out, tmp) = create_output(&out_path, a.force);
     let result = (|| -> io::Result<()> {
-        let mut dec = StreamDecoder::new(input)?;
+        let mut magic = [0; 4];
+        input.read_exact(&mut magic)?;
+        let stream = magic.as_slice().chain(input);
+        if magic == prism_lzx::text::MAGIC {
+            let frame = read_frame_input(stream, TEXT_MAX_FRAME)?;
+            let decoded = prism_lzx::text::decompress(&frame, LZX_MAX_RAW)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            out.write_all(&decoded)?;
+            return out.flush();
+        }
+        if magic == prism_lzx::MAGIC {
+            let frame = read_frame_input(stream, LZX_MAX_FRAME)?;
+            let mut decoded = Vec::new();
+            prism_lzx::decompress_into_mt_limited(&frame, &mut decoded, lzx_threads(0), LZX_MAX_RAW)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            out.write_all(&decoded)?;
+            return out.flush();
+        }
+        let mut dec = StreamDecoder::new(stream)?;
         io::copy(&mut dec, &mut out)?;
         let mut rest = dec.into_inner();
         if rest.read(&mut [0u8; 1])? != 0 {

@@ -17,8 +17,42 @@ standalone archives, and smaller revision histories through **Prism Vault**.
 The [benchmark report](lab/REPORT.md) includes both size wins and speed/size
 losses on small synthetic workloads, and the [1.2 results](lab/RESULTS-1.2.md)
 add real-world corpora (Silesia, web assets, JPEGs, PDFs, revision histories).
-Prism wins clearly on containers, JPEGs and revision histories. As a plain
-byte-stream codec it beats gzip but not Zstandard or Brotli.
+The reported gains depend on the file type and revision history. The default
+stream codec trails Zstandard and Brotli in the 1.2 measurements.
+
+## Experimental text compression
+
+Use `target/release/prism compress --text input.html output.pzs` and
+`target/release/prism decompress output.pzs restored.html`. Verify with
+`cmp input.html restored.html`. The preset learns short byte sequences
+per file and records line wraps separately when useful. Its single-thread
+PZS v4 frames require the new reader. It may fall back to PZS v3.
+Both formats buffer the file in memory and lack a content checksum.
+The CLI accepts up to 1 GiB raw. Existing archive and stream defaults
+remain unchanged.
+
+See the [web results and per-file losses](lab/realworld/text/README.md)
+and the [separate structured JSONL experiment](lab/realworld/TEN.md).
+
+## Experimental LZX stream codec
+
+With a current CLI build, try the opt-in PZS v3 codec on a copy of a file.
+
+```sh
+target/release/prism compress --lzx -9 input.bin sample.pzs
+target/release/prism decompress sample.pzs restored.bin
+cmp input.bin restored.bin
+```
+
+LZX accepts levels 1–22 (default 6). Encoding defaults to one thread.
+Use `--threads 0` for all available cores. Segmented output can change the
+compressed size. The CLI detects v1, v3 and v4 automatically. Existing v1
+readers cannot read v3. The default encoder still writes v1.
+
+The CLI buffers a complete LZX frame and limits it to 1 GiB of raw data
+and 1,025 MiB encoded. Working memory can exceed those limits. PZS v3
+has no content checksum. Keep the original and compare restored bytes.
+See the [native codec measurements and reproduction steps](lab/realworld/LZX.md).
 
 ## Try it
 

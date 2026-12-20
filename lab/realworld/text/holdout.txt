@@ -1,0 +1,6 @@
+fc9a93dd241f6b045cbff0481cf4e1901becd0e12fb45166a8f17f95823f0b1a jquery.min.js https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js
+4c04561befdf653aef017a42ac5addf68ea943cdfca6bdee5ce04e04e8139f54 lodash.js https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.js
+c459ba7cc8db65c982589fa5d64c7ff478877e8e5b0fd75683207cec6a4e89e8 vue.global.prod.js https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js
+79faf1c934ef289d90d7f043f29f5d645b5311c8a5f9c333c5978bffb85d3b68 bulma.min.css https://cdn.jsdelivr.net/npm/bulma@1.0.2/css/bulma.min.css
+359431fb9475666dfad1ea5e72e53521cef40520f65eecd08e02ba569eb8491b countries.json https://cdn.jsdelivr.net/npm/world-countries@5.1.0/countries.json
+d431760660ea44e130f6e919dab216df2d0b3a490567a98089267523368fe1e5 html.html https://www.rfc-editor.org/rfc/rfc9110.html
