@@ -16,7 +16,10 @@ impl Params {
         let mut wlog: u8 = match level {
             1..=2 => 19,
             3..=6 => 21,
-            7..=12 => 22,
+            7..=8 | 10..=12 => 22,
+            // level 9 looks back 8 MiB: 0.9% smaller on silesia.tar for
+            // about a tenth of its speed
+            9 => 23,
             13..=17 => 23,
             18..=19 => 24,
             _ => 27,
@@ -132,7 +135,7 @@ fn encode_body(data: &[u8], p: Params, tail: usize, out: &mut Vec<u8>) {
     debug_assert!(!data.is_empty() && data.len() > tail);
     let mut parser = crate::enc::Parser::new(data, p);
     let mut reps: [u32; 3] = [1, 4, 8];
-    let mut tabs = Tabs::default();
+    let mut tabs = Tabs { ctx: p.level >= ctx_min_level(), ..Tabs::default() };
     let mut scratch = Scratch::default();
     let mut bs = 0usize;
     let stop = data.len() - tail;
@@ -250,6 +253,8 @@ fn align_min() -> u64 {
 #[derive(Clone, Default)]
 pub struct Tabs {
     prev: [Option<Vec<u8>>; 6],
+    /// try context-picked command and offset tables (higher levels)
+    pub ctx: bool,
 }
 const T_LIT: usize = 0;
 const T_CMD: usize = 1;
@@ -355,11 +360,13 @@ pub struct Scratch {
     /// coded sequence streams A, B and C
     sbuf: Vec<u8>,
     codes: Vec<Codes>,
+    /// (previous command, command) pairs
+    ckeys: Vec<u32>,
 }
 
 impl Default for Scratch {
     fn default() -> Self {
-        Scratch { lits: vec![0u8; BLOCK_CHUNK + 32], subs: vec![0u8; BLOCK_CHUNK + 32], samp: vec![0u8; BLOCK_CHUNK + 32], lbuf: Vec::new(), sbuf: Vec::new(), codes: Vec::new() }
+        Scratch { lits: vec![0u8; BLOCK_CHUNK + 32], subs: vec![0u8; BLOCK_CHUNK + 32], samp: vec![0u8; BLOCK_CHUNK + 32], lbuf: Vec::new(), sbuf: Vec::new(), codes: Vec::new(), ckeys: Vec::new() }
     }
 }
 
@@ -629,10 +636,43 @@ fn encode_block_impl(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut
     // SAFETY: this build runs only where encode_block found BMI2 and LZCNT
     unsafe { codes_pass(seqs, reps, codes, &mut hist) };
     let Hists { cmd: hcmd, ll: hll, ml: hml, of: hof, al: mut hal } = hist;
-    let tcmd = write_table(&mut out, &hcmd, &mut tabs.prev[T_CMD], SEQ_MAX_BITS);
+    let plan = if tabs.ctx { ctx_plan(codes, &hcmd, &hof, tabs, &mut scratch.ckeys, be - bs) } else { None };
+    let mut pkc = [0u32; 4 * seq::CMD_ALPHA];
+    let mut pko = [0u32; 3 * seq::OF_ALPHA];
+    let mut cmap = [0u8; 256];
+    let mut of_split = false;
+    let tcmd = if let Some(pl) = &plan {
+        out.push(5);
+        out.push(pl.k as u8);
+        if pl.k > 1 {
+            write_map(&mut out, &pl.map);
+        }
+        cmap = pl.map;
+        for (i, h) in pl.cmd.iter().enumerate() {
+            let t = write_table(&mut out, h, &mut None, SEQ_MAX_BITS);
+            pkc[i * seq::CMD_ALPHA..(i + 1) * seq::CMD_ALPHA].copy_from_slice(&t.packed[..seq::CMD_ALPHA]);
+        }
+        tabs.prev[T_CMD] = None;
+        None
+    } else {
+        Some(write_table(&mut out, &hcmd, &mut tabs.prev[T_CMD], SEQ_MAX_BITS))
+    };
     let tll = write_table(&mut out, &hll, &mut tabs.prev[T_LL], SEQ_MAX_BITS);
     let tml = write_table(&mut out, &hml, &mut tabs.prev[T_ML], SEQ_MAX_BITS);
-    let tof = write_table(&mut out, &hof, &mut tabs.prev[T_OF], SEQ_MAX_BITS);
+    let tof = if let Some(ho) = plan.as_ref().and_then(|pl| pl.of.as_ref()) {
+        out.push(5);
+        for (i, h) in ho.iter().enumerate() {
+            let t = write_table(&mut out, h, &mut None, SEQ_MAX_BITS);
+            pko[i * seq::OF_ALPHA..(i + 1) * seq::OF_ALPHA].copy_from_slice(&t.packed[..seq::OF_ALPHA]);
+        }
+        tabs.prev[T_OF] = None;
+        of_split = true;
+        None
+    } else {
+        let t = write_table(&mut out, &hof, &mut tabs.prev[T_OF], SEQ_MAX_BITS);
+        pko[..seq::OF_ALPHA].copy_from_slice(&t.packed[..seq::OF_ALPHA]);
+        Some(t)
+    };
     // the aligned low-bits code costs a second table lookup per offset on
     // decode; use it only when it saves a meaningful amount
     let n_al: u64 = hal.iter().map(|&c| c as u64).sum();
@@ -662,14 +702,24 @@ fn encode_block_impl(data: &[u8], bs: usize, be: usize, seqs: &[Seq], reps: &mut
     // every code table in one array, so the write loop reaches them all
     // from one base register
     let mut pk = [0u32; PK_LEN];
-    pk[PK_CMD..PK_CMD + seq::CMD_ALPHA].copy_from_slice(&tcmd.packed[..seq::CMD_ALPHA]);
+    if let Some(t) = &tcmd {
+        pk[PK_CMD..PK_CMD + seq::CMD_ALPHA].copy_from_slice(&t.packed[..seq::CMD_ALPHA]);
+    }
     pk[PK_LL..PK_LL + seq::LL_ALPHA].copy_from_slice(&tll.packed[..seq::LL_ALPHA]);
     pk[PK_ML..PK_ML + seq::ML_ALPHA].copy_from_slice(&tml.packed[..seq::ML_ALPHA]);
-    pk[PK_OF..PK_OF + seq::OF_ALPHA].copy_from_slice(&tof.packed[..seq::OF_ALPHA]);
+    if let Some(t) = &tof {
+        pk[PK_OF..PK_OF + seq::OF_ALPHA].copy_from_slice(&t.packed[..seq::OF_ALPHA]);
+    }
     pk[PK_AL..PK_AL + 16].copy_from_slice(&tal.packed[..16]);
     // SAFETY: sbuf holds 3 * cap bytes, as write_seqs needs; this build
     // runs only where encode_block found BMI2 and LZCNT
-    let (la, lb, lc) = unsafe { write_seqs(codes, &pk, use_al, scratch.sbuf.as_mut_ptr(), cap) };
+    let (la, lb, lc) = if plan.is_some() {
+        let cx = CtxTabs { cmd: &pkc, of: &pko, map: &cmap, of_split };
+        unsafe { write_seqs::<true>(codes, &pk, &cx, use_al, scratch.sbuf.as_mut_ptr(), cap) }
+    } else {
+        let cx = CtxTabs { cmd: &pkc, of: &pko, map: &cmap, of_split };
+        unsafe { write_seqs::<false>(codes, &pk, &cx, use_al, scratch.sbuf.as_mut_ptr(), cap) }
+    };
     let sb = &scratch.sbuf;
     let (a, b, c) = (&sb[..la], &sb[cap..cap + lb], &sb[2 * cap..2 * cap + lc]);
     write_varint(&mut out, a.len() as u64);
@@ -695,7 +745,7 @@ const PK_LEN: usize = PK_AL + 16;
 /// 6 bytes per sequence plus 16.
 #[target_feature(enable = "bmi1,bmi2,lzcnt")]
 #[inline(never)]
-unsafe fn write_seqs(codes: &[Codes], pk: &[u32; PK_LEN], use_al: bool, base: *mut u8, cap: usize) -> (usize, usize, usize) {
+unsafe fn write_seqs<const CTX: bool>(codes: &[Codes], pk: &[u32; PK_LEN], cx: &CtxTabs, use_al: bool, base: *mut u8, cap: usize) -> (usize, usize, usize) {
     // Each stream gets at most 11 + 5 + 11 + 15 (A: command, ml class
     // bits, ll escape), 11 + 17 + 11 (B) or 11 + 30 (C) bits per sequence,
     // so after a flush (< 8 bits left) one sequence always fits and every
@@ -706,11 +756,17 @@ unsafe fn write_seqs(codes: &[Codes], pk: &[u32; PK_LEN], use_al: bool, base: *m
     let (mut wa, mut wb, mut wc) = unsafe {
         (RawBits { p: base, pos: 0, acc: 0, n: 0 }, RawBits { p: base.add(cap), pos: 0, acc: 0, n: 0 }, RawBits { p: base.add(2 * cap), pos: 0, acc: 0, n: 0 })
     };
+    let mut prev = 0usize;
     for c in codes {
         // stream A: command, the ll and ml classes' raw bits, then an ll
         // escape; an ml escape goes to stream B
         let cmd = c.cmd();
-        wa.code(pk[PK_CMD + cmd as usize]);
+        if CTX {
+            wa.code(cx.cmd[cx.map[prev] as usize * seq::CMD_ALPHA + cmd as usize]);
+            prev = cmd as usize;
+        } else {
+            wa.code(pk[PK_CMD + cmd as usize]);
+        }
         let (lesc, mesc) = (cmd >> 4 == seq::CMD_ESC, cmd & 15 == seq::CMD_ESC);
         if !lesc {
             wa.add(c.llv as u64, c.lle());
@@ -726,7 +782,12 @@ unsafe fn write_seqs(codes: &[Codes], pk: &[u32; PK_LEN], use_al: bool, base: *m
             wb.code(pk[PK_ML + c.mlc() as usize]);
             wb.add(c.mlv as u64, c.mle());
         }
-        wc.code(pk[PK_OF + c.ofc() as usize]);
+        if CTX {
+            let k = if cx.of_split { (cmd & 15).min(2) as usize } else { 0 };
+            wc.code(cx.of[k * seq::OF_ALPHA + c.ofc() as usize]);
+        } else {
+            wc.code(pk[PK_OF + c.ofc() as usize]);
+        }
         // aligned low bits go to B as a code; selects, not a branch
         let al = use_al & (c.ofe() >= seq::ALIGN_BITS);
         let sh = if al { 4 } else { 0 };
@@ -741,6 +802,340 @@ unsafe fn write_seqs(codes: &[Codes], pk: &[u32; PK_LEN], use_al: bool, base: *m
     }
     // SAFETY: see above
     unsafe { (wa.finish(), wb.finish(), wc.finish()) }
+}
+
+
+/// Context-picked tables of one block, for the sequence writer.
+struct CtxTabs<'a> {
+    cmd: &'a [u32; 4 * seq::CMD_ALPHA],
+    of: &'a [u32; 3 * seq::OF_ALPHA],
+    map: &'a [u8; 256],
+    of_split: bool,
+}
+
+/// Levels from which blocks may use context-picked tables (below it the
+/// planning costs more speed than the 0.5% it saves).
+fn ctx_min_level() -> i32 {
+    9
+}
+
+/// Least gain, in thousandths of the block's raw bits, for context tables.
+fn ctx_gain_min() -> u64 {
+    1
+}
+
+/// A block's context-picked tables: the command code split by the
+/// previous command into `k` clusters (`map`: previous command -> cluster),
+/// and optionally the offset code split by match-length class (3, 4, 5+).
+struct CtxPlan {
+    k: usize,
+    map: [u8; 256],
+    cmd: Vec<[u32; seq::CMD_ALPHA]>,
+    of: Option<[[u32; seq::OF_ALPHA]; 3]>,
+}
+
+/// The cluster map as runs: one byte each, cluster | (run - 1) << 2.
+fn write_map(out: &mut Vec<u8>, map: &[u8; 256]) {
+    let mut i = 0;
+    while i < 256 {
+        let v = map[i];
+        let mut n = 1;
+        while i + n < 256 && n < 64 && map[i + n] == v {
+            n += 1;
+        }
+        out.push(v | ((n - 1) as u8) << 2);
+        i += n;
+    }
+}
+
+/// Exact bits of a table sent fresh (no previous table) plus its symbols.
+fn fresh_bits(h: &[u32], maxb: u32) -> u64 {
+    let used = h.iter().filter(|&&c| c > 0).count();
+    match used {
+        0 => 8,
+        1 => 16,
+        _ => {
+            let lens = huff::build_lengths(h, maxb);
+            let mut hdr = Vec::new();
+            huff::write_lengths(&mut hdr, &lens);
+            bits_with(h, &lens).unwrap_or(u64::MAX / 4) + 8 * (1 + hdr.len() as u64)
+        }
+    }
+}
+
+/// Exact bits of the table `write_table` would send, plus its symbols.
+fn table_bits(h: &[u32], prev: &Option<Vec<u8>>, maxb: u32) -> u64 {
+    let used = h.iter().filter(|&&c| c > 0).count();
+    match used {
+        0 => 8,
+        1 => 16,
+        _ => {
+            let (lens, rep) = choose(h, prev, maxb);
+            let b = bits_with(h, &lens).unwrap_or(u64::MAX / 4);
+            if rep { b + 8 } else { b + 8 * (1 + fresh_header(&lens, prev).1.len() as u64) }
+        }
+    }
+}
+
+#[inline]
+fn nlog2n(c: u32) -> f64 {
+    c as f64 * fast_log2(c) as f64
+}
+
+/// Rough cost in bits of coding `h` with its own table (entropy plus a
+/// guess at the header).
+fn est_bits(h: &[u32; 256]) -> f64 {
+    let mut t = 0u32;
+    let mut s = 0f64;
+    let mut n = 0;
+    for &c in h.iter() {
+        if c > 0 {
+            t += c;
+            s += nlog2n(c);
+            n += 1;
+        }
+    }
+    nlog2n(t) - s + 24.0 + 4.5 * n as f64
+}
+
+fn add_h(a: &mut [u32; 256], b: &[u32; 256]) {
+    for i in 0..256 {
+        a[i] += b[i];
+    }
+}
+
+/// Clusters of the 256 command contexts, refined: each context goes to
+/// the cluster whose code costs it least. Returns (map, cluster hists).
+fn refine(used: &[usize], sparse: &[(u8, u32)], spans: &[(usize, usize)], mut cl: Vec<[u32; 256]>, mut map: [u8; 256]) -> ([u8; 256], Vec<[u32; 256]>) {
+    for _ in 0..2 {
+        // cost of each symbol in each cluster, in quarter counts so that
+        // unseen symbols stay finite: log2(4t + 256) - log2(4h + 1)
+        let costs: Vec<[f32; 256]> = cl
+            .iter()
+            .map(|h| {
+                let t: u32 = h.iter().sum();
+                let d = fast_log2(4 * t + 256);
+                let mut c = [0f32; 256];
+                for s in 0..256 {
+                    c[s] = d - fast_log2(4 * h[s] + 1);
+                }
+                c
+            })
+            .collect();
+        let mut nh = vec![[0u32; 256]; cl.len()];
+        for (ui, &c) in used.iter().enumerate() {
+            let sp = &sparse[spans[ui].0..spans[ui].1];
+            let mut best = (f32::MAX, 0usize);
+            for (k, ck) in costs.iter().enumerate() {
+                let mut b = 0f32;
+                for &(s, n) in sp {
+                    b += n as f32 * ck[s as usize];
+                }
+                if b < best.0 {
+                    best = (b, k);
+                }
+            }
+            map[c] = best.1 as u8;
+            for &(sym, n) in sp {
+                nh[best.1][sym as usize] += n;
+            }
+        }
+        // drop empty clusters, renumbering the map
+        let mut ren = [0u8; 8];
+        let mut out = Vec::new();
+        for (k, h) in nh.into_iter().enumerate() {
+            if h.iter().any(|&c| c > 0) {
+                ren[k] = out.len() as u8;
+                out.push(h);
+            }
+        }
+        for &c in used {
+            map[c] = ren[map[c] as usize];
+        }
+        cl = out;
+    }
+    (map, cl)
+}
+
+fn ctx_plan(codes: &[Codes], hcmd: &[u32; seq::CMD_ALPHA], hof: &[u32; seq::OF_ALPHA], tabs: &Tabs, keys: &mut Vec<u32>, raw: usize) -> Option<CtxPlan> {
+    if codes.len() < 256 {
+        return None;
+    }
+    // (previous command, command) pairs, sorted, give each context's
+    // histogram as a sparse row
+    keys.clear();
+    let mut ho = [[0u32; seq::OF_ALPHA]; 3];
+    let mut prev = 0u32;
+    for c in codes {
+        let cmd = c.cmd();
+        keys.push(prev << 8 | cmd);
+        prev = cmd;
+        ho[(cmd & 15).min(2) as usize][c.ofc() as usize] += 1;
+    }
+    keys.sort_unstable();
+    let base_cmd = table_bits(hcmd, &tabs.prev[T_CMD], SEQ_MAX_BITS);
+    let base_of = table_bits(hof, &tabs.prev[T_OF], SEQ_MAX_BITS);
+    let k1_cmd = 16 + fresh_bits(hcmd, SEQ_MAX_BITS);
+    let split_of = 8 + ho.iter().map(|h| fresh_bits(h, SEQ_MAX_BITS)).sum::<u64>();
+    let mut sparse: Vec<(u8, u32)> = Vec::new();
+    // (total, context, start, end) of each context's row in `sparse`
+    let mut rows: Vec<(u32, usize, usize, usize)> = Vec::new();
+    let mut hcond = 0f64;
+    let mut i = 0;
+    while i < keys.len() {
+        let ctx = (keys[i] >> 8) as usize;
+        let start = sparse.len();
+        let mut tot = 0u32;
+        while i < keys.len() && (keys[i] >> 8) as usize == ctx {
+            let k = keys[i];
+            let mut n = 0u32;
+            while i < keys.len() && keys[i] == k {
+                n += 1;
+                i += 1;
+            }
+            sparse.push((k as u8, n));
+            hcond -= nlog2n(n);
+            tot += n;
+        }
+        hcond += nlog2n(tot);
+        rows.push((tot, ctx, start, sparse.len()));
+    }
+    rows.sort_unstable_by(|a, b| b.cmp(a));
+    let used: Vec<usize> = rows.iter().map(|r| r.1).collect();
+    let spans: Vec<(usize, usize)> = rows.iter().map(|r| (r.2, r.3)).collect();
+    let dense = |r: &(u32, usize, usize, usize), h: &mut [u32; 256]| {
+        for &(sym, n) in &sparse[r.2..r.3] {
+            h[sym as usize] += n;
+        }
+    };
+    // the gain the 256 contexts could give at best (no table costs): when
+    // it, with the offset split's, cannot reach the bar, stop here
+    let mut h0 = nlog2n(codes.len() as u32);
+    for &x in hcmd.iter() {
+        h0 -= nlog2n(x);
+    }
+    let bar = (raw as u64 * 8 * ctx_gain_min()) as f64 / 1000.0;
+    let of_gain = base_of as f64 - split_of as f64;
+    let cmd_room = h0 - hcond;
+    if cmd_room + of_gain.max(0.0) < bar {
+        return None;
+    }
+    let mut best_cmd: Option<(u64, [u8; 256], Vec<[u32; 256]>)> = None;
+    if used.len() >= 2 && cmd_room >= bar * 0.5 {
+        const SEEDS: usize = 10;
+        let mut groups: Vec<[u32; 256]> = Vec::new();
+        for r in rows.iter().take(SEEDS) {
+            let mut h = [0u32; 256];
+            dense(r, &mut h);
+            groups.push(h);
+        }
+        if rows.len() > SEEDS {
+            let mut rest = [0u32; 256];
+            for r in &rows[SEEDS..] {
+                dense(r, &mut rest);
+            }
+            groups.push(rest);
+        }
+        let mut gc: Vec<f64> = groups.iter().map(est_bits).collect();
+        let n = groups.len();
+        let mut pair = vec![0f64; n * n];
+        let merged = |a: &[u32; 256], b: &[u32; 256]| {
+            let mut m = *a;
+            add_h(&mut m, b);
+            m
+        };
+        for i in 0..n {
+            for j in i + 1..n {
+                pair[i * n + j] = est_bits(&merged(&groups[i], &groups[j])) - gc[i] - gc[j];
+            }
+        }
+        let mut alive: Vec<bool> = vec![true; n];
+        let mut left = n;
+        let mut snaps: Vec<Vec<[u32; 256]>> = Vec::new();
+        while left > 2 {
+            let mut b = (f64::MAX, 0, 0);
+            for i in 0..n {
+                if !alive[i] {
+                    continue;
+                }
+                for j in i + 1..n {
+                    if alive[j] && pair[i * n + j] < b.0 {
+                        b = (pair[i * n + j], i, j);
+                    }
+                }
+            }
+            let (_, i, j) = b;
+            let m = merged(&groups[i], &groups[j]);
+            groups[i] = m;
+            gc[i] = est_bits(&groups[i]);
+            alive[j] = false;
+            left -= 1;
+            for o in 0..n {
+                if alive[o] && o != i {
+                    let (a, c) = if o < i { (o, i) } else { (i, o) };
+                    pair[a * n + c] = est_bits(&merged(&groups[a], &groups[c])) - gc[a] - gc[c];
+                }
+            }
+            if left <= 4 {
+                snaps.push((0..n).filter(|&k| alive[k]).map(|k| groups[k]).collect());
+            }
+        }
+        for cl in snaps {
+            let (map, cl) = refine(&used, &sparse, &spans, cl, [0u8; 256]);
+            if cl.len() < 2 {
+                continue;
+            }
+            // contexts never seen take their neighbour's cluster, for
+            // longer runs in the map
+            let mut map = map;
+            let usedset: Vec<bool> = {
+                let mut v = vec![false; 256];
+                for &c in &used {
+                    v[c] = true;
+                }
+                v
+            };
+            for c in 1..256 {
+                if !usedset[c] {
+                    map[c] = map[c - 1];
+                }
+            }
+            if !usedset[0] {
+                map[0] = map[(1..256).find(|&c| usedset[c]).unwrap_or(0)];
+            }
+            let mut mb = Vec::new();
+            write_map(&mut mb, &map);
+            let bits = 16 + 8 * mb.len() as u64 + cl.iter().map(|h| fresh_bits(h, SEQ_MAX_BITS)).sum::<u64>();
+            if best_cmd.as_ref().map_or(true, |b| bits < b.0) {
+                best_cmd = Some((bits, map, cl));
+            }
+        }
+    }
+    // options: (ctx cmd?, split of?)
+    let cmd_ctx_bits = best_cmd.as_ref().map(|b| b.0);
+    let mut best = (0i64, false, false);
+    let base = (base_cmd + base_of) as i64;
+    let opts = [(true, false), (false, true), (true, true)];
+    for (cc, so) in opts {
+        let cb = if cc { match cmd_ctx_bits { Some(b) => b, None => continue } } else { k1_cmd };
+        let ob = if so { split_of } else { base_of };
+        let gain = base - (cb + ob) as i64;
+        if gain > best.0 {
+            best = (gain, cc, so);
+        }
+    }
+    let (gain, cc, so) = best;
+    if gain <= 0 || (gain as u64) * 1000 < raw as u64 * 8 * ctx_gain_min() {
+        return None;
+    }
+    let (k, map, cmd) = if cc {
+        let (_, map, cl) = best_cmd.unwrap();
+        let cmd: Vec<[u32; 256]> = cl;
+        (cmd.len(), map, cmd)
+    } else {
+        (1, [0u8; 256], vec![*hcmd])
+    };
+    Some(CtxPlan { k, map, cmd, of: if so { Some(ho) } else { None } })
 }
 
 /// The sequence histograms, in one struct so the codes pass reaches all
@@ -1037,7 +1432,7 @@ impl<'a> Parser<'a> {
             6 => (Strategy::Lazy, 20, 5, 8, 1),
             7 => (Strategy::Lazy, 20, 5, 16, 1),
             8 => (Strategy::Lazy, 20, 5, 16, 2),
-            9 => (Strategy::Lazy, 21, 5, 16, 2),
+            9 => (Strategy::Lazy, 23, 5, 16, 2),
             10 => (Strategy::Lazy, 22, 5, 32, 2),
             11 => (Strategy::Lazy, 22, 5, 64, 2),
             12 => (Strategy::Lazy, 23, 5, 64, 2),

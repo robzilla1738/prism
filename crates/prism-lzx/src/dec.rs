@@ -89,7 +89,7 @@ fn new_state() -> State {
             v
         },
         lit_tab: None,
-        tab: Box::new(SeqTab { cmd: [0; TN], of: [Fused::default(); TN], al: [0; TN] }),
+        tab: Box::new(SeqTab { cmd: [0; 4 * TN], nt: [0; 4 * TN], of: [Fused::default(); 3 * TN], al: [0; TN] }),
         has_cmd: false,
         prev_lens: Default::default(),
         c_ll: None,
@@ -415,9 +415,14 @@ const PAD: usize = 64;
 /// with the same mask.
 #[repr(C, align(64))]
 struct SeqTab {
-    /// ll class | ml class << 8 | code length << 16
-    cmd: [u32; TN],
-    of: [Fused; TN],
+    /// ll class | ml class << 8 | code length << 16; with context tables,
+    /// up to four of them, one after the other
+    cmd: [u32; 4 * TN],
+    /// with context tables: the cluster each command entry selects for the
+    /// next command
+    nt: [u8; 4 * TN],
+    /// one offset table, or three (by match length 3, 4, 5+)
+    of: [Fused; 3 * TN],
     /// symbol | code length << 8
     al: [u16; TN],
 }
@@ -445,6 +450,9 @@ struct SeqRun {
     b_lim: *const u8,
     c_lim: *const u8,
     reps: [u32; 3],
+    /// context tables: first command table's offset, offset table stride
+    tsel0: usize,
+    ofstride: usize,
 }
 
 /// What the rare escape paths need: the ll and ml escape tables, kept out
@@ -484,38 +492,47 @@ fn ml_escape(x: u64, x_: &Esc) -> (u64, usize) {
 /// choice and align table, each compiled on its own so it gets the
 /// registers to itself.
 #[inline(always)]
-unsafe fn run_dispatch<const BMI: bool>(r: &mut SeqRun, sub: bool, pf: bool, al: bool) -> Result<(), Error> {
+unsafe fn run_dispatch<const BMI: bool>(r: &mut SeqRun, sub: bool, pf: bool, al: bool, ctx: bool) -> Result<(), Error> {
     macro_rules! go {
-        ($s:literal, $p:literal, $a:literal) => {{
+        ($s:literal, $p:literal, $a:literal, $c:literal) => {{
             #[cfg(target_arch = "x86_64")]
             if BMI {
-                return seqs_bmi2::<$s, $p, $a>(r);
+                return seqs_bmi2::<$s, $p, $a, $c>(r);
             }
-            seqs_base::<$s, $p, $a>(r)
+            seqs_base::<$s, $p, $a, $c>(r)
+        }};
+    }
+    macro_rules! go_c {
+        ($s:literal, $p:literal, $a:literal) => {{
+            if ctx {
+                go!($s, $p, $a, true)
+            } else {
+                go!($s, $p, $a, false)
+            }
         }};
     }
     match (sub, pf, al) {
-        (false, false, false) => go!(false, false, false),
-        (false, false, true) => go!(false, false, true),
-        (false, true, false) => go!(false, true, false),
-        (false, true, true) => go!(false, true, true),
-        (true, false, false) => go!(true, false, false),
-        (true, false, true) => go!(true, false, true),
-        (true, true, false) => go!(true, true, false),
-        (true, true, true) => go!(true, true, true),
+        (false, false, false) => go_c!(false, false, false),
+        (false, false, true) => go_c!(false, false, true),
+        (false, true, false) => go_c!(false, true, false),
+        (false, true, true) => go_c!(false, true, true),
+        (true, false, false) => go_c!(true, false, false),
+        (true, false, true) => go_c!(true, false, true),
+        (true, true, false) => go_c!(true, true, false),
+        (true, true, true) => go_c!(true, true, true),
     }
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "bmi1,bmi2")]
 #[inline(never)]
-unsafe fn seqs_bmi2<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqRun) -> Result<(), Error> {
-    run_seqs::<SUB, PF, AL>(r)
+unsafe fn seqs_bmi2<const SUB: bool, const PF: bool, const AL: bool, const CTX: bool>(r: &mut SeqRun) -> Result<(), Error> {
+    run_seqs::<SUB, PF, AL, CTX>(r)
 }
 
 #[inline(never)]
-unsafe fn seqs_base<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqRun) -> Result<(), Error> {
-    run_seqs::<SUB, PF, AL>(r)
+unsafe fn seqs_base<const SUB: bool, const PF: bool, const AL: bool, const CTX: bool>(r: &mut SeqRun) -> Result<(), Error> {
+    run_seqs::<SUB, PF, AL, CTX>(r)
 }
 
 /// # Safety
@@ -529,9 +546,12 @@ unsafe fn seqs_base<const SUB: bool, const PF: bool, const AL: bool>(r: &mut Seq
 /// `ll + ml` to the output), so literal reads stay inside the buffer, and
 /// the caller rejects the block afterwards if `lp > n_lit`.
 #[inline(always)]
-unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqRun) -> Result<(), Error> {
+unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool, const CTX: bool>(r: &mut SeqRun) -> Result<(), Error> {
     let tab = r.tab;
     let cmdp = (*tab).cmd.as_ptr();
+    let ntp = (*tab).nt.as_ptr();
+    let mut tsel = r.tsel0;
+    let ofstride = r.ofstride;
     let ofp = (*tab).of.as_ptr();
     let alp = (*tab).al.as_ptr();
     let outp = r.outp;
@@ -567,8 +587,19 @@ unsafe fn run_seqs<const SUB: bool, const PF: bool, const AL: bool>(r: &mut SeqR
             // any stream
             let xa = peek!(pa, ab);
             let xc = peek!(pc, cb);
-            let e = *cmdp.add((xa & TM) as usize);
-            let eo = *ofp.add((xc & TM) as usize);
+            let ci = if CTX { tsel + (xa & TM) as usize } else { (xa & TM) as usize };
+            let e = *cmdp.add(ci);
+            if CTX {
+                tsel = (*ntp.add(ci) as usize) << TB;
+            }
+            // with context tables the offset table follows the match length
+            // class: base 3, 4, or anything else (5+ or an escape)
+            let eo = if CTX {
+                let k = (((e >> 8) & 0xff).wrapping_sub(3)).min(2) as usize;
+                *ofp.add(k * ofstride + (xc & TM) as usize)
+            } else {
+                *ofp.add((xc & TM) as usize)
+            };
             // entry: ll class base | ml class base << 8 (0xff: escape) |
             // code length << 16 | ll raw bits << 20 | ml raw bits << 23 |
             // all three summed << 26
@@ -834,17 +865,54 @@ unsafe fn decode_block_impl<const BMI: bool>(data: &[u8], start: usize, end: usi
         // tables: cmd, offset and align are expanded to a fixed 2^11 entries
         // in one arena, so the hot loop indexes them with a constant mask off
         // one base pointer; the rarely used ll/ml escape tables stay as is.
-        if let Some(c) = read_table(body, &mut pos, seq::CMD_ALPHA, &mut st.prev_lens[0])? {
-            huff::fill_table(&c.lens, c.max, &mut st.tab.cmd[..], |sym, len| {
-                let (lb, le) = seq::LL_CLASS.get(sym >> 4).copied().unwrap_or((0xff, 0));
-                let (mb, me) = seq::ML_CLASS.get(sym & 15).copied().unwrap_or((0xff, 0));
-                let len = len as u32;
-                lb | mb << 8 | len << 16 | le << 20 | me << 23 | (len + le + me) << 26
-            });
-            st.has_cmd = true;
-        }
-        if !st.has_cmd {
-            return Err(Error::Corrupt("repeated table missing"));
+        let cmd_entry = |sym: usize, len: u8| {
+            let (lb, le) = seq::LL_CLASS.get(sym >> 4).copied().unwrap_or((0xff, 0));
+            let (mb, me) = seq::ML_CLASS.get(sym & 15).copied().unwrap_or((0xff, 0));
+            let len = len as u32;
+            lb | mb << 8 | len << 16 | le << 20 | me << 23 | (len + le + me) << 26
+        };
+        let ctx = body.get(pos) == Some(&5);
+        let mut tsel0 = 0usize;
+        if ctx {
+            // context tables: k command tables picked by the previous
+            // command through a cluster map, sent as runs
+            pos += 1;
+            let k = *body.get(pos).ok_or(Error::Corrupt("ctx tables"))? as usize;
+            pos += 1;
+            if !(1..=4).contains(&k) {
+                return Err(Error::Corrupt("ctx tables"));
+            }
+            let mut map = [0u8; 256];
+            if k > 1 {
+                let mut i = 0usize;
+                while i < 256 {
+                    let b = *body.get(pos).ok_or(Error::Corrupt("ctx map"))?;
+                    pos += 1;
+                    let (v, n) = (b & 3, (b >> 2) as usize + 1);
+                    if v as usize >= k || i + n > 256 {
+                        return Err(Error::Corrupt("ctx map"));
+                    }
+                    map[i..i + n].fill(v);
+                    i += n;
+                }
+            }
+            for t in 0..k {
+                let c = read_table(body, &mut pos, seq::CMD_ALPHA, &mut None)?.ok_or(Error::Corrupt("ctx table repeat"))?;
+                huff::fill_table(&c.lens, c.max, &mut st.tab.cmd[t * TN..(t + 1) * TN], cmd_entry);
+                huff::fill_table(&c.lens, c.max, &mut st.tab.nt[t * TN..(t + 1) * TN], |sym, _| map[sym]);
+            }
+            tsel0 = (map[0] as usize) << TB;
+            // the plain table is overwritten and may not be repeated
+            st.has_cmd = false;
+            st.prev_lens[0] = None;
+        } else {
+            if let Some(c) = read_table(body, &mut pos, seq::CMD_ALPHA, &mut st.prev_lens[0])? {
+                huff::fill_table(&c.lens, c.max, &mut st.tab.cmd[..TN], cmd_entry);
+                st.has_cmd = true;
+            }
+            if !st.has_cmd {
+                return Err(Error::Corrupt("repeated table missing"));
+            }
         }
         if let Some(c) = read_table(body, &mut pos, seq::LL_ALPHA, &mut st.prev_lens[1])? {
             st.c_ll = Some(esc_table(&c, &st.ll_base, 0));
@@ -854,20 +922,44 @@ unsafe fn decode_block_impl<const BMI: bool>(data: &[u8], start: usize, end: usi
             st.c_ml = Some(esc_table(&c, &st.ml_base, MIN_MATCH));
         }
         let (fml, ml_bits) = st.c_ml.as_ref().ok_or(Error::Corrupt("repeated table missing"))?;
-        if let Some(c) = read_table(body, &mut pos, seq::OF_ALPHA, &mut st.prev_lens[3])? {
+        let far_share = |c: &Code, ob: &[(u32, u8)]| {
             // prefetch pipeline only pays when many matches reach far back:
             // weigh each far code by its share of the table
             let mut far = 0usize;
             for (s, &l) in c.lens.iter().enumerate() {
-                if l > 0 && s >= seq::OF_REPS as usize && st.of_base.get(s).is_some_and(|b| b.0 >= LONG_OFF) {
+                if l > 0 && s >= seq::OF_REPS as usize && ob.get(s).is_some_and(|b| b.0 >= LONG_OFF) {
                     far += 1 << (c.max - (l as u32).min(c.max));
                 }
             }
+            far * 256 >= (1usize << c.max) * long_share()
+        };
+        let mut ofstride = 0usize;
+        let mut pf_split = None;
+        if body.get(pos) == Some(&5) {
+            // three offset tables by match length class; only with context
+            // command tables
+            if !ctx {
+                return Err(Error::Corrupt("offset ctx tables"));
+            }
+            pos += 1;
+            let mut any_far = 0;
+            for t in 0..3 {
+                let c = read_table(body, &mut pos, seq::OF_ALPHA, &mut None)?.ok_or(Error::Corrupt("ctx table repeat"))?;
+                any_far += far_share(&c, &st.of_base) as usize;
+                let ob = &st.of_base;
+                huff::fill_table(&c.lens, c.max, &mut st.tab.of[t * TN..(t + 1) * TN], |sym, len| fused(sym, len, ob, 0, true, 28));
+            }
+            ofstride = TN;
+            pf_split = Some(any_far >= 2);
+            st.prev_lens[3] = None;
+            st.of_pf = None;
+        } else if let Some(c) = read_table(body, &mut pos, seq::OF_ALPHA, &mut st.prev_lens[3])? {
+            let f = far_share(&c, &st.of_base);
             let ob = &st.of_base;
-            huff::fill_table(&c.lens, c.max, &mut st.tab.of[..], |sym, len| fused(sym, len, ob, 0, true, 28));
-            st.of_pf = Some(far * 256 >= (1usize << c.max) * long_share());
+            huff::fill_table(&c.lens, c.max, &mut st.tab.of[..TN], |sym, len| fused(sym, len, ob, 0, true, 28));
+            st.of_pf = Some(f);
         }
-        let pf = st.of_pf.ok_or(Error::Corrupt("repeated table missing"))?;
+        let pf = match pf_split { Some(p) => p, None => st.of_pf.ok_or(Error::Corrupt("repeated table missing"))? };
         // an empty align table means offsets carry their low bits raw
         let tal_empty = body.get(pos) == Some(&2);
         if let Some(c) = read_table(body, &mut pos, 16, &mut st.prev_lens[4])? {
@@ -923,8 +1015,10 @@ unsafe fn decode_block_impl<const BMI: bool>(data: &[u8], start: usize, end: usi
             b_lim: sb.add(lb + 8),
             c_lim: sc.add(lc + 8),
             reps: st.reps,
+            tsel0,
+            ofstride,
         };
-        run_dispatch::<BMI>(&mut r, sub, pf, al)?;
+        run_dispatch::<BMI>(&mut r, sub, pf, al, ctx)?;
         // bits used: each stream stops n bits into the byte at p
         let used = |b: &Bits, start: *const u8| (b.p.offset_from(start) as u64) * 8 + b.n as u64;
         if r.lp > n_lit || used(&r.a, sa) > la as u64 * 8 || used(&r.b, sb) > lb as u64 * 8 || used(&r.c, sc) > lc as u64 * 8 {
