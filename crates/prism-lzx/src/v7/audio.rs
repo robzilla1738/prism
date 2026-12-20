@@ -1,18 +1,31 @@
 //! Lossless PCM audio codec for PZS v7 (WAV/RIFF, AIFF/FORM, Sun/NeXT .au).
-//! Preserves all headers, extra chunks, and trailers verbatim. Uses reversible Mid/Side lifting,
-//! wasted-LSB shifting, per-block fixed 0..4 polynomial prediction, and partitioned Golomb-Rice.
+//! Preserves all headers, extra chunks, and trailers verbatim.
+//! - Fast (`level <= 5`): zero-alloc 4-quarter lockstep `i32` fixed-predictor Rice coder (16/24-bit LE).
+//! - Ultra (`level >= 6`): 4-mode stereo (`L/R`, `M/S`, `L/S`, `R/S`), wasted-LSB shifting,
+//!   fixed 0..4 polynomial vs adaptive Levinson-Durbin quantized integer LPC (1..=12),
+//!   and partitioned Golomb-Rice (`po in {0, 2, 3, 4}`).
 #![forbid(unsafe_code)]
 
 const BLOCK_FRAMES: usize = 4096;
 const MAX_CHANNELS: usize = 8;
 const MAX_HEADER_OR_TRAILER: usize = 16 << 20;
 
+const VER_V1: u8 = 0x00;
+const VER_V2_LPC: u8 = 0x10;
+const VER_V2_FAST: u8 = 0x20;
+const VER_MASK: u8 = 0xF0;
+
 const SUB_RAW: u8 = 0;
 const SUB_CONST: u8 = 1;
 const SUB_FIXED: u8 = 2;
+const SUB_LPC: u8 = 3;
 
 const CH_INDEP: u8 = 0;
 const CH_MID_SIDE: u8 = 1;
+const CH_LEFT_SIDE: u8 = 2;
+const CH_RIGHT_SIDE: u8 = 3;
+
+const MAX_LPC_ORDER: usize = 12;
 
 const PCM_U8: u8 = 0;
 const PCM_I8: u8 = 1;
@@ -405,18 +418,50 @@ impl BitWriter {
     #[inline]
     fn write_rice(&mut self, z: u64, k: u32) {
         let q = z >> k;
-        if q < 16 {
+        let total = q + 1 + k as u64;
+        if q < 16 && total <= 32 {
+            let rem = if k == 0 { 0 } else { z & ((1u64 << k) - 1) };
+            let bits = (1u64 << k) | rem;
+            let t = total as u32;
+            self.bits += t;
+            self.buf |= bits << (64 - self.bits);
+            if self.bits >= 32 {
+                self.out
+                    .extend_from_slice(&((self.buf >> 32) as u32).to_be_bytes());
+                self.buf <<= 32;
+                self.bits -= 32;
+            }
+        } else if q < 16 {
             let rem = if k == 0 { 0 } else { z & ((1u64 << k) - 1) };
             self.write_bits(1u64, (q + 1) as u32);
             if k > 0 {
                 self.write_bits(rem, k);
             }
         } else {
-            // Escape: 16 zero bits + 6-bit bitlen (0..=63) + exact value bits (Wait: if val==0 impossible since q>=16).
             let blen = (64 - z.leading_zeros()).max(1);
             self.write_bits(0, 16);
             self.write_bits(blen as u64, 7);
             self.write_bits(z, blen);
+        }
+    }
+
+    #[inline]
+    fn write_rice_u32(&mut self, z: u32, k: u32) {
+        let q = z >> k;
+        let total = q + 1 + k;
+        if q < 16 && total <= 32 {
+            let rem = if k == 0 { 0 } else { z & ((1u32 << k) - 1) };
+            let bits = ((1u64 << k) | (rem as u64)) << (64 - (self.bits + total));
+            self.buf |= bits;
+            self.bits += total;
+            if self.bits >= 32 {
+                self.out
+                    .extend_from_slice(&((self.buf >> 32) as u32).to_be_bytes());
+                self.buf <<= 32;
+                self.bits -= 32;
+            }
+        } else {
+            self.write_rice(z as u64, k);
         }
     }
 
@@ -427,6 +472,22 @@ impl BitWriter {
             self.bits = self.bits.saturating_sub(8);
         }
         self.out
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.out.clear();
+        self.buf = 0;
+        self.bits = 0;
+    }
+
+    #[inline]
+    fn flush_to_vec(&mut self) {
+        while self.bits > 0 {
+            self.out.push((self.buf >> 56) as u8);
+            self.buf <<= 8;
+            self.bits = self.bits.saturating_sub(8);
+        }
     }
 }
 
@@ -532,9 +593,169 @@ impl<'a> BitReader<'a> {
             self.read_bits(blen)
         }
     }
+    #[inline]
+    fn read_rice_fast32(&mut self, k: u32) -> Result<u32, String> {
+        if self.bits < 32 {
+            self.refill();
+        }
+        let q = self.buf.leading_zeros();
+        if q < 16 {
+            let need = q + 1 + k;
+            if self.bits >= need as i32 && k <= 24 {
+                let shifted = self.buf << (q + 1);
+                let rem = if k == 0 { 0 } else { (shifted >> (64 - k)) as u32 };
+                self.buf = shifted << k;
+                self.bits -= need as i32;
+                return Ok((q << k) | rem);
+            }
+        }
+        u32::try_from(self.read_rice(k)?).map_err(|_| "fast rice overflow".to_string())
+    }
 }
 
-// ---------- fixed polynomial prediction & channel encoding ----------
+#[inline]
+fn zig32(v: i32) -> u32 {
+    ((v << 1) ^ (v >> 31)) as u32
+}
+
+#[inline]
+fn unzig32(z: u32) -> i32 {
+    ((z >> 1) as i32) ^ -((z & 1) as i32)
+}
+
+// ---------- Adaptive Levinson-Durbin LPC (Ultra level >= 6) ----------
+
+fn compute_lpc_quantized(data: &[i64], order_cap: usize) -> Option<(usize, i32, Vec<i64>)> {
+    let n = data.len();
+    let max_order = order_cap.min(MAX_LPC_ORDER).min(n / 4);
+    if max_order == 0 || n < 32 {
+        return None;
+    }
+    // Hann window + autocorrelation in f64 (integer predictor guarantees 100% bit-exactness).
+    let mut win = vec![0.0f64; n];
+    let scale = 2.0 * std::f64::consts::PI / (n.saturating_sub(1).max(1) as f64);
+    for (i, (&s, w)) in data.iter().zip(win.iter_mut()).enumerate() {
+        let h = 0.5 * (1.0 - (scale * i as f64).cos());
+        *w = (s as f64) * h;
+    }
+    let mut r = [0.0f64; MAX_LPC_ORDER + 1];
+    for lag in 0..=max_order {
+        let mut acc = 0.0f64;
+        let lim = n - lag;
+        for i in 0..lim {
+            acc += win[i] * win[i + lag];
+        }
+        r[lag] = acc;
+    }
+    if r[0] <= 1e-6 {
+        return None;
+    }
+
+    let mut a = [[0.0f64; MAX_LPC_ORDER + 1]; MAX_LPC_ORDER + 1];
+    let mut err = r[0];
+    let mut best_order = 0usize;
+    let mut best_score = f64::INFINITY;
+    let nf = n as f64;
+    for m in 1..=max_order {
+        let mut num = r[m];
+        for j in 1..m {
+            num -= a[m - 1][j] * r[m - j];
+        }
+        if err.abs() <= 1e-12 {
+            break;
+        }
+        let k = num / err;
+        if !k.is_finite() || k.abs() >= 0.9999 {
+            break;
+        }
+        a[m][m] = k;
+        for j in 1..m {
+            a[m][j] = a[m - 1][j] - k * a[m - 1][m - j];
+        }
+        err *= 1.0 - k * k;
+        if err <= 1e-12 {
+            err = 1e-12;
+        }
+        let score = 0.5 * nf * err.log2() + (m as f64) * 24.0;
+        if score < best_score {
+            best_score = score;
+            best_order = m;
+        }
+    }
+    if best_order == 0 {
+        return None;
+    }
+
+    let mut max_abs = 0.0f64;
+    for j in 1..=best_order {
+        let av = a[best_order][j].abs();
+        if av > max_abs {
+            max_abs = av;
+        }
+    }
+    if !max_abs.is_finite() || max_abs < 1e-9 {
+        return None;
+    }
+    // 12-bit signed quantized coefficients (range -2047..=2047) with shift in 0..=15.
+    let exp = max_abs.log2().floor() as i32;
+    let shift = (11 - exp).clamp(0, 15);
+    let qscale = (1u32 << shift) as f64;
+    let mut coeffs = Vec::with_capacity(best_order);
+    let mut err_acc = 0.0f64;
+    for j in 1..=best_order {
+        let v = a[best_order][j] * qscale + err_acc;
+        let q = v.round().clamp(-2047.0, 2047.0);
+        err_acc = v - q;
+        coeffs.push(q as i64);
+    }
+    Some((best_order, shift, coeffs))
+}
+
+fn best_partition(res: &[u64], max_k: u32, po_cands: &[usize]) -> (usize, u64, Vec<u32>) {
+    let mut best_po = 0usize;
+    let mut best_bits = u64::MAX;
+    let mut best_ks = Vec::new();
+    for &po in po_cands {
+        let parts = 1usize << po;
+        let base_sz = res.len() / parts;
+        let rem = res.len() % parts;
+        let mut total = (parts as u64) * 5;
+        let mut ks = Vec::with_capacity(parts);
+        let mut off = 0usize;
+        for p in 0..parts {
+            let len = base_sz + usize::from(p < rem);
+            let slice = &res[off..off + len];
+            let k = fast_rice_k(slice, max_k);
+            total += estimate_rice_bits(slice, k);
+            ks.push(k);
+            off += len;
+        }
+        if total < best_bits {
+            best_bits = total;
+            best_po = po;
+            best_ks = ks;
+        }
+    }
+    (best_po, best_bits, best_ks)
+}
+
+fn write_partitions(bw: &mut BitWriter, res: &[u64], po: usize, ks: &[u32]) {
+    bw.write_bits(po as u64, 3);
+    let parts = 1usize << po;
+    let base_sz = res.len() / parts;
+    let rem = res.len() % parts;
+    let mut off = 0usize;
+    for (p, &k) in ks.iter().enumerate() {
+        let len = base_sz + usize::from(p < rem);
+        bw.write_bits(k as u64, 5);
+        for &z in &res[off..off + len] {
+            bw.write_rice(z, k);
+        }
+        off += len;
+    }
+}
+
+// ---------- fixed polynomial / LPC prediction & channel encoding ----------
 
 fn estimate_rice_bits(res: &[u64], k: u32) -> u64 {
     let mut bits = 0u64;
@@ -566,7 +787,7 @@ fn fast_rice_k(res: &[u64], max_k: u32) -> u32 {
     }
 }
 
-fn encode_subframe(bw: &mut BitWriter, samples: &[i64], raw_bits: u32) {
+fn encode_subframe(bw: &mut BitWriter, samples: &[i64], raw_bits: u32, try_lpc: bool) {
     let n = samples.len();
     if n == 0 {
         return;
@@ -594,7 +815,7 @@ fn encode_subframe(bw: &mut BitWriter, samples: &[i64], raw_bits: u32) {
         samples
     };
 
-    // Single-pass order 0..=4 evaluation via finite differences (no 5x re-scans!).
+    // Single-pass order 0..=4 evaluation via finite differences.
     let max_order = 4.min(n.saturating_sub(1));
     let mut sums = [0u128; 5];
     let (mut p1, mut p2, mut p3, mut p4) = (0i64, 0i64, 0i64, 0i64);
@@ -663,40 +884,64 @@ fn encode_subframe(bw: &mut BitWriter, samples: &[i64], raw_bits: u32) {
     }
 
     let max_k = eff_bits.min(30);
-    // Test single partition (po=0) vs 8 partitions (po=3) when large enough — 2 fast checks.
-    let po_cands: &[usize] = if res.len() >= 512 { &[0, 3] } else { &[0] };
-    let mut best_po = 0usize;
-    let mut best_bits = u64::MAX;
-    let mut best_ks = Vec::new();
-    for &po in po_cands {
-        let parts = 1usize << po;
-        let base_sz = res.len() / parts;
-        let rem = res.len() % parts;
-        let mut total = (parts as u64) * 5;
-        let mut ks = Vec::with_capacity(parts);
-        let mut off = 0usize;
-        for p in 0..parts {
-            let len = base_sz + usize::from(p < rem);
-            let slice = &res[off..off + len];
-            let k = fast_rice_k(slice, max_k);
-            total += estimate_rice_bits(slice, k);
-            ks.push(k);
-            off += len;
-        }
-        if total < best_bits {
-            best_bits = total;
-            best_po = po;
-            best_ks = ks;
+    let po_cands: &[usize] = if try_lpc && res.len() >= 1024 {
+        &[0, 2, 3, 4]
+    } else if res.len() >= 512 {
+        &[0, 3]
+    } else {
+        &[0]
+    };
+    let (best_po, best_bits, best_ks) = best_partition(&res, max_k, po_cands);
+    let fixed_overhead = 2 + 5 + 3 + (best_order as u64) * (eff_bits as u64) + 3 + best_bits;
+
+    let mut lpc_best: Option<(usize, i32, Vec<i64>, Vec<u64>, usize, Vec<u32>, u64)> = None;
+    if try_lpc {
+        if let Some((lpc_order, shift, coeffs)) = compute_lpc_quantized(data, MAX_LPC_ORDER) {
+            let mut lres = Vec::with_capacity(n - lpc_order);
+            for i in lpc_order..n {
+                let mut pred = 0i64;
+                for (j, &c) in coeffs.iter().enumerate() {
+                    pred = pred.wrapping_add(c.wrapping_mul(data[i - 1 - j]));
+                }
+                lres.push(zig64(data[i].wrapping_sub(pred >> shift)));
+            }
+            let lpo_cands: &[usize] = if lres.len() >= 1024 {
+                &[0, 2, 3, 4]
+            } else {
+                &[0]
+            };
+            let (lpo, lbits, lks) = best_partition(&lres, max_k, lpo_cands);
+            // Header: 2(kind) + 5(wasted) + 4(order-1) + 4(shift) + order*12(coeffs) + order*eff_bits + 3(po).
+            let lpc_total =
+                2 + 5 + 4 + 4 + (lpc_order as u64) * 12 + (lpc_order as u64) * (eff_bits as u64) + 3 + lbits;
+            if lpc_total < fixed_overhead {
+                lpc_best = Some((lpc_order, shift, coeffs, lres, lpo, lks, lpc_total));
+            }
         }
     }
 
-    let fixed_overhead = 2 + 5 + 3 + (best_order as u64) * (eff_bits as u64) + 3 + best_bits;
     let raw_total = 2 + (n as u64) * (raw_bits as u64);
-    if fixed_overhead >= raw_total {
+    let best_enc = lpc_best.as_ref().map_or(fixed_overhead, |x| x.6);
+    if best_enc >= raw_total {
         bw.write_bits(SUB_RAW as u64, 2);
         for &s in samples {
             bw.write_signed_fixed(s, raw_bits);
         }
+        return;
+    }
+
+    if let Some((lpc_order, shift, coeffs, lres, lpo, lks, _)) = lpc_best {
+        bw.write_bits(SUB_LPC as u64, 2);
+        bw.write_bits(wasted as u64, 5);
+        bw.write_bits((lpc_order - 1) as u64, 4);
+        bw.write_bits(shift as u64, 4);
+        for &c in &coeffs {
+            bw.write_signed_fixed(c, 12);
+        }
+        for &s in &data[..lpc_order] {
+            bw.write_signed_fixed(s, eff_bits);
+        }
+        write_partitions(bw, &lres, lpo, &lks);
         return;
     }
 
@@ -706,22 +951,15 @@ fn encode_subframe(bw: &mut BitWriter, samples: &[i64], raw_bits: u32) {
     for &s in &data[..best_order] {
         bw.write_signed_fixed(s, eff_bits);
     }
-    bw.write_bits(best_po as u64, 3);
-    let parts = 1usize << best_po;
-    let base_sz = res.len() / parts;
-    let rem = res.len() % parts;
-    let mut off = 0usize;
-    for (p, &k) in best_ks.iter().enumerate() {
-        let len = base_sz + usize::from(p < rem);
-        bw.write_bits(k as u64, 5);
-        for &z in &res[off..off + len] {
-            bw.write_rice(z, k);
-        }
-        off += len;
-    }
+    write_partitions(bw, &res, best_po, &best_ks);
 }
 
-fn decode_subframe(br: &mut BitReader<'_>, n: usize, raw_bits: u32) -> Result<Vec<i64>, String> {
+fn decode_subframe(
+    br: &mut BitReader<'_>,
+    n: usize,
+    raw_bits: u32,
+    allow_lpc: bool,
+) -> Result<Vec<i64>, String> {
     let kind = br.read_bits(2)? as u8;
     match kind {
         SUB_RAW => {
@@ -780,7 +1018,10 @@ fn decode_subframe(br: &mut BitReader<'_>, n: usize, raw_bits: u32) -> Result<Ve
                         let mut p2 = out[out.len() - 2];
                         let mut p1 = out[out.len() - 1];
                         for _ in 0..len {
-                            let v = p1.wrapping_mul(2).wrapping_sub(p2).wrapping_add(unzig64(br.read_rice(k)?));
+                            let v = p1
+                                .wrapping_mul(2)
+                                .wrapping_sub(p2)
+                                .wrapping_add(unzig64(br.read_rice(k)?));
                             out.push(v);
                             p2 = p1;
                             p1 = v;
@@ -830,8 +1071,718 @@ fn decode_subframe(br: &mut BitReader<'_>, n: usize, raw_bits: u32) -> Result<Ve
             }
             Ok(out)
         }
+        SUB_LPC => {
+            if !allow_lpc {
+                return Err("SUB_LPC in v1 stream".to_string());
+            }
+            let wasted = br.read_bits(5)? as u32;
+            if wasted >= raw_bits {
+                return Err("invalid wasted bits".to_string());
+            }
+            let eff_bits = raw_bits - wasted;
+            let order = (br.read_bits(4)? as usize) + 1;
+            if order > MAX_LPC_ORDER || order > n {
+                return Err("invalid LPC order".to_string());
+            }
+            let shift = br.read_bits(4)? as u32;
+            if shift > 15 {
+                return Err("invalid LPC shift".to_string());
+            }
+            let mut coeffs = [0i64; MAX_LPC_ORDER];
+            for c in &mut coeffs[..order] {
+                *c = br.read_signed_fixed(12)?;
+            }
+            let mut out = Vec::with_capacity(n);
+            for _ in 0..order {
+                out.push(br.read_signed_fixed(eff_bits)?);
+            }
+            let po = br.read_bits(3)? as u32;
+            if po > 4 {
+                return Err("invalid partition order".to_string());
+            }
+            let res_len = n - order;
+            let parts = 1usize << po;
+            let base_sz = res_len / parts;
+            let rem = res_len % parts;
+            for p in 0..parts {
+                let len = base_sz + usize::from(p < rem);
+                let k = br.read_bits(5)? as u32;
+                if k > eff_bits {
+                    return Err("invalid Rice parameter".to_string());
+                }
+                for _ in 0..len {
+                    let cur = out.len();
+                    let mut pred = 0i64;
+                    for (j, &c) in coeffs[..order].iter().enumerate() {
+                        pred = pred.wrapping_add(c.wrapping_mul(out[cur - 1 - j]));
+                    }
+                    out.push((pred >> shift).wrapping_add(unzig64(br.read_rice(k)?)));
+                }
+            }
+            if wasted > 0 {
+                for v in &mut out {
+                    *v = v.wrapping_shl(wasted);
+                }
+            }
+            Ok(out)
+        }
         _ => Err("bad audio subframe tag".to_string()),
     }
+}
+
+// ---------- fast 4-quarter lockstep i32 path (L3, 16-bit & 24-bit LE mono/stereo) ----------
+
+#[inline]
+fn pick_stereo_mode_i32(l: &[i32], r: &[i32], m: &mut [i32], s: &mut [i32]) -> u8 {
+    let n = l.len();
+    let (mut c_lr, mut c_ms, mut c_ls, mut c_rs) = (0u64, 0u64, 0u64, 0u64);
+    let (mut pl, mut pr, mut pm, mut ps) = (l[0], r[0], (l[0] + r[0]) >> 1, l[0] - r[0]);
+    m[0] = pm;
+    s[0] = ps;
+    for i in 1..n {
+        let lv = l[i];
+        let rv = r[i];
+        let mv = (lv + rv) >> 1;
+        let sv = lv - rv;
+        m[i] = mv;
+        s[i] = sv;
+        let dl = lv.wrapping_sub(pl).unsigned_abs() as u64;
+        let dr = rv.wrapping_sub(pr).unsigned_abs() as u64;
+        let dm = mv.wrapping_sub(pm).unsigned_abs() as u64;
+        let ds = sv.wrapping_sub(ps).unsigned_abs() as u64;
+        c_lr += dl + dr;
+        c_ms += dm + ds;
+        c_ls += dl + ds;
+        c_rs += dr + ds;
+        pl = lv;
+        pr = rv;
+        pm = mv;
+        ps = sv;
+    }
+    let mut best = (c_lr, CH_INDEP);
+    if c_ms < best.0 {
+        best = (c_ms, CH_MID_SIDE);
+    }
+    if c_ls < best.0 {
+        best = (c_ls, CH_LEFT_SIDE);
+    }
+    if c_rs < best.0 {
+        best = (c_rs, CH_RIGHT_SIDE);
+    }
+    best.1
+}
+
+#[inline]
+fn fast_k_from_sum(sum: u64, count: usize, max_k: u32) -> u32 {
+    if count == 0 {
+        return 0;
+    }
+    let mean = sum / (count as u64);
+    if mean == 0 {
+        0
+    } else {
+        (63 - mean.leading_zeros()).min(max_k)
+    }
+}
+
+fn encode_fast_chan(
+    out: &mut Vec<u8>,
+    data: &[i32],
+    raw_slot_bytes: usize,
+    max_k: u32,
+    res_buf: &mut [u32; 1025],
+    lane_buf: &mut Vec<u8>,
+    bw: &mut BitWriter,
+) {
+    let n = data.len();
+    let (mut s1, mut s2, mut s3) = (0u64, 0u64, 0u64);
+    let (mut p1, mut p2, mut p3) = (0i32, 0i32, 0i32);
+    for (i, &x) in data.iter().enumerate() {
+        let d1 = x.wrapping_sub(p1);
+        p1 = x;
+        if i >= 1 {
+            s1 += zig32(d1) as u64;
+        }
+        let d2 = d1.wrapping_sub(p2);
+        p2 = d1;
+        if i >= 2 {
+            s2 += zig32(d2) as u64;
+        }
+        let d3 = d2.wrapping_sub(p3);
+        p3 = d2;
+        if i >= 3 {
+            s3 += zig32(d3) as u64;
+        }
+    }
+    let order = if s3 <= s2 && s3 <= s1 {
+        3usize
+    } else if s2 <= s1 {
+        2usize
+    } else {
+        1usize
+    };
+
+    let q_len = n / 4;
+    let start_mark = out.len();
+    out.push(order as u8);
+    lane_buf.clear();
+    let mut ks = [0u8; 4];
+    let mut lens = [0usize; 4];
+    for q in 0..4usize {
+        let q0 = q * q_len;
+        let q1 = if q == 3 { n } else { q0 + q_len };
+        let qd = &data[q0..q1];
+        for &sd in &qd[..order] {
+            out.extend_from_slice(&sd.to_le_bytes());
+        }
+        let mut sum = 0u64;
+        let rlen = qd.len() - order;
+        let res_q = &mut res_buf[..rlen];
+        match order {
+            1 => {
+                let mut prev = qd[0];
+                for (dst, &cur) in res_q.iter_mut().zip(&qd[1..]) {
+                    let z = zig32(cur.wrapping_sub(prev));
+                    prev = cur;
+                    sum += z as u64;
+                    *dst = z;
+                }
+            }
+            2 => {
+                let (mut a, mut b) = (qd[0], qd[1]);
+                for (dst, &cur) in res_q.iter_mut().zip(&qd[2..]) {
+                    let p = b.wrapping_mul(2).wrapping_sub(a);
+                    let z = zig32(cur.wrapping_sub(p));
+                    a = b;
+                    b = cur;
+                    sum += z as u64;
+                    *dst = z;
+                }
+            }
+            _ => {
+                let (mut a, mut b, mut c) = (qd[0], qd[1], qd[2]);
+                for (dst, &cur) in res_q.iter_mut().zip(&qd[3..]) {
+                    let p = c
+                        .wrapping_mul(3)
+                        .wrapping_sub(b.wrapping_mul(3))
+                        .wrapping_add(a);
+                    let z = zig32(cur.wrapping_sub(p));
+                    a = b;
+                    b = c;
+                    c = cur;
+                    sum += z as u64;
+                    *dst = z;
+                }
+            }
+        }
+        let k = fast_k_from_sum(sum, rlen, max_k);
+        ks[q] = k as u8;
+        bw.clear();
+        for &z in res_q.iter() {
+            bw.write_rice_u32(z, k);
+        }
+        bw.flush_to_vec();
+        lens[q] = bw.out.len();
+        lane_buf.extend_from_slice(&bw.out);
+    }
+    out.extend_from_slice(&ks);
+    for l in lens {
+        write_varint(out, l as u64);
+    }
+    out.extend_from_slice(lane_buf);
+
+    let encoded_len = out.len() - start_mark;
+    if encoded_len >= 1 + n * raw_slot_bytes {
+        out.truncate(start_mark);
+        out.push(0xFF);
+        for &s in data {
+            let b = s.to_le_bytes();
+            out.extend_from_slice(&b[..raw_slot_bytes]);
+        }
+    }
+}
+
+fn decode_fast_chan(
+    src: &[u8],
+    pos: &mut usize,
+    dst: &mut [i32],
+    raw_slot_bytes: usize,
+    max_k: u32,
+) -> Result<(), String> {
+    let n = dst.len();
+    let order = *src.get(*pos).ok_or_else(|| "fast audio order trunc".to_string())? as usize;
+    *pos += 1;
+    if order == 0xFF {
+        let raw = take_slice(src, pos, n * raw_slot_bytes)?;
+        for (d, c) in dst.iter_mut().zip(raw.chunks_exact(raw_slot_bytes)) {
+            *d = match raw_slot_bytes {
+                2 => i16::from_le_bytes([c[0], c[1]]) as i32,
+                3 => {
+                    let u = (c[0] as u32) | ((c[1] as u32) << 8) | ((c[2] as u32) << 16);
+                    ((u << 8) as i32) >> 8
+                }
+                _ => i32::from_le_bytes([c[0], c[1], c[2], c[3]]),
+            };
+        }
+        return Ok(());
+    }
+    if !(1..=3).contains(&order) || n < 64 {
+        return Err("invalid fast audio order".to_string());
+    }
+    let q_len = n / 4;
+    let seed_bytes = take_slice(src, pos, 4 * order * 4)?;
+    let ks = take_slice(src, pos, 4)?;
+    for &kb in ks {
+        if (kb as u32) > max_k {
+            return Err("invalid fast audio k".to_string());
+        }
+    }
+    let l0 = read_len(src, pos)?;
+    let l1 = read_len(src, pos)?;
+    let l2 = read_len(src, pos)?;
+    let l3 = read_len(src, pos)?;
+    let s0 = take_slice(src, pos, l0)?;
+    let s1 = take_slice(src, pos, l1)?;
+    let s2 = take_slice(src, pos, l2)?;
+    let s3 = take_slice(src, pos, l3)?;
+
+    let mut br0 = BitReader::new(s0);
+    let mut br1 = BitReader::new(s1);
+    let mut br2 = BitReader::new(s2);
+    let mut br3 = BitReader::new(s3);
+    let (k0, k1, k2, k3) = (ks[0] as u32, ks[1] as u32, ks[2] as u32, ks[3] as u32);
+    let (m0, m1, m2, m3) = (
+        (1u64 << k0) - 1,
+        (1u64 << k1) - 1,
+        (1u64 << k2) - 1,
+        (1u64 << k3) - 1,
+    );
+    let (d0, rest) = dst.split_at_mut(q_len);
+    let (d1, rest) = rest.split_at_mut(q_len);
+    let (d2, d3) = rest.split_at_mut(q_len);
+    let read_seed = |q: usize, j: usize| -> i32 {
+        let o = (q * order + j) * 4;
+        i32::from_le_bytes([
+            seed_bytes[o],
+            seed_bytes[o + 1],
+            seed_bytes[o + 2],
+            seed_bytes[o + 3],
+        ])
+    };
+    for j in 0..order {
+        d0[j] = read_seed(0, j);
+        d1[j] = read_seed(1, j);
+        d2[j] = read_seed(2, j);
+        d3[j] = read_seed(3, j);
+    }
+
+    let (mut bp0, mut bp1, mut bp2, mut bp3) = (0usize, 0usize, 0usize, 0usize);
+    let can_fast = (k0 | k1 | k2 | k3) <= 24
+        && s0.len() >= 8
+        && s1.len() >= 8
+        && s2.len() >= 8
+        && s3.len() >= 8;
+    let can_fast2 = (k0 | k1 | k2 | k3) <= 8
+        && s0.len() >= 8
+        && s1.len() >= 8
+        && s2.len() >= 8
+        && s3.len() >= 8;
+    let lim0 = s0.len().saturating_sub(8);
+    let lim1 = s1.len().saturating_sub(8);
+    let lim2 = s2.len().saturating_sub(8);
+    let lim3 = s3.len().saturating_sub(8);
+
+    // Branchless sliding-window u64 Rice reader (1-sym or 2-sym per load when k<=8: 2*(15+1+8)=48 <= 57).
+    macro_rules! fast_pull4 {
+        ($r0:ident, $r1:ident, $r2:ident, $r3:ident, $brk:block) => {
+            let p0 = bp0 >> 3;
+            let p1 = bp1 >> 3;
+            let p2 = bp2 >> 3;
+            let p3 = bp3 >> 3;
+            if p0 > lim0 || p1 > lim1 || p2 > lim2 || p3 > lim3 {
+                $brk
+            }
+            let b0 = u64::from_be_bytes(s0[p0..p0 + 8].try_into().unwrap()) << (bp0 & 7);
+            let b1 = u64::from_be_bytes(s1[p1..p1 + 8].try_into().unwrap()) << (bp1 & 7);
+            let b2 = u64::from_be_bytes(s2[p2..p2 + 8].try_into().unwrap()) << (bp2 & 7);
+            let b3 = u64::from_be_bytes(s3[p3..p3 + 8].try_into().unwrap()) << (bp3 & 7);
+            let q0 = b0.leading_zeros();
+            let q1 = b1.leading_zeros();
+            let q2 = b2.leading_zeros();
+            let q3 = b3.leading_zeros();
+            if (q0 | q1 | q2 | q3) >= 16 {
+                $brk
+            }
+            let $r0 = (q0 << k0) | (((b0 << (q0 + 1)).rotate_left(k0) & m0) as u32);
+            let $r1 = (q1 << k1) | (((b1 << (q1 + 1)).rotate_left(k1) & m1) as u32);
+            let $r2 = (q2 << k2) | (((b2 << (q2 + 1)).rotate_left(k2) & m2) as u32);
+            let $r3 = (q3 << k3) | (((b3 << (q3 + 1)).rotate_left(k3) & m3) as u32);
+            bp0 += (q0 + 1 + k0) as usize;
+            bp1 += (q1 + 1 + k1) as usize;
+            bp2 += (q2 + 1 + k2) as usize;
+            bp3 += (q3 + 1 + k3) as usize;
+        };
+    }
+    macro_rules! fast_pull4_2 {
+        ($a0:ident, $a1:ident, $a2:ident, $a3:ident, $b0:ident, $b1:ident, $b2:ident, $b3:ident, $brk:block) => {
+            let p0 = bp0 >> 3;
+            let p1 = bp1 >> 3;
+            let p2 = bp2 >> 3;
+            let p3 = bp3 >> 3;
+            if p0 > lim0 || p1 > lim1 || p2 > lim2 || p3 > lim3 {
+                $brk
+            }
+            let w0 = u64::from_be_bytes(s0[p0..p0 + 8].try_into().unwrap()) << (bp0 & 7);
+            let w1 = u64::from_be_bytes(s1[p1..p1 + 8].try_into().unwrap()) << (bp1 & 7);
+            let w2 = u64::from_be_bytes(s2[p2..p2 + 8].try_into().unwrap()) << (bp2 & 7);
+            let w3 = u64::from_be_bytes(s3[p3..p3 + 8].try_into().unwrap()) << (bp3 & 7);
+            let q0a = w0.leading_zeros();
+            let q1a = w1.leading_zeros();
+            let q2a = w2.leading_zeros();
+            let q3a = w3.leading_zeros();
+            if (q0a | q1a | q2a | q3a) >= 16 {
+                $brk
+            }
+            let t0 = (w0 << (q0a + 1)).rotate_left(k0);
+            let t1 = (w1 << (q1a + 1)).rotate_left(k1);
+            let t2 = (w2 << (q2a + 1)).rotate_left(k2);
+            let t3 = (w3 << (q3a + 1)).rotate_left(k3);
+            let $a0 = (q0a << k0) | ((t0 & m0) as u32);
+            let $a1 = (q1a << k1) | ((t1 & m1) as u32);
+            let $a2 = (q2a << k2) | ((t2 & m2) as u32);
+            let $a3 = (q3a << k3) | ((t3 & m3) as u32);
+            let n0 = t0 & !m0;
+            let n1 = t1 & !m1;
+            let n2 = t2 & !m2;
+            let n3 = t3 & !m3;
+            let q0b = n0.leading_zeros();
+            let q1b = n1.leading_zeros();
+            let q2b = n2.leading_zeros();
+            let q3b = n3.leading_zeros();
+            if (q0b | q1b | q2b | q3b) >= 16 {
+                $brk
+            }
+            let $b0 = (q0b << k0) | (((n0 << (q0b + 1)).rotate_left(k0) & m0) as u32);
+            let $b1 = (q1b << k1) | (((n1 << (q1b + 1)).rotate_left(k1) & m1) as u32);
+            let $b2 = (q2b << k2) | (((n2 << (q2b + 1)).rotate_left(k2) & m2) as u32);
+            let $b3 = (q3b << k3) | (((n3 << (q3b + 1)).rotate_left(k3) & m3) as u32);
+            bp0 += (q0a + q0b + 2 + 2 * k0) as usize;
+            bp1 += (q1a + q1b + 2 + 2 * k1) as usize;
+            bp2 += (q2a + q2b + 2 + 2 * k2) as usize;
+            bp3 += (q3a + q3b + 2 + 2 * k3) as usize;
+        };
+    }
+
+    let sync_br = |br: &mut BitReader<'_>, bp: usize| {
+        br.pos = bp >> 3;
+        br.buf = 0;
+        br.bits = 0;
+        let skip = (bp & 7) as u32;
+        if skip > 0 {
+            br.refill();
+            br.buf <<= skip;
+            br.bits -= skip as i32;
+        }
+    };
+
+    match order {
+        1 => {
+            let (mut a0, mut a1, mut a2, mut a3) = (d0[0], d1[0], d2[0], d3[0]);
+            let mut i = 1usize;
+            if can_fast2 {
+                while i + 1 < q_len {
+                    fast_pull4_2!(ra0, ra1, ra2, ra3, rb0, rb1, rb2, rb3, { break; });
+                    a0 = a0.wrapping_add(unzig32(ra0));
+                    a1 = a1.wrapping_add(unzig32(ra1));
+                    a2 = a2.wrapping_add(unzig32(ra2));
+                    a3 = a3.wrapping_add(unzig32(ra3));
+                    d0[i] = a0; d1[i] = a1; d2[i] = a2; d3[i] = a3;
+                    a0 = a0.wrapping_add(unzig32(rb0));
+                    a1 = a1.wrapping_add(unzig32(rb1));
+                    a2 = a2.wrapping_add(unzig32(rb2));
+                    a3 = a3.wrapping_add(unzig32(rb3));
+                    d0[i + 1] = a0; d1[i + 1] = a1; d2[i + 1] = a2; d3[i + 1] = a3;
+                    i += 2;
+                }
+            }
+            if can_fast {
+                while i < q_len {
+                    fast_pull4!(r0, r1, r2, r3, { break; });
+                    a0 = a0.wrapping_add(unzig32(r0));
+                    a1 = a1.wrapping_add(unzig32(r1));
+                    a2 = a2.wrapping_add(unzig32(r2));
+                    a3 = a3.wrapping_add(unzig32(r3));
+                    d0[i] = a0;
+                    d1[i] = a1;
+                    d2[i] = a2;
+                    d3[i] = a3;
+                    i += 1;
+                }
+                sync_br(&mut br0, bp0);
+                sync_br(&mut br1, bp1);
+                sync_br(&mut br2, bp2);
+                sync_br(&mut br3, bp3);
+            }
+            for j in i..q_len {
+                a0 = a0.wrapping_add(unzig32(br0.read_rice_fast32(k0)?));
+                a1 = a1.wrapping_add(unzig32(br1.read_rice_fast32(k1)?));
+                a2 = a2.wrapping_add(unzig32(br2.read_rice_fast32(k2)?));
+                a3 = a3.wrapping_add(unzig32(br3.read_rice_fast32(k3)?));
+                d0[j] = a0;
+                d1[j] = a1;
+                d2[j] = a2;
+                d3[j] = a3;
+            }
+            for slot in &mut d3[q_len..] {
+                a3 = a3.wrapping_add(unzig32(br3.read_rice_fast32(k3)?));
+                *slot = a3;
+            }
+        }
+        2 => {
+            let (mut q2_0, mut q1_0) = (d0[0], d0[1]);
+            let (mut q2_1, mut q1_1) = (d1[0], d1[1]);
+            let (mut q2_2, mut q1_2) = (d2[0], d2[1]);
+            let (mut q2_3, mut q1_3) = (d3[0], d3[1]);
+            let mut i = 2usize;
+            if can_fast2 {
+                while i + 1 < q_len {
+                    fast_pull4_2!(ra0, ra1, ra2, ra3, rb0, rb1, rb2, rb3, { break; });
+                    let v0 = q1_0.wrapping_mul(2).wrapping_sub(q2_0).wrapping_add(unzig32(ra0));
+                    let v1 = q1_1.wrapping_mul(2).wrapping_sub(q2_1).wrapping_add(unzig32(ra1));
+                    let v2 = q1_2.wrapping_mul(2).wrapping_sub(q2_2).wrapping_add(unzig32(ra2));
+                    let v3 = q1_3.wrapping_mul(2).wrapping_sub(q2_3).wrapping_add(unzig32(ra3));
+                    d0[i] = v0; d1[i] = v1; d2[i] = v2; d3[i] = v3;
+                    let w0 = v0.wrapping_mul(2).wrapping_sub(q1_0).wrapping_add(unzig32(rb0));
+                    let w1 = v1.wrapping_mul(2).wrapping_sub(q1_1).wrapping_add(unzig32(rb1));
+                    let w2 = v2.wrapping_mul(2).wrapping_sub(q1_2).wrapping_add(unzig32(rb2));
+                    let w3 = v3.wrapping_mul(2).wrapping_sub(q1_3).wrapping_add(unzig32(rb3));
+                    d0[i + 1] = w0; d1[i + 1] = w1; d2[i + 1] = w2; d3[i + 1] = w3;
+                    q2_0 = v0; q1_0 = w0;
+                    q2_1 = v1; q1_1 = w1;
+                    q2_2 = v2; q1_2 = w2;
+                    q2_3 = v3; q1_3 = w3;
+                    i += 2;
+                }
+            }
+            if can_fast {
+                while i < q_len {
+                    fast_pull4!(r0, r1, r2, r3, { break; });
+                    let v0 = q1_0.wrapping_mul(2).wrapping_sub(q2_0).wrapping_add(unzig32(r0));
+                    let v1 = q1_1.wrapping_mul(2).wrapping_sub(q2_1).wrapping_add(unzig32(r1));
+                    let v2 = q1_2.wrapping_mul(2).wrapping_sub(q2_2).wrapping_add(unzig32(r2));
+                    let v3 = q1_3.wrapping_mul(2).wrapping_sub(q2_3).wrapping_add(unzig32(r3));
+                    d0[i] = v0; d1[i] = v1; d2[i] = v2; d3[i] = v3;
+                    q2_0 = q1_0; q1_0 = v0;
+                    q2_1 = q1_1; q1_1 = v1;
+                    q2_2 = q1_2; q1_2 = v2;
+                    q2_3 = q1_3; q1_3 = v3;
+                    i += 1;
+                }
+                sync_br(&mut br0, bp0);
+                sync_br(&mut br1, bp1);
+                sync_br(&mut br2, bp2);
+                sync_br(&mut br3, bp3);
+            }
+            for j in i..q_len {
+                let v0 = q1_0.wrapping_mul(2).wrapping_sub(q2_0).wrapping_add(unzig32(br0.read_rice_fast32(k0)?));
+                let v1 = q1_1.wrapping_mul(2).wrapping_sub(q2_1).wrapping_add(unzig32(br1.read_rice_fast32(k1)?));
+                let v2 = q1_2.wrapping_mul(2).wrapping_sub(q2_2).wrapping_add(unzig32(br2.read_rice_fast32(k2)?));
+                let v3 = q1_3.wrapping_mul(2).wrapping_sub(q2_3).wrapping_add(unzig32(br3.read_rice_fast32(k3)?));
+                d0[j] = v0; d1[j] = v1; d2[j] = v2; d3[j] = v3;
+                q2_0 = q1_0; q1_0 = v0;
+                q2_1 = q1_1; q1_1 = v1;
+                q2_2 = q1_2; q1_2 = v2;
+                q2_3 = q1_3; q1_3 = v3;
+            }
+            for slot in &mut d3[q_len..] {
+                let v3 = q1_3.wrapping_mul(2).wrapping_sub(q2_3).wrapping_add(unzig32(br3.read_rice_fast32(k3)?));
+                *slot = v3;
+                q2_3 = q1_3;
+                q1_3 = v3;
+            }
+        }
+        _ => {
+            let (mut q3_0, mut q2_0, mut q1_0) = (d0[0], d0[1], d0[2]);
+            let (mut q3_1, mut q2_1, mut q1_1) = (d1[0], d1[1], d1[2]);
+            let (mut q3_2, mut q2_2, mut q1_2) = (d2[0], d2[1], d2[2]);
+            let (mut q3_3, mut q2_3, mut q1_3) = (d3[0], d3[1], d3[2]);
+            let mut i = 3usize;
+            if can_fast2 {
+                while i + 1 < q_len {
+                    fast_pull4_2!(ra0, ra1, ra2, ra3, rb0, rb1, rb2, rb3, { break; });
+                    let v0 = q1_0.wrapping_sub(q2_0).wrapping_mul(3).wrapping_add(q3_0).wrapping_add(unzig32(ra0));
+                    let v1 = q1_1.wrapping_sub(q2_1).wrapping_mul(3).wrapping_add(q3_1).wrapping_add(unzig32(ra1));
+                    let v2 = q1_2.wrapping_sub(q2_2).wrapping_mul(3).wrapping_add(q3_2).wrapping_add(unzig32(ra2));
+                    let v3 = q1_3.wrapping_sub(q2_3).wrapping_mul(3).wrapping_add(q3_3).wrapping_add(unzig32(ra3));
+                    d0[i] = v0; d1[i] = v1; d2[i] = v2; d3[i] = v3;
+                    let w0 = v0.wrapping_sub(q1_0).wrapping_mul(3).wrapping_add(q2_0).wrapping_add(unzig32(rb0));
+                    let w1 = v1.wrapping_sub(q1_1).wrapping_mul(3).wrapping_add(q2_1).wrapping_add(unzig32(rb1));
+                    let w2 = v2.wrapping_sub(q1_2).wrapping_mul(3).wrapping_add(q2_2).wrapping_add(unzig32(rb2));
+                    let w3 = v3.wrapping_sub(q1_3).wrapping_mul(3).wrapping_add(q2_3).wrapping_add(unzig32(rb3));
+                    d0[i + 1] = w0; d1[i + 1] = w1; d2[i + 1] = w2; d3[i + 1] = w3;
+                    q3_0 = q1_0; q2_0 = v0; q1_0 = w0;
+                    q3_1 = q1_1; q2_1 = v1; q1_1 = w1;
+                    q3_2 = q1_2; q2_2 = v2; q1_2 = w2;
+                    q3_3 = q1_3; q2_3 = v3; q1_3 = w3;
+                    i += 2;
+                }
+            }
+            if can_fast {
+                while i < q_len {
+                    fast_pull4!(r0, r1, r2, r3, { break; });
+                    let v0 = q1_0.wrapping_sub(q2_0).wrapping_mul(3).wrapping_add(q3_0).wrapping_add(unzig32(r0));
+                    let v1 = q1_1.wrapping_sub(q2_1).wrapping_mul(3).wrapping_add(q3_1).wrapping_add(unzig32(r1));
+                    let v2 = q1_2.wrapping_sub(q2_2).wrapping_mul(3).wrapping_add(q3_2).wrapping_add(unzig32(r2));
+                    let v3 = q1_3.wrapping_sub(q2_3).wrapping_mul(3).wrapping_add(q3_3).wrapping_add(unzig32(r3));
+                    d0[i] = v0; d1[i] = v1; d2[i] = v2; d3[i] = v3;
+                    q3_0 = q2_0; q2_0 = q1_0; q1_0 = v0;
+                    q3_1 = q2_1; q2_1 = q1_1; q1_1 = v1;
+                    q3_2 = q2_2; q2_2 = q1_2; q1_2 = v2;
+                    q3_3 = q2_3; q2_3 = q1_3; q1_3 = v3;
+                    i += 1;
+                }
+                sync_br(&mut br0, bp0);
+                sync_br(&mut br1, bp1);
+                sync_br(&mut br2, bp2);
+                sync_br(&mut br3, bp3);
+            }
+            for j in i..q_len {
+                let v0 = q1_0.wrapping_mul(3).wrapping_sub(q2_0.wrapping_mul(3)).wrapping_add(q3_0).wrapping_add(unzig32(br0.read_rice_fast32(k0)?));
+                let v1 = q1_1.wrapping_mul(3).wrapping_sub(q2_1.wrapping_mul(3)).wrapping_add(q3_1).wrapping_add(unzig32(br1.read_rice_fast32(k1)?));
+                let v2 = q1_2.wrapping_mul(3).wrapping_sub(q2_2.wrapping_mul(3)).wrapping_add(q3_2).wrapping_add(unzig32(br2.read_rice_fast32(k2)?));
+                let v3 = q1_3.wrapping_mul(3).wrapping_sub(q2_3.wrapping_mul(3)).wrapping_add(q3_3).wrapping_add(unzig32(br3.read_rice_fast32(k3)?));
+                d0[j] = v0; d1[j] = v1; d2[j] = v2; d3[j] = v3;
+                q3_0 = q2_0; q2_0 = q1_0; q1_0 = v0;
+                q3_1 = q2_1; q2_1 = q1_1; q1_1 = v1;
+                q3_2 = q2_2; q2_2 = q1_2; q1_2 = v2;
+                q3_3 = q2_3; q2_3 = q1_3; q1_3 = v3;
+            }
+            for slot in &mut d3[q_len..] {
+                let v3 = q1_3.wrapping_mul(3).wrapping_sub(q2_3.wrapping_mul(3)).wrapping_add(q3_3).wrapping_add(unzig32(br3.read_rice_fast32(k3)?));
+                *slot = v3;
+                q3_3 = q2_3; q2_3 = q1_3; q1_3 = v3;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn encode_fast_pcm(input: &[u8], l: &AudioLayout) -> Option<Vec<u8>> {
+    let ch = l.channels;
+    let bps = l.bytes_per_sample;
+    let frame_bytes = ch * bps;
+    let raw_bits = (bps * 8) as u32;
+    let trailer = &input[l.data_end..];
+    let mut bs = Vec::with_capacity((l.data_end - l.data_start) / 2 + 64);
+    let mut l_buf = [0i32; BLOCK_FRAMES];
+    let mut r_buf = [0i32; BLOCK_FRAMES];
+    let mut m_buf = [0i32; BLOCK_FRAMES];
+    let mut s_buf = [0i32; BLOCK_FRAMES];
+    let mut res_buf = [0u32; 1025];
+    let mut lane_buf = Vec::with_capacity(BLOCK_FRAMES * 4 + 64);
+    let mut bw = BitWriter::with_capacity(1025 * 4 + 32);
+
+    let mut frame_off = 0usize;
+    while frame_off < l.frames {
+        let count = (l.frames - frame_off).min(BLOCK_FRAMES);
+        let base = l.data_start + frame_off * frame_bytes;
+        let block_raw = &input[base..base + count * frame_bytes];
+        if count < 64 {
+            bs.extend_from_slice(block_raw);
+            frame_off += count;
+            continue;
+        }
+        if ch == 1 {
+            if l.fmt == PCM_I16_LE {
+                for (d, c) in l_buf[..count].iter_mut().zip(block_raw.chunks_exact(2)) {
+                    *d = i16::from_le_bytes([c[0], c[1]]) as i32;
+                }
+            } else {
+                for (d, c) in l_buf[..count].iter_mut().zip(block_raw.chunks_exact(3)) {
+                    let u = (c[0] as u32) | ((c[1] as u32) << 8) | ((c[2] as u32) << 16);
+                    *d = ((u << 8) as i32) >> 8;
+                }
+            }
+            encode_fast_chan(&mut bs, &l_buf[..count], bps, raw_bits, &mut res_buf, &mut lane_buf, &mut bw);
+        } else {
+            if l.fmt == PCM_I16_LE {
+                for ((lb, rb), c) in l_buf[..count]
+                    .iter_mut()
+                    .zip(&mut r_buf[..count])
+                    .zip(block_raw.chunks_exact(4))
+                {
+                    *lb = i16::from_le_bytes([c[0], c[1]]) as i32;
+                    *rb = i16::from_le_bytes([c[2], c[3]]) as i32;
+                }
+            } else {
+                for ((lb, rb), c) in l_buf[..count]
+                    .iter_mut()
+                    .zip(&mut r_buf[..count])
+                    .zip(block_raw.chunks_exact(6))
+                {
+                    let ul = (c[0] as u32) | ((c[1] as u32) << 8) | ((c[2] as u32) << 16);
+                    let ur = (c[3] as u32) | ((c[4] as u32) << 8) | ((c[5] as u32) << 16);
+                    *lb = ((ul << 8) as i32) >> 8;
+                    *rb = ((ur << 8) as i32) >> 8;
+                }
+            }
+            let mode = pick_stereo_mode_i32(&l_buf[..count], &r_buf[..count], &mut m_buf[..count], &mut s_buf[..count]);
+            bs.push(mode);
+            let side_slot = 4;
+            match mode {
+                CH_MID_SIDE => {
+                    encode_fast_chan(&mut bs, &m_buf[..count], bps, raw_bits, &mut res_buf, &mut lane_buf, &mut bw);
+                    encode_fast_chan(&mut bs, &s_buf[..count], side_slot, raw_bits + 1, &mut res_buf, &mut lane_buf, &mut bw);
+                }
+                CH_LEFT_SIDE => {
+                    encode_fast_chan(&mut bs, &l_buf[..count], bps, raw_bits, &mut res_buf, &mut lane_buf, &mut bw);
+                    encode_fast_chan(&mut bs, &s_buf[..count], side_slot, raw_bits + 1, &mut res_buf, &mut lane_buf, &mut bw);
+                }
+                CH_RIGHT_SIDE => {
+                    encode_fast_chan(&mut bs, &s_buf[..count], side_slot, raw_bits + 1, &mut res_buf, &mut lane_buf, &mut bw);
+                    encode_fast_chan(&mut bs, &r_buf[..count], bps, raw_bits, &mut res_buf, &mut lane_buf, &mut bw);
+                }
+                _ => {
+                    encode_fast_chan(&mut bs, &l_buf[..count], bps, raw_bits, &mut res_buf, &mut lane_buf, &mut bw);
+                    encode_fast_chan(&mut bs, &r_buf[..count], bps, raw_bits, &mut res_buf, &mut lane_buf, &mut bw);
+                }
+            }
+        }
+        frame_off += count;
+    }
+
+    let mut out = Vec::with_capacity(bs.len() + l.data_start + trailer.len() + 32);
+    out.push(l.fmt | VER_V2_FAST);
+    out.push(ch as u8);
+    write_varint(&mut out, l.frames as u64);
+    write_varint(&mut out, l.data_start as u64);
+    out.extend_from_slice(&input[..l.data_start]);
+    write_varint(&mut out, trailer.len() as u64);
+    out.extend_from_slice(trailer);
+    write_varint(&mut out, bs.len() as u64);
+    out.extend_from_slice(&bs);
+    (out.len() < input.len()).then_some(out)
+}
+
+#[inline]
+fn write_i32_sample(v: i32, fmt: u8, dst: &mut [u8]) -> Result<(), String> {
+    if fmt == PCM_I16_LE {
+        if !(i16::MIN as i32..=i16::MAX as i32).contains(&v) {
+            return Err("i16 sample out of range".to_string());
+        }
+        let b = (v as i16).to_le_bytes();
+        dst[0] = b[0];
+        dst[1] = b[1];
+    } else {
+        if !(-(1 << 23)..=(1 << 23) - 1).contains(&v) {
+            return Err("i24 sample out of range".to_string());
+        }
+        let b = v.to_le_bytes();
+        dst[0] = b[0];
+        dst[1] = b[1];
+        dst[2] = b[2];
+    }
+    Ok(())
 }
 
 // ---------- public API ----------
@@ -843,11 +1794,15 @@ pub fn probe(input: &[u8]) -> bool {
     l.frames >= 16
 }
 
-pub fn compress(input: &[u8], _level: u8) -> Option<Vec<u8>> {
+pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     let l = AudioLayout::parse(input)?;
     if l.frames < 16 {
         return None;
     }
+    if level <= 5 && matches!(l.fmt, PCM_I16_LE | PCM_I24_LE) && matches!(l.channels, 1 | 2) {
+        return encode_fast_pcm(input, &l);
+    }
+    let use_lpc = level >= 6;
     let ch = l.channels;
     let bps = l.bytes_per_sample;
     let raw_bits = (bps * 8) as u32;
@@ -876,8 +1831,7 @@ pub fn compress(input: &[u8], _level: u8) -> Option<Vec<u8>> {
         if ch == 2 {
             mid_buf.clear();
             side_buf.clear();
-            let mut indep_cost = 0u128;
-            let mut ms_cost = 0u128;
+            let (mut c_lr, mut c_ms, mut c_ls, mut c_rs) = (0u128, 0u128, 0u128, 0u128);
             for i in 0..count {
                 let lv = ch_bufs[0][i];
                 let rv = ch_bufs[1][i];
@@ -886,25 +1840,58 @@ pub fn compress(input: &[u8], _level: u8) -> Option<Vec<u8>> {
                 mid_buf.push(m);
                 side_buf.push(s);
                 if i > 0 {
-                    indep_cost += (lv - ch_bufs[0][i - 1]).unsigned_abs() as u128
-                        + (rv - ch_bufs[1][i - 1]).unsigned_abs() as u128;
-                    ms_cost += (m - mid_buf[i - 1]).unsigned_abs() as u128
-                        + (s - side_buf[i - 1]).unsigned_abs() as u128;
+                    let dl = (lv - ch_bufs[0][i - 1]).unsigned_abs() as u128;
+                    let dr = (rv - ch_bufs[1][i - 1]).unsigned_abs() as u128;
+                    let dm = (m - mid_buf[i - 1]).unsigned_abs() as u128;
+                    let ds = (s - side_buf[i - 1]).unsigned_abs() as u128;
+                    c_lr += dl + dr;
+                    c_ms += dm + ds;
+                    c_ls += dl + ds;
+                    c_rs += dr + ds;
                 }
             }
-            if ms_cost < indep_cost {
+            if use_lpc {
+                let mut best = (c_lr, CH_INDEP);
+                if c_ms < best.0 {
+                    best = (c_ms, CH_MID_SIDE);
+                }
+                if c_ls < best.0 {
+                    best = (c_ls, CH_LEFT_SIDE);
+                }
+                if c_rs < best.0 {
+                    best = (c_rs, CH_RIGHT_SIDE);
+                }
+                bw.write_bits(best.1 as u64, 2);
+                match best.1 {
+                    CH_MID_SIDE => {
+                        encode_subframe(&mut bw, &mid_buf, raw_bits, true);
+                        encode_subframe(&mut bw, &side_buf, raw_bits + 1, true);
+                    }
+                    CH_LEFT_SIDE => {
+                        encode_subframe(&mut bw, &ch_bufs[0], raw_bits, true);
+                        encode_subframe(&mut bw, &side_buf, raw_bits + 1, true);
+                    }
+                    CH_RIGHT_SIDE => {
+                        encode_subframe(&mut bw, &side_buf, raw_bits + 1, true);
+                        encode_subframe(&mut bw, &ch_bufs[1], raw_bits, true);
+                    }
+                    _ => {
+                        encode_subframe(&mut bw, &ch_bufs[0], raw_bits, true);
+                        encode_subframe(&mut bw, &ch_bufs[1], raw_bits, true);
+                    }
+                }
+            } else if c_ms < c_lr {
                 bw.write_bits(CH_MID_SIDE as u64, 1);
-                // Side can span (raw_bits + 1) signed bits (exact lossless lifting!).
-                encode_subframe(&mut bw, &mid_buf, raw_bits);
-                encode_subframe(&mut bw, &side_buf, raw_bits + 1);
+                encode_subframe(&mut bw, &mid_buf, raw_bits, false);
+                encode_subframe(&mut bw, &side_buf, raw_bits + 1, false);
             } else {
                 bw.write_bits(CH_INDEP as u64, 1);
-                encode_subframe(&mut bw, &ch_bufs[0], raw_bits);
-                encode_subframe(&mut bw, &ch_bufs[1], raw_bits);
+                encode_subframe(&mut bw, &ch_bufs[0], raw_bits, false);
+                encode_subframe(&mut bw, &ch_bufs[1], raw_bits, false);
             }
         } else {
             for buf in &ch_bufs {
-                encode_subframe(&mut bw, buf, raw_bits);
+                encode_subframe(&mut bw, buf, raw_bits, use_lpc);
             }
         }
         frame_off += count;
@@ -912,7 +1899,7 @@ pub fn compress(input: &[u8], _level: u8) -> Option<Vec<u8>> {
 
     let bs = bw.finish();
     let mut out = Vec::with_capacity(bs.len() + l.data_start + trailer.len() + 32);
-    out.push(l.fmt);
+    out.push(l.fmt | if use_lpc { VER_V2_LPC } else { VER_V1 });
     out.push(ch as u8);
     write_varint(&mut out, l.frames as u64);
     write_varint(&mut out, l.data_start as u64);
@@ -929,12 +1916,23 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         return Err("audio payload too short".to_string());
     }
     let mut pos = 0usize;
-    let fmt = payload[pos];
+    let tag = payload[pos];
     pos += 1;
+    let ver = tag & VER_MASK;
+    let fmt = tag & 0x0F;
     let ch = payload[pos] as usize;
     pos += 1;
-    if fmt > PCM_I32_BE || ch == 0 || ch > MAX_CHANNELS {
+    if !matches!(ver, VER_V1 | VER_V2_LPC | VER_V2_FAST)
+        || fmt > PCM_I32_BE
+        || ch == 0
+        || ch > MAX_CHANNELS
+    {
         return Err("invalid audio format".to_string());
+    }
+    if ver == VER_V2_FAST
+        && (!matches!(fmt, PCM_I16_LE | PCM_I24_LE) || !matches!(ch, 1 | 2))
+    {
+        return Err("invalid fast audio format".to_string());
     }
     let bps = sample_width(fmt);
     let raw_bits = (bps * 8) as u32;
@@ -970,45 +1968,234 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
     out[..hdr_len].copy_from_slice(hdr);
     out[hdr_len + data_bytes..].copy_from_slice(trailer);
 
+    if ver == VER_V2_FAST {
+        let mut bp = 0usize;
+        let mut c0 = [0i32; BLOCK_FRAMES];
+        let mut c1 = [0i32; BLOCK_FRAMES];
+        let mut frame_off = 0usize;
+        while frame_off < frames {
+            let count = (frames - frame_off).min(BLOCK_FRAMES);
+            let base = hdr_len + frame_off * frame_bytes;
+            if count < 64 {
+                let raw = take_slice(bs, &mut bp, count * frame_bytes)?;
+                out[base..base + count * frame_bytes].copy_from_slice(raw);
+                frame_off += count;
+                continue;
+            }
+            if ch == 1 {
+                decode_fast_chan(bs, &mut bp, &mut c0[..count], bps, raw_bits)?;
+                if fmt == PCM_I16_LE {
+                    for (dst, &v) in out[base..base + count * 2].chunks_exact_mut(2).zip(&c0[..count]) {
+                        write_i32_sample(v, fmt, dst)?;
+                    }
+                } else {
+                    for (dst, &v) in out[base..base + count * 3].chunks_exact_mut(3).zip(&c0[..count]) {
+                        write_i32_sample(v, fmt, dst)?;
+                    }
+                }
+            } else {
+                let mode = *bs.get(bp).ok_or_else(|| "fast audio mode trunc".to_string())?;
+                bp += 1;
+                if mode > CH_RIGHT_SIDE {
+                    return Err("invalid fast stereo mode".to_string());
+                }
+                match mode {
+                    CH_MID_SIDE => {
+                        decode_fast_chan(bs, &mut bp, &mut c0[..count], bps, raw_bits)?;
+                        decode_fast_chan(bs, &mut bp, &mut c1[..count], 4, raw_bits + 1)?;
+                    }
+                    CH_LEFT_SIDE => {
+                        decode_fast_chan(bs, &mut bp, &mut c0[..count], bps, raw_bits)?;
+                        decode_fast_chan(bs, &mut bp, &mut c1[..count], 4, raw_bits + 1)?;
+                    }
+                    CH_RIGHT_SIDE => {
+                        decode_fast_chan(bs, &mut bp, &mut c1[..count], 4, raw_bits + 1)?;
+                        decode_fast_chan(bs, &mut bp, &mut c0[..count], bps, raw_bits)?;
+                    }
+                    _ => {
+                        decode_fast_chan(bs, &mut bp, &mut c0[..count], bps, raw_bits)?;
+                        decode_fast_chan(bs, &mut bp, &mut c1[..count], bps, raw_bits)?;
+                    }
+                }
+                let blk_out = &mut out[base..base + count * frame_bytes];
+                let mut bad = 0u64;
+                if fmt == PCM_I16_LE {
+                    match mode {
+                        CH_MID_SIDE => {
+                            for ((dst, &mc), &sc) in blk_out.chunks_exact_mut(4).zip(&c0[..count]).zip(&c1[..count]) {
+                                let s = sc as i64;
+                                let m2 = (mc as i64) * 2 + (s & 1);
+                                let lv = (m2 + s) >> 1;
+                                let rv = (m2 - s) >> 1;
+                                bad |= ((lv + 32768) | (rv + 32768)) as u64 >> 16;
+                                let p = ((lv as u16) as u32) | (((rv as u16) as u32) << 16);
+                                dst.copy_from_slice(&p.to_le_bytes());
+                            }
+                        }
+                        CH_LEFT_SIDE => {
+                            for ((dst, &lc), &sc) in blk_out.chunks_exact_mut(4).zip(&c0[..count]).zip(&c1[..count]) {
+                                let lv = lc as i64;
+                                let rv = lv - sc as i64;
+                                bad |= ((lv + 32768) | (rv + 32768)) as u64 >> 16;
+                                let p = ((lv as u16) as u32) | (((rv as u16) as u32) << 16);
+                                dst.copy_from_slice(&p.to_le_bytes());
+                            }
+                        }
+                        CH_RIGHT_SIDE => {
+                            for ((dst, &rc), &sc) in blk_out.chunks_exact_mut(4).zip(&c0[..count]).zip(&c1[..count]) {
+                                let rv = rc as i64;
+                                let lv = rv + sc as i64;
+                                bad |= ((lv + 32768) | (rv + 32768)) as u64 >> 16;
+                                let p = ((lv as u16) as u32) | (((rv as u16) as u32) << 16);
+                                dst.copy_from_slice(&p.to_le_bytes());
+                            }
+                        }
+                        _ => {
+                            for ((dst, &lc), &rc) in blk_out.chunks_exact_mut(4).zip(&c0[..count]).zip(&c1[..count]) {
+                                let lv = lc as i64;
+                                let rv = rc as i64;
+                                bad |= ((lv + 32768) | (rv + 32768)) as u64 >> 16;
+                                let p = ((lv as u16) as u32) | (((rv as u16) as u32) << 16);
+                                dst.copy_from_slice(&p.to_le_bytes());
+                            }
+                        }
+                    }
+                    if bad != 0 {
+                        return Err("fast i16 sample out of range".to_string());
+                    }
+                } else {
+                    match mode {
+                        CH_MID_SIDE => {
+                            for ((dst, &mc), &sc) in blk_out.chunks_exact_mut(6).zip(&c0[..count]).zip(&c1[..count]) {
+                                let s = sc as i64;
+                                let m2 = (mc as i64) * 2 + (s & 1);
+                                let lv = (m2 + s) >> 1;
+                                let rv = (m2 - s) >> 1;
+                                bad |= ((lv + (1 << 23)) | (rv + (1 << 23))) as u64 >> 24;
+                                let lb = (lv as i32).to_le_bytes();
+                                let rb = (rv as i32).to_le_bytes();
+                                dst[0] = lb[0]; dst[1] = lb[1]; dst[2] = lb[2];
+                                dst[3] = rb[0]; dst[4] = rb[1]; dst[5] = rb[2];
+                            }
+                        }
+                        CH_LEFT_SIDE => {
+                            for ((dst, &lc), &sc) in blk_out.chunks_exact_mut(6).zip(&c0[..count]).zip(&c1[..count]) {
+                                let lv = lc as i64;
+                                let rv = lv - sc as i64;
+                                bad |= ((lv + (1 << 23)) | (rv + (1 << 23))) as u64 >> 24;
+                                let lb = (lv as i32).to_le_bytes();
+                                let rb = (rv as i32).to_le_bytes();
+                                dst[0] = lb[0]; dst[1] = lb[1]; dst[2] = lb[2];
+                                dst[3] = rb[0]; dst[4] = rb[1]; dst[5] = rb[2];
+                            }
+                        }
+                        CH_RIGHT_SIDE => {
+                            for ((dst, &rc), &sc) in blk_out.chunks_exact_mut(6).zip(&c0[..count]).zip(&c1[..count]) {
+                                let rv = rc as i64;
+                                let lv = rv + sc as i64;
+                                bad |= ((lv + (1 << 23)) | (rv + (1 << 23))) as u64 >> 24;
+                                let lb = (lv as i32).to_le_bytes();
+                                let rb = (rv as i32).to_le_bytes();
+                                dst[0] = lb[0]; dst[1] = lb[1]; dst[2] = lb[2];
+                                dst[3] = rb[0]; dst[4] = rb[1]; dst[5] = rb[2];
+                            }
+                        }
+                        _ => {
+                            for ((dst, &lc), &rc) in blk_out.chunks_exact_mut(6).zip(&c0[..count]).zip(&c1[..count]) {
+                                let lv = lc as i64;
+                                let rv = rc as i64;
+                                bad |= ((lv + (1 << 23)) | (rv + (1 << 23))) as u64 >> 24;
+                                let lb = (lv as i32).to_le_bytes();
+                                let rb = (rv as i32).to_le_bytes();
+                                dst[0] = lb[0]; dst[1] = lb[1]; dst[2] = lb[2];
+                                dst[3] = rb[0]; dst[4] = rb[1]; dst[5] = rb[2];
+                            }
+                        }
+                    }
+                    if bad != 0 {
+                        return Err("fast i24 sample out of range".to_string());
+                    }
+                }
+            }
+            frame_off += count;
+        }
+        if bp != bs.len() {
+            return Err("trailing fast audio bytes".to_string());
+        }
+        return Ok(out);
+    }
+
+    let allow_lpc = ver == VER_V2_LPC;
     let mut br = BitReader::new(bs);
     let mut frame_off = 0usize;
     while frame_off < frames {
         let count = (frames - frame_off).min(BLOCK_FRAMES);
         let decoded: Vec<Vec<i64>> = if ch == 2 {
-            let mode = br.read_bits(1)? as u8;
-            if mode == CH_MID_SIDE {
-                let mid = decode_subframe(&mut br, count, raw_bits)?;
-                let side = decode_subframe(&mut br, count, raw_bits + 1)?;
-                let mut left = Vec::with_capacity(count);
-                let mut right = Vec::with_capacity(count);
-                for i in 0..count {
-                    let s = side[i];
-                    let m2 = mid[i]
-                        .checked_mul(2)
-                        .and_then(|v| v.checked_add(s & 1))
-                        .ok_or_else(|| "midside overflow".to_string())?;
-                    left.push(
-                        m2.checked_add(s)
-                            .ok_or_else(|| "midside L overflow".to_string())?
-                            >> 1,
-                    );
-                    right.push(
-                        m2.checked_sub(s)
-                            .ok_or_else(|| "midside R overflow".to_string())?
-                            >> 1,
-                    );
-                }
-                vec![left, right]
+            let mode = if allow_lpc {
+                br.read_bits(2)? as u8
             } else {
-                vec![
-                    decode_subframe(&mut br, count, raw_bits)?,
-                    decode_subframe(&mut br, count, raw_bits)?,
-                ]
+                br.read_bits(1)? as u8
+            };
+            match mode {
+                CH_MID_SIDE => {
+                    let mid = decode_subframe(&mut br, count, raw_bits, allow_lpc)?;
+                    let side = decode_subframe(&mut br, count, raw_bits + 1, allow_lpc)?;
+                    let mut left = Vec::with_capacity(count);
+                    let mut right = Vec::with_capacity(count);
+                    for i in 0..count {
+                        let s = side[i];
+                        let m2 = mid[i]
+                            .checked_mul(2)
+                            .and_then(|v| v.checked_add(s & 1))
+                            .ok_or_else(|| "midside overflow".to_string())?;
+                        left.push(
+                            m2.checked_add(s)
+                                .ok_or_else(|| "midside L overflow".to_string())?
+                                >> 1,
+                        );
+                        right.push(
+                            m2.checked_sub(s)
+                                .ok_or_else(|| "midside R overflow".to_string())?
+                                >> 1,
+                        );
+                    }
+                    vec![left, right]
+                }
+                CH_LEFT_SIDE => {
+                    let left = decode_subframe(&mut br, count, raw_bits, allow_lpc)?;
+                    let side = decode_subframe(&mut br, count, raw_bits + 1, allow_lpc)?;
+                    let mut right = Vec::with_capacity(count);
+                    for i in 0..count {
+                        right.push(
+                            left[i]
+                                .checked_sub(side[i])
+                                .ok_or_else(|| "leftside overflow".to_string())?,
+                        );
+                    }
+                    vec![left, right]
+                }
+                CH_RIGHT_SIDE => {
+                    let side = decode_subframe(&mut br, count, raw_bits + 1, allow_lpc)?;
+                    let right = decode_subframe(&mut br, count, raw_bits, allow_lpc)?;
+                    let mut left = Vec::with_capacity(count);
+                    for i in 0..count {
+                        left.push(
+                            right[i]
+                                .checked_add(side[i])
+                                .ok_or_else(|| "rightside overflow".to_string())?,
+                        );
+                    }
+                    vec![left, right]
+                }
+                _ => vec![
+                    decode_subframe(&mut br, count, raw_bits, allow_lpc)?,
+                    decode_subframe(&mut br, count, raw_bits, allow_lpc)?,
+                ],
             }
         } else {
             let mut v = Vec::with_capacity(ch);
             for _ in 0..ch {
-                v.push(decode_subframe(&mut br, count, raw_bits)?);
+                v.push(decode_subframe(&mut br, count, raw_bits, allow_lpc)?);
             }
             v
         };

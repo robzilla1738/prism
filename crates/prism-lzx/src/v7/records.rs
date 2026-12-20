@@ -27,6 +27,12 @@ const COL_ISO_SERIES: u8 = 4;
 const COL_DICT_BYTE: u8 = 5;
 const COL_DICT_RLE: u8 = 6;
 const COL_COPY_PREV: u8 = 7;
+const COL_CLF_SERIES: u8 = 8; // Common Log Format timestamp `DD/Mon/YYYY:HH:MM:SS`
+
+const MONTHS: [&[u8; 3]; 12] = [
+    b"Jan", b"Feb", b"Mar", b"Apr", b"May", b"Jun",
+    b"Jul", b"Aug", b"Sep", b"Oct", b"Nov", b"Dec",
+];
 
 const POW10: [i64; 10] = [
     1,
@@ -378,6 +384,87 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     (y + i64::from(m <= 2), m, d)
 }
 
+#[inline]
+fn parse_clf_ts(s: &[u8]) -> Option<i64> {
+    if s.len() != 20 || s[2] != b'/' || s[6] != b'/' || s[11] != b':' || s[14] != b':' || s[17] != b':' {
+        return None;
+    }
+    let mon = match (s[3], s[4], s[5]) {
+        (b'J', b'a', b'n') => 1,
+        (b'F', b'e', b'b') => 2,
+        (b'M', b'a', b'r') => 3,
+        (b'A', b'p', b'r') => 4,
+        (b'M', b'a', b'y') => 5,
+        (b'J', b'u', b'n') => 6,
+        (b'J', b'u', b'l') => 7,
+        (b'A', b'u', b'g') => 8,
+        (b'S', b'e', b'p') => 9,
+        (b'O', b'c', b't') => 10,
+        (b'N', b'o', b'v') => 11,
+        (b'D', b'e', b'c') => 12,
+        _ => return None,
+    };
+    let d = parse_2d(s, 0)?;
+    let y = parse_2d(s, 7)? * 100 + parse_2d(s, 9)?;
+    let h = parse_2d(s, 12)?;
+    let min = parse_2d(s, 15)?;
+    let sec = parse_2d(s, 18)?;
+    if y < 1970 || d < 1 || d > days_in_month(y, mon) || h >= 24 || min >= 60 || sec >= 60 {
+        return None;
+    }
+    Some(days_from_civil(y, mon, d) * 86400 + h * 3600 + min * 60 + sec)
+}
+
+#[inline]
+fn write_clf_ts_slice(dst: &mut [u8], secs: i64, clf_cache: &mut (i64, [u8; 20])) -> Result<usize, String> {
+    if secs < 0 {
+        return Err("record clf timestamp out of range".to_string());
+    }
+    let prev = clf_cache.0;
+    if prev >= 0 {
+        let delta = secs - prev;
+        if delta == 0 {
+            dst[..20].copy_from_slice(&clf_cache.1);
+            return Ok(20);
+        }
+        if (1..60).contains(&delta) && (prev % 60) + delta < 60 {
+            let ss = DIGIT_PAIRS[(secs % 60) as usize];
+            clf_cache.0 = secs;
+            clf_cache.1[18] = ss[0];
+            clf_cache.1[19] = ss[1];
+            dst[..20].copy_from_slice(&clf_cache.1);
+            return Ok(20);
+        }
+    }
+    let day = secs.div_euclid(86400);
+    if day >= 10_000 * 372 {
+        return Err("record clf timestamp out of range".to_string());
+    }
+    let prev_day = if prev >= 0 { prev / 86400 } else { -1 };
+    if prev_day != day {
+        let (y, m, d) = civil_from_days(day);
+        let y = y as usize;
+        let da = DIGIT_PAIRS[d as usize];
+        let mo = MONTHS[(m - 1) as usize];
+        let a = DIGIT_PAIRS[(y / 100) % 100];
+        let b = DIGIT_PAIRS[y % 100];
+        clf_cache.1[..11].copy_from_slice(&[da[0], da[1], b'/', mo[0], mo[1], mo[2], b'/', a[0], a[1], b[0], b[1]]);
+        clf_cache.1[11] = b':';
+        clf_cache.1[14] = b':';
+        clf_cache.1[17] = b':';
+    }
+    let rem = secs % 86400;
+    let hr = DIGIT_PAIRS[(rem / 3600) as usize];
+    let mi = DIGIT_PAIRS[((rem / 60) % 60) as usize];
+    let se = DIGIT_PAIRS[(rem % 60) as usize];
+    clf_cache.0 = secs;
+    clf_cache.1[12] = hr[0]; clf_cache.1[13] = hr[1];
+    clf_cache.1[15] = mi[0]; clf_cache.1[16] = mi[1];
+    clf_cache.1[18] = se[0]; clf_cache.1[19] = se[1];
+    dst[..20].copy_from_slice(&clf_cache.1);
+    Ok(20)
+}
+
 /// Parses ISO-8601 seconds (`YYYY-MM-DDTHH:MM:SS` or space) with optional `Z` suffix.
 #[inline]
 fn parse_iso_ts(s: &[u8]) -> Option<(i64, u8)> {
@@ -435,11 +522,93 @@ fn format_iso_ts(out: &mut Vec<u8>, secs: i64, ts_flags: u8, day_cache: &mut (i6
     Ok(())
 }
 
-fn write_dec(out: &mut Vec<u8>, x: i64, low: u8, high: u8) {
+/// Direct slice decimal formatter (no per-digit `Vec::push` capacity checks).
+/// Caller guarantees `dst.len() >= 24`.
+#[inline]
+fn write_dec_slice(dst: &mut [u8], x: i64, low: u8, high: u8) -> usize {
+    let mut rp = 0usize;
     if x < 0 {
-        out.push(b'-');
+        dst[0] = b'-';
+        rp = 1;
     }
     let mut n = x.unsigned_abs();
+    if high == 0 {
+        if n < 10_000 {
+            let n32 = n as u32;
+            if n32 < 10 {
+                dst[rp] = b'0' + n32 as u8;
+                return rp + 1;
+            }
+            if n32 < 100 {
+                let p = DIGIT_PAIRS[n32 as usize];
+                dst[rp] = p[0];
+                dst[rp + 1] = p[1];
+                return rp + 2;
+            }
+            if n32 < 1000 {
+                let p = DIGIT_PAIRS[(n32 % 100) as usize];
+                dst[rp] = b'0' + (n32 / 100) as u8;
+                dst[rp + 1] = p[0];
+                dst[rp + 2] = p[1];
+                return rp + 3;
+            }
+            let a = DIGIT_PAIRS[(n32 / 100) as usize];
+            let b = DIGIT_PAIRS[(n32 % 100) as usize];
+            dst[rp] = a[0];
+            dst[rp + 1] = a[1];
+            dst[rp + 2] = b[0];
+            dst[rp + 3] = b[1];
+            return rp + 4;
+        }
+        // Fast fixed-width 6-digit tail split cuts serial 64-bit divisions (e.g. epoch-ms timestamps!).
+        if n >= 1_000_000_000_000 && n < 10_000_000_000_000 {
+            let hi = (n / 1_000_000) as u32;
+            let lo = (n % 1_000_000) as u32;
+            let h0 = hi / 10_000;
+            let p0 = DIGIT_PAIRS[(h0 % 100) as usize];
+            let p1 = DIGIT_PAIRS[((hi / 100) % 100) as usize];
+            let p2 = DIGIT_PAIRS[(hi % 100) as usize];
+            dst[rp] = b'0' + (h0 / 100) as u8;
+            dst[rp + 1] = p0[0];
+            dst[rp + 2] = p0[1];
+            dst[rp + 3] = p1[0];
+            dst[rp + 4] = p1[1];
+            dst[rp + 5] = p2[0];
+            dst[rp + 6] = p2[1];
+            let l0 = lo / 10_000;
+            let l1 = (lo / 100) % 100;
+            let l2 = lo % 100;
+            let q0 = DIGIT_PAIRS[l0 as usize];
+            let q1 = DIGIT_PAIRS[l1 as usize];
+            let q2 = DIGIT_PAIRS[l2 as usize];
+            dst[rp + 7] = q0[0];
+            dst[rp + 8] = q0[1];
+            dst[rp + 9] = q1[0];
+            dst[rp + 10] = q1[1];
+            dst[rp + 11] = q2[0];
+            dst[rp + 12] = q2[1];
+            return rp + 13;
+        }
+    } else if high == 2 && n < 10_000 && (low == 2 || n % 10 != 0) {
+        let n32 = n as u32;
+        let ip = n32 / 100;
+        let fp = DIGIT_PAIRS[(n32 % 100) as usize];
+        if ip < 10 {
+            dst[rp] = b'0' + ip as u8;
+            dst[rp + 1] = b'.';
+            dst[rp + 2] = fp[0];
+            dst[rp + 3] = fp[1];
+            return rp + 4;
+        } else {
+            let p = DIGIT_PAIRS[ip as usize];
+            dst[rp] = p[0];
+            dst[rp + 1] = p[1];
+            dst[rp + 2] = b'.';
+            dst[rp + 3] = fp[0];
+            dst[rp + 4] = fp[1];
+            return rp + 5;
+        }
+    }
     let mut scale = high as usize;
     while scale > low as usize && n % 10 == 0 {
         scale -= 1;
@@ -472,7 +641,102 @@ fn write_dec(out: &mut Vec<u8>, x: i64, low: u8, high: u8) {
             break;
         }
     }
-    out.extend_from_slice(&buf[pos..]);
+    let len = buf.len() - pos;
+    dst[rp..rp + len].copy_from_slice(&buf[pos..]);
+    rp + len
+}
+
+fn write_dec(out: &mut Vec<u8>, x: i64, low: u8, high: u8) {
+    let mut buf = [0u8; 24];
+    let len = write_dec_slice(&mut buf, x, low, high);
+    out.extend_from_slice(&buf[..len]);
+}
+
+/// Fast-path schema template matcher: extracts value byte ranges directly without full tokenization.
+#[inline]
+fn try_match_schema<'a>(
+    line: &'a [u8],
+    lits: &[Vec<u8>],
+    mode: u8,
+    base_ptr: usize,
+    out_ranges: &mut [(u32, u32)],
+) -> bool {
+    let ncols = lits.len() - 1;
+    let l0 = lits[0].as_slice();
+    if !line.starts_with(l0) {
+        return false;
+    }
+    let mut p = l0.len();
+    let line_off = (line.as_ptr() as usize - base_ptr) as u32;
+    for ci in 0..ncols {
+        let next_lit = lits[ci + 1].as_slice();
+        let is_last = ci + 1 == ncols;
+        if is_last {
+            if !line[p..].ends_with(next_lit) || line.len() - next_lit.len() < p {
+                return false;
+            }
+            let vend = line.len() - next_lit.len();
+            if vend == p && mode == MODE_LOG {
+                return false;
+            }
+            if mode == MODE_JSONL {
+                let prev_quoted = lits[ci].ends_with(b"\"");
+                let sl = &line[p..vend];
+                if prev_quoted {
+                    if sl.iter().any(|&b| matches!(b, b'"' | b'\\' | 0)) {
+                        return false;
+                    }
+                } else if sl.is_empty() || sl.iter().any(|&b| matches!(b, b',' | b' ' | b'\t' | b'{' | b'[' | b'"' | 0)) {
+                    return false;
+                }
+            } else if line[p..vend].iter().any(|&b| matches!(b, b' ' | b'\t' | b'[' | b']' | b'"' | b'=' | b',')) {
+                return false;
+            }
+            out_ranges[ci] = (line_off + p as u32, line_off + vend as u32);
+            return true;
+        }
+        let Some(&term) = next_lit.first() else {
+            return false;
+        };
+        let vstart = p;
+        if mode == MODE_JSONL {
+            let prev_quoted = lits[ci].ends_with(b"\"");
+            if prev_quoted {
+                while p < line.len() && line[p] != b'"' {
+                    if matches!(line[p], b'\\' | 0) {
+                        return false;
+                    }
+                    p += 1;
+                }
+            } else {
+                while p < line.len() && line[p] != term {
+                    if matches!(line[p], b',' | b' ' | b'\t' | b'{' | b'[' | b'"' | 0) {
+                        return false;
+                    }
+                    p += 1;
+                }
+                if p == vstart {
+                    return false;
+                }
+            }
+        } else {
+            while p < line.len() && line[p] != term {
+                if matches!(line[p], b' ' | b'\t' | b'[' | b']' | b'"' | b'=' | b',') {
+                    return false;
+                }
+                p += 1;
+            }
+            if p == vstart {
+                return false;
+            }
+        }
+        if !line[p..].starts_with(next_lit) {
+            return false;
+        }
+        out_ranges[ci] = (line_off + vstart as u32, line_off + p as u32);
+        p += next_lit.len();
+    }
+    false
 }
 
 fn encode_col(
@@ -492,9 +756,48 @@ fn encode_col(
         return;
     }
     for (pidx, pcol) in prev_cols.iter().enumerate() {
-        if pcol.len() == col.len() && pcol.iter().zip(col.iter()).all(|(a, b)| cell(a) == cell(b)) {
+        if pcol.len() == col.len()
+            && cell(&pcol[0]) == first
+            && pcol.iter().zip(col.iter()).all(|(a, b)| cell(a) == cell(b))
+        {
             out.push(COL_COPY_PREV);
             out.push(pidx as u8);
+            return;
+        }
+    }
+    if parse_clf_ts(first).is_some() {
+        let mut vals = Vec::with_capacity(col.len());
+        let mut ok = true;
+        let mut last_day_bytes = [0u8; 11];
+        let mut last_midnight = -1i64;
+        for r in col {
+            let s = cell(r);
+            if s.len() != 20 || s[2] != b'/' || s[6] != b'/' || s[11] != b':' || s[14] != b':' || s[17] != b':' {
+                ok = false;
+                break;
+            }
+            if last_midnight >= 0 && &s[..11] == &last_day_bytes {
+                if let (Some(h), Some(min), Some(sec)) = (parse_2d(s, 12), parse_2d(s, 15), parse_2d(s, 18)) {
+                    if h < 24 && min < 60 && sec < 60 {
+                        vals.push(last_midnight + h * 3600 + min * 60 + sec);
+                        continue;
+                    }
+                }
+                ok = false;
+                break;
+            }
+            if let Some(v) = parse_clf_ts(s) {
+                last_day_bytes.copy_from_slice(&s[..11]);
+                last_midnight = v.div_euclid(86400) * 86400;
+                vals.push(v);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            out.push(COL_CLF_SERIES);
+            encode_i64_series_scratch(&vals, level, sc, out);
             return;
         }
     }
@@ -571,28 +874,80 @@ fn encode_col(
         }
     }
     if col.len() >= 8 {
-        let mut map: HashMap<&[u8], u32> = HashMap::new();
+        // Fast FNV-1a open-addressed cache avoids SipHash on every cell; falls back to HashMap above 256 entries.
         let mut entries: Vec<&[u8]> = Vec::new();
         let mut ids = Vec::with_capacity(col.len());
         let mut ok = true;
         let mut prev_c: &[u8] = &[];
         let mut prev_id = 0u32;
         let mut have_prev = false;
+        let mut fast_tab = [u16::MAX; 1024];
+        let mut use_map: Option<HashMap<&[u8], u32>> = None;
         for r in col {
             let sl = cell(r);
             let id = if have_prev && sl == prev_c {
                 prev_id
-            } else if let Some(&id) = map.get(sl) {
-                id
-            } else {
-                if entries.len() >= 16384 || entries.len() * 2 > col.len() {
-                    ok = false;
-                    break;
+            } else if let Some(ref mut map) = use_map {
+                if let Some(&id) = map.get(sl) {
+                    id
+                } else {
+                    if entries.len() >= 16384 || entries.len() * 2 > col.len() {
+                        ok = false;
+                        break;
+                    }
+                    let id = entries.len() as u32;
+                    map.insert(sl, id);
+                    entries.push(sl);
+                    id
                 }
-                let id = entries.len() as u32;
-                map.insert(sl, id);
-                entries.push(sl);
-                id
+            } else {
+                let mut h = 0x811c_9dc5u32;
+                for &b in sl {
+                    h = (h ^ b as u32).wrapping_mul(0x0100_0193);
+                }
+                let mut slot = (h as usize) & 1023;
+                let mut hit = None;
+                let mut probes = 0usize;
+                while fast_tab[slot] != u16::MAX && probes < 16 {
+                    let cand = fast_tab[slot] as usize;
+                    if entries[cand] == sl {
+                        hit = Some(cand as u32);
+                        break;
+                    }
+                    slot = (slot + 1) & 1023;
+                    probes += 1;
+                }
+                if let Some(id) = hit {
+                    id
+                } else if entries.len() < 256 && probes < 16 && fast_tab[slot] == u16::MAX {
+                    if entries.len() * 2 > col.len() {
+                        ok = false;
+                        break;
+                    }
+                    let id = entries.len() as u32;
+                    fast_tab[slot] = id as u16;
+                    entries.push(sl);
+                    id
+                } else {
+                    let mut map: HashMap<&[u8], u32> = HashMap::with_capacity(entries.len() * 2 + 16);
+                    for (ei, &e) in entries.iter().enumerate() {
+                        map.insert(e, ei as u32);
+                    }
+                    if let Some(&id) = map.get(sl) {
+                        use_map = Some(map);
+                        id
+                    } else {
+                        if entries.len() >= 16384 || entries.len() * 2 > col.len() {
+                            ok = false;
+                            break;
+                        }
+                        let id = entries.len() as u32;
+                        map.insert(sl, id);
+                        entries.push(sl);
+                        use_map = Some(map);
+                        id
+                    }
+                }
             };
             prev_c = sl;
             prev_id = id;
@@ -607,7 +962,7 @@ fn encode_col(
                 dict_blob.extend_from_slice(e);
             }
             let mut packed_dict = Vec::with_capacity(dict_blob.len() + 8);
-            col_entropy::encode_bytes_scratch(&dict_blob, true, level >= 5, sc, &mut packed_dict);
+            col_entropy::encode_bytes_scratch(&dict_blob, dict_blob.len() >= 1024, level >= 5, sc, &mut packed_dict);
 
             let mut rvals = Vec::new();
             let mut rruns = Vec::new();
@@ -671,12 +1026,14 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     let first_nl = body.iter().position(|&b| b == b'\n')?;
     let crlf = first_nl > 0 && body[first_nl - 1] == b'\r';
 
+    let est_lines = (body.len() / (first_nl + 1)).min(MAX_LINES);
     let mut schemas: Vec<SchemaData> = Vec::new();
     let mut last_sid = 0usize;
-    let mut schema_ids: Vec<u8> = Vec::new();
+    let mut schema_ids: Vec<u8> = Vec::with_capacity(est_lines);
     let mut verbatim_lines = Vec::new();
     let mut lits_buf: Vec<&[u8]> = Vec::with_capacity(MAX_SLOTS + 1);
     let mut vals_buf: Vec<&[u8]> = Vec::with_capacity(MAX_SLOTS);
+    let mut fast_ranges = [(0u32, 0u32); MAX_SLOTS];
     let mut matched = 0usize;
     let mut total = 0usize;
     let base_ptr = input.as_ptr() as usize;
@@ -694,6 +1051,38 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
             raw_line
         };
         total += 1;
+
+        // Fast template match against `last_sid`, then other schemas (skips full tokenization on 99%+ of lines).
+        let mut fast_hit = None;
+        if let Some(sd) = schemas.get(last_sid) {
+            let ncols = sd.cols.len();
+            if try_match_schema(line, &sd.literals, mode, base_ptr, &mut fast_ranges[..ncols]) {
+                fast_hit = Some(last_sid);
+            }
+        }
+        if fast_hit.is_none() {
+            for (si, sd) in schemas.iter().enumerate() {
+                if si != last_sid {
+                    let ncols = sd.cols.len();
+                    if try_match_schema(line, &sd.literals, mode, base_ptr, &mut fast_ranges[..ncols]) {
+                        fast_hit = Some(si);
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(si) = fast_hit {
+            last_sid = si;
+            let sd = &mut schemas[si];
+            let ncols = sd.cols.len();
+            for (c, &r) in sd.cols.iter_mut().zip(fast_ranges[..ncols].iter()) {
+                c.push(r);
+            }
+            sd.rows += 1;
+            schema_ids.push((si + 1) as u8);
+            matched += 1;
+            continue;
+        }
 
         let ok = if mode == MODE_JSONL {
             parse_flat_jsonl(line, &mut lits_buf, &mut vals_buf)
@@ -808,6 +1197,7 @@ enum DecCol {
     IntSeries(Vec<i64>),
     DecSeries { low: u8, high: u8, vals: Vec<i64> },
     IsoSeries { ts_flags: u8, vals: Vec<i64> },
+    ClfSeries(Vec<i64>),
     Dict { bytes: Vec<u8>, offsets: Vec<(u32, u32)>, ids: Vec<u32> },
     Raw { bytes: Vec<u8>, pos: usize },
 }
@@ -862,6 +1252,7 @@ fn decode_col(
                 vals: decode_i64_series(data, pos, rows)?,
             })
         }
+        COL_CLF_SERIES => Ok(DecCol::ClfSeries(decode_i64_series(data, pos, rows)?)),
         COL_DICT_BYTE | COL_DICT_RLE => {
             let raw_len = usize::try_from(read_varint(data, pos)?).map_err(|_| "dict raw overflow".to_string())?;
             let max_raw = expected_len.saturating_mul(2).saturating_add(4096).min(u32::MAX as usize);
@@ -994,6 +1385,17 @@ fn emit_dec_col(
             }
             return Ok(());
         }
+        DecCol::ClfSeries(vals) => {
+            let x = *vals.get(row).ok_or_else(|| "clf row OOB".to_string())?;
+            let mut buf = [0u8; 20];
+            let mut cc = (-1i64, [0u8; 20]);
+            write_clf_ts_slice(&mut buf, x, &mut cc)?;
+            if 20 > expected_len.saturating_sub(start) {
+                return Err("record clf overrun".to_string());
+            }
+            out.extend_from_slice(&buf);
+            return Ok(());
+        }
         DecCol::Dict { bytes, offsets, ids } => {
             let id = *ids.get(row).ok_or_else(|| "dict row OOB".to_string())? as usize;
             let (a, b) = *offsets.get(id).ok_or_else(|| "dict off OOB".to_string())?;
@@ -1103,6 +1505,169 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
     let mut out = Vec::with_capacity(expected_len);
     let mut vpos = 0usize;
     let mut day_cache = (-1i64, [0u8; 10]);
+
+    // Pre-build fused active-column plans per schema (folds `Const` cols into preceding literals,
+    // enabling one `max_row` check per line + direct slice writes with zero `out.push` checks).
+    struct FastPlan {
+        lits: Vec<Vec<u8>>, // len == active.len() + 1 (includes trailing literal)
+        active: Vec<usize>, // indices into `sd.cols`
+        max_row: usize,
+        has_raw: bool,
+    }
+    let plans: Vec<FastPlan> = schemas
+        .iter()
+        .map(|sd| {
+            let mut lits = Vec::with_capacity(sd.cols.len() + 1);
+            let mut active = Vec::with_capacity(sd.cols.len());
+            let mut cur = sd.literals[0].clone();
+            let mut max_row = cur.len();
+            let mut has_raw = false;
+            for (ci, col) in sd.cols.iter().enumerate() {
+                // Follow CopyPrev only if target is Const so CopyPrev stays untouched otherwise.
+                match col {
+                    DecCol::Const(b) => {
+                        cur.extend_from_slice(b);
+                        max_row += b.len();
+                    }
+                    _ => {
+                        let col_max = match col {
+                            DecCol::IntSeries(_) | DecCol::DecSeries { .. } => 24,
+                            DecCol::IsoSeries { .. } | DecCol::ClfSeries(_) => 20,
+                            DecCol::Dict { offsets, .. } => offsets.iter().map(|&(a, b)| (b - a) as usize).max().unwrap_or(0),
+                            DecCol::CopyPrev(_) | DecCol::Raw { .. } => {
+                                has_raw = true;
+                                0
+                            }
+                            DecCol::Const(_) => unreachable!(),
+                        };
+                        lits.push(cur);
+                        active.push(ci);
+                        max_row += col_max;
+                        cur = Vec::new();
+                    }
+                }
+                let next_lit = &sd.literals[ci + 1];
+                cur.extend_from_slice(next_lit);
+                max_row += next_lit.len();
+            }
+            lits.push(cur);
+            max_row += 2; // optional CRLF
+            FastPlan { lits, active, max_row, has_raw }
+        })
+        .collect();
+
+    // Fast path when all schemas have bounded row sizes (no Raw/CopyPrev columns):
+    // writes into a reusable row buffer and appends via one `extend_from_slice` (no `expected_len` zero-memset!).
+    if plans.iter().all(|p| !p.has_raw) {
+        let mut clf_cache = (-1i64, [0u8; 20]);
+        let max_all = plans.iter().map(|p| p.max_row).max().unwrap_or(0);
+        let mut row_buf = vec![0u8; max_all.max(64)];
+        for (idx, &sid) in schema_ids.iter().enumerate() {
+            let need_nl = idx + 1 < total_lines || has_trailing_nl;
+            if sid == 0 {
+                let len = usize::try_from(read_varint(&verb_bytes, &mut vpos)?)
+                    .map_err(|_| "verb cell overflow".to_string())?;
+                let end = vpos.checked_add(len).ok_or_else(|| "verb cell overflow".to_string())?;
+                let line = verb_bytes.get(vpos..end).ok_or_else(|| "truncated verb line".to_string())?;
+                if line.len() > expected_len.saturating_sub(out.len()) {
+                    return Err("record verb overrun".to_string());
+                }
+                out.extend_from_slice(line);
+                vpos = end;
+                if need_nl {
+                    if crlf {
+                        if out.len() >= expected_len { return Err("record cr overrun".to_string()); }
+                        out.push(b'\r');
+                    }
+                    if out.len() >= expected_len { return Err("record nl overrun".to_string()); }
+                    out.push(b'\n');
+                }
+            } else {
+                let si = (sid - 1) as usize;
+                let sd = &schemas[si];
+                let pl = &plans[si];
+                let r = sd.cursor;
+                if r >= sd.rows {
+                    return Err("schema cursor overrun".to_string());
+                }
+                let mut rp = 0usize;
+                for (ai, &ci) in pl.active.iter().enumerate() {
+                    let lit = pl.lits[ai].as_slice();
+                    row_buf[rp..rp + lit.len()].copy_from_slice(lit);
+                    rp += lit.len();
+                    match &sd.cols[ci] {
+                        DecCol::IntSeries(vals) => {
+                            rp += write_dec_slice(&mut row_buf[rp..], vals[r], 0, 0);
+                        }
+                        DecCol::DecSeries { low, high, vals } => {
+                            rp += write_dec_slice(&mut row_buf[rp..], vals[r], *low, *high);
+                        }
+                        DecCol::IsoSeries { ts_flags, vals } => {
+                            let secs = vals[r];
+                            let day = secs.div_euclid(86400);
+                            if secs < 0 || day >= 10_000 * 372 {
+                                return Err("record timestamp out of range".to_string());
+                            }
+                            if day_cache.0 != day {
+                                let (y, m, d) = civil_from_days(day);
+                                let y = y as usize;
+                                let a = DIGIT_PAIRS[(y / 100) % 100];
+                                let b = DIGIT_PAIRS[y % 100];
+                                let mo = DIGIT_PAIRS[m as usize];
+                                let da = DIGIT_PAIRS[d as usize];
+                                day_cache = (day, [a[0], a[1], b[0], b[1], b'-', mo[0], mo[1], b'-', da[0], da[1]]);
+                            }
+                            let rem = secs % 86400;
+                            let hr = DIGIT_PAIRS[(rem / 3600) as usize];
+                            let mi = DIGIT_PAIRS[((rem / 60) % 60) as usize];
+                            let se = DIGIT_PAIRS[(rem % 60) as usize];
+                            row_buf[rp..rp + 10].copy_from_slice(&day_cache.1);
+                            row_buf[rp + 10] = if *ts_flags & 1 != 0 { b' ' } else { b'T' };
+                            row_buf[rp + 11] = hr[0]; row_buf[rp + 12] = hr[1]; row_buf[rp + 13] = b':';
+                            row_buf[rp + 14] = mi[0]; row_buf[rp + 15] = mi[1]; row_buf[rp + 16] = b':';
+                            row_buf[rp + 17] = se[0]; row_buf[rp + 18] = se[1];
+                            rp += 19;
+                            if *ts_flags & 2 != 0 {
+                                row_buf[rp] = b'Z';
+                                rp += 1;
+                            }
+                        }
+                        DecCol::ClfSeries(vals) => {
+                            rp += write_clf_ts_slice(&mut row_buf[rp..], vals[r], &mut clf_cache)?;
+                        }
+                        DecCol::Dict { bytes, offsets, ids } => {
+                            let (a, b) = offsets[ids[r] as usize];
+                            let sl = &bytes[a as usize..b as usize];
+                            row_buf[rp..rp + sl.len()].copy_from_slice(sl);
+                            rp += sl.len();
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                let last_lit = pl.lits[pl.active.len()].as_slice();
+                row_buf[rp..rp + last_lit.len()].copy_from_slice(last_lit);
+                rp += last_lit.len();
+                if need_nl {
+                    if crlf {
+                        row_buf[rp] = b'\r';
+                        rp += 1;
+                    }
+                    row_buf[rp] = b'\n';
+                    rp += 1;
+                }
+                if rp > expected_len.saturating_sub(out.len()) {
+                    return Err("record line overrun".to_string());
+                }
+                out.extend_from_slice(&row_buf[..rp]);
+                schemas[si].cursor = r + 1;
+            }
+        }
+        if vpos != verb_bytes.len() || out.len() != expected_len {
+            return Err("records output length mismatch".to_string());
+        }
+        return Ok(out);
+    }
+
     for (idx, &sid) in schema_ids.iter().enumerate() {
         if sid == 0 {
             let len = usize::try_from(read_varint(&verb_bytes, &mut vpos)?)

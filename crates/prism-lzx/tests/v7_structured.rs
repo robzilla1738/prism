@@ -338,6 +338,103 @@ fn numeric_vec_edge_cases_and_fuzz() {
     for cut in 0..dp.len().min(150) {
         assert!(numeric_vec::decompress(&dp[..cut], f64_bytes.len()).is_err());
     }
+
+    // ALP f64 (4-ch mixed precision + exceptions: -0.0, NaN payload, +-Inf, subnormal, unaligned tail).
+    let mut alp64 = Vec::new();
+    for i in 0..8_192usize {
+        let v: f64 = match (i / 4, i % 4) {
+            (10, 0) => -0.0,
+            (20, 1) => f64::from_bits(0x7ff8_0000_0000_1234),
+            (30, 2) => f64::INFINITY,
+            (40, 3) => f64::NEG_INFINITY,
+            (50, 0) => f64::from_bits(1),
+            (k, 0) => ((2000 + (k % 100)) as f64) / 100.0,
+            (k, 1) => ((10132500 + (k % 500) * 3) as f64) / 10000.0,
+            (k, 2) => ((480 + (k % 20)) as f64) / 10.0,
+            (k, _) => ((100000 + (k % 1000)) as f64) / 1_000_000.0,
+        };
+        alp64.extend_from_slice(&v.to_le_bytes());
+    }
+    alp64.extend_from_slice(&[0xCA, 0xFE, 0x01]);
+    assert!(numeric_vec::probe(&alp64));
+    let ap64 = numeric_vec::compress(&alp64, 3).expect("compress alp64");
+    assert_eq!(ap64[0], 0x88, "expected FMT_ALP_F64");
+    assert!(ap64.len() * 4 < alp64.len(), "expected >4x ALP f64 compression, got {}", ap64.len());
+    assert_eq!(numeric_vec::decompress(&ap64, alp64.len()).unwrap(), alp64);
+    for _ in 0..1000 {
+        let mut bad = ap64.clone();
+        let idx = rng.usize(bad.len());
+        bad[idx] ^= (1 + rng.usize(255)) as u8;
+        let _ = numeric_vec::decompress(&bad, alp64.len());
+    }
+    for cut in 0..ap64.len().min(120) {
+        assert!(numeric_vec::decompress(&ap64[..cut], alp64.len()).is_err());
+    }
+    // Adversarial ALP headers.
+    assert!(numeric_vec::decompress(&[0x88, 3, 0, 4, 4, 4, 0, 0], 64).is_err()); // ch=3 invalid
+    assert!(numeric_vec::decompress(&[0x88, 1, 0, 16, 0, 0], 64).is_err()); // exp=16 invalid
+
+    // ALP f32 (decimal-rounded + exceptions + unaligned tail).
+    let mut alp32 = Vec::new();
+    for i in 0..8_192usize {
+        let v: f32 = match i {
+            5 => -0.0,
+            17 => f32::from_bits(0x7fc0_0055),
+            29 => f32::INFINITY,
+            _ => ((10000 + (i % 200)) as f32) / 1000.0,
+        };
+        alp32.extend_from_slice(&v.to_le_bytes());
+    }
+    alp32.extend_from_slice(&[0x77]);
+    let ap32 = numeric_vec::compress(&alp32, 3).expect("compress alp32");
+    assert_eq!(ap32[0], 0x84, "expected FMT_ALP_F32");
+    assert_eq!(numeric_vec::decompress(&ap32, alp32.len()).unwrap(), alp32);
+
+    // Records CLF timestamp rollover (leap day + midnight) & invalid-month fallback.
+    let mut clf_log = String::new();
+    for i in 0..120usize {
+        let day = if i < 60 { "29/Feb/2024" } else { "01/Mar/2024" };
+        let hh = if i < 60 { 23 } else { 0 };
+        let mm = i % 60;
+        clf_log.push_str(&format!(
+            "10.0.0.{} - - [{day}:{hh:02}:{mm:02}:59 +0000] \"GET /ok HTTP/1.1\" 200 {}\n",
+            i % 4,
+            100 + i
+        ));
+    }
+    let cb = clf_log.as_bytes();
+    let cp = records::compress(cb, 3).expect("compress clf");
+    assert_eq!(records::decompress(&cp, cb.len()).unwrap(), cb);
+
+    // Pre-1970 CLF timestamps must fall back cleanly instead of failing decode on `secs < 0`.
+    let mut clf_old = String::new();
+    for i in 0..40usize {
+        clf_old.push_str(&format!(
+            "10.0.0.1 - - [31/Dec/1969:23:59:{:02} +0000] \"GET /old HTTP/1.1\" 200 {}\n",
+            i % 60,
+            50 + i
+        ));
+    }
+    let cob = clf_old.as_bytes();
+    if let Some(cop) = records::compress(cob, 3) {
+        assert_eq!(records::decompress(&cop, cob.len()).unwrap(), cob);
+    }
+
+    // Table v2 binary01 (both sparse runs<=64 and dense runs>64) + affix midnight rollover.
+    let mut tbl = String::from("ts,a,b\n");
+    for i in 0..300usize {
+        let sparse = if i == 150 { 1 } else { 0 };
+        let dense = (i ^ (i >> 1)) & 1;
+        let hh = 23 + (i >= 180) as usize;
+        let day = if hh >= 24 { 2 } else { 1 };
+        let hh = hh % 24;
+        tbl.push_str(&format!("2024-01-{day:02} {hh:02}:{:02},{sparse},{dense}\n", i % 60));
+    }
+    let tb = tbl.as_bytes();
+    let tp = table_v2::compress(tb, 3).expect("compress binary01");
+    assert_eq!(table_v2::decompress(&tp, tb.len()).unwrap(), tb);
+    let tp9 = table_v2::compress(tb, 9).expect("compress binary01 L9");
+    assert_eq!(table_v2::decompress(&tp9, tb.len()).unwrap(), tb);
 }
 
 fn bench_cli(cmd: &str, args_enc: &[&str], args_dec: &[&str], data: &[u8], rounds: usize) -> Option<(usize, f64, f64)> {

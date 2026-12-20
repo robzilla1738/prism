@@ -43,14 +43,16 @@ pub const DEFAULT_MAX_OUTPUT: usize = 1 << 30;
 /// Maximum raw block size emitted when streaming raw-store data.
 pub const RAW_BLOCK_MAX: usize = 4 * 1024 * 1024;
 
+pub const MAX_SEGMENTS: usize = 65_536;
+
 pub struct FrameFlags;
 impl FrameFlags {
     pub const HAS_CONTENT_SIZE: u8 = 0x01;
     pub const HAS_CHECKSUM: u8 = 0x02;
-    #[allow(dead_code)]
     pub const SEGMENTED: u8 = 0x04;
     pub const DENSE_HINT: u8 = 0x10;
-    pub const KNOWN: u8 = Self::HAS_CONTENT_SIZE | Self::HAS_CHECKSUM | Self::DENSE_HINT;
+    pub const KNOWN: u8 =
+        Self::HAS_CONTENT_SIZE | Self::HAS_CHECKSUM | Self::SEGMENTED | Self::DENSE_HINT;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +68,8 @@ pub enum TransformId {
     Audio = 7,
     BcjLz = 8,
     TextV2Lz = 9,
+    #[allow(dead_code)]
+    BwtCm = 10,
     Rle = 15,
 }
 
@@ -83,6 +87,7 @@ impl TransformId {
             7 => Ok(Self::Audio),
             8 => Ok(Self::BcjLz),
             9 => Ok(Self::TextV2Lz),
+            10 => Ok(Self::BwtCm),
             15 => Ok(Self::Rle),
             _ => Err(format!("unknown PZS v7 transform id {v}")),
         }
@@ -316,6 +321,38 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>, max_output: usize) -> Res
     };
 
     let mut pos = hdr.body_offset;
+    let mut crc_hasher = Crc32cHasher::new();
+
+    if hdr.flags & FrameFlags::SEGMENTED != 0 {
+        let segs = parse_segment_table(data, &mut pos, body_limit, max_output, known_total)?;
+        for (raw_len, comp_len) in segs {
+            let seg = &data[pos..pos + comp_len];
+            pos += comp_len;
+            let decoded = decompress_segment(seg, raw_len)?;
+            if has_crc {
+                crc_hasher.update(&decoded);
+            }
+            out.extend_from_slice(&decoded);
+        }
+        if pos != body_limit {
+            return Err("trailing bytes after segmented PZS v7 frame".to_string());
+        }
+        if let Some(t) = known_total {
+            if out.len() != t {
+                return Err("PZS v7 segmented length mismatch".to_string());
+            }
+        }
+        if has_crc {
+            let want = u32::from_le_bytes(data[body_limit..body_limit + 4].try_into().unwrap());
+            let got = crc_hasher.finish();
+            if got != want {
+                out.clear();
+                return Err(format!("PZS v7 CRC32C mismatch (expected 0x{want:08x}, got 0x{got:08x})"));
+            }
+        }
+        return Ok(());
+    }
+
     let mut fast_dec = fast::FastDecoder::default();
     let mut dense_dec = dense::DenseDecoder::default();
     let mut saw_last = false;
@@ -332,6 +369,7 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>, max_output: usize) -> Res
             .ok_or_else(|| "truncated PZS v7 block".to_string())?;
         let body = &data[pos..end];
         pos = end;
+        let blk_start = out.len();
 
         match tid {
             TransformId::Raw => {
@@ -388,12 +426,17 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>, max_output: usize) -> Res
             | TransformId::RasterV2
             | TransformId::Audio
             | TransformId::BcjLz
-            | TransformId::TextV2Lz => {
+            | TransformId::TextV2Lz
+            | TransformId::BwtCm => {
                 let remaining_budget = known_total
                     .map(|t| t.saturating_sub(out.len()))
                     .unwrap_or_else(|| max_output.saturating_sub(out.len()));
                 router::decode_transform_block(tid, body, out, window, remaining_budget, &mut fast_dec, &mut dense_dec)?;
             }
+        }
+        // Hash each block immediately while still hot in L2 cache (identical outer CRC32C!).
+        if has_crc {
+            crc_hasher.update(&out[blk_start..]);
         }
         if last {
             saw_last = true;
@@ -414,7 +457,7 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>, max_output: usize) -> Res
     }
     if has_crc {
         let want = u32::from_le_bytes(data[body_limit..body_limit + 4].try_into().unwrap());
-        let got = super::checksum::crc32c(out);
+        let got = crc_hasher.finish();
         if got != want {
             out.clear();
             return Err(format!("PZS v7 CRC32C mismatch (expected 0x{want:08x}, got 0x{got:08x})"));
@@ -423,12 +466,70 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>, max_output: usize) -> Res
     Ok(())
 }
 
+/// Parses and validates a `SEGMENTED` frame directory table `(seg_raw_len, seg_comp_len)`.
+pub fn parse_segment_table(
+    data: &[u8],
+    pos: &mut usize,
+    body_limit: usize,
+    max_output: usize,
+    known_total: Option<usize>,
+) -> Result<Vec<(usize, usize)>, String> {
+    let n_segs = usize::try_from(read_varint(data, pos)?)
+        .map_err(|_| "segment count overflow".to_string())?;
+    if n_segs == 0 || n_segs > MAX_SEGMENTS {
+        return Err(format!("invalid PZS v7 segment count {n_segs}"));
+    }
+    let mut segs = Vec::with_capacity(n_segs.min(1024));
+    let mut raw_sum = 0usize;
+    let mut comp_sum = 0usize;
+    for _ in 0..n_segs {
+        let rl = usize::try_from(read_varint(data, pos)?)
+            .map_err(|_| "segment raw_len overflow".to_string())?;
+        let cl = usize::try_from(read_varint(data, pos)?)
+            .map_err(|_| "segment comp_len overflow".to_string())?;
+        raw_sum = raw_sum
+            .checked_add(rl)
+            .filter(|&s| s <= max_output)
+            .ok_or_else(|| "PZS v7 segmented output exceeds limit".to_string())?;
+        comp_sum = comp_sum
+            .checked_add(cl)
+            .ok_or_else(|| "segment comp_sum overflow".to_string())?;
+        segs.push((rl, cl));
+    }
+    let avail = body_limit
+        .checked_sub(*pos)
+        .ok_or_else(|| "truncated PZS v7 segment directory".to_string())?;
+    if comp_sum != avail {
+        return Err("PZS v7 segment payload size mismatch".to_string());
+    }
+    if let Some(t) = known_total {
+        if raw_sum != t {
+            return Err("PZS v7 segment raw_sum != content_size".to_string());
+        }
+    }
+    Ok(segs)
+}
+
+/// Decodes one inner segment `PZS\x07` frame (rejects nested `SEGMENTED` and `HAS_CHECKSUM`).
+pub fn decompress_segment(data: &[u8], expected_raw: usize) -> Result<Vec<u8>, String> {
+    let hdr = parse_header(data)?;
+    if hdr.flags & (FrameFlags::SEGMENTED | FrameFlags::HAS_CHECKSUM) != 0 {
+        return Err("invalid flags inside PZS v7 segment frame".to_string());
+    }
+    let mut out = Vec::new();
+    decompress_into(data, &mut out, expected_raw)?;
+    if out.len() != expected_raw {
+        return Err("PZS v7 segment decoded length mismatch".to_string());
+    }
+    Ok(out)
+}
+
 /// Decodes an inner LZ-only `PZS\x07` frame (used by `BcjLz` and `TextV2Lz`).
-/// Rejects nested transform IDs (`3..=9`) so wrapper decoding is strictly non-recursive.
+/// Rejects nested transform IDs (`3..=10`) and `SEGMENTED` flags so wrapper decoding is non-recursive.
 pub fn decompress_inner_lz(data: &[u8], max_output: usize) -> Result<Vec<u8>, String> {
     let hdr = parse_header(data)?;
-    if hdr.flags & FrameFlags::HAS_CHECKSUM != 0 {
-        return Err("inner LZ frame must not carry nested checksum".to_string());
+    if hdr.flags & (FrameFlags::HAS_CHECKSUM | FrameFlags::SEGMENTED) != 0 {
+        return Err("inner LZ frame must not carry nested checksum or segmented flag".to_string());
     }
     let window = 1usize << hdr.wlog;
     let known_total = hdr
@@ -500,6 +601,9 @@ pub fn decompress_inner_lz(data: &[u8], max_output: usize) -> Result<Vec<u8>, St
 }
 
 /// Streaming `PZS\x07` encoder implementing `std::io::Write`.
+///
+/// Uses bounded rolling LZ sliding windows (up to 2 MiB fast / 4 MiB dense) plus
+/// chunk-level domain transform routing for near-parity with file-mode compression.
 pub struct V7Encoder<W: Write> {
     inner: W,
     opts: V7Options,
@@ -507,6 +611,7 @@ pub struct V7Encoder<W: Write> {
     out_buf: Vec<u8>,
     fast_enc: Option<fast::FastEncoder>,
     dense_enc: Option<dense::DenseEncoder>,
+    bcj_mode: Option<u8>,
     hasher: Crc32cHasher,
     header_written: bool,
     emitted_any: bool,
@@ -514,13 +619,15 @@ pub struct V7Encoder<W: Write> {
 
 impl<W: Write> V7Encoder<W> {
     pub fn new(inner: W, opts: V7Options) -> Self {
+        let cap = if opts.dense { 1024 * 1024 } else { 512 * 1024 };
         Self {
             inner,
             opts,
-            buf: Vec::with_capacity(FAST_BLOCK_MAX),
-            out_buf: Vec::with_capacity(FAST_BLOCK_MAX + 64),
+            buf: Vec::with_capacity(cap),
+            out_buf: Vec::with_capacity(cap + 256),
             fast_enc: None,
             dense_enc: None,
+            bcj_mode: None,
             hasher: Crc32cHasher::new(),
             header_written: false,
             emitted_any: false,
@@ -544,30 +651,82 @@ impl<W: Write> V7Encoder<W> {
         Ok(())
     }
 
-    fn flush_chunk(&mut self, last: bool) -> io::Result<()> {
+    fn reset_lz_history(&mut self) {
+        if let Some(enc) = self.fast_enc.as_mut() {
+            enc.reset_stream_history();
+        }
+        if let Some(enc) = self.dense_enc.as_mut() {
+            enc.reset_stream_history();
+        }
+    }
+
+    fn flush_slice(&mut self, chunk: &[u8], last: bool) -> io::Result<()> {
         self.ensure_header()?;
-        if self.buf.is_empty() && !last {
+        if chunk.is_empty() && !last {
             return Ok(());
         }
         if self.opts.checksum {
-            self.hasher.update(&self.buf);
+            self.hasher.update(chunk);
         }
         self.out_buf.clear();
-        if self.buf.is_empty() {
+        if chunk.is_empty() {
             write_raw_block(&mut self.out_buf, &[], last);
-        } else if let Some(b) = is_uniform(&self.buf) {
-            write_rle_block(&mut self.out_buf, self.buf.len(), b, last);
-        } else if self.opts.dense {
-            let enc = self.dense_enc.get_or_insert_with(|| dense::DenseEncoder::new(self.opts));
-            enc.encode_streaming_chunk(&self.buf, last, &mut self.out_buf);
+        } else if let Some(b) = is_uniform(chunk) {
+            self.reset_lz_history();
+            write_rle_block(&mut self.out_buf, chunk.len(), b, last);
         } else {
-            let enc = self.fast_enc.get_or_insert_with(|| fast::FastEncoder::new(self.opts));
-            enc.encode_streaming_chunk(&self.buf, last, &mut self.out_buf);
+            match router::route_streaming_chunk(chunk, self.opts, &mut self.bcj_mode) {
+                router::StreamChunkAction::Raw => {
+                    self.reset_lz_history();
+                    write_raw_block(&mut self.out_buf, chunk, last);
+                }
+                router::StreamChunkAction::Block(tid, body) => {
+                    self.reset_lz_history();
+                    write_block(&mut self.out_buf, tid, last, &body);
+                }
+                router::StreamChunkAction::Lz => {
+                    if self.opts.dense {
+                        let enc = self.dense_enc.get_or_insert_with(|| dense::DenseEncoder::new(self.opts));
+                        enc.encode_streaming_chunk(chunk, last, &mut self.out_buf);
+                    } else {
+                        let enc = self.fast_enc.get_or_insert_with(|| fast::FastEncoder::new(self.opts));
+                        // Split into L2-hot 256 KiB LZ sub-blocks while retaining rolling history.
+                        let mut off = 0usize;
+                        while off < chunk.len() {
+                            let end = (off + FAST_BLOCK_MAX).min(chunk.len());
+                            let sub_last = last && end == chunk.len();
+                            enc.encode_streaming_chunk(&chunk[off..end], sub_last, &mut self.out_buf);
+                            off = end;
+                        }
+                    }
+                }
+            }
         }
         self.inner.write_all(&self.out_buf)?;
-        self.buf.clear();
         self.emitted_any = true;
         Ok(())
+    }
+
+    fn flush_chunk(&mut self, last: bool) -> io::Result<()> {
+        let split_at = if !last && self.buf.len() >= 256 * 1024 {
+            let min_pos = self.buf.len() / 2;
+            self.buf[min_pos..].iter().rposition(|&b| b == b'\n').map(|p| min_pos + p + 1)
+        } else {
+            None
+        };
+        if let Some(at) = split_at {
+            let full = core::mem::take(&mut self.buf);
+            let res = self.flush_slice(&full[..at], false);
+            self.buf = full;
+            self.buf.drain(..at);
+            res
+        } else {
+            let full = core::mem::take(&mut self.buf);
+            let res = self.flush_slice(&full, last);
+            self.buf = full;
+            self.buf.clear();
+            res
+        }
     }
 
     pub fn finish(mut self) -> io::Result<W> {
@@ -584,7 +743,7 @@ impl<W: Write> V7Encoder<W> {
 impl<W: Write> Write for V7Encoder<W> {
     fn write(&mut self, mut src: &[u8]) -> io::Result<usize> {
         let total = src.len();
-        let target = if self.opts.dense { 256 * 1024 } else { FAST_BLOCK_MAX };
+        let target: usize = if self.opts.dense { 1024 * 1024 } else { 512 * 1024 };
         while !src.is_empty() {
             let room = target.saturating_sub(self.buf.len());
             let take = room.min(src.len());
@@ -627,6 +786,8 @@ pub struct V7Decoder<R: Read> {
     in_pos: usize,
     in_len: usize,
     need_window: bool,
+    seg_table: Option<Vec<(usize, usize)>>,
+    seg_idx: usize,
 }
 
 impl<R: Read> V7Decoder<R> {
@@ -666,6 +827,8 @@ impl<R: Read> V7Decoder<R> {
             in_pos: 0,
             in_len: 0,
             need_window: false,
+            seg_table: None,
+            seg_idx: 0,
         };
         if flags & FrameFlags::HAS_CONTENT_SIZE != 0 {
             let cs = dec.read_varint_buf()?;
@@ -673,6 +836,32 @@ impl<R: Read> V7Decoder<R> {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "content_size exceeds limit"));
             }
             dec.known_total = Some(cs);
+        }
+        if flags & FrameFlags::SEGMENTED != 0 {
+            let n_segs = usize::try_from(dec.read_varint_buf()?)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "segment count overflow"))?;
+            if n_segs == 0 || n_segs > MAX_SEGMENTS {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid segment count"));
+            }
+            let mut segs = Vec::with_capacity(n_segs.min(1024));
+            let mut raw_sum = 0usize;
+            for _ in 0..n_segs {
+                let rl = usize::try_from(dec.read_varint_buf()?)
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "segment raw_len overflow"))?;
+                let cl = usize::try_from(dec.read_varint_buf()?)
+                    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "segment comp_len overflow"))?;
+                raw_sum = raw_sum
+                    .checked_add(rl)
+                    .filter(|&s| s <= max_output)
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "segment output exceeds limit"))?;
+                segs.push((rl, cl));
+            }
+            if let Some(t) = dec.known_total {
+                if raw_sum as u64 != t {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "segment raw_sum != content_size"));
+                }
+            }
+            dec.seg_table = Some(segs);
         }
         Ok(dec)
     }
@@ -748,6 +937,62 @@ impl<R: Read> V7Decoder<R> {
     fn next_block(&mut self) -> io::Result<bool> {
         if self.done {
             return Ok(false);
+        }
+        if let Some(segs) = self.seg_table.as_ref() {
+            let (raw_len, comp_len) = segs[self.seg_idx];
+            self.seg_idx += 1;
+            let last = self.seg_idx == segs.len();
+            if comp_len > self.max_output.saturating_add(1024 * 1024) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "segment exceeds memory budget"));
+            }
+            self.history.clear();
+            self.read_pos = 0;
+            let mut buf = core::mem::take(&mut self.scratch);
+            buf.clear();
+            let mut rem_read = comp_len;
+            let mut read_err = None;
+            while rem_read > 0 {
+                let chunk = rem_read.min(64 * 1024);
+                let old = buf.len();
+                buf.resize(old + chunk, 0);
+                if let Err(e) = self.read_exact_buf(&mut buf[old..]) {
+                    read_err = Some(e);
+                    break;
+                }
+                rem_read -= chunk;
+            }
+            self.scratch = buf;
+            if let Some(e) = read_err {
+                return Err(e);
+            }
+            let decoded = decompress_segment(&self.scratch, raw_len)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+            if self.has_crc {
+                self.hasher.update(&decoded);
+            }
+            self.produced += decoded.len() as u64;
+            self.history = decoded;
+            if last {
+                if let Some(t) = self.known_total {
+                    if self.produced != t {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, "content_size mismatch"));
+                    }
+                }
+                if self.has_crc {
+                    let mut cb = [0u8; 4];
+                    self.read_exact_buf(&mut cb)?;
+                    let want = u32::from_le_bytes(cb);
+                    let got = self.hasher.finish();
+                    if want != got {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("PZS v7 CRC32C mismatch (expected 0x{want:08x}, got 0x{got:08x})"),
+                        ));
+                    }
+                }
+                self.done = true;
+            }
+            return Ok(true);
         }
         if self.need_window {
             self.trim_history();

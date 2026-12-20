@@ -9,12 +9,14 @@ use super::dense::{DenseDecoder, DenseEncoder};
 use super::entropy::{byte_hist, estimate_o0_bytes};
 use super::fast::{FastDecoder, FastEncoder};
 use super::frame::{
-    decompress_inner_lz, decompress_limited, is_uniform, read_varint, write_block, write_footer,
-    write_header, write_raw_block, write_rle_block, write_varint, FrameFlags, DEFAULT_MAX_OUTPUT,
-    RAW_BLOCK_MAX, TransformId, V7Options,
+    decompress_inner_lz, decompress_limited, decompress_segment, is_uniform, parse_header,
+    parse_segment_table, read_varint, write_block, write_footer, write_header, write_raw_block,
+    write_rle_block, write_varint, FrameFlags, TransformId, V7Options, DEFAULT_MAX_OUTPUT,
+    MAX_SEGMENTS, RAW_BLOCK_MAX,
 };
 use super::match_finder::quick_match_permille;
-use super::{audio, bcj, numeric_vec, raster_v2, records, table_v2, text_v2};
+use super::{audio, bcj, bwt_cm, numeric_vec, raster_v2, records, table_v2, text_v2};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// High-level encoding preset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +43,7 @@ pub enum RouteDecision {
     Audio,
     BcjLz,
     TextV2Lz,
+    BwtCm,
 }
 
 /// Summary features computed in a single stack-only pass over <= 4 KiB.
@@ -140,6 +143,11 @@ fn has_compressed_magic(input: &[u8]) -> bool {
 /// 7. High-entropy incompressible bail-out -> `Raw`.
 /// 8. Default: `LzFast` (level <= 6) / `LzDense` (level >= 7).
 pub fn route(input: &[u8], opts: V7Options) -> RouteDecision {
+    let ul = if opts.level >= 19 { 9 } else { opts.level };
+    route_for_level(input, opts, ul)
+}
+
+fn route_for_level(input: &[u8], opts: V7Options, user_level: u8) -> RouteDecision {
     if input.len() < 32 {
         return RouteDecision::Raw;
     }
@@ -171,11 +179,17 @@ pub fn route(input: &[u8], opts: V7Options) -> RouteDecision {
     if records::probe(input) {
         return RouteDecision::Records;
     }
-    if opts.dense && text_v2::probe(input).is_some() {
+    if opts.dense && user_level < 9 && text_v2::probe(input).is_some() {
         return RouteDecision::TextV2Lz;
     }
     if numeric_vec::probe(input) {
         return RouteDecision::NumericVec;
+    }
+    if user_level >= 9 && bwt_cm::probe(input) {
+        return RouteDecision::BwtCm;
+    }
+    if opts.dense && text_v2::probe(input).is_some() {
+        return RouteDecision::TextV2Lz;
     }
     let f = extract_features(input);
     if f.entropy_mb > 7800 && f.unique_bytes >= 245 && f.repeat4_hits < 12 {
@@ -212,7 +226,275 @@ pub fn compress_with_mode(input: &[u8], mode: Mode) -> Vec<u8> {
         Mode::DenseUltra => 9,
         Mode::Level(l) => l.clamp(1, 22),
     };
+    compress_inner(input, user_level, true)
+}
+
+/// Multi-threaded deterministic `PZS\x07` compression using `FrameFlags::SEGMENTED` when
+/// `threads > 1` and `input` spans at least two segments (`4 MiB` fast / `2 MiB` dense).
+/// Falls back to single-threaded `compress` with zero framing overhead otherwise.
+pub fn compress_mt(input: &[u8], level: u8, threads: usize) -> Vec<u8> {
+    let user_level = level.clamp(1, 22);
+    let base_seg = if user_level >= 7 { 2 * 1024 * 1024 } else { 4 * 1024 * 1024 };
+    if threads <= 1 || input.len() < base_seg * 2 {
+        return compress(input, user_level);
+    }
+    let seg_size = if input.len().div_ceil(base_seg) > MAX_SEGMENTS {
+        input.len().div_ceil(MAX_SEGMENTS)
+    } else {
+        base_seg
+    };
+    let chunks: Vec<&[u8]> = input.chunks(seg_size).collect();
+    let n_segs = chunks.len();
+    let workers = threads.min(n_segs);
+    let next = AtomicUsize::new(0);
+    let results: Vec<std::sync::Mutex<Option<Vec<u8>>>> =
+        (0..n_segs).map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            let next_ref = &next;
+            let chunks_ref = &chunks;
+            let results_ref = &results;
+            s.spawn(move || loop {
+                let i = next_ref.fetch_add(1, Ordering::Relaxed);
+                if i >= n_segs {
+                    break;
+                }
+                let seg = compress_inner(chunks_ref[i], user_level, false);
+                *results_ref[i].lock().unwrap() = Some(seg);
+            });
+        }
+    });
+    let seg_frames: Vec<Vec<u8>> = results
+        .into_iter()
+        .map(|m| m.into_inner().unwrap().expect("segment encoded"))
+        .collect();
     let opts = V7Options::for_level(user_level, input.len());
+    let mut flags = FrameFlags::SEGMENTED | FrameFlags::HAS_CHECKSUM;
+    if opts.dense {
+        flags |= FrameFlags::DENSE_HINT;
+    }
+    let total_comp: usize = seg_frames.iter().map(|v| v.len()).sum();
+    let mut out = Vec::with_capacity(total_comp + n_segs * 12 + 32);
+    write_header(&mut out, flags, opts.window_log, Some(input.len() as u64));
+    write_varint(&mut out, n_segs as u64);
+    for (ch, sf) in chunks.iter().zip(seg_frames.iter()) {
+        write_varint(&mut out, ch.len() as u64);
+        write_varint(&mut out, sf.len() as u64);
+    }
+    for sf in &seg_frames {
+        out.extend_from_slice(sf);
+    }
+    write_footer(&mut out, true, super::checksum::crc32c(input));
+    out
+}
+
+/// Multi-threaded `PZS\x07` decompression for `FrameFlags::SEGMENTED` frames (verifies outer CRC32C).
+/// Delegates transparently to `decompress_limited` for single-segment or `threads <= 1`.
+pub fn decompress_mt(frame: &[u8], max_output: usize, threads: usize) -> Result<Vec<u8>, String> {
+    if threads <= 1 {
+        return decompress_limited(frame, max_output);
+    }
+    let hdr = parse_header(frame)?;
+    if hdr.flags & FrameFlags::SEGMENTED == 0 {
+        return decompress_limited(frame, max_output);
+    }
+    let has_crc = hdr.flags & FrameFlags::HAS_CHECKSUM != 0;
+    let body_limit = if has_crc {
+        frame
+            .len()
+            .checked_sub(4)
+            .filter(|&e| e >= hdr.body_offset)
+            .ok_or_else(|| "truncated PZS v7 checksum footer".to_string())?
+    } else {
+        frame.len()
+    };
+    let known_total = hdr
+        .content_size
+        .map(|cs| {
+            let t = usize::try_from(cs).map_err(|_| "content_size exceeds usize".to_string())?;
+            if t > max_output {
+                return Err("PZS v7 content_size exceeds output limit".to_string());
+            }
+            Ok(t)
+        })
+        .transpose()?;
+    let mut pos = hdr.body_offset;
+    let segs = parse_segment_table(frame, &mut pos, body_limit, max_output, known_total)?;
+    if segs.len() < 2 {
+        return decompress_limited(frame, max_output);
+    }
+    let mut slices = Vec::with_capacity(segs.len());
+    for (rl, cl) in &segs {
+        slices.push((*rl, &frame[pos..pos + *cl]));
+        pos += *cl;
+    }
+    let n_segs = slices.len();
+    let workers = threads.min(n_segs);
+    let next = AtomicUsize::new(0);
+    let out_slots: Vec<std::sync::Mutex<Option<Result<Vec<u8>, String>>>> =
+        (0..n_segs).map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            let next_ref = &next;
+            let slices_ref = &slices;
+            let slots_ref = &out_slots;
+            s.spawn(move || loop {
+                let i = next_ref.fetch_add(1, Ordering::Relaxed);
+                if i >= n_segs {
+                    break;
+                }
+                let (rl, bytes) = slices_ref[i];
+                let res = decompress_segment(bytes, rl);
+                *slots_ref[i].lock().unwrap() = Some(res);
+            });
+        }
+    });
+    let total_raw: usize = segs.iter().map(|&(rl, _)| rl).sum();
+    let mut out = Vec::with_capacity(total_raw);
+    let mut hasher = super::checksum::Crc32cHasher::new();
+    for slot in out_slots {
+        let dec = slot.into_inner().unwrap().expect("segment decoded")?;
+        if has_crc {
+            hasher.update(&dec);
+        }
+        out.extend_from_slice(&dec);
+    }
+    if has_crc {
+        let want = u32::from_le_bytes(frame[body_limit..body_limit + 4].try_into().unwrap());
+        let got = hasher.finish();
+        if got != want {
+            return Err(format!("PZS v7 CRC32C mismatch (expected 0x{want:08x}, got 0x{got:08x})"));
+        }
+    }
+    Ok(out)
+}
+
+/// Decision returned by `route_streaming_chunk` for bounded-memory `V7Encoder`.
+pub enum StreamChunkAction {
+    Raw,
+    Lz,
+    Block(TransformId, Vec<u8>),
+}
+
+/// Routes one bounded streaming chunk (512 KiB fast / 1 MiB dense, newline-aligned when text)
+/// through the same domain transforms and raw bail-out as file mode.
+pub fn route_streaming_chunk(
+    chunk: &[u8],
+    opts: V7Options,
+    bcj_mode: &mut Option<u8>,
+) -> StreamChunkAction {
+    if chunk.len() < 32 {
+        return StreamChunkAction::Lz;
+    }
+    if has_compressed_magic(chunk) {
+        let f = extract_features(chunk);
+        if f.entropy_mb > 7600 && f.repeat4_hits < 24 {
+            let mid = chunk.len().saturating_sub(16 * 1024) / 2;
+            let end = (mid + 16 * 1024).min(chunk.len());
+            if quick_match_permille(&chunk[mid..end]) < 40 {
+                return StreamChunkAction::Raw;
+            }
+        }
+    }
+    let user_level = opts.level;
+    if raster_v2::probe(chunk) {
+        if let Some(p) = raster_v2::compress(chunk, user_level) {
+            if let Some(b) = pack_standalone(chunk.len(), &p) {
+                return StreamChunkAction::Block(TransformId::RasterV2, b);
+            }
+        }
+    }
+    if audio::probe(chunk) {
+        if let Some(p) = audio::compress(chunk, user_level) {
+            if let Some(b) = pack_standalone(chunk.len(), &p) {
+                return StreamChunkAction::Block(TransformId::Audio, b);
+            }
+        }
+    }
+    if let Some(m) = bcj::probe(chunk) {
+        *bcj_mode = Some(m);
+    }
+    if let Some(m) = *bcj_mode {
+        if let Some((transformed, meta)) = bcj::forward(chunk, m) {
+            if let Some(wrapped) = wrap_inner_block(m, chunk, &transformed, &meta, opts) {
+                return StreamChunkAction::Block(TransformId::BcjLz, wrapped);
+            }
+        }
+    }
+    if table_v2::probe(chunk) {
+        if let Some(p) = table_v2::compress(chunk, user_level) {
+            if let Some(b) = pack_standalone(chunk.len(), &p) {
+                return StreamChunkAction::Block(TransformId::TableV2, b);
+            }
+        }
+    }
+    if records::probe(chunk) {
+        if let Some(p) = records::compress(chunk, user_level) {
+            if let Some(b) = pack_standalone(chunk.len(), &p) {
+                return StreamChunkAction::Block(TransformId::Records, b);
+            }
+        }
+    }
+    if opts.dense {
+        if let Some(m) = text_v2::probe(chunk) {
+            if let Some((transformed, meta)) = text_v2::forward(chunk, m) {
+                if transformed.len() <= chunk.len() {
+                    if let Some(wrapped) = wrap_inner_block(m, chunk, &transformed, &meta, opts) {
+                        return StreamChunkAction::Block(TransformId::TextV2Lz, wrapped);
+                    }
+                }
+            }
+        }
+    }
+    if numeric_vec::probe(chunk) {
+        if let Some(p) = numeric_vec::compress(chunk, user_level) {
+            if let Some(b) = pack_standalone(chunk.len(), &p) {
+                return StreamChunkAction::Block(TransformId::NumericVec, b);
+            }
+        }
+    }
+    let f = extract_features(chunk);
+    if f.entropy_mb > 7800 && f.unique_bytes >= 245 && f.repeat4_hits < 12 {
+        let mid = chunk.len().saturating_sub(16 * 1024) / 2;
+        let end = (mid + 16 * 1024).min(chunk.len());
+        let mut h = [0u32; 256];
+        byte_hist(&chunk[mid..end], &mut h);
+        let est = estimate_o0_bytes(&h, end - mid);
+        if est * 100 >= (end - mid) * 98 && quick_match_permille(&chunk[mid..end]) < 25 {
+            return StreamChunkAction::Raw;
+        }
+    }
+    StreamChunkAction::Lz
+}
+
+fn pack_standalone(raw_len: usize, payload: &[u8]) -> Option<Vec<u8>> {
+    let mut body = Vec::with_capacity(payload.len() + 10);
+    write_varint(&mut body, raw_len as u64);
+    body.extend_from_slice(payload);
+    if body.len() < raw_len { Some(body) } else { None }
+}
+
+fn wrap_inner_block(
+    mode: u8,
+    raw: &[u8],
+    transformed: &[u8],
+    meta: &[u8],
+    opts: V7Options,
+) -> Option<Vec<u8>> {
+    let inner_t = encode_inner_lz(transformed, opts);
+    let mut wrapped = Vec::with_capacity(inner_t.len() + meta.len() + 24);
+    write_varint(&mut wrapped, raw.len() as u64);
+    wrapped.push(mode);
+    write_varint(&mut wrapped, meta.len() as u64);
+    wrapped.extend_from_slice(meta);
+    write_varint(&mut wrapped, inner_t.len() as u64);
+    wrapped.extend_from_slice(&inner_t);
+    if wrapped.len() + 2 < raw.len() { Some(wrapped) } else { None }
+}
+
+fn compress_inner(input: &[u8], user_level: u8, checksum: bool) -> Vec<u8> {
+    let mut opts = V7Options::for_level(user_level, input.len());
+    opts.checksum = checksum;
     let mut flags = if opts.checksum { FrameFlags::HAS_CHECKSUM } else { 0 };
     if opts.dense {
         flags |= FrameFlags::DENSE_HINT;
@@ -221,7 +503,7 @@ pub fn compress_with_mode(input: &[u8], mode: Mode) -> Vec<u8> {
     let mut out = Vec::with_capacity(input.len().min(64 * 1024) + 64);
     write_header(&mut out, flags, opts.window_log, Some(input.len() as u64));
 
-    let decision = route(input, opts);
+    let decision = route_for_level(input, opts, user_level);
     let mut handled = false;
 
     match decision {
@@ -276,13 +558,18 @@ pub fn compress_with_mode(input: &[u8], mode: Mode) -> Vec<u8> {
                 }
             }
         }
+        RouteDecision::BwtCm => {
+            if let Some(p) = bwt_cm::compress(input, user_level) {
+                handled = emit_standalone(TransformId::BwtCm, input.len(), &p, &mut out);
+            }
+        }
         RouteDecision::LzFast | RouteDecision::LzDense => {}
     }
 
     if !handled {
         if opts.dense {
-            // Check text_v2 if table_v2/records declined, else raw LzDense.
-            if matches!(decision, RouteDecision::TableV2 | RouteDecision::Records) {
+            // Check text_v2 if table_v2/records/bwt_cm declined, else raw LzDense.
+            if matches!(decision, RouteDecision::TableV2 | RouteDecision::Records | RouteDecision::BwtCm) {
                 if let Some(m) = text_v2::probe(input) {
                     if let Some((transformed, meta)) = text_v2::forward(input, m) {
                         emit_wrapped_or_raw(
@@ -453,6 +740,7 @@ pub fn decode_transform_block(
                 _ => unreachable!(),
             }
         }
+        TransformId::BwtCm => bwt_cm::decompress(&body[bp..], raw_len)?,
         _ => return Err(format!("unexpected transform block {tid:?}")),
     };
     if decoded.len() != raw_len {

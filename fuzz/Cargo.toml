@@ -24,6 +24,7 @@ prism-isa = { path = "../crates/prism-isa" }
 prism-vm = { path = "../crates/prism-vm" }
 prism-peel = { path = "../crates/prism-peel" }
 prism-archive = { path = "../crates/prism-archive" }
+prism-lzx = { path = "../crates/prism-lzx" }
 
 [[bin]]
 name = "frame_decode"
@@ -58,5 +59,17 @@ doc = false
 [[bin]]
 name = "peel_inputs"
 path = "fuzz_targets/peel_inputs.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "v7_decode"
+path = "fuzz_targets/v7_decode.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "lzx_decode"
+path = "fuzz_targets/lzx_decode.rs"
 test = false
 doc = false

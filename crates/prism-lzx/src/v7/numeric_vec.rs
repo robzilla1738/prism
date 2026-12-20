@@ -16,6 +16,36 @@ const MODE_XOR_SHUFFLE: u8 = 3;
 const MODE_FLOAT_XOR_SHUFFLE: u8 = 4; // rotl(1) aligns IEEE-754 exponent onto a byte boundary
 const MODE_ZIG_D1: u8 = 5; // zigzag(delta1) keeps small negative deltas zero in high byte-planes
 const MODE_ZIG_D2: u8 = 6; // zigzag(delta2) crushes smooth counters/signals into plane 0
+const MODE_FLOAT_P2_OSUB: u8 = 7; // pure-integer order-preserving float delta2 + zigzag (zero FP ops!)
+
+const FMT_ALP_F32: u8 = 0x84; // bit-exact ALP decimal-origin float32 stream
+const FMT_ALP_F64: u8 = 0x88; // bit-exact ALP decimal-origin float64 stream
+
+const POW10_F64: [f64; 16] = [
+    1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+];
+const INV10_F64: [f64; 16] = [
+    1.0, 1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9, 1e-10, 1e-11, 1e-12, 1e-13, 1e-14, 1e-15,
+];
+const POW10_F32: [f32; 8] = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7];
+const INV10_F32: [f32; 8] = [1.0, 1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7];
+
+#[inline(always)]
+fn ord32(u: u32) -> u32 {
+    if (u & 0x8000_0000) == 0 { u ^ 0x8000_0000 } else { !u }
+}
+#[inline(always)]
+fn unord32(o: u32) -> u32 {
+    if (o & 0x8000_0000) != 0 { o ^ 0x8000_0000 } else { !o }
+}
+#[inline(always)]
+fn ord64(u: u64) -> u64 {
+    if (u & 0x8000_0000_0000_0000) == 0 { u ^ 0x8000_0000_0000_0000 } else { !u }
+}
+#[inline(always)]
+fn unord64(o: u64) -> u64 {
+    if (o & 0x8000_0000_0000_0000) != 0 { o ^ 0x8000_0000_0000_0000 } else { !o }
+}
 
 #[inline(always)]
 fn zig16(d: u16) -> u16 {
@@ -148,9 +178,643 @@ fn detect_width(input: &[u8]) -> Option<usize> {
     (best_w != 0).then_some(best_w)
 }
 
-/// Fast O(1) sample probe (<=4 KiB).
+/// Fast O(1) sample probe (<=8 KiB).
 pub fn probe(input: &[u8]) -> bool {
-    detect_width(input).is_some()
+    detect_alp(input).is_some() || detect_width(input).is_some()
+}
+
+/// Detects bit-exact ALP decimal-origin float64/float32 arrays on a <=8 KiB sample.
+/// Returns `(width, channel_stride, exp10_per_ch, use_div_per_ch)` when >=85% of samples roundtrip bit-exact.
+fn detect_alp(input: &[u8]) -> Option<(usize, usize, [u8; 8], u8)> {
+    if input.len() < 1024 || has_known_non_array_magic(input) {
+        return None;
+    }
+    let sample_bytes = 8192.min(input.len()) & !7;
+    if sample_bytes < 1024 {
+        return None;
+    }
+    let mid = ((input.len() / 2) & !7).min(input.len() - sample_bytes);
+    let sample = &input[mid..mid + sample_bytes];
+    let ascii = sample
+        .iter()
+        .filter(|&&b| (0x20..=0x7E).contains(&b) || matches!(b, b'\n' | b'\r' | b'\t'))
+        .count();
+    if ascii * 10 >= sample.len() * 9 {
+        return None;
+    }
+    // Try f64 first (higher payoff: 8 -> ~0.8 B/sample), then f32.
+    for width in [8usize, 4usize] {
+        let count = sample.len() / width;
+        // Skip all-zero/constant buffers (handled faster by LZ or byte-plane RLE).
+        let mut uniq_words = 0usize;
+        let first_w = if width == 8 {
+            u64::from_le_bytes(sample[..8].try_into().unwrap())
+        } else {
+            u32::from_le_bytes(sample[..4].try_into().unwrap()) as u64
+        };
+        let mut seen_same = true;
+        for c in sample.chunks_exact(width) {
+            let w = if width == 8 {
+                u64::from_le_bytes(c.try_into().unwrap())
+            } else {
+                u32::from_le_bytes(c.try_into().unwrap()) as u64
+            };
+            if w != first_w {
+                seen_same = false;
+                uniq_words += 1;
+                if uniq_words >= 8 {
+                    break;
+                }
+            }
+        }
+        if seen_same || uniq_words < 8 {
+            continue;
+        }
+        // Check shared `(e, use_div)` across all samples first (handles uniform-precision arrays in 1 pass).
+        if let Some((e, udiv)) = best_alp_exp(sample, width, 1, 0) {
+            let exps = [e; 8];
+            let dmask = if udiv { 0xFF } else { 0 };
+            return Some((width, 1, exps, dmask));
+        }
+        // Fallback: per-channel exponents for mixed-precision interleaved structs (ch = 2, 4, 8).
+        for ch in [2usize, 4, 8] {
+            if count < ch * 32 {
+                continue;
+            }
+            let mut exps = [0u8; 8];
+            let mut dmask = 0u8;
+            let mut ok = true;
+            let mut any_frac = false;
+            for c in 0..ch {
+                match best_alp_exp(sample, width, ch, c) {
+                    Some((e, udiv)) => {
+                        exps[c] = e;
+                        if udiv {
+                            dmask |= 1u8 << c;
+                        }
+                        if e > 0 {
+                            any_frac = true;
+                        }
+                    }
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok && any_frac {
+                return Some((width, ch, exps, dmask));
+            }
+        }
+    }
+    None
+}
+
+fn best_alp_exp(sample: &[u8], width: usize, ch: usize, offset: usize) -> Option<(u8, bool)> {
+    let max_e = if width == 8 { 12usize } else { 6usize };
+    let mut best_hits = 0usize;
+    let mut best = (0u8, false);
+    let mut total = 0usize;
+    let mut finite = 0usize;
+    let mut int_like = 0usize;
+    let step = width * ch;
+    let start = offset * width;
+    if start + width > sample.len() {
+        return None;
+    }
+    // Check if data looks like genuine decimal floats (not arbitrary ints or random NaN/subnormals).
+    let mut pos = start;
+    let mut checked = 0usize;
+    while pos + width <= sample.len() && checked < 128 {
+        total += 1;
+        if width == 8 {
+            let x = f64::from_le_bytes(sample[pos..pos + 8].try_into().unwrap());
+            if x.is_finite() {
+                let ax = x.abs();
+                if ax == 0.0 || (ax >= 1e-9 && ax < 1e12) {
+                    finite += 1;
+                }
+                if ax == 0.0 || (x == x.trunc() && ax < 1e15) {
+                    int_like += 1;
+                }
+            }
+        } else {
+            let x = f32::from_le_bytes(sample[pos..pos + 4].try_into().unwrap());
+            if x.is_finite() {
+                let ax = x.abs();
+                if ax == 0.0 || (ax >= 1e-6 && ax < 1e7) {
+                    finite += 1;
+                }
+                if ax == 0.0 || (x == x.trunc() && ax < 1e7) {
+                    int_like += 1;
+                }
+            }
+        }
+        pos += step;
+        checked += 1;
+    }
+    // Must be overwhelmingly finite normal-range floats; skip pure integer-valued floats unless e=0 fits.
+    if total < 16 || finite * 100 < total * 90 || int_like * 100 >= total * 98 {
+        return None;
+    }
+    // Require >=90% exact match for `mul` to prefer fast multiply, else take `div` if >=90% exact.
+    // Pick the SMALLEST exponent achieving >=95% (or highest hit rate overall) so quantized ints stay compact.
+    for udiv in [false, true] {
+        for e in 1..=max_e {
+            let mut hits = 0usize;
+            let mut p = start;
+            let mut n = 0usize;
+            while p + width <= sample.len() && n < 128 {
+                let ok = if width == 8 {
+                    let x = f64::from_le_bytes(sample[p..p + 8].try_into().unwrap());
+                    alp_encode_f64(x, e, udiv).is_some()
+                } else {
+                    let x = f32::from_le_bytes(sample[p..p + 4].try_into().unwrap());
+                    alp_encode_f32(x, e, udiv).is_some()
+                };
+                if ok {
+                    hits += 1;
+                }
+                p += step;
+                n += 1;
+            }
+            if hits * 100 >= total * 95 {
+                if !udiv {
+                    return Some((e as u8, false));
+                }
+                if best_hits * 100 < total * 95 {
+                    best_hits = hits;
+                    best = (e as u8, true);
+                }
+            } else if hits > best_hits {
+                best_hits = hits;
+                best = (e as u8, udiv);
+            }
+        }
+    }
+    (best_hits * 100 >= total * 90).then_some(best)
+}
+
+#[inline(always)]
+fn alp_encode_f64_div(x: f64, p10: f64) -> Option<i64> {
+    if !x.is_finite() {
+        return None;
+    }
+    let scaled = x * p10;
+    if scaled.abs() > 4_503_599_627_370_496.0 {
+        return None;
+    }
+    let q = scaled.round() as i64;
+    let r = (q as f64) / p10;
+    (r.to_bits() == x.to_bits()).then_some(q)
+}
+
+#[inline(always)]
+fn alp_encode_f64(x: f64, e: usize, use_div: bool) -> Option<i64> {
+    if !x.is_finite() {
+        return None;
+    }
+    let scaled = x * POW10_F64[e];
+    if scaled.abs() > 4_503_599_627_370_496.0 { // 2^52
+        return None;
+    }
+    let q = scaled.round() as i64;
+    let r = if use_div { (q as f64) / POW10_F64[e] } else { (q as f64) * INV10_F64[e] };
+    (r.to_bits() == x.to_bits()).then_some(q)
+}
+
+#[inline(always)]
+fn alp_encode_f32(x: f32, e: usize, use_div: bool) -> Option<i32> {
+    if !x.is_finite() {
+        return None;
+    }
+    let scaled = x * POW10_F32[e];
+    if scaled.abs() > 8_388_608.0 { // 2^23
+        return None;
+    }
+    let q = scaled.round() as i32;
+    let r = if use_div { (q as f32) / POW10_F32[e] } else { (q as f32) * INV10_F32[e] };
+    (r.to_bits() == x.to_bits()).then_some(q)
+}
+
+/// Refines ALP channel stride (1, 2, 4, 8) by checking which stride minimizes delta1 magnitude.
+fn pick_alp_stride(input: &[u8], width: usize, exps: &[u8; 8], dmask: u8, init_ch: usize) -> usize {
+    if init_ch > 1 {
+        return init_ch;
+    }
+    let e = exps[0] as usize;
+    let udiv = (dmask & 1) != 0;
+    let sample_elems = (input.len() / width).min(1024);
+    let mut qs = [0i64; 1024];
+    for i in 0..sample_elems {
+        let p = i * width;
+        qs[i] = if width == 8 {
+            alp_encode_f64(f64::from_le_bytes(input[p..p + 8].try_into().unwrap()), e, udiv).unwrap_or(0)
+        } else {
+            alp_encode_f32(f32::from_le_bytes(input[p..p + 4].try_into().unwrap()), e, udiv).unwrap_or(0) as i64
+        };
+    }
+    let mut best_ch = 1usize;
+    let mut best_cost = u128::MAX;
+    for ch in [1usize, 2, 4, 8] {
+        if sample_elems < ch * 16 {
+            continue;
+        }
+        let mut cost = 0u128;
+        for i in ch..sample_elems {
+            cost += qs[i].wrapping_sub(qs[i - ch]).unsigned_abs() as u128;
+        }
+        if cost < best_cost {
+            best_cost = cost;
+            best_ch = ch;
+        }
+    }
+    best_ch
+}
+
+fn try_compress_alp(input: &[u8]) -> Option<Vec<u8>> {
+    let (width, init_ch, exps, dmask) = detect_alp(input)?;
+    let ch = pick_alp_stride(input, width, &exps, dmask, init_ch);
+    let n_elems = input.len() / width;
+    let body_len = n_elems * width;
+    let tail = &input[body_len..];
+    let elems_per_block = BLOCK_BYTES / width;
+
+    let mut out = Vec::with_capacity(input.len() / 4 + 64);
+    out.push(if width == 8 { FMT_ALP_F64 } else { FMT_ALP_F32 });
+    out.push(ch as u8);
+    out.push(dmask);
+    out.extend_from_slice(&exps[..ch]);
+    write_varint(&mut out, tail.len() as u64);
+    out.extend_from_slice(tail);
+
+    let mut sc = col_entropy::Scratch::new();
+    let mut q_buf = vec![0u64; elems_per_block];
+    let mut planes = vec![0u8; BLOCK_BYTES];
+    let mut exc_idx = Vec::<u16>::new();
+    let mut exc_bits = Vec::<u8>::new();
+    let mut block_enc = Vec::with_capacity(BLOCK_BYTES + 64);
+    let mut offset = 0usize;
+    let mut first_block = true;
+    let cmask = ch - 1;
+
+    while offset < body_len {
+        let chunk_elems = elems_per_block.min((body_len - offset) / width);
+        let chunk_len = chunk_elems * width;
+        let src = &input[offset..offset + chunk_len];
+        exc_idx.clear();
+        exc_bits.clear();
+        let mut prev_q = [0i64; 8];
+        let mut or_all = 0u64;
+        let mut bad_block = false;
+
+        if width == 8 && ch == 4 && (dmask & 0x0F) == 0x0F && exps[0] == exps[1] && exps[1] == exps[2] && exps[2] == exps[3] {
+            let e = exps[0] as usize;
+            let p10 = POW10_F64[e];
+            let mut pq = [0i64; 4];
+            let groups = chunk_elems / 4;
+            for (g, c32) in src[..groups * 32].chunks_exact(32).enumerate() {
+                let base = g * 4;
+                for s in 0..4 {
+                    let xslice = &c32[s * 8..(s + 1) * 8];
+                    let x = f64::from_le_bytes(xslice.try_into().unwrap());
+                    let q = match alp_encode_f64_div(x, p10) {
+                        Some(v) => v,
+                        None => {
+                            exc_idx.push((base + s) as u16);
+                            exc_bits.extend_from_slice(xslice);
+                            if exc_idx.len() * 10 > chunk_elems {
+                                bad_block = true;
+                                break;
+                            }
+                            pq[s]
+                        }
+                    };
+                    let z = zig64(q.wrapping_sub(pq[s]) as u64);
+                    pq[s] = q;
+                    q_buf[base + s] = z;
+                    or_all |= z;
+                }
+                if bad_block { break; }
+            }
+            if !bad_block {
+                for i in (groups * 4)..chunk_elems {
+                    let s = i & 3;
+                    let xslice = &src[i * 8..(i + 1) * 8];
+                    let x = f64::from_le_bytes(xslice.try_into().unwrap());
+                    let q = match alp_encode_f64_div(x, p10) {
+                        Some(v) => v,
+                        None => {
+                            exc_idx.push(i as u16);
+                            exc_bits.extend_from_slice(xslice);
+                            if exc_idx.len() * 10 > chunk_elems { bad_block = true; break; }
+                            pq[s]
+                        }
+                    };
+                    let z = zig64(q.wrapping_sub(pq[s]) as u64);
+                    pq[s] = q;
+                    q_buf[i] = z;
+                    or_all |= z;
+                }
+            }
+        } else if width == 8 {
+            for (i, c) in src.chunks_exact(8).enumerate() {
+                let s = i & cmask;
+                let x = f64::from_le_bytes(c.try_into().unwrap());
+                let q = match alp_encode_f64(x, exps[s] as usize, (dmask & (1u8 << s)) != 0) {
+                    Some(v) => v,
+                    None => {
+                        exc_idx.push(i as u16);
+                        exc_bits.extend_from_slice(c);
+                        if exc_idx.len() * 10 > chunk_elems {
+                            bad_block = true;
+                            break;
+                        }
+                        prev_q[s]
+                    }
+                };
+                let z = zig64(q.wrapping_sub(prev_q[s]) as u64);
+                prev_q[s] = q;
+                q_buf[i] = z;
+                or_all |= z;
+            }
+        } else {
+            for (i, c) in src.chunks_exact(4).enumerate() {
+                let s = i & cmask;
+                let x = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                let q = match alp_encode_f32(x, exps[s] as usize, (dmask & (1u8 << s)) != 0) {
+                    Some(v) => v as i64,
+                    None => {
+                        exc_idx.push(i as u16);
+                        exc_bits.extend_from_slice(c);
+                        if exc_idx.len() * 10 > chunk_elems {
+                            bad_block = true;
+                            break;
+                        }
+                        prev_q[s]
+                    }
+                };
+                let z = zig32((q as i32).wrapping_sub(prev_q[s] as i32) as u32) as u64;
+                prev_q[s] = q;
+                q_buf[i] = z;
+                or_all |= z;
+            }
+        }
+        if first_block && bad_block {
+            return None;
+        }
+        first_block = false;
+        if bad_block {
+            out.push(0xFF);
+            out.extend_from_slice(src);
+            offset += chunk_len;
+            continue;
+        }
+
+        // Write sparse byte-plane mask (only non-zero planes are encoded or decoded!).
+        let mut pmask = 0u8;
+        for p in 0..width {
+            if ((or_all >> (p * 8)) & 0xFF) != 0 {
+                pmask |= 1u8 << p;
+            }
+        }
+        // Transpose only active planes into `planes`.
+        for p in 0..width {
+            if (pmask & (1u8 << p)) == 0 {
+                continue;
+            }
+            let shift = p * 8;
+            let dst = &mut planes[p * chunk_elems..(p + 1) * chunk_elems];
+            for i in 0..chunk_elems {
+                dst[i] = (q_buf[i] >> shift) as u8;
+            }
+        }
+
+        block_enc.clear();
+        block_enc.push(pmask);
+        for p in 0..width {
+            if (pmask & (1u8 << p)) != 0 {
+                col_entropy::write_block_scratch(
+                    &mut block_enc,
+                    &planes[p * chunk_elems..(p + 1) * chunk_elems],
+                    false,
+                    false,
+                    &mut sc,
+                );
+            }
+        }
+        write_varint(&mut block_enc, exc_idx.len() as u64);
+        if !exc_idx.is_empty() {
+            for &idx in &exc_idx {
+                block_enc.extend_from_slice(&idx.to_le_bytes());
+            }
+            block_enc.extend_from_slice(&exc_bits);
+        }
+
+        if block_enc.len() + 1 < chunk_len {
+            out.push(0x00); // ALP delta1 zigzag block
+            out.extend_from_slice(&block_enc);
+        } else {
+            out.push(0xFF);
+            out.extend_from_slice(src);
+        }
+        offset += chunk_len;
+    }
+
+    (out.len() * 10 < input.len() * 9).then_some(out)
+}
+
+fn decompress_alp(width: usize, payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let mut pos = 1usize; // caller already consumed fmt byte
+    let ch = *payload.get(pos).ok_or_else(|| "truncated alp ch".to_string())? as usize;
+    let dmask = *payload.get(pos + 1).ok_or_else(|| "truncated alp dmask".to_string())?;
+    pos += 2;
+    if !matches!(ch, 1 | 2 | 4 | 8) {
+        return Err("invalid alp channel stride".to_string());
+    }
+    let e_end = pos.checked_add(ch).ok_or_else(|| "alp exp overflow".to_string())?;
+    let exps_slice = payload.get(pos..e_end).ok_or_else(|| "truncated alp exps".to_string())?;
+    pos = e_end;
+    let max_e = if width == 8 { 15u8 } else { 7u8 };
+    let mut exps = [0u8; 8];
+    for c in 0..ch {
+        if exps_slice[c] > max_e {
+            return Err("invalid alp exp".to_string());
+        }
+        exps[c] = exps_slice[c];
+    }
+    let tail_len = usize::try_from(read_varint(payload, &mut pos)?).map_err(|_| "alp tail overflow".to_string())?;
+    if tail_len >= width || tail_len > expected_len {
+        return Err("invalid alp tail len".to_string());
+    }
+    let tend = pos.checked_add(tail_len).ok_or_else(|| "alp tail overflow".to_string())?;
+    let tail = payload.get(pos..tend).ok_or_else(|| "truncated alp tail".to_string())?;
+    pos = tend;
+    let body_len = expected_len - tail_len;
+    if body_len % width != 0 {
+        return Err("alp body not aligned".to_string());
+    }
+
+    let elems_per_block = BLOCK_BYTES / width;
+    let mut out = vec![0u8; expected_len];
+    let mut planes = vec![0u8; BLOCK_BYTES];
+    let mut p0_buf = Vec::with_capacity(elems_per_block);
+    let cmask = ch - 1;
+    let mut offset = 0usize;
+
+    while offset < body_len {
+        let chunk_elems = elems_per_block.min((body_len - offset) / width);
+        let chunk_len = chunk_elems * width;
+        let bmode = *payload.get(pos).ok_or_else(|| "truncated alp bmode".to_string())?;
+        pos += 1;
+        if bmode == 0xFF {
+            let end = pos.checked_add(chunk_len).ok_or_else(|| "alp raw overflow".to_string())?;
+            let raw = payload.get(pos..end).ok_or_else(|| "truncated alp raw".to_string())?;
+            out[offset..offset + chunk_len].copy_from_slice(raw);
+            pos = end;
+            offset += chunk_len;
+            continue;
+        }
+        if bmode != 0x00 {
+            return Err("invalid alp block mode".to_string());
+        }
+        let pmask = *payload.get(pos).ok_or_else(|| "truncated alp pmask".to_string())?;
+        pos += 1;
+        let dst = &mut out[offset..offset + chunk_len];
+
+        // Fast 1-plane path (`pmask == 1`, common for decimal-rounded floats): zero multi-plane gather!
+        if pmask == 0x01 {
+            p0_buf.clear();
+            col_entropy::read_block_into(payload, &mut pos, chunk_elems, &mut p0_buf)?;
+            let mut prev_q = [0i64; 8];
+            if width == 8 {
+                let mut inv = [0.0f64; 8];
+                let mut divp = [0.0f64; 8];
+                for c in 0..ch {
+                    inv[c] = INV10_F64[exps[c] as usize];
+                    divp[c] = POW10_F64[exps[c] as usize];
+                }
+                if (dmask & ((1u8 << ch) - 1)) == 0 {
+                    for (i, c) in dst.chunks_exact_mut(8).enumerate() {
+                        let s = i & cmask;
+                        let q = prev_q[s].wrapping_add(unzig64(p0_buf[i] as u64) as i64);
+                        prev_q[s] = q;
+                        c.copy_from_slice(&((q as f64) * inv[s]).to_le_bytes());
+                    }
+                } else if ch == 4 && (dmask & 0x0F) == 0x0F && exps[0] == exps[1] && exps[1] == exps[2] && exps[2] == exps[3] {
+                    // 4-way unrolled independent fdiv pipeline keeps all 4 channels in flight!
+                    let p10 = divp[0];
+                    let (mut q0, mut q1, mut q2, mut q3) = (0i64, 0i64, 0i64, 0i64);
+                    let groups = chunk_elems / 4;
+                    for (c32, p4) in dst[..groups * 32].chunks_exact_mut(32).zip(p0_buf[..groups * 4].chunks_exact(4)) {
+                        q0 = q0.wrapping_add(unzig64(p4[0] as u64) as i64);
+                        q1 = q1.wrapping_add(unzig64(p4[1] as u64) as i64);
+                        q2 = q2.wrapping_add(unzig64(p4[2] as u64) as i64);
+                        q3 = q3.wrapping_add(unzig64(p4[3] as u64) as i64);
+                        let v0 = (q0 as f64) / p10;
+                        let v1 = (q1 as f64) / p10;
+                        let v2 = (q2 as f64) / p10;
+                        let v3 = (q3 as f64) / p10;
+                        c32[0..8].copy_from_slice(&v0.to_le_bytes());
+                        c32[8..16].copy_from_slice(&v1.to_le_bytes());
+                        c32[16..24].copy_from_slice(&v2.to_le_bytes());
+                        c32[24..32].copy_from_slice(&v3.to_le_bytes());
+                    }
+                    let mut pq = [q0, q1, q2, q3];
+                    for i in (groups * 4)..chunk_elems {
+                        let s = i & 3;
+                        pq[s] = pq[s].wrapping_add(unzig64(p0_buf[i] as u64) as i64);
+                        dst[i * 8..(i + 1) * 8].copy_from_slice(&((pq[s] as f64) / p10).to_le_bytes());
+                    }
+                } else {
+                    for (i, c) in dst.chunks_exact_mut(8).enumerate() {
+                        let s = i & cmask;
+                        let q = prev_q[s].wrapping_add(unzig64(p0_buf[i] as u64) as i64);
+                        prev_q[s] = q;
+                        let v = if (dmask & (1u8 << s)) != 0 { (q as f64) / divp[s] } else { (q as f64) * inv[s] };
+                        c.copy_from_slice(&v.to_le_bytes());
+                    }
+                }
+            } else {
+                let mut inv = [0.0f32; 8];
+                let mut divp = [0.0f32; 8];
+                for c in 0..ch {
+                    inv[c] = INV10_F32[exps[c] as usize];
+                    divp[c] = POW10_F32[exps[c] as usize];
+                }
+                for (i, c) in dst.chunks_exact_mut(4).enumerate() {
+                    let s = i & cmask;
+                    let q = (prev_q[s] as i32).wrapping_add(unzig32(p0_buf[i] as u32) as i32);
+                    prev_q[s] = q as i64;
+                    let v = if (dmask & (1u8 << s)) != 0 { (q as f32) / divp[s] } else { (q as f32) * inv[s] };
+                    c.copy_from_slice(&v.to_le_bytes());
+                }
+            }
+        } else {
+            for p in 0..width {
+                let sl = &mut planes[p * chunk_elems..(p + 1) * chunk_elems];
+                if (pmask & (1u8 << p)) != 0 {
+                    p0_buf.clear();
+                    col_entropy::read_block_into(payload, &mut pos, chunk_elems, &mut p0_buf)?;
+                    sl.copy_from_slice(&p0_buf);
+                } else {
+                    sl.fill(0);
+                }
+            }
+            let mut prev_q = [0i64; 8];
+            if width == 8 {
+                for (i, c) in dst.chunks_exact_mut(8).enumerate() {
+                    let s = i & cmask;
+                    let z = u64::from_le_bytes([
+                        planes[i], planes[chunk_elems + i], planes[2 * chunk_elems + i], planes[3 * chunk_elems + i],
+                        planes[4 * chunk_elems + i], planes[5 * chunk_elems + i], planes[6 * chunk_elems + i], planes[7 * chunk_elems + i],
+                    ]);
+                    let q = prev_q[s].wrapping_add(unzig64(z) as i64);
+                    prev_q[s] = q;
+                    let e = exps[s] as usize;
+                    let v = if (dmask & (1u8 << s)) != 0 { (q as f64) / POW10_F64[e] } else { (q as f64) * INV10_F64[e] };
+                    c.copy_from_slice(&v.to_le_bytes());
+                }
+            } else {
+                for (i, c) in dst.chunks_exact_mut(4).enumerate() {
+                    let s = i & cmask;
+                    let z = u32::from_le_bytes([
+                        planes[i], planes[chunk_elems + i], planes[2 * chunk_elems + i], planes[3 * chunk_elems + i],
+                    ]);
+                    let q = (prev_q[s] as i32).wrapping_add(unzig32(z) as i32);
+                    prev_q[s] = q as i64;
+                    let e = exps[s] as usize;
+                    let v = if (dmask & (1u8 << s)) != 0 { (q as f32) / POW10_F32[e] } else { (q as f32) * INV10_F32[e] };
+                    c.copy_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+
+        let n_exc = usize::try_from(read_varint(payload, &mut pos)?).map_err(|_| "alp exc overflow".to_string())?;
+        if n_exc > chunk_elems {
+            return Err("alp exceptions exceed block".to_string());
+        }
+        let idx_bytes = n_exc.checked_mul(2).ok_or_else(|| "alp exc idx overflow".to_string())?;
+        let val_bytes = n_exc.checked_mul(width).ok_or_else(|| "alp exc val overflow".to_string())?;
+        let idx_end = pos.checked_add(idx_bytes).ok_or_else(|| "alp exc overflow".to_string())?;
+        let val_end = idx_end.checked_add(val_bytes).ok_or_else(|| "alp exc overflow".to_string())?;
+        let idx_sl = payload.get(pos..idx_end).ok_or_else(|| "truncated alp exc idx".to_string())?;
+        let val_sl = payload.get(idx_end..val_end).ok_or_else(|| "truncated alp exc val".to_string())?;
+        pos = val_end;
+        for ei in 0..n_exc {
+            let idx = u16::from_le_bytes([idx_sl[ei * 2], idx_sl[ei * 2 + 1]]) as usize;
+            if idx >= chunk_elems {
+                return Err("alp exception idx OOB".to_string());
+            }
+            dst[idx * width..(idx + 1) * width].copy_from_slice(&val_sl[ei * width..(ei + 1) * width]);
+        }
+        offset += chunk_len;
+    }
+    if pos != payload.len() {
+        return Err("trailing bytes in alp frame".to_string());
+    }
+    out[body_len..].copy_from_slice(tail);
+    Ok(out)
 }
 
 fn transform_words_to_planes(src: &[u8], width: usize, mode: u8, planes: &mut [u8]) {
@@ -327,6 +991,23 @@ fn transform_words_to_planes(src: &[u8], width: usize, mode: u8, planes: &mut [u
                 p3[i] = bytes[3];
             }
         }
+        (4, MODE_FLOAT_P2_OSUB) => {
+            let (a, b) = planes[..count * 4].split_at_mut(count * 2);
+            let (p0, p1) = a.split_at_mut(count);
+            let (p2, p3) = b.split_at_mut(count);
+            let (mut prev, mut dprev) = (0u32, 0u32);
+            for (i, c) in src.chunks_exact(4).enumerate() {
+                let o = ord32(u32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+                let d1 = o.wrapping_sub(prev);
+                let bytes = zig32(d1.wrapping_sub(dprev)).to_le_bytes();
+                dprev = d1;
+                prev = o;
+                p0[i] = bytes[0];
+                p1[i] = bytes[1];
+                p2[i] = bytes[2];
+                p3[i] = bytes[3];
+            }
+        }
         (8, MODE_RAW_SHUFFLE) => {
             for (i, c) in src.chunks_exact(8).enumerate() {
                 for p in 0..8 {
@@ -399,6 +1080,19 @@ fn transform_words_to_planes(src: &[u8], width: usize, mode: u8, planes: &mut [u
                 let bytes = zig64(d1.wrapping_sub(dprev)).to_le_bytes();
                 dprev = d1;
                 prev = w;
+                for p in 0..8 {
+                    planes[p * count + i] = bytes[p];
+                }
+            }
+        }
+        (8, MODE_FLOAT_P2_OSUB) => {
+            let (mut prev, mut dprev) = (0u64, 0u64);
+            for (i, c) in src.chunks_exact(8).enumerate() {
+                let o = ord64(u64::from_le_bytes(c.try_into().unwrap()));
+                let d1 = o.wrapping_sub(prev);
+                let bytes = zig64(d1.wrapping_sub(dprev)).to_le_bytes();
+                dprev = d1;
+                prev = o;
                 for p in 0..8 {
                     planes[p * count + i] = bytes[p];
                 }
@@ -541,6 +1235,19 @@ fn inverse_planes_to_words(planes: &[u8], width: usize, mode: u8, dst: &mut [u8]
                 c.copy_from_slice(&w.to_le_bytes());
             }
         }
+        (4, MODE_FLOAT_P2_OSUB) => {
+            let (a, b) = planes[..count * 4].split_at(count * 2);
+            let (p0, p1) = a.split_at(count);
+            let (p2, p3) = b.split_at(count);
+            let (mut prev, mut dprev) = (0u32, 0u32);
+            for (i, c) in dst.chunks_exact_mut(4).enumerate() {
+                let d1 = unzig32(u32::from_le_bytes([p0[i], p1[i], p2[i], p3[i]])).wrapping_add(dprev);
+                let o = d1.wrapping_add(prev);
+                dprev = d1;
+                prev = o;
+                c.copy_from_slice(&unord32(o).to_le_bytes());
+            }
+        }
         (8, MODE_RAW_SHUFFLE) => {
             for (i, c) in dst.chunks_exact_mut(8).enumerate() {
                 for p in 0..8 {
@@ -620,6 +1327,20 @@ fn inverse_planes_to_words(planes: &[u8], width: usize, mode: u8, dst: &mut [u8]
                 c.copy_from_slice(&w.to_le_bytes());
             }
         }
+        (8, MODE_FLOAT_P2_OSUB) => {
+            let (mut prev, mut dprev) = (0u64, 0u64);
+            for (i, c) in dst.chunks_exact_mut(8).enumerate() {
+                let z = u64::from_le_bytes([
+                    planes[i], planes[count + i], planes[2 * count + i], planes[3 * count + i],
+                    planes[4 * count + i], planes[5 * count + i], planes[6 * count + i], planes[7 * count + i],
+                ]);
+                let d1 = unzig64(z).wrapping_add(dprev);
+                let o = d1.wrapping_add(prev);
+                dprev = d1;
+                prev = o;
+                c.copy_from_slice(&unord64(o).to_le_bytes());
+            }
+        }
         _ => unreachable!(),
     }
 }
@@ -683,6 +1404,14 @@ fn transform_strided(src: &[u8], width: usize, mode: u8, stride: usize, planes: 
                         let x = r ^ p1[s];
                         p1[s] = r; x
                     }
+                    MODE_FLOAT_P2_OSUB => {
+                        let o = ord32(w);
+                        let d1 = o.wrapping_sub(p1[s]);
+                        let d2 = d1.wrapping_sub(p2[s]);
+                        p2[s] = d1;
+                        p1[s] = o;
+                        zig32(d2)
+                    }
                     _ => w,
                 };
                 let bytes = out_w.to_le_bytes();
@@ -712,6 +1441,14 @@ fn transform_strided(src: &[u8], width: usize, mode: u8, stride: usize, planes: 
                         let r = w.rotate_left(1);
                         let x = r ^ p1[s];
                         p1[s] = r; x
+                    }
+                    MODE_FLOAT_P2_OSUB => {
+                        let o = ord64(w);
+                        let d1 = o.wrapping_sub(p1[s]);
+                        let d2 = d1.wrapping_sub(p2[s]);
+                        p2[s] = d1;
+                        p1[s] = o;
+                        zig64(d2)
                     }
                     _ => w,
                 };
@@ -775,6 +1512,13 @@ fn inverse_strided(planes: &[u8], width: usize, mode: u8, stride: usize, dst: &m
                         p2[s] = d1; p1[s] = w; w
                     }
                     MODE_FLOAT_XOR_SHUFFLE => { let r = v ^ p1[s]; p1[s] = r; r.rotate_right(1) }
+                    MODE_FLOAT_P2_OSUB => {
+                        let d1 = unzig32(v).wrapping_add(p2[s]);
+                        let o = d1.wrapping_add(p1[s]);
+                        p2[s] = d1;
+                        p1[s] = o;
+                        unord32(o)
+                    }
                     _ => v,
                 };
                 c.copy_from_slice(&w.to_le_bytes());
@@ -803,6 +1547,13 @@ fn inverse_strided(planes: &[u8], width: usize, mode: u8, stride: usize, dst: &m
                         p2[s] = d1; p1[s] = w; w
                     }
                     MODE_FLOAT_XOR_SHUFFLE => { let r = v ^ p1[s]; p1[s] = r; r.rotate_right(1) }
+                    MODE_FLOAT_P2_OSUB => {
+                        let d1 = unzig64(v).wrapping_add(p2[s]);
+                        let o = d1.wrapping_add(p1[s]);
+                        p2[s] = d1;
+                        p1[s] = o;
+                        unord64(o)
+                    }
                     _ => v,
                 };
                 c.copy_from_slice(&w.to_le_bytes());
@@ -835,6 +1586,9 @@ fn score_planes(planes: &[u8], width: usize, fast: bool) -> f64 {
 }
 
 pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
+    if let Some(alp) = try_compress_alp(input) {
+        return Some(alp);
+    }
     let width = detect_width(input)?;
     let n_elems = input.len() / width;
     let body_len = n_elems * width;
@@ -861,9 +1615,10 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
             MODE_FLOAT_XOR_SHUFFLE,
             MODE_ZIG_D1,
             MODE_ZIG_D2,
+            MODE_FLOAT_P2_OSUB,
         ]
     } else {
-        &[MODE_RAW_SHUFFLE, MODE_XOR_SHUFFLE, MODE_ZIG_D1, MODE_ZIG_D2]
+        &[MODE_RAW_SHUFFLE, MODE_XOR_SHUFFLE, MODE_ZIG_D1, MODE_ZIG_D2, MODE_FLOAT_P2_OSUB]
     };
 
     // If raw words repeat frequently across a 128 KiB window (e.g. quantized multi-channel floats),
@@ -977,6 +1732,12 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
 pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
     let mut pos = 0usize;
     let width = *payload.get(pos).ok_or_else(|| "truncated numeric width".to_string())? as usize;
+    if width == FMT_ALP_F32 as usize {
+        return decompress_alp(4, payload, expected_len);
+    }
+    if width == FMT_ALP_F64 as usize {
+        return decompress_alp(8, payload, expected_len);
+    }
     pos += 1;
     if !matches!(width, 2 | 4 | 8) {
         return Err("invalid numeric width".to_string());
@@ -1011,7 +1772,7 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         } else {
             let sidx = (mode >> 5) as usize;
             let base_mode = mode & 0x1F;
-            if sidx > 3 || base_mode > MODE_ZIG_D2 || (width == 2 && base_mode == MODE_FLOAT_XOR_SHUFFLE) {
+            if sidx > 3 || base_mode > MODE_FLOAT_P2_OSUB || (width == 2 && matches!(base_mode, MODE_FLOAT_XOR_SHUFFLE | MODE_FLOAT_P2_OSUB)) {
                 return Err("invalid numeric block mode".to_string());
             }
             let stride = 1usize << sidx;

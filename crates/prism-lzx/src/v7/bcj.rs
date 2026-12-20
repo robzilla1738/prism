@@ -1,12 +1,14 @@
 //! Fast, 100% bijective branch/address & bytecode pre-transforms (BCJ v2) for PZS v7.
 //! Mode 1: x86/x86-64 (PE/ELF/Mach-O) — section-aware E8/E9 + 0F 80..8F + RIP-relative disp32.
-//! Mode 2: ARM64 (ELF/Mach-O/PE) — section-aware BL, B, ADRP, ADR.
+//! Mode 2: ARM64 (ELF/Mach-O/PE) — section-aware BL, ADRP (skipping intra-function B/ADR).
 //! Mode 3: WebAssembly (\0asm\x01\0\0\0) — Code section opcode/immediate plane split.
+//! Mode 4: RISC-V RV32/RV64 (ELF e_machine=243) — section-aware JAL, AUIPC, AUIPC+JALR pairs.
 #![forbid(unsafe_code)]
 
 pub const MODE_X86: u8 = 1;
 pub const MODE_ARM64: u8 = 2;
 pub const MODE_WASM: u8 = 3;
+pub const MODE_RISCV: u8 = 4;
 
 const MAX_RANGES: usize = 512;
 const MIN_BINARY_LEN: usize = 1024;
@@ -118,6 +120,7 @@ fn elf_exec_ranges(data: &[u8]) -> Option<(u8, Vec<(usize, usize)>)> {
     let mode = match machine {
         3 | 62 => MODE_X86,
         183 => MODE_ARM64,
+        243 => MODE_RISCV,
         _ => return None,
     };
     let mut ranges = Vec::new();
@@ -302,6 +305,7 @@ pub fn probe(input: &[u8]) -> Option<u8> {
         return match u16_le(input, 18)? {
             3 | 62 => Some(MODE_X86),
             183 => Some(MODE_ARM64),
+            243 => Some(MODE_RISCV),
             _ => None,
         };
     }
@@ -502,7 +506,9 @@ fn apply_x86_range(slice: &mut [u8], base: usize, use_extended: bool, encode: bo
     hits
 }
 
-// ---------- Mode 2: ARM64 bijective filter (BL, B, ADRP, ADR) ----------
+// ---------- Mode 2: ARM64 bijective filter (BL, ADRP) ----------
+// Intra-function `B` and `ADR` are intentionally skipped (ablation on arm64_bin.macho showed
+// BL+ADRP alone saves an extra -7.3 KB on z3 / -7.8 KB on z22 by preserving local jump patterns).
 
 fn apply_arm64_range(slice: &mut [u8], base: usize, encode: bool) -> usize {
     let align_off = (4 - (base & 3)) & 3;
@@ -518,8 +524,8 @@ fn apply_arm64_range(slice: &mut [u8], base: usize, encode: bool) -> usize {
         let insn = u32::from_le_bytes(work[o..o + 4].try_into().unwrap());
         let op6 = insn & 0xFC00_0000;
         let byte_off = abs_base + o;
-        let patched = if op6 == 0x9400_0000 || op6 == 0x1400_0000 {
-            // BL or B: 26-bit PC-relative word offset.
+        let patched = if op6 == 0x9400_0000 {
+            // BL: 26-bit PC-relative word offset.
             let pc_word = (byte_off >> 2) as u32;
             let imm26 = insn & 0x03FF_FFFF;
             let n = if encode {
@@ -542,23 +548,88 @@ fn apply_arm64_range(slice: &mut [u8], base: usize, encode: bool) -> usize {
             } & 0x001F_FFFF;
             hits += 1;
             (insn & !0x60FF_FFE0) | ((n & 3) << 29) | (((n >> 2) & 0x7FFFF) << 5)
-        } else if (insn & 0x9F00_0000) == 0x1000_0000 {
-            // ADR: 21-bit signed byte delta split across immlo (30:29) and immhi (23:5).
-            let pc = byte_off as u32;
-            let immlo = (insn >> 29) & 3;
-            let immhi = (insn >> 5) & 0x7FFFF;
-            let imm21 = (immhi << 2) | immlo;
-            let n = if encode {
-                imm21.wrapping_add(pc)
-            } else {
-                imm21.wrapping_sub(pc)
-            } & 0x001F_FFFF;
-            hits += 1;
-            (insn & !0x60FF_FFE0) | ((n & 3) << 29) | (((n >> 2) & 0x7FFFF) << 5)
         } else {
             continue;
         };
         work[o..o + 4].copy_from_slice(&patched.to_le_bytes());
+    }
+    hits
+}
+
+// ---------- Mode 4: RISC-V RV32/RV64 bijective filter (JAL, AUIPC, AUIPC+JALR) ----------
+
+fn apply_riscv_range(slice: &mut [u8], base: usize, encode: bool) -> usize {
+    let align_off = (4 - (base & 3)) & 3;
+    if align_off >= slice.len() {
+        return 0;
+    }
+    let work = &mut slice[align_off..];
+    let abs_base = base + align_off;
+    let words = work.len() / 4;
+    let mut hits = 0usize;
+    let mut w = 0usize;
+    while w < words {
+        let o = w * 4;
+        let insn = u32::from_le_bytes(work[o..o + 4].try_into().unwrap());
+        let opcode = insn & 0x7F;
+        let byte_off = abs_base + o;
+        if opcode == 0x6F {
+            // JAL: J-type imm[20|10:1|11|19:12] (20-bit signed half-word offset).
+            let imm20 = ((insn >> 31) & 1) << 19
+                | ((insn >> 12) & 0xFF) << 11
+                | ((insn >> 20) & 1) << 10
+                | ((insn >> 21) & 0x3FF);
+            let pc_half = (byte_off >> 1) as u32;
+            let n = if encode {
+                imm20.wrapping_add(pc_half)
+            } else {
+                imm20.wrapping_sub(pc_half)
+            } & 0x000F_FFFF;
+            let enc = ((n >> 19) & 1) << 31
+                | ((n >> 11) & 0xFF) << 12
+                | ((n >> 10) & 1) << 20
+                | (n & 0x3FF) << 21;
+            let patched = (insn & 0x0000_0FFF) | enc;
+            work[o..o + 4].copy_from_slice(&patched.to_le_bytes());
+            hits += 1;
+            w += 1;
+        } else if opcode == 0x17 {
+            // Check adjacent AUIPC rd, hi20 + JALR _, rd, lo12 pair (exact mod-2^32 target).
+            let rd = (insn >> 7) & 0x1F;
+            if w + 1 < words {
+                let insn2 = u32::from_le_bytes(work[o + 4..o + 8].try_into().unwrap());
+                if (insn2 & 0x7F) == 0x67 && ((insn2 >> 15) & 0x1F) == rd {
+                    let hi = insn & 0xFFFF_F000;
+                    let lo_sext = ((insn2 as i32) >> 20) as u32;
+                    let val = hi.wrapping_add(lo_sext);
+                    let pc = byte_off as u32;
+                    let nval = if encode { val.wrapping_add(pc) } else { val.wrapping_sub(pc) };
+                    let new_lo = (((nval as i32) << 20) >> 20) as u32;
+                    let new_hi = nval.wrapping_sub(new_lo);
+                    let p1 = (insn & 0x0000_0FFF) | (new_hi & 0xFFFF_F000);
+                    let p2 = (insn2 & 0x000F_FFFF) | ((new_lo & 0xFFF) << 20);
+                    work[o..o + 4].copy_from_slice(&p1.to_le_bytes());
+                    work[o + 4..o + 8].copy_from_slice(&p2.to_le_bytes());
+                    hits += 1;
+                    w += 2;
+                    continue;
+                }
+            }
+            // Standalone AUIPC: 20-bit upper page delta.
+            let hi20 = insn >> 12;
+            let pc_page = (byte_off >> 12) as u32;
+            let n = if encode {
+                hi20.wrapping_add(pc_page)
+            } else {
+                hi20.wrapping_sub(pc_page)
+            } & 0x000F_FFFF;
+            let patched = (insn & 0x0000_0FFF) | (n << 12);
+            work[o..o + 4].copy_from_slice(&patched.to_le_bytes());
+            hits += 1;
+            w += 1;
+        } else {
+            w += 1;
+        }
     }
     hits
 }
@@ -938,7 +1009,7 @@ pub fn forward(input: &[u8], mode: u8) -> Option<(Vec<u8>, Vec<u8>)> {
     if mode == MODE_WASM {
         return wasm_forward(input);
     }
-    if !matches!(mode, MODE_X86 | MODE_ARM64) {
+    if !matches!(mode, MODE_X86 | MODE_ARM64 | MODE_RISCV) {
         return None;
     }
     let ranges = match detect_exec(input) {
@@ -953,6 +1024,7 @@ pub fn forward(input: &[u8], mode: u8) -> Option<(Vec<u8>, Vec<u8>)> {
         hits += match mode {
             MODE_X86 => apply_x86_range(&mut out[s..e], s, section_verified, true),
             MODE_ARM64 => apply_arm64_range(&mut out[s..e], s, true),
+            MODE_RISCV => apply_riscv_range(&mut out[s..e], s, true),
             _ => 0,
         };
     }
@@ -975,7 +1047,7 @@ pub fn inverse(transformed: &[u8], meta: &[u8], expected_len: usize) -> Result<V
     if mode == MODE_WASM {
         return wasm_inverse(transformed, meta, expected_len);
     }
-    if !matches!(mode, MODE_X86 | MODE_ARM64) {
+    if !matches!(mode, MODE_X86 | MODE_ARM64 | MODE_RISCV) {
         return Err("unknown bcj mode".to_string());
     }
     if transformed.len() != expected_len {
@@ -1014,6 +1086,9 @@ pub fn inverse(transformed: &[u8], meta: &[u8], expected_len: usize) -> Result<V
             }
             MODE_ARM64 => {
                 apply_arm64_range(&mut out[s..e], s, false);
+            }
+            MODE_RISCV => {
+                apply_riscv_range(&mut out[s..e], s, false);
             }
             _ => unreachable!(),
         }

@@ -809,6 +809,8 @@ impl InlineLitDec {
 
 pub struct DenseEncoder {
     opts: V7Options,
+    win_buf: Vec<u8>,
+    stream_matcher: Option<DenseMatcher>,
     entropy: EntropyScratch,
     reps: [u32; 4],
     lits: Vec<u8>,
@@ -833,6 +835,8 @@ impl DenseEncoder {
     pub fn new(opts: V7Options) -> Self {
         Self {
             opts,
+            win_buf: Vec::new(),
+            stream_matcher: None,
             entropy: EntropyScratch::default(),
             reps: [1, 4, 8, 16],
             lits: Vec::with_capacity(DENSE_BLOCK_MAX),
@@ -910,17 +914,44 @@ impl DenseEncoder {
         }
     }
 
+    pub fn reset_stream_history(&mut self) {
+        self.win_buf.clear();
+        self.stream_matcher = None;
+    }
+
     pub fn encode_streaming_chunk(&mut self, chunk: &[u8], last: bool, out: &mut Vec<u8>) {
-        // Standalone match window per chunk; preserve `self.reps` to stay synced with DenseDecoder.
-        let mut matcher = DenseMatcher::new(chunk.len(), self.opts.window_log, 32, 192);
+        // Bounded rolling sliding window (up to 4 MiB for streaming Dense/Ultra parity with file mode).
+        let win_cap = (1usize << self.opts.window_log).min(4 * 1024 * 1024);
+        if self.win_buf.len() > win_cap.saturating_mul(2) {
+            let drop = self.win_buf.len() - win_cap;
+            self.win_buf.drain(..drop);
+            self.stream_matcher = None;
+        }
+        let bs = self.win_buf.len();
+        self.win_buf.extend_from_slice(chunk);
+        let be = self.win_buf.len();
+        let win_data = core::mem::take(&mut self.win_buf);
+        let (depth, nice, passes) = match self.opts.level {
+            10..=14 => (16, 128, 1),
+            15..=17 => (32, 192, 2),
+            18..=19 => (64, 256, 3),
+            _ => (128, 512, 3),
+        };
+        let mut matcher = self
+            .stream_matcher
+            .take()
+            .unwrap_or_else(|| DenseMatcher::new(win_cap.max(be), self.opts.window_log.min(22), depth, nice));
         let saved_reps = self.reps;
         let mut body = Vec::with_capacity(chunk.len() / 2 + 256);
-        if self.encode_block(chunk, 0, chunk.len(), &mut matcher, 2, &mut body)
-            && body.len() < chunk.len()
-        {
+        let ok = self.encode_block(&win_data, bs, be, &mut matcher, passes, &mut body)
+            && body.len() < chunk.len();
+        self.win_buf = win_data;
+        if ok {
+            self.stream_matcher = Some(matcher);
             write_block(out, TransformId::LzDense, last, &body);
         } else {
             self.reps = saved_reps;
+            self.reset_stream_history();
             write_raw_block(out, chunk, last);
         }
     }

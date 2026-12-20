@@ -251,8 +251,23 @@ pub fn cmd_compress(args: &[String]) {
                     io::copy(&mut input, &mut enc)?;
                     return enc.finish()?.flush();
                 }
-                let bytes = read_frame_input(input, LZX_MAX_RAW)?;
-                prism_lzx::v7::compress(&bytes, a.level)
+                let mut bytes = match a.input.as_deref().and_then(|p| fs::metadata(p).ok()) {
+                    Some(m) => Vec::with_capacity((m.len() as usize).min(LZX_MAX_RAW)),
+                    None => Vec::new(),
+                };
+                input.take(LZX_MAX_RAW as u64 + 1).read_to_end(&mut bytes)?;
+                if bytes.len() > LZX_MAX_RAW {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("input exceeds {} MiB", LZX_MAX_RAW >> 20),
+                    ));
+                }
+                let threads = lzx_threads(a.threads.unwrap_or(1));
+                if threads == 1 {
+                    prism_lzx::v7::compress(&bytes, a.level)
+                } else {
+                    prism_lzx::v7::compress_mt(&bytes, a.level, threads)
+                }
             }
             Codec::Lzx => {
                 let bytes = read_frame_input(input, LZX_MAX_RAW)?;

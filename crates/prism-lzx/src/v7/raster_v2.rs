@@ -8,12 +8,14 @@ const MODE_CONT: u8 = 2;
 const MODE_FAST_RANS: u8 = 3;
 const MODE_PAL_CTX: u8 = 4;
 const MODE_CONT_RANS: u8 = 5;
+const MODE_PNM16: u8 = 6;
 
 const CT_NONE: u8 = 0;
 const CT_SUB_GREEN: u8 = 1;
 const CT_YCGCO: u8 = 2;
 const CT_SUB_RED: u8 = 3;
 const CT_SUB_BLUE: u8 = 4;
+const CT_GRAY_DUP: u8 = 5;
 
 const PRED_LEFT: u8 = 0;
 const PRED_UP: u8 = 1;
@@ -234,10 +236,11 @@ impl Layout {
 
 /// Fast O(1) header probe (zero heap allocations).
 pub fn probe(input: &[u8]) -> bool {
-    let Some(l) = Layout::parse(input) else {
-        return false;
-    };
-    l.width.saturating_mul(l.height) >= 16
+    if let Some(l) = Layout::parse(input) {
+        return l.width.saturating_mul(l.height) >= 16;
+    }
+    Pnm16Layout::parse(input)
+        .is_some_and(|p| p.width.saturating_mul(p.height).saturating_mul(p.channels) >= 16)
 }
 
 // ---------- color transform & predictors ----------
@@ -298,13 +301,7 @@ fn med(a: u8, b: u8, c: u8) -> u8 {
     let ci = c as i16;
     let lo = ai.min(bi);
     let hi = ai.max(bi);
-    if ci >= hi {
-        lo as u8
-    } else if ci <= lo {
-        hi as u8
-    } else {
-        (ai + bi - ci) as u8
-    }
+    (ai + bi - ci).clamp(lo, hi) as u8
 }
 
 #[inline]
@@ -2594,14 +2591,38 @@ fn ctx_update(a_arr: &mut [u32; NUM_CTX], n_arr: &mut [u32; NUM_CTX], ctx: usize
     }
 }
 
-fn encode_continuous(data: &[u8], l: &Layout, _level: u8) -> Vec<u8> {
-    let (ct, preds) = probe_color_and_pred(data, l);
+fn is_gray_rgb(data: &[u8], l: &Layout) -> bool {
+    if l.channels < 3 {
+        return false;
+    }
     let ch = l.channels;
+    let w = l.width;
+    for y in 0..l.height {
+        let row = &data[l.start + y * l.stride..][..w * ch];
+        for px in row.chunks_exact(ch) {
+            if px[0] != px[1] || px[1] != px[2] {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn encode_continuous(data: &[u8], l: &Layout, _level: u8) -> Vec<u8> {
+    let gray_dup = is_gray_rgb(data, l);
+    let (mut ct, preds) = probe_color_and_pred(data, l);
+    let ch = l.channels;
+    let enc_ch = if gray_dup {
+        ct = CT_GRAY_DUP;
+        if ch == 4 { 2 } else { 1 }
+    } else {
+        ch
+    };
     let w = l.width;
     let mut bw = BitWriter::with_capacity(data.len() / 2 + 64);
 
-    let mut prev = vec![0u8; ch * w];
-    let mut cur = vec![0u8; ch * w];
+    let mut prev = vec![0u8; enc_ch * w];
+    let mut cur = vec![0u8; enc_ch * w];
     let mut a_stat = [[2u32; NUM_CTX]; 4];
     let mut n_stat = [[1u32; NUM_CTX]; 4];
     let mut run_idx = [0usize; 4];
@@ -2610,6 +2631,15 @@ fn encode_continuous(data: &[u8], l: &Layout, _level: u8) -> Vec<u8> {
         let row = &data[l.start + y * l.stride..][..w * ch];
         if ch == 1 {
             cur.copy_from_slice(row);
+        } else if gray_dup && ch == 3 {
+            for (x, px) in row.chunks_exact(3).enumerate() {
+                cur[x] = px[0];
+            }
+        } else if gray_dup {
+            for (x, px) in row.chunks_exact(4).enumerate() {
+                cur[x] = px[0];
+                cur[w + x] = px[3];
+            }
         } else if ch == 3 {
             for (x, px) in row.chunks_exact(3).enumerate() {
                 let (c0, c1, c2) = fwd_color(px[0], px[1], px[2], ct);
@@ -2627,7 +2657,7 @@ fn encode_continuous(data: &[u8], l: &Layout, _level: u8) -> Vec<u8> {
             }
         }
 
-        for k in 0..ch {
+        for k in 0..enc_ch {
             let pr = &prev[k * w..(k + 1) * w];
             let cr = &cur[k * w..(k + 1) * w];
             let pred_id = preds[k];
@@ -2724,7 +2754,7 @@ fn encode_continuous(data: &[u8], l: &Layout, _level: u8) -> Vec<u8> {
     out.push(MODE_CONT);
     write_frame_meta(&mut out, data, l);
     out.push(ct);
-    out.extend_from_slice(&preds[..ch]);
+    out.extend_from_slice(&preds[..enc_ch]);
     write_varint(&mut out, bs.len() as u64);
     out.extend_from_slice(&bs);
     out
@@ -2736,10 +2766,16 @@ fn decode_continuous(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, Str
     let w = l.width;
     let ct = *payload.get(pos).ok_or_else(|| "trunc ct".to_string())?;
     pos += 1;
-    if ct > CT_SUB_BLUE {
+    if ct > CT_GRAY_DUP || (ct == CT_GRAY_DUP && ch < 3) {
         return Err("bad color transform".to_string());
     }
-    let preds = take_slice(payload, &mut pos, ch)?;
+    let gray_dup = ct == CT_GRAY_DUP;
+    let enc_ch = if gray_dup {
+        if ch == 4 { 2 } else { 1 }
+    } else {
+        ch
+    };
+    let preds = take_slice(payload, &mut pos, enc_ch)?;
     for &p in preds {
         if p > PRED_MED {
             return Err("bad predictor".to_string());
@@ -2752,14 +2788,14 @@ fn decode_continuous(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, Str
     }
 
     let mut br = BitReader::new(bs);
-    let mut prev = vec![0u8; ch * w];
-    let mut cur = vec![0u8; ch * w];
+    let mut prev = vec![0u8; enc_ch * w];
+    let mut cur = vec![0u8; enc_ch * w];
     let mut a_stat = [[2u32; NUM_CTX]; 4];
     let mut n_stat = [[1u32; NUM_CTX]; 4];
     let mut run_idx = [0usize; 4];
 
     for y in 0..l.height {
-        for k in 0..ch {
+        for k in 0..enc_ch {
             let pr = &prev[k * w..(k + 1) * w];
             let cr = &mut cur[k * w..(k + 1) * w];
             let pred_id = preds[k];
@@ -2844,6 +2880,21 @@ fn decode_continuous(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, Str
         let row_out = &mut out[l.start + y * l.stride..][..w * ch];
         if ch == 1 {
             row_out.copy_from_slice(&cur);
+        } else if gray_dup && ch == 3 {
+            for (x, px) in row_out.chunks_exact_mut(3).enumerate() {
+                let g = cur[x];
+                px[0] = g;
+                px[1] = g;
+                px[2] = g;
+            }
+        } else if gray_dup {
+            for (x, px) in row_out.chunks_exact_mut(4).enumerate() {
+                let g = cur[x];
+                px[0] = g;
+                px[1] = g;
+                px[2] = g;
+                px[3] = cur[w + x];
+            }
         } else if ch == 3 {
             for (x, px) in row_out.chunks_exact_mut(3).enumerate() {
                 let (r, g, b) = inv_color(cur[x], cur[w + x], cur[2 * w + x], ct);
@@ -2869,9 +2920,183 @@ fn decode_continuous(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, Str
     Ok(out)
 }
 
+// ---------- 16-bit PGM/PPM (P5/P6 with 256 <= maxval <= 65535, big-endian samples) ----------
+
+#[derive(Clone, Copy)]
+struct Pnm16Layout {
+    start: usize,
+    width: usize,
+    height: usize,
+    channels: usize,
+}
+
+impl Pnm16Layout {
+    fn parse(data: &[u8]) -> Option<Self> {
+        if data.len() < 12 || !matches!(&data[..2], b"P5" | b"P6") || !data[2].is_ascii_whitespace() {
+            return None;
+        }
+        let channels = if data[1] == b'5' { 1 } else { 3 };
+        let mut pos = 2usize;
+        let width = pnm_number(data, &mut pos)?;
+        let height = pnm_number(data, &mut pos)?;
+        let maxval = pnm_number(data, &mut pos)?;
+        if !(256..=65535).contains(&maxval) || !data.get(pos)?.is_ascii_whitespace() {
+            return None;
+        }
+        let size = width.checked_mul(channels)?.checked_mul(height)?.checked_mul(2)?;
+        let end_hdr = data.len().checked_sub(size)?;
+        if end_hdr != pos + 1 && data.get(pos..end_hdr)? != b"\r\n" {
+            return None;
+        }
+        Some(Self {
+            start: end_hdr,
+            width,
+            height,
+            channels,
+        })
+    }
+}
+
+fn encode_pnm16(data: &[u8], l: &Pnm16Layout) -> Option<Vec<u8>> {
+    let n_samples = l.width.checked_mul(l.height)?.checked_mul(l.channels)?;
+    if n_samples < 16 {
+        return None;
+    }
+    let ch = l.channels;
+    let w = l.width;
+    let stride16 = w * ch;
+    let px = &data[l.start..];
+    let mut hi_res = Vec::with_capacity(n_samples);
+    let mut lo_res = Vec::with_capacity(n_samples);
+    let mut prev = vec![0u16; stride16];
+    let mut cur = vec![0u16; stride16];
+    for y in 0..l.height {
+        let row = &px[y * stride16 * 2..(y + 1) * stride16 * 2];
+        for (dst, pair) in cur.iter_mut().zip(row.chunks_exact(2)) {
+            *dst = u16::from_be_bytes([pair[0], pair[1]]);
+        }
+        for k in 0..ch {
+            for x in 0..w {
+                let idx = x * ch + k;
+                let v = cur[idx];
+                let pred = if y == 0 && x == 0 {
+                    0u16
+                } else if y == 0 {
+                    cur[idx - ch]
+                } else if x == 0 {
+                    prev[idx]
+                } else {
+                    let a = cur[idx - ch] as i32;
+                    let b = prev[idx] as i32;
+                    let c = prev[idx - ch] as i32;
+                    let lo = a.min(b);
+                    let hi = a.max(b);
+                    if c >= hi {
+                        lo as u16
+                    } else if c <= lo {
+                        hi as u16
+                    } else {
+                        (a + b - c).clamp(0, 65535) as u16
+                    }
+                };
+                let d = v.wrapping_sub(pred);
+                hi_res.push((d >> 8) as u8);
+                lo_res.push(d as u8);
+            }
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    let hi_c = rans_encode(&hi_res);
+    let lo_c = rans_encode(&lo_res);
+    let mut out = Vec::with_capacity(hi_c.len() + lo_c.len() + l.start + 32);
+    out.push(MODE_PNM16);
+    write_varint(&mut out, l.start as u64);
+    write_varint(&mut out, l.width as u64);
+    write_varint(&mut out, l.height as u64);
+    out.push(l.channels as u8);
+    out.extend_from_slice(&data[..l.start]);
+    write_varint(&mut out, hi_c.len() as u64);
+    out.extend_from_slice(&hi_c);
+    write_varint(&mut out, lo_c.len() as u64);
+    out.extend_from_slice(&lo_c);
+    (out.len() < data.len()).then_some(out)
+}
+
+fn decode_pnm16(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let mut pos = 1usize;
+    let start = read_len(payload, &mut pos)?;
+    let width = read_len(payload, &mut pos)?;
+    let height = read_len(payload, &mut pos)?;
+    let ch = *payload.get(pos).ok_or_else(|| "trunc pnm16 ch".to_string())? as usize;
+    pos += 1;
+    if width == 0 || height == 0 || width > MAX_DIM || height > MAX_DIM || !matches!(ch, 1 | 3) {
+        return Err("invalid pnm16 geometry".to_string());
+    }
+    let stride16 = width.checked_mul(ch).ok_or_else(|| "pnm16 overflow".to_string())?;
+    let n_samples = stride16.checked_mul(height).ok_or_else(|| "pnm16 overflow".to_string())?;
+    let body = n_samples.checked_mul(2).ok_or_else(|| "pnm16 overflow".to_string())?;
+    if start > MAX_TRAILER_OR_HEADER || start.checked_add(body) != Some(expected_len) {
+        return Err("pnm16 size bounds".to_string());
+    }
+    let hdr = take_slice(payload, &mut pos, start)?;
+    let hi_len = read_len(payload, &mut pos)?;
+    let hi_c = take_slice(payload, &mut pos, hi_len)?;
+    let lo_len = read_len(payload, &mut pos)?;
+    let lo_c = take_slice(payload, &mut pos, lo_len)?;
+    if pos != payload.len() {
+        return Err("trailing pnm16 bytes".to_string());
+    }
+    let hi_r = rans_decode(hi_c, n_samples)?;
+    let lo_r = rans_decode(lo_c, n_samples)?;
+    let mut out = vec![0u8; expected_len];
+    out[..start].copy_from_slice(hdr);
+    let mut prev = vec![0u16; stride16];
+    let mut cur = vec![0u16; stride16];
+    let mut ri = 0usize;
+    for y in 0..height {
+        for k in 0..ch {
+            for x in 0..width {
+                let idx = x * ch + k;
+                let pred = if y == 0 && x == 0 {
+                    0u16
+                } else if y == 0 {
+                    cur[idx - ch]
+                } else if x == 0 {
+                    prev[idx]
+                } else {
+                    let a = cur[idx - ch] as i32;
+                    let b = prev[idx] as i32;
+                    let c = prev[idx - ch] as i32;
+                    let lo = a.min(b);
+                    let hi = a.max(b);
+                    if c >= hi {
+                        lo as u16
+                    } else if c <= lo {
+                        hi as u16
+                    } else {
+                        (a + b - c).clamp(0, 65535) as u16
+                    }
+                };
+                let d = ((hi_r[ri] as u16) << 8) | (lo_r[ri] as u16);
+                ri += 1;
+                cur[idx] = pred.wrapping_add(d);
+            }
+        }
+        let row_out = &mut out[start + y * stride16 * 2..][..stride16 * 2];
+        for (dst, &v) in row_out.chunks_exact_mut(2).zip(&cur) {
+            dst.copy_from_slice(&v.to_be_bytes());
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    Ok(out)
+}
+
 // ---------- public API ----------
 
 pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
+    if let Some(p16) = Pnm16Layout::parse(input) {
+        return encode_pnm16(input, &p16);
+    }
     let l = Layout::parse(input)?;
     if l.width.saturating_mul(l.height) < 16 {
         return None;
@@ -2886,10 +3111,11 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
                 if p.len() * 30 < input.len() {
                     p
                 } else {
-                    let c = if use_archival {
-                        encode_cont_rans(input, &l).unwrap_or_else(|| encode_continuous(input, &l, level))
-                    } else {
-                        encode_fast_rans(input, &l)
+                    let cr = encode_cont_rans(input, &l);
+                    let f = encode_continuous(input, &l, level);
+                    let c = match cr {
+                        Some(v) if v.len() < f.len() => v,
+                        _ => f,
                     };
                     if p.len() <= c.len() { p } else { c }
                 }
@@ -2913,13 +3139,17 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
                 };
                 if pc.len() <= c.len() { pc } else { c }
             } else if let Some(p) = try_encode_palette(input, &l) {
-                if p.len() < input.len() / 2 {
+                if p.len() * 30 < input.len() {
                     p
                 } else {
-                    let c = if use_archival {
-                        encode_cont_rans(input, &l).unwrap_or_else(|| encode_continuous(input, &l, level))
-                    } else {
-                        encode_fast_rans(input, &l)
+                    let cr = encode_cont_rans(input, &l);
+                    let c = match cr {
+                        Some(v) if !use_archival => {
+                            let f = encode_continuous(input, &l, level);
+                            if v.len() <= f.len() { v } else { f }
+                        }
+                        Some(v) => v,
+                        None => encode_continuous(input, &l, level),
                     };
                     if p.len() <= c.len() { p } else { c }
                 }
@@ -2950,6 +3180,7 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         Some(MODE_FAST_RANS) => decode_fast_rans(payload, expected_len),
         Some(MODE_PAL_CTX) => decode_palette_ctx(payload, expected_len),
         Some(MODE_CONT_RANS) => decode_cont_rans(payload, expected_len),
+        Some(MODE_PNM16) => decode_pnm16(payload, expected_len),
         _ => Err("unknown raster_v2 mode".to_string()),
     }
 }

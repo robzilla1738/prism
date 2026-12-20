@@ -398,8 +398,9 @@ fn write_decimal_slice(dst: &mut [u8], x: i64, low: u8, high: u8) -> usize {
     }
     let mut n = x.unsigned_abs();
     if high == 3 && n < 10_000 && (low == 3 || n % 10 != 0) {
-        let [a, b] = DIGIT_PAIRS[(n / 100) as usize];
-        let [c, d] = DIGIT_PAIRS[(n % 100) as usize];
+        let n32 = n as u32;
+        let [a, b] = DIGIT_PAIRS[(n32 / 100) as usize];
+        let [c, d] = DIGIT_PAIRS[(n32 % 100) as usize];
         dst[rp] = a;
         dst[rp + 1] = b'.';
         dst[rp + 2] = b;
@@ -408,8 +409,9 @@ fn write_decimal_slice(dst: &mut [u8], x: i64, low: u8, high: u8) -> usize {
         return rp + 5;
     }
     if high == 3 && n < 100_000 && (low == 3 || n % 10 != 0) {
-        let [a, b] = DIGIT_PAIRS[(n / 1000) as usize];
-        let r = n % 1000;
+        let n32 = n as u32;
+        let [a, b] = DIGIT_PAIRS[(n32 / 1000) as usize];
+        let r = n32 % 1000;
         let c = b'0' + (r / 100) as u8;
         let [d, e] = DIGIT_PAIRS[(r % 100) as usize];
         dst[rp] = a;
@@ -3116,11 +3118,14 @@ fn try_decode_affix_template(
 
     let mut out = Vec::with_capacity(expected_len);
     out.extend_from_slice(header);
-    let mut cursor = out.len();
-    out.resize(expected_len, 0);
     let mut prev_hh = -1i64;
     let mut prev_mm = -1i64;
     let mut prev_ss = -1i64;
+    let mut hh = sec_of_day / 3600;
+    let rem_h0 = sec_of_day - hh * 3600;
+    let mut mm = rem_h0 / 60;
+    let mut ss = rem_h0 - mm * 60;
+    let step_small = t_step < 3600;
 
     for row in 0..rows {
         let mut changed = first_row;
@@ -3173,10 +3178,6 @@ fn try_decode_affix_template(
             rp += 1;
             row_len = rp;
         }
-        let hh = sec_of_day / 3600;
-        let rem_h = sec_of_day - hh * 3600;
-        let mm = rem_h / 60;
-        let ss = rem_h - mm * 60;
         if hh != prev_hh {
             let h = DIGIT_PAIRS[hh as usize];
             full_row[ts_off + 11] = h[0]; full_row[ts_off + 12] = h[1];
@@ -3200,11 +3201,10 @@ fn try_decode_affix_template(
             patch_hms(&mut full_row, sec_of_day);
         }
 
-        if row_len > expected_len - cursor {
+        if row_len > expected_len - out.len() {
             return Some(Err("affix template overrun".to_string()));
         }
-        out[cursor..cursor + row_len].copy_from_slice(&full_row[..row_len]);
-        cursor += row_len;
+        out.extend_from_slice(&full_row[..row_len]);
 
         sec_of_day += t_step;
         if sec_of_day >= 86400 {
@@ -3217,9 +3217,30 @@ fn try_decode_affix_template(
                     full_row[off..off + 10].copy_from_slice(&dbytes);
                 }
             }
+            hh = sec_of_day / 3600;
+            let rh = sec_of_day - hh * 3600;
+            mm = rh / 60;
+            ss = rh - mm * 60;
+        } else if step_small {
+            ss += t_step;
+            if ss >= 60 {
+                let dm = ss / 60;
+                ss -= dm * 60;
+                mm += dm;
+                if mm >= 60 {
+                    let dh = mm / 60;
+                    mm -= dh * 60;
+                    hh += dh;
+                }
+            }
+        } else {
+            hh = sec_of_day / 3600;
+            let rh = sec_of_day - hh * 3600;
+            mm = rh / 60;
+            ss = rh - mm * 60;
         }
     }
-    if cursor != expected_len {
+    if out.len() != expected_len {
         return Some(Err("affix template length mismatch".to_string()));
     }
     Some(Ok(out))
@@ -3444,6 +3465,85 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         if use_inc {
             stamp[..10].copy_from_slice(&format_day(inc_day, true));
         }
+
+        // Specialized zero-dispatch loops for common `(Dec, Dec, Bin*)` shapes with single-byte sep.
+        let fast_shape = use_inc && has_trailing_nl && active_cols.len() >= 2 && active_cols.len() <= 4
+            && matches!(&active_cols[0], FastActive::Dec(_, _, _, p) if p.len() == 1)
+            && matches!(&active_cols[1], FastActive::Dec(_, _, _, p) if p.len() == 1)
+            && active_cols[2..].iter().all(|a| matches!(a, FastActive::Bin(_, p) if p.len() == 1));
+        if fast_shape {
+            let (FastActive::Dec(v0, lo0, hi0, p0), FastActive::Dec(v1, lo1, hi1, p1)) = (&active_cols[0], &active_cols[1]) else {
+                unreachable!()
+            };
+            let (sep0, sep1) = (p0[0], p1[0]);
+            let bins: [(&[u8], u8); 2] = [
+                match active_cols.get(2) {
+                    Some(FastActive::Bin(fl, p)) => (*fl, p[0]),
+                    _ => (&[], sep),
+                },
+                match active_cols.get(3) {
+                    Some(FastActive::Bin(fl, p)) => (*fl, p[0]),
+                    _ => (&[], sep),
+                },
+            ];
+            let n_bins = active_cols.len() - 2;
+            let (v0, lo0, hi0, v1, lo1, hi1) = (*v0, *lo0, *hi0, *v1, *lo1, *hi1);
+            let suf = suffix.as_slice();
+            for row in 0..rows {
+                stamp[11..16].copy_from_slice(&MINUTES[inc_min as usize]);
+                if max_row <= expected_len - cursor {
+                    let dst = &mut out[cursor..];
+                    dst[..16].copy_from_slice(&stamp);
+                    dst[16] = sep0;
+                    let mut rp = 17 + write_decimal_slice(&mut dst[17..], v0[row], lo0, hi0);
+                    dst[rp] = sep1;
+                    rp += 1;
+                    rp += write_decimal_slice(&mut dst[rp..], v1[row], lo1, hi1);
+                    if n_bins >= 1 {
+                        dst[rp] = bins[0].1;
+                        dst[rp + 1] = bins[0].0[row];
+                        rp += 2;
+                        if n_bins == 2 {
+                            dst[rp] = bins[1].1;
+                            dst[rp + 1] = bins[1].0[row];
+                            rp += 2;
+                        }
+                    }
+                    dst[rp..rp + suf.len()].copy_from_slice(suf);
+                    cursor += rp + suf.len();
+                } else {
+                    row_tmp.clear();
+                    row_tmp.extend_from_slice(&stamp);
+                    row_tmp.push(sep0);
+                    write_decimal_fast(&mut row_tmp, v0[row], lo0, hi0);
+                    row_tmp.push(sep1);
+                    write_decimal_fast(&mut row_tmp, v1[row], lo1, hi1);
+                    for b in &bins[..n_bins] {
+                        row_tmp.push(b.1);
+                        row_tmp.push(b.0[row]);
+                    }
+                    row_tmp.extend_from_slice(suf);
+                    if row_tmp.len() > expected_len - cursor {
+                        return Err("table fast overrun".to_string());
+                    }
+                    out[cursor..cursor + row_tmp.len()].copy_from_slice(&row_tmp);
+                    cursor += row_tmp.len();
+                }
+                inc_min += t_step;
+                if inc_min >= 1440 {
+                    inc_min -= 1440;
+                    inc_day += 1;
+                    if row + 1 < rows {
+                        stamp[..10].copy_from_slice(&format_day(inc_day, true));
+                    }
+                }
+            }
+            if cursor != expected_len {
+                return Err("table fast length mismatch".to_string());
+            }
+            return Ok(out);
+        }
+
         for row in 0..rows {
             if use_inc {
                 stamp[11..16].copy_from_slice(&MINUTES[inc_min as usize]);

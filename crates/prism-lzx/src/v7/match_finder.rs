@@ -194,6 +194,16 @@ pub struct LzSeq {
     pub dist: u32,
 }
 
+/// Compact 8-byte sequence emitted by `DFast2Tables::parse_raw`.
+/// Values `>= u16::MAX` store `u16::MAX` and push the full `u32` to `ovf_ll` / `ovf_ml` in order.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RawSeq {
+    pub dist: u32,
+    pub ll: u16,
+    pub ml: u16,
+}
+
 // ===========================================================================
 // DFast2: Pooled Zero-Reset 8B Long + 2-Way 4B/5B Short Hash Table
 // ===========================================================================
@@ -211,8 +221,8 @@ pub struct DFast2Tables {
 }
 
 impl DFast2Tables {
-    pub fn for_level_size(level: u8, input_len: usize, window_log: u8) -> Self {
-        let (hl_bits, hs_bits) = if input_len <= 16 << 10 {
+    fn table_bits(level: u8, input_len: usize, window_log: u8) -> (u32, u32) {
+        if input_len <= 16 << 10 {
             (13, 13)
         } else if input_len <= 64 << 10 {
             (15, 14)
@@ -222,7 +232,11 @@ impl DFast2Tables {
         } else {
             let hl = (window_log as u32).clamp(17, 19);
             (hl, hl.saturating_sub(1).max(16))
-        };
+        }
+    }
+
+    pub fn for_level_size(level: u8, input_len: usize, window_log: u8) -> Self {
+        let (hl_bits, hs_bits) = Self::table_bits(level, input_len, window_log);
         Self {
             long: vec![0u32; 1 << hl_bits],
             short: vec![0u32; 1 << hs_bits],
@@ -232,16 +246,259 @@ impl DFast2Tables {
         }
     }
 
+    /// Reuses existing allocations when `(hl_bits, hs_bits)` matches (or shrinks zero-free for pooled tables).
+    pub fn ensure_for_level_size(&mut self, level: u8, input_len: usize, window_log: u8) {
+        let (hl_bits, hs_bits) = Self::table_bits(level, input_len, window_log);
+        if self.hl_bits != hl_bits || self.hs_bits != hs_bits {
+            if self.long.len() < (1 << hl_bits) {
+                self.long.resize(1 << hl_bits, 0);
+            } else {
+                self.long.fill(0);
+            }
+            if self.short.len() < (1 << hs_bits) {
+                self.short.resize(1 << hs_bits, 0);
+            } else {
+                self.short.fill(0);
+            }
+            self.hl_bits = hl_bits;
+            self.hs_bits = hs_bits;
+            self.base = 1;
+        }
+    }
+
+    pub fn is_poolable(&self) -> bool {
+        self.hl_bits >= 17 && self.hs_bits >= 16
+    }
+
     pub fn prepare(&mut self, data_len: usize, window: usize) -> u32 {
+        let min_base = (window as u32).saturating_add(1);
+        if self.base < min_base {
+            self.base = min_base;
+        }
         let need = data_len.saturating_add(window).saturating_add(64);
         if (self.base as usize).saturating_add(need) >= (1usize << 31) {
             self.long.fill(0);
             self.short.fill(0);
-            self.base = 1;
+            self.base = min_base;
         }
         let b = self.base;
         self.base = self.base.wrapping_add(data_len as u32 + 64);
         b
+    }
+
+    /// Ensures `self.base + buf_len + 64 < 2^31` for sliding-window streaming without wiping valid entries.
+    pub fn ensure_stream(&mut self, buf_len: usize, window: usize) {
+        let min_base = (window as u32).saturating_add(1);
+        if self.base < min_base || (self.base as usize).saturating_add(buf_len).saturating_add(64) >= (1usize << 31) {
+            self.long.fill(0);
+            self.short.fill(0);
+            self.base = min_base;
+        }
+    }
+
+    /// Advances the local-index origin by `drop` bytes after draining `win_buf[..drop]`.
+    /// Entries older than `drop` automatically fall below `min_st = self.base` and are evicted in O(1).
+    pub fn advance_origin(&mut self, drop: usize) {
+        self.base = self.base.wrapping_add(drop as u32);
+    }
+
+    /// Resets stamped tables on a non-LZ history barrier.
+    pub fn reset_stream(&mut self, window: usize) {
+        self.long.fill(0);
+        self.short.fill(0);
+        self.base = (window as u32).saturating_add(1);
+    }
+
+    /// Returns the base stamp corresponding to `local_idx == 0` when `stream_mode` is active.
+    #[inline(always)]
+    pub fn stream_base(&self) -> u32 {
+        self.base
+    }
+
+    /// Sliding-window double-fast parse writing raw literals and 8-byte `RawSeq` directly.
+    /// `base` is the stamp corresponding to `d[0]`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn parse_raw_with_base(
+        &mut self,
+        d: &[u8],
+        bs: usize,
+        be: usize,
+        window: usize,
+        base: u32,
+        reps_in: [u32; 3],
+        lits: &mut [u8],
+        seqs: &mut Vec<RawSeq>,
+        ovf_ll: &mut Vec<u32>,
+        ovf_ml: &mut Vec<u32>,
+    ) -> (usize, usize, [u32; 3], usize) {
+        seqs.clear();
+        ovf_ll.clear();
+        ovf_ml.clear();
+        let ilimit = be.saturating_sub(9).min(d.len().saturating_sub(16));
+        if ilimit < bs + 8 {
+            return (0, 0, reps_in, bs);
+        }
+        debug_assert!(lits.len() >= (be - bs) + 32);
+        let win_u32 = window as u32;
+        let hl_bits = self.hl_bits;
+        let hs_bits = self.hs_bits;
+        let hl = self.long.as_mut_ptr();
+        let hs = self.short.as_mut_ptr();
+        let dp = d.as_ptr();
+        let dlen = d.len();
+        let lp_base = lits.as_mut_ptr();
+        let mut nl = 0usize;
+        let mut rep0 = reps_in[0] as usize;
+        let mut rep1 = reps_in[1] as usize;
+        let rep2 = reps_in[2] as usize;
+        let mut anchor = bs;
+        let mut matched = 0usize;
+
+        let ok = |st_ip: u32, stamped: u32| -> Option<usize> {
+            let min_st = base.max(st_ip.saturating_sub(win_u32));
+            if stamped >= min_st && stamped < st_ip {
+                Some(stamped.wrapping_sub(base) as usize)
+            } else {
+                None
+            }
+        };
+
+        let mut ip = bs + usize::from(bs == 0);
+        'outer: while ip + 1 < ilimit {
+            let mut step = 1usize;
+            let mut ip1 = ip + step;
+            let mut w = r64(d, ip);
+            let mut h_l = hash8(w, hl_bits);
+            // SAFETY: `hash8`/`hash5` mask to `hl_bits`/`hs_bits`, bounded by `self.long`/`self.short`.
+            let mut il = unsafe { *hl.add(h_l) };
+            let (mut ms, mut src, mut l);
+            loop {
+                let w1 = r64(d, ip1);
+                let h_l1 = hash8(w1, hl_bits);
+                let il1 = unsafe { *hl.add(h_l1) };
+                let st = base.wrapping_add(ip as u32);
+                unsafe { *hl.add(h_l) = st };
+                let h_s = hash5(w, hs_bits);
+                let is = unsafe { *hs.add(h_s) };
+                unsafe { *hs.add(h_s) = st };
+                if rep0 > 0 && rep0 <= ip + 1 && r32(d, ip + 1 - rep0) == r32(d, ip + 1) {
+                    ms = ip + 1;
+                    src = ms - rep0;
+                    l = 4 + count_simd(d, src + 4, ms + 4, be);
+                    break;
+                }
+                if let Some(c) = ok(st, il) {
+                    if r64(d, c) == w {
+                        ms = ip;
+                        src = c;
+                        l = 8 + count_simd(d, c + 8, ip + 8, be);
+                        break;
+                    }
+                }
+                if let Some(c) = ok(st, is) {
+                    if r32(d, c) == w as u32 {
+                        let cand_l = 4 + count_simd(d, c + 4, ip + 4, be);
+                        let dist = ip - c;
+                        if cand_l >= 5 || (cand_l == 4 && dist <= 131_072) {
+                            let (h3, m3) = if ip1 == ip + 1 {
+                                (h_l1, il1)
+                            } else {
+                                let hn = hash8(r64(d, ip + 1), hl_bits);
+                                (hn, unsafe { *hl.add(hn) })
+                            };
+                            let st1 = base.wrapping_add((ip + 1) as u32);
+                            unsafe { *hl.add(h3) = st1 };
+                            if let Some(c3) = ok(st1, m3) {
+                                if r64(d, c3) == r64(d, ip + 1) {
+                                    ms = ip + 1;
+                                    src = c3;
+                                    l = 8 + count_simd(d, c3 + 8, ip + 9, be);
+                                    break;
+                                }
+                            }
+                            ms = ip;
+                            src = c;
+                            l = cand_l;
+                            break;
+                        }
+                    }
+                }
+                step = 1 + ((ip - anchor) >> 6);
+                ip = ip1;
+                ip1 += step;
+                w = w1;
+                h_l = h_l1;
+                il = il1;
+                if ip1 >= ilimit {
+                    break 'outer;
+                }
+            }
+            while ms > anchor && src > 0 && d[ms - 1] == d[src - 1] {
+                ms -= 1;
+                src -= 1;
+                l += 1;
+            }
+            let ll = ms - anchor;
+            if ll > 0 {
+                // SAFETY: `lits.len() >= (be - bs) + 32`, `nl + ll <= be - bs`, and `anchor + 16 <= dlen` checked.
+                unsafe {
+                    if ll <= 16 && anchor + 16 <= dlen {
+                        core::ptr::copy_nonoverlapping(dp.add(anchor), lp_base.add(nl), 16);
+                    } else {
+                        core::ptr::copy_nonoverlapping(dp.add(anchor), lp_base.add(nl), ll);
+                    }
+                }
+                nl += ll;
+            }
+            let dist = ms - src;
+            if dist != rep0 {
+                rep1 = rep0;
+                rep0 = dist;
+            }
+            matched += l;
+            let ll16 = if ll < u16::MAX as usize { ll as u16 } else { ovf_ll.push(ll as u32); u16::MAX };
+            let ml16 = if l < u16::MAX as usize { l as u16 } else { ovf_ml.push(l as u32); u16::MAX };
+            seqs.push(RawSeq { dist: dist as u32, ll: ll16, ml: ml16 });
+
+            let mut next_ip = ms + l;
+            anchor = next_ip;
+            if next_ip < ilimit {
+                let p = ms + 2;
+                let wp = r64(d, p);
+                let pv = base.wrapping_add(p as u32);
+                unsafe {
+                    *hl.add(hash8(wp, hl_bits)) = pv;
+                    *hs.add(hash5(wp, hs_bits)) = pv;
+                }
+                let q = next_ip - 2;
+                let wq = r64(d, q);
+                let qv = base.wrapping_add(q as u32);
+                let q1 = next_ip - 1;
+                let wq1 = r64(d, q1);
+                let q1v = base.wrapping_add(q1 as u32);
+                unsafe {
+                    *hl.add(hash8(wq, hl_bits)) = qv;
+                    *hs.add(hash5(wq1, hs_bits)) = q1v;
+                }
+                while next_ip < ilimit && rep1 > 0 && rep1 <= next_ip && r32(d, next_ip) == r32(d, next_ip - rep1) {
+                    let rl = 4 + count_simd(d, next_ip - rep1 + 4, next_ip + 4, be);
+                    core::mem::swap(&mut rep0, &mut rep1);
+                    let wn = r64(d, next_ip);
+                    let nv = base.wrapping_add(next_ip as u32);
+                    unsafe {
+                        *hl.add(hash8(wn, hl_bits)) = nv;
+                        *hs.add(hash5(wn, hs_bits)) = nv;
+                    }
+                    matched += rl;
+                    let rml16 = if rl < u16::MAX as usize { rl as u16 } else { ovf_ml.push(rl as u32); u16::MAX };
+                    seqs.push(RawSeq { dist: rep0 as u32, ll: 0, ml: rml16 });
+                    next_ip += rl;
+                    anchor = next_ip;
+                }
+            }
+            ip = next_ip;
+        }
+        (matched, nl, [rep0 as u32, rep1 as u32, rep2 as u32], anchor)
     }
 
     /// Pipelined double-fast parse calling `on_seq(lit_start, ll, ml, dist)` inline (zero `Vec<LzSeq>` roundtrip).
@@ -340,7 +597,7 @@ impl DFast2Tables {
                         }
                     }
                 }
-                step = 1 + ((ip - anchor) >> 7);
+                step = 1 + ((ip - anchor) >> 6);
                 ip = ip1;
                 ip1 += step;
                 w = w1;

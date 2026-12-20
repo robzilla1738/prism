@@ -1,6 +1,7 @@
 //! Standalone single-thread in-memory codec benchmark.
 //! Links `prism-lzx`, `libzstd`, `libbrotlienc`/`dec`, `liblz4`, and `liblzma`.
 //! Optional `--cfg v7` enables `v7:auto` (level 3) and `v7:ultra` (level 9).
+//! Optional `--cfg v7_bwt` enables `v7:bwt`; `--cfg v7_mt` wires `--threads N` into `v7::compress_mt`.
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,6 +11,16 @@ extern "C" {
     fn ZSTD_versionNumber() -> u32;
     fn ZSTD_compressBound(n: usize) -> usize;
     fn ZSTD_compress(dst: *mut u8, cap: usize, src: *const u8, n: usize, level: i32) -> usize;
+    fn ZSTD_createCCtx() -> *mut std::ffi::c_void;
+    fn ZSTD_freeCCtx(cctx: *mut std::ffi::c_void) -> usize;
+    fn ZSTD_CCtx_setParameter(cctx: *mut std::ffi::c_void, param: i32, value: i32) -> usize;
+    fn ZSTD_compress2(
+        cctx: *mut std::ffi::c_void,
+        dst: *mut u8,
+        cap: usize,
+        src: *const u8,
+        n: usize,
+    ) -> usize;
     fn ZSTD_decompress(dst: *mut u8, cap: usize, src: *const u8, n: usize) -> usize;
     fn ZSTD_isError(code: usize) -> u32;
 
@@ -75,6 +86,8 @@ extern "C" {
     ) -> u32;
 }
 
+const ZSTD_C_COMPRESSION_LEVEL: i32 = 100;
+const ZSTD_C_NB_WORKERS: i32 = 400;
 const LZ4F_VERSION: u32 = 100;
 const LZMA_CHECK_CRC64: u32 = 4;
 const LZMA_OK: u32 = 0;
@@ -97,7 +110,7 @@ impl Rng {
     }
 }
 
-fn encode(spec: &str, data: &[u8]) -> Vec<u8> {
+fn encode(spec: &str, data: &[u8], threads: usize) -> Vec<u8> {
     let (codec, arg) = spec.split_once(':').unwrap_or((spec, ""));
     let n = data.len();
     unsafe {
@@ -107,19 +120,42 @@ fn encode(spec: &str, data: &[u8]) -> Vec<u8> {
             "text" => prism_lzx::text::compress(data),
             "raster" => prism_lzx::raster::compress(data),
             #[cfg(v7)]
-            "v7" => match arg {
-                "auto" => prism_lzx::v7::compress(data, 3),
-                "ultra" => prism_lzx::v7::compress(data, 9),
-                lv => {
-                    let s = lv.strip_prefix(['l', 'L']).unwrap_or(lv);
-                    prism_lzx::v7::compress(data, s.parse().expect("v7 level"))
+            "v7" => {
+                #[cfg(v7_bwt)]
+                if arg == "bwt" {
+                    return prism_lzx::v7::bwt_cm::compress(data, 9)
+                        .expect("v7:bwt declined input");
                 }
-            },
+                let level: u8 = match arg {
+                    "auto" => 3,
+                    "ultra" => 9,
+                    lv => lv.strip_prefix(['l', 'L']).unwrap_or(lv).parse().expect("v7 level"),
+                };
+                if threads > 1 {
+                    #[cfg(v7_mt)]
+                    {
+                        return prism_lzx::v7::compress_mt(data, level, threads);
+                    }
+                    #[cfg(not(v7_mt))]
+                    panic!("v7 multi-thread requested (--threads {threads}) without --cfg v7_mt");
+                }
+                prism_lzx::v7::compress(data, level)
+            }
             "zstd" => {
                 let level: i32 = arg.parse().expect("zstd level");
                 let cap = ZSTD_compressBound(n);
                 let mut out = Vec::with_capacity(cap);
-                let w = ZSTD_compress(out.as_mut_ptr(), cap, data.as_ptr(), n, level);
+                let w = if threads > 1 {
+                    let cctx = ZSTD_createCCtx();
+                    assert!(!cctx.is_null(), "ZSTD_createCCtx failed");
+                    assert_eq!(ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_C_COMPRESSION_LEVEL, level)), 0, "set zstd level failed");
+                    assert_eq!(ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_C_NB_WORKERS, threads as i32)), 0, "set zstd workers failed (libzstd built without MT?)");
+                    let written = ZSTD_compress2(cctx, out.as_mut_ptr(), cap, data.as_ptr(), n);
+                    ZSTD_freeCCtx(cctx);
+                    written
+                } else {
+                    ZSTD_compress(out.as_mut_ptr(), cap, data.as_ptr(), n, level)
+                };
                 assert_eq!(ZSTD_isError(w), 0, "ZSTD_compress failed");
                 out.set_len(w);
                 out
@@ -170,14 +206,21 @@ fn encode(spec: &str, data: &[u8]) -> Vec<u8> {
 }
 
 fn decode(spec: &str, frame: &[u8], expected_len: usize) -> Vec<u8> {
-    let codec = spec.split_once(':').map_or(spec, |(c, _)| c);
+    let (codec, arg) = spec.split_once(':').unwrap_or((spec, ""));
     match codec {
         "lzx" => prism_lzx::decompress(frame).expect("lzx decompress"),
         "table" => prism_lzx::table::decompress(frame, expected_len).expect("table decompress"),
         "text" => prism_lzx::text::decompress(frame, expected_len).expect("text decompress"),
         "raster" => prism_lzx::raster::decompress(frame, expected_len).expect("raster decompress"),
         #[cfg(v7)]
-        "v7" => prism_lzx::v7::decompress(frame, expected_len).expect("v7 decompress"),
+        "v7" => {
+            #[cfg(v7_bwt)]
+            if arg == "bwt" {
+                return prism_lzx::v7::bwt_cm::decompress(frame, expected_len).expect("v7:bwt decompress");
+            }
+            let _ = arg;
+            prism_lzx::v7::decompress(frame, expected_len).expect("v7 decompress")
+        }
         "zstd" => unsafe {
             let mut out: Vec<u8> = Vec::with_capacity(expected_len);
             let got = ZSTD_decompress(out.as_mut_ptr(), expected_len, frame.as_ptr(), frame.len());
@@ -345,7 +388,7 @@ fn win_cell(stat: &Stat, base: Option<&Stat>) -> String {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (mut rounds, mut warmup, mut seed) = (9usize, 1usize, 42u64);
+    let (mut rounds, mut warmup, mut seed, mut threads) = (9usize, 1usize, 42u64, 1usize);
     let mut category = String::from("default");
     let mut manifest: Option<PathBuf> = None;
     let mut data_dir: Option<PathBuf> = None;
@@ -364,6 +407,7 @@ fn main() {
             "--rounds" => rounds = next(&mut i).parse().expect("rounds"),
             "--warmup" => warmup = next(&mut i).parse().expect("warmup"),
             "--seed" => seed = next(&mut i).parse().expect("seed"),
+            "--threads" => threads = next(&mut i).parse().expect("threads"),
             "--category" => category = next(&mut i),
             "--manifest" => manifest = Some(PathBuf::from(next(&mut i))),
             "--data-dir" => data_dir = Some(PathBuf::from(next(&mut i))),
@@ -372,7 +416,7 @@ fn main() {
             "--codecs" => codecs = Some(next(&mut i).split(',').map(String::from).collect()),
             "--help" | "-h" => {
                 eprintln!(
-                    "Usage: inmem_bench [--rounds N] [--warmup N] [--seed U64] \
+                    "Usage: inmem_bench [--rounds N] [--warmup N] [--seed U64] [--threads N] \
                      [--codecs a:1,b:2] [--category NAME] [--manifest TSV --data-dir DIR] \
                      [--csv PATH] [--summary PATH] [FILE...]"
                 );
@@ -393,17 +437,20 @@ fn main() {
         let name = p.file_name().expect("filename").to_string_lossy().to_string();
         entries.push(Entry { name, category: category.clone(), path: p });
     }
-    assert!(!entries.is_empty() && rounds > 0, "need >=1 input and rounds > 0");
+    assert!(!entries.is_empty() && rounds > 0 && threads > 0, "need >=1 input, rounds > 0, threads > 0");
     let codecs = codecs.unwrap_or_else(default_codecs);
 
     unsafe {
         eprintln!(
-            "versions: zstd={} brotli={:#x} lz4={} lzma={} v7={} rounds={} warmup={} seed={}",
+            "versions: zstd={} brotli={:#x} lz4={} lzma={} v7={} v7_bwt={} v7_mt={} threads={} rounds={} warmup={} seed={}",
             ZSTD_versionNumber(),
             BrotliEncoderVersion(),
             LZ4_versionNumber(),
             lzma_version_number(),
             cfg!(v7),
+            cfg!(v7_bwt),
+            cfg!(v7_mt),
+            threads,
             rounds,
             warmup,
             seed
@@ -438,7 +485,7 @@ fn main() {
             rng.shuffle(&mut order);
             for spec in &order {
                 let t0 = Instant::now();
-                let frame = encode(spec, &data);
+                let frame = encode(spec, &data, threads);
                 let enc_ns = t0.elapsed().as_nanos();
                 let t1 = Instant::now();
                 let restored = decode(spec, &frame, raw);

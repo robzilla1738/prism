@@ -170,7 +170,7 @@ impl BitWriterLsb {
         Self { acc: 0, bits: 0 }
     }
 
-    #[inline]
+    #[inline(always)]
     fn write(&mut self, val: u64, nbits: u32, out: &mut Vec<u8>) {
         if nbits == 0 {
             return;
@@ -185,22 +185,29 @@ impl BitWriterLsb {
                 self.acc >>= 32;
                 self.bits -= 32;
             }
-            while self.bits >= 8 {
-                out.push(self.acc as u8);
-                self.acc >>= 8;
-                self.bits -= 8;
-            }
         } else {
             let take = 64 - self.bits;
             self.acc |= v << self.bits;
             out.extend_from_slice(&self.acc.to_le_bytes());
             self.acc = v >> take;
             self.bits = nbits - take;
-            while self.bits >= 8 {
-                out.push(self.acc as u8);
-                self.acc >>= 8;
-                self.bits -= 8;
+            if self.bits >= 32 {
+                out.extend_from_slice(&(self.acc as u32).to_le_bytes());
+                self.acc >>= 32;
+                self.bits -= 32;
             }
+        }
+    }
+
+    #[inline(always)]
+    fn write_tans(&mut self, val: u32, nbits: u32, out: &mut Vec<u8>) {
+        // Caller guarantees `self.bits < 32` and `nbits <= 11`, so `self.bits + nbits <= 42 < 64`.
+        self.acc |= (val as u64) << self.bits;
+        self.bits += nbits;
+        if self.bits >= 32 {
+            out.extend_from_slice(&(self.acc as u32).to_le_bytes());
+            self.acc >>= 32;
+            self.bits -= 32;
         }
     }
 
@@ -216,9 +223,11 @@ impl BitWriterLsb {
     }
 
     #[inline]
-    fn finish_zero_padded(self, out: &mut Vec<u8>) {
-        if self.bits > 0 {
+    fn finish_zero_padded(mut self, out: &mut Vec<u8>) {
+        while self.bits > 0 {
             out.push(self.acc as u8);
+            self.acc >>= 8;
+            self.bits = self.bits.saturating_sub(8);
         }
     }
 }
@@ -263,7 +272,13 @@ impl<'a> BitReaderRev<'a> {
             self.acc = (self.acc << 32) | (w.swap_bytes() as u64);
             self.bits += 32;
         }
-        while self.bits <= 55 && self.pos > 0 {
+        if self.bits <= 47 && self.pos >= 2 {
+            self.pos -= 2;
+            let w = u16::from_be_bytes([self.data[self.pos], self.data[self.pos + 1]]);
+            self.acc = (self.acc << 16) | (w.swap_bytes() as u64);
+            self.bits += 16;
+        }
+        if self.bits <= 55 && self.pos >= 1 {
             self.pos -= 1;
             self.acc = (self.acc << 8) | (self.data[self.pos] as u64);
             self.bits += 8;
@@ -629,21 +644,18 @@ fn encode_tans4_body(
         st[lane] = sc.state_tab[info.cum as usize + (x >> nb) as usize - norm[sym] as usize];
     }
     let (mut st0, mut st1, mut st2, mut st3) = (st[0], st[1], st[2], st[3]);
+    let state_tab = &sc.state_tab[..table_size];
+    let enc_sym = &sc.enc_sym;
+    let bits_out = &mut sc.bits_out;
     for chunk in input[..input.len() - rem].chunks_exact(4).rev() {
         macro_rules! enc_lane {
             ($st:ident, $b:expr) => {{
                 let sym = $b as usize;
-                let info = sc.enc_sym[sym];
+                let info = enc_sym[sym];
                 let x = $st as u32 + ts_u32;
-                let nb = if x >= info.threshold as u32 {
-                    info.max_bits as u32
-                } else {
-                    (info.max_bits - 1) as u32
-                };
-                if nb > 0 {
-                    bw.write((x & ((1u32 << nb) - 1)) as u64, nb, &mut sc.bits_out);
-                }
-                $st = sc.state_tab[info.cum as usize + (x >> nb) as usize - norm[sym] as usize];
+                let nb = info.max_bits as u32 - u32::from(x < info.threshold as u32);
+                bw.write_tans(x & ((1u32 << nb) - 1), nb, bits_out);
+                $st = state_tab[info.cum as usize + (x >> nb) as usize - norm[sym] as usize];
             }};
         }
         enc_lane!(st3, chunk[3]);
@@ -703,8 +715,7 @@ fn decode_tans4_body_into(
     let dst = &mut out[start..new_len];
     let chunks = expected_len / 4;
     let (mut st0, mut st1, mut st2, mut st3) = (st[0], st[1], st[2], st[3]);
-    for c in 0..chunks {
-        let base = c * 4;
+    for out4 in dst[..chunks * 4].chunks_exact_mut(4) {
         if br.bits < 44 {
             br.refill();
         }
@@ -712,10 +723,10 @@ fn decode_tans4_body_into(
         let e1 = dec_tab[st1];
         let e2 = dec_tab[st2];
         let e3 = dec_tab[st3];
-        dst[base] = e0.sym;
-        dst[base + 1] = e1.sym;
-        dst[base + 2] = e2.sym;
-        dst[base + 3] = e3.sym;
+        out4[0] = e0.sym;
+        out4[1] = e1.sym;
+        out4[2] = e2.sym;
+        out4[3] = e3.sym;
         if br.bits >= 44 {
             // `br.bits` is guaranteed in `44..=63` and sum of 4 `nbits` <= 44 (`table_log <= 11`).
             st0 = e0.next_base as usize + br.read_fast(e0.nbits as u32) as usize;
@@ -1234,6 +1245,22 @@ fn encode_bytes_inner(input: &[u8], allow_lz: bool, allow_ord1: bool, sc: &mut S
     let mut best_len = input.len();
     let zeros = freq[0] as usize;
 
+    // Fast flat-histogram bailout: if Renyi-2 collision probability is near uniform (H2 > ~7.5 bpb)
+    // and runs are high, order-0 tANS/RLE/bitpack cannot beat raw bytes — skip straight to TAG_RAW.
+    if !allow_ord1 && !allow_lz && input.len() >= 1024 && runs * 2 >= input.len() {
+        let mut sq = 0u128;
+        for &f in &freq {
+            let v = f as u128;
+            sq += v * v;
+        }
+        let n = input.len() as u128;
+        if sq * 180 < n * n {
+            out.push(TAG_RAW);
+            out.extend_from_slice(input);
+            return;
+        }
+    }
+
     // Fast path for very runny streams: skip expensive `encode_pack_k` passes when RLE crushes them.
     let mut rle_done = false;
     if runs <= 16 && runs * 3 < input.len() {
@@ -1680,8 +1707,18 @@ pub fn encode_i64_series_scratch(values: &[i64], level: u8, sc: &mut Scratch, ou
             flags.push(b);
         }
         out.push(10); // binary {0, 1} block
-        if level < 5 && runs > 64 {
-            // Fast 1-bit packing beats slow `pack_k(2, 8)` tANS by >10x speed at ~3-4% size cost.
+        if level < 5 {
+            // Fast RLE / 1-bit packing avoids slow `pack_k(2, 8)` tANS at L3 (~10x faster on flags).
+            if runs <= 64 {
+                let rle = rle_sym_encode(&flags);
+                if rle.len() < flags.len() {
+                    write_varint(out, (1 + rle.len()) as u64);
+                    out.push(TAG_RLE_SYM);
+                    out.extend_from_slice(&rle);
+                    sc.tokens = flags;
+                    return;
+                }
+            }
             if let Some(bp) = try_bitpack(&flags, 1) {
                 write_varint(out, (1 + bp.len()) as u64);
                 out.push(TAG_BITPACK);

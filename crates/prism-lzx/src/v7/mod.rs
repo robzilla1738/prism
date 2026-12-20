@@ -5,6 +5,7 @@
 
 pub mod audio;
 pub mod bcj;
+pub mod bwt_cm;
 pub mod checksum;
 pub mod col_entropy;
 pub mod dense;
@@ -29,4 +30,4 @@ pub use frame::{
     MAGIC,
 };
 #[allow(unused_imports)]
-pub use router::{compress, compress_with_mode, decompress, Mode, RouteDecision};
+pub use router::{compress, compress_mt, compress_with_mode, decompress, decompress_mt, Mode, RouteDecision};

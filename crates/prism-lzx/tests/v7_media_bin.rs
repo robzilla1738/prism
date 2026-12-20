@@ -352,6 +352,50 @@ fn raster_v2_roundtrips_and_edges() {
         assert_eq!(raster_v2::decompress(&c, tga.len()).unwrap(), tga);
     }
 
+    // 16-bit PGM (P5, maxval=65535) & 16-bit PPM (P6, maxval=1023, comment + CRLF, odd dims).
+    let mut p5_16 = b"P5\n# 16-bit gray\n33 19\n65535\n".to_vec();
+    for y in 0..19u16 {
+        for x in 0..33u16 {
+            let v = x.wrapping_mul(1024).wrapping_add(y.wrapping_mul(2048));
+            p5_16.extend_from_slice(&v.to_be_bytes());
+        }
+    }
+    assert!(raster_v2::probe(&p5_16));
+    let c16g = raster_v2::compress(&p5_16, 6).expect("p5 16-bit should compress");
+    assert_eq!(c16g[0], 6);
+    assert_eq!(raster_v2::decompress(&c16g, p5_16.len()).unwrap(), p5_16);
+    assert!(raster_v2::decompress(&c16g, p5_16.len() - 2).is_err());
+
+    let mut p6_16 = b"P6\r\n33 19\r\n1023\r\n".to_vec();
+    for y in 0..19u16 {
+        for x in 0..33u16 {
+            let r = (x * 19 + y * 13) & 1023;
+            let g = (r + 1) & 1023;
+            let b = (x * 7 + y * 29) & 1023;
+            for v in [r, g, b] {
+                p6_16.extend_from_slice(&v.to_be_bytes());
+            }
+        }
+    }
+    assert!(raster_v2::probe(&p6_16));
+    let c16c = raster_v2::compress(&p6_16, 3).expect("p6 16-bit should compress");
+    assert_eq!(c16c[0], 6);
+    assert_eq!(raster_v2::decompress(&c16c, p6_16.len()).unwrap(), p6_16);
+    assert!(!raster_v2::probe(b"P5\n2 2\n65535\n\x00\x01\x00\x02\x00\x03\x00\x04"));
+
+    // Grayscale RGBA BMP (R==G==B, varying alpha) exercising CT_GRAY_DUP in MODE_CONT.
+    let mut gray_rgba = Vec::with_capacity(48 * 24 * 4);
+    for y in 0..24u8 {
+        for x in 0..48u8 {
+            let g = x.wrapping_mul(5).wrapping_add(y.wrapping_mul(7));
+            let a = if (x + y) % 3 == 0 { 255 } else { 180 };
+            gray_rgba.extend_from_slice(&[g, g, g, a]);
+        }
+    }
+    let gbmp = make_bmp(48, 24, 32, &gray_rgba, 0, b"");
+    let cg = raster_v2::compress(&gbmp, 6).unwrap();
+    assert_eq!(raster_v2::decompress(&cg, gbmp.len()).unwrap(), gbmp);
+
     // Tiny & non-image must cleanly decline.
     assert!(!raster_v2::probe(b""));
     assert!(!raster_v2::probe(b"P5\n2 2\n255\n1234"));
@@ -388,8 +432,50 @@ fn audio_roundtrips_and_edges() {
         }
         let wav = make_wav(2, 16, 44100, &pcm, ext, extra, b"EOF!");
         assert!(audio::probe(&wav));
-        let c = audio::compress(&wav, 6).expect("wav16 should compress");
-        assert_eq!(audio::decompress(&c, wav.len()).unwrap(), wav);
+        for lvl in [3u8, 6] {
+            let c = audio::compress(&wav, lvl).expect("wav16 should compress");
+            assert_eq!(audio::decompress(&c, wav.len()).unwrap(), wav);
+        }
+    }
+
+    // Exercise stereo L/S, R/S, and extreme 24-bit values on both L3 (VER_V2_FAST) & L6 (VER_V2_LPC).
+    for (label, use_right_dom) in [("ls", false), ("rs", true)] {
+        let mut pcm = Vec::with_capacity(4200 * 6);
+        for i in 0..4200usize {
+            let sig = if i == 100 {
+                -(1 << 23)
+            } else if i == 101 {
+                (1 << 23) - 1
+            } else {
+                (((i as f64) * 0.03).sin() * 2_000_000.0) as i32
+            };
+            let diff = ((i as i32 & 15) - 8) * 3;
+            let (l, r) = if use_right_dom { (sig + diff, sig) } else { (sig, sig - diff) };
+            let lc = l.clamp(-(1 << 23), (1 << 23) - 1);
+            let rc = r.clamp(-(1 << 23), (1 << 23) - 1);
+            pcm.extend_from_slice(&lc.to_le_bytes()[..3]);
+            pcm.extend_from_slice(&rc.to_le_bytes()[..3]);
+        }
+        let wav = make_wav(2, 24, 48000, &pcm, false, false, label.as_bytes());
+        for lvl in [3u8, 6] {
+            let c = audio::compress(&wav, lvl).expect("24b stereo should compress");
+            assert_eq!(audio::decompress(&c, wav.len()).unwrap(), wav, "{label} L{lvl}");
+        }
+    }
+
+    // Mono 16-bit & 24-bit WAV covering VER_V2_FAST mono path & tail (<64 frames).
+    for bps in [16u16, 24] {
+        let frames = 4120usize; // full 4096 block + 24-frame tail
+        let mut pcm = Vec::new();
+        for i in 0..frames {
+            let s = (((i as f64) * 0.07).sin() * 10000.0) as i32;
+            pcm.extend_from_slice(&s.to_le_bytes()[..(bps as usize / 8)]);
+        }
+        let wav = make_wav(1, bps, 44100, &pcm, false, false, b"m");
+        for lvl in [3u8, 6] {
+            let c = audio::compress(&wav, lvl).unwrap();
+            assert_eq!(audio::decompress(&c, wav.len()).unwrap(), wav);
+        }
     }
 
     // 8/24/32-bit mono & 4-channel WAV (including wasted LSBs and i32::MIN/MAX!).
@@ -502,6 +588,30 @@ fn bcj_roundtrips_and_edges() {
         assert_eq!(bcj::inverse(&tr, &meta, bin.len()).unwrap(), bin);
     }
 
+    // Synthetic RISC-V RV64 ELF (e_machine=243) with JAL, standalone AUIPC, and AUIPC+JALR pairs.
+    let mut rv_code = Vec::new();
+    for i in 0..120u32 {
+        let imm20 = 0x120u32.wrapping_sub(i * 2) & 0x000F_FFFF;
+        let jal = ((imm20 >> 19) & 1) << 31
+            | ((imm20 >> 11) & 0xFF) << 12
+            | ((imm20 >> 10) & 1) << 20
+            | (imm20 & 0x3FF) << 21
+            | (1 << 7) // ra
+            | 0x6F;
+        let auipc_solo = ((0x40u32.wrapping_add(i) & 0xFFFFF) << 12) | (5 << 7) | 0x17;
+        let auipc_pair = ((0x100u32.wrapping_add(i) & 0xFFFFF) << 12) | (6 << 7) | 0x17;
+        let lo12 = (0xFE0u32.wrapping_add(i * 4)) & 0xFFF; // negative & positive signed 12-bit
+        let jalr_pair = (lo12 << 20) | (6 << 15) | (1 << 7) | 0x67;
+        for w in [jal, auipc_solo, 0x0000_0013u32, auipc_pair, jalr_pair] {
+            rv_code.extend_from_slice(&w.to_le_bytes());
+        }
+    }
+    let rv_elf = make_synth_elf64(243, &rv_code);
+    assert_eq!(bcj::probe(&rv_elf), Some(bcj::MODE_RISCV));
+    let (rv_tr, rv_meta) = bcj::forward(&rv_elf, bcj::MODE_RISCV).unwrap();
+    assert_ne!(rv_tr, rv_elf);
+    assert_eq!(bcj::inverse(&rv_tr, &rv_meta, rv_elf.len()).unwrap(), rv_elf);
+
     // Synthetic WASM (pure MVP & mixed with SIMD fallback function!).
     // probe() intentionally returns None until multi-stream entropy coding is wired.
     for with_simd in [false, true] {
@@ -599,6 +709,8 @@ fn fuzz_5000_plus_mutations_no_panics() {
     }
     let wav = make_wav(2, 16, 44100, &wav_pcm, false, false, b"");
     let aud_c = audio::compress(&wav, 6).unwrap();
+    let aud_f = audio::compress(&wav, 3).unwrap();
+    assert_eq!(audio::decompress(&aud_f, wav.len()).unwrap(), wav);
 
     let mut x86 = Vec::new();
     for i in 0..64u32 {
@@ -608,6 +720,20 @@ fn fuzz_5000_plus_mutations_no_panics() {
     }
     let pe = make_synth_pe(0x8664, &x86);
     let (bcj_tr, bcj_meta) = bcj::forward(&pe, bcj::MODE_X86).unwrap();
+
+    let mut p16 = b"P5\n32 32\n65535\n".to_vec();
+    for i in 0..1024u16 {
+        p16.extend_from_slice(&i.wrapping_mul(32).to_be_bytes());
+    }
+    let p16_c = raster_v2::compress(&p16, 6).unwrap();
+
+    let mut rv_code = Vec::new();
+    for i in 0..80u32 {
+        rv_code.extend_from_slice(&(((i << 12) | (6 << 7) | 0x17u32).to_le_bytes()));
+        rv_code.extend_from_slice(&((((i * 4) << 20) | (6 << 15) | (1 << 7) | 0x67u32).to_le_bytes()));
+    }
+    let rv_elf = make_synth_elf64(243, &rv_code);
+    let (rv_tr, rv_meta) = bcj::forward(&rv_elf, bcj::MODE_RISCV).unwrap();
 
     let wasm = make_synth_wasm(false);
     let (wasm_tr, wasm_meta) = bcj::forward(&wasm, bcj::MODE_WASM).unwrap();
@@ -680,7 +806,15 @@ fn fuzz_5000_plus_mutations_no_panics() {
         if let Ok(out) = raster_v2::decompress(&m, bmp.len()) {
             assert_eq!(out.len(), bmp.len());
         }
+        let m = mutate(&mut rng, &p16_c);
+        if let Ok(out) = raster_v2::decompress(&m, p16.len()) {
+            assert_eq!(out.len(), p16.len());
+        }
         let m = mutate(&mut rng, &aud_c);
+        if let Ok(out) = audio::decompress(&m, wav.len()) {
+            assert_eq!(out.len(), wav.len());
+        }
+        let m = mutate(&mut rng, &aud_f);
         if let Ok(out) = audio::decompress(&m, wav.len()) {
             assert_eq!(out.len(), wav.len());
         }
@@ -688,6 +822,11 @@ fn fuzz_5000_plus_mutations_no_panics() {
         let mm = mutate(&mut rng, &bcj_meta);
         if let Ok(out) = bcj::inverse(&mt, &mm, pe.len()) {
             assert_eq!(out.len(), pe.len());
+        }
+        let mt = mutate(&mut rng, &rv_tr);
+        let mm = mutate(&mut rng, &rv_meta);
+        if let Ok(out) = bcj::inverse(&mt, &mm, rv_elf.len()) {
+            assert_eq!(out.len(), rv_elf.len());
         }
         let mt = mutate(&mut rng, &wasm_tr);
         let mm = mutate(&mut rng, &wasm_meta);
@@ -718,8 +857,17 @@ fn fuzz_5000_plus_mutations_no_panics() {
     for n in 0..pal_ctx.len() {
         assert!(raster_v2::decompress(&pal_ctx[..n], bmp.len()).is_err());
     }
+    for n in 0..p16_c.len() {
+        assert!(raster_v2::decompress(&p16_c[..n], p16.len()).is_err());
+    }
     for n in 0..aud_c.len() {
         assert!(audio::decompress(&aud_c[..n], wav.len()).is_err());
+    }
+    for n in 0..aud_f.len() {
+        assert!(audio::decompress(&aud_f[..n], wav.len()).is_err());
+    }
+    for n in 0..rv_meta.len() {
+        let _ = bcj::inverse(&rv_tr, &rv_meta[..n], rv_elf.len());
     }
     for n in 0..bcj_meta.len() {
         let _ = bcj::inverse(&bcj_tr, &bcj_meta[..n], pe.len());
@@ -758,8 +906,8 @@ fn adversarial_headers_and_u64_max_no_panics() {
     w_nc.extend_from_slice(&noncanon);
     assert!(bcj::inverse(&[0; 4], &w_nc, 4).unwrap_err().contains("invalid varint"));
 
-    // Regression 3: raster_v2 u64::MAX lengths across all 5 modes & non-canonical varint.
-    for mode in [1u8, 2, 3, 4, 5] {
+    // Regression 3: raster_v2 u64::MAX lengths across all 6 modes & non-canonical varint.
+    for mode in [1u8, 2, 3, 4, 5, 6] {
         let mut p = vec![mode, 0, 4, 4, 1, 0, 4, 0];
         p.extend_from_slice(&umax);
         assert!(raster_v2::decompress(&p, 16).is_err());
@@ -767,6 +915,14 @@ fn adversarial_headers_and_u64_max_no_panics() {
         p2.extend_from_slice(&noncanon);
         assert!(raster_v2::decompress(&p2, 16).unwrap_err().contains("invalid varint"));
     }
+    // MODE_CONT ct=CT_GRAY_DUP(5) must be rejected on 1-channel frames.
+    let bad_ct5 = vec![2u8, 0, 4, 4, 1, 0, 4, 0, 5];
+    assert!(raster_v2::decompress(&bad_ct5, 16).unwrap_err().contains("bad color transform"));
+    // MODE_RISCV adversarial meta (len < 4, u64::MAX, non-canonical).
+    assert_eq!(bcj::inverse(&[0x17, 0x00], &[bcj::MODE_RISCV, 0, 1, 0, 2], 2).unwrap(), vec![0x17, 0x00]);
+    let mut rv_nc = vec![bcj::MODE_RISCV, 0];
+    rv_nc.extend_from_slice(&noncanon);
+    assert!(bcj::inverse(&[0; 4], &rv_nc, 4).unwrap_err().contains("invalid varint"));
     // raster_v2 palette extras_n amplification cap (must reject 8x alloc).
     let mut pal_amp = vec![1u8, 0, 4, 4, 1, 0, 4, 0, 0, 0];
     pal_amp.extend_from_slice(&[0, 0, 0x80, 0x01]); // ops_n=0, lits_n=0, extras_n=128 > 16/8+16=18
@@ -787,13 +943,22 @@ fn adversarial_headers_and_u64_max_no_panics() {
         assert!(err.contains("rANS invalid freq") || err.contains("rANS freq overflow"), "{err}");
     }
 
-    // Regression 4: audio u64::MAX bs_len overflow.
-    let mut a_umax = vec![2u8, 1, 1, 0, 0]; // fmt=i16_le, ch=1, frames=1, hdr_len=0, trailer_len=0
-    a_umax.extend_from_slice(&umax);
-    assert!(audio::decompress(&a_umax, 2).is_err());
-    let mut a_nc = vec![2u8, 1];
-    a_nc.extend_from_slice(&noncanon);
-    assert!(audio::decompress(&a_nc, 2).unwrap_err().contains("invalid varint"));
+    // Regression 4: audio u64::MAX bs_len overflow & VER_V2_LPC / VER_V2_FAST guards.
+    for tag in [2u8, 0x12, 0x22] {
+        let mut a_umax = vec![tag, 1, 1, 0, 0]; // fmt=i16_le, ch=1, frames=1, hdr_len=0, trailer_len=0
+        a_umax.extend_from_slice(&umax);
+        assert!(audio::decompress(&a_umax, 2).is_err());
+        let mut a_nc = vec![tag, 1];
+        a_nc.extend_from_slice(&noncanon);
+        assert!(audio::decompress(&a_nc, 2).unwrap_err().contains("invalid varint"));
+    }
+    // VER_V2_FAST bad order=0 & bad k=31.
+    let a_bad_ord = vec![0x22u8, 1, 64, 0, 0, 1, 0];
+    assert!(audio::decompress(&a_bad_ord, 128).is_err());
+    let mut a_bad_k = vec![0x22u8, 1, 64, 0, 0, 21, 1];
+    a_bad_k.extend_from_slice(&[0u8; 16]);
+    a_bad_k.extend_from_slice(&[31, 0, 0, 0]);
+    assert!(audio::decompress(&a_bad_k, 128).is_err());
 
     // Regression 5: text_v2 u64::MAX & non-canonical varints across modes 1..=4.
     for mode in [1u8, 2, 3, 4] {
@@ -901,7 +1066,15 @@ fn benchmark_media_bin_local_realworld() {
         println!("  (target/nontable not found)");
     }
 
-    println!("\n=== AUDIO BENCHMARK (synthetic 16-bit & 24-bit stereo WAV, labeled synthetic) ===");
+    println!("\n=== AUDIO BENCHMARK (dev-extra + synthetic 16/24-bit stereo WAV) ===");
+    let mut wavs: Vec<(String, Vec<u8>)> = Vec::new();
+    if let Some(dir) = find_dir("target/w-inmem/dev-extra") {
+        for fn_name in ["harmonic_16b.wav", "quiet_24b.wav"] {
+            if let Ok(d) = std::fs::read(dir.join(fn_name)) {
+                wavs.push((format!("dev:{fn_name}"), d));
+            }
+        }
+    }
     let frames = 131_072usize; // ~3 sec @ 44.1kHz
     for (label, bps) in [("synth_harmonic_16b.wav", 16u16), ("synth_quiet_24b.wav", 24u16)] {
         let mut pcm = Vec::with_capacity(frames * 2 * (bps as usize / 8));
@@ -920,22 +1093,29 @@ fn benchmark_media_bin_local_realworld() {
                 pcm.extend_from_slice(&r.to_le_bytes()[..3]);
             }
         }
-        let wav = make_wav(2, bps, 44100, &pcm, false, false, b"");
-        let (enc_opt, t_enc) = bench_ms(5, || audio::compress(&wav, 6));
+        wavs.push((label.to_string(), make_wav(2, bps, 44100, &pcm, false, false, b"")));
+    }
+    for (label, wav) in wavs {
+        let (f_opt, t_fenc) = bench_ms(5, || audio::compress(&wav, 3));
+        let f_enc = f_opt.unwrap();
+        let (f_dec, t_fdec) = bench_ms(5, || audio::decompress(&f_enc, wav.len()).unwrap());
+        assert_eq!(f_dec, wav, "audio L3 mismatch on {label}");
+        let (enc_opt, t_enc) = bench_ms(3, || audio::compress(&wav, 6));
         let enc = enc_opt.unwrap();
-        let (dec, t_dec) = bench_ms(5, || audio::decompress(&enc, wav.len()).unwrap());
-        assert_eq!(dec, wav);
+        let (dec, t_dec) = bench_ms(3, || audio::decompress(&enc, wav.len()).unwrap());
+        assert_eq!(dec, wav, "audio L6 mismatch on {label}");
         let z3 = cli_size("zstd", &["-3", "-c"], &wav).unwrap_or(0);
-        let z22 = cli_size("zstd", &["-22", "--ultra", "-c"], &wav).unwrap_or(0);
         let br11 = cli_size("brotli", &["-q", "11", "-c"], &wav).unwrap_or(0);
         println!(
-            "  {label:24} raw={:7} | aud={:6} ({:6.1}/{:6.1} MB/s) | z3={:6} z22={:6} br11={:6}",
+            "  {label:24} raw={:7} | L3={:7} ({:6.1}/{:6.1}) | L6={:7} ({:5.1}/{:5.1}) | z3={:7} br11={:7}",
             wav.len(),
+            f_enc.len(),
+            mbps(wav.len(), t_fenc),
+            mbps(wav.len(), t_fdec),
             enc.len(),
             mbps(wav.len(), t_enc),
             mbps(wav.len(), t_dec),
             z3,
-            z22,
             br11,
         );
     }
@@ -945,6 +1125,11 @@ fn benchmark_media_bin_local_realworld() {
     if let Some(dir) = find_dir("target/nontable") {
         if let Ok(d) = std::fs::read(dir.join("sqlite3.exe")) {
             bins.push(("sqlite3.exe".to_string(), d));
+        }
+    }
+    if let Some(dir) = find_dir("target/w-inmem/dev-extra") {
+        if let Ok(d) = std::fs::read(dir.join("arm64_bin.macho")) {
+            bins.push(("arm64.macho".to_string(), d));
         }
     }
     if let Ok(exe) = std::env::current_exe() {

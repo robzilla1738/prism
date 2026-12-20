@@ -905,3 +905,188 @@ fn dense_split_const_preserves_state() {
     let got = v7::frame::decompress(&frame).unwrap();
     assert_eq!(got, expected);
 }
+
+#[test]
+fn mt_segmented_bwt_and_streaming_parity() {
+    use std::io::Cursor;
+
+    // 1. Multi-threaded SEGMENTED frames (L3 >= 8 MiB) + determinism + corruption guards.
+    let mut big = gen_text(9 * 1024 * 1024);
+    big.extend_from_slice(&gen_random(512 * 1024, 0xABCD_EF01_2345_6789));
+    let z1 = v7::compress_mt(&big, 3, 1);
+    assert_eq!(z1[4] & v7::FrameFlags::SEGMENTED, 0, "-T 1 must emit non-segmented frame");
+    let z4a = v7::compress_mt(&big, 3, 4);
+    let z4b = v7::compress_mt(&big, 3, 4);
+    assert_ne!(z4a[4] & v7::FrameFlags::SEGMENTED, 0, "-T 4 >= 8 MiB must emit SEGMENTED");
+    assert_eq!(z4a, z4b, "compress_mt must be deterministic");
+    assert_eq!(v7::decompress_mt(&z4a, big.len(), 4).unwrap(), big);
+    assert_eq!(v7::decompress_mt(&z4a, big.len(), 1).unwrap(), big);
+    assert_eq!(v7::decompress(&z4a, big.len()).unwrap(), big);
+    let mut dec_s = v7::V7Decoder::new_limited(Cursor::new(&z4a), big.len()).unwrap();
+    let mut out_s = Vec::new();
+    dec_s.read_to_end(&mut out_s).unwrap();
+    dec_s.ensure_eof().unwrap();
+    assert_eq!(out_s, big);
+
+    // Corrupt outer CRC, bad segment count (0, 65537), truncated payload, and nested flags.
+    let mut bad_crc = z4a.clone();
+    let last = bad_crc.len() - 1;
+    bad_crc[last] ^= 1;
+    assert!(v7::decompress_mt(&bad_crc, big.len(), 4).is_err());
+    assert!(v7::decompress(&bad_crc, big.len()).is_err());
+
+    let mut bad_n0 = Vec::new();
+    v7::frame::write_header(&mut bad_n0, v7::FrameFlags::SEGMENTED | v7::FrameFlags::HAS_CHECKSUM, 12, Some(0));
+    v7::frame::write_varint(&mut bad_n0, 0);
+    bad_n0.extend_from_slice(&0u32.to_le_bytes());
+    assert!(v7::decompress(&bad_n0, 1024).is_err());
+    assert!(v7::V7Decoder::new_limited(Cursor::new(&bad_n0), 1024).is_err());
+
+    let mut bad_nmax = Vec::new();
+    v7::frame::write_header(&mut bad_nmax, v7::FrameFlags::SEGMENTED, 12, None);
+    v7::frame::write_varint(&mut bad_nmax, 65_537);
+    assert!(v7::decompress(&bad_nmax, 1024).is_err());
+
+    // Nested SEGMENTED inside segment frame must be rejected.
+    let mut inner_seg = Vec::new();
+    v7::frame::write_header(&mut inner_seg, v7::FrameFlags::SEGMENTED, 12, Some(0));
+    v7::frame::write_varint(&mut inner_seg, 0);
+    let mut outer_nest = Vec::new();
+    v7::frame::write_header(&mut outer_nest, v7::FrameFlags::SEGMENTED, 12, Some(0));
+    v7::frame::write_varint(&mut outer_nest, 1);
+    v7::frame::write_varint(&mut outer_nest, 0);
+    v7::frame::write_varint(&mut outer_nest, inner_seg.len() as u64);
+    outer_nest.extend_from_slice(&inner_seg);
+    assert!(v7::decompress(&outer_nest, 1024).is_err());
+
+    // Nested HAS_CHECKSUM inside segment frame must be rejected.
+    let inner_crc = v7::compress(b"hello", 3);
+    let mut outer_crc = Vec::new();
+    v7::frame::write_header(&mut outer_crc, v7::FrameFlags::SEGMENTED, 12, Some(5));
+    v7::frame::write_varint(&mut outer_crc, 1);
+    v7::frame::write_varint(&mut outer_crc, 5);
+    v7::frame::write_varint(&mut outer_crc, inner_crc.len() as u64);
+    outer_crc.extend_from_slice(&inner_crc);
+    assert!(v7::decompress(&outer_crc, 1024).is_err());
+
+    // 2. TransformId::BwtCm wired at level >= 9 (keep L7/L8 on fast-decode LzDense/TextV2Lz).
+    let prose = gen_text(64 * 1024);
+    let z8 = v7::compress(&prose, 8);
+    let z9 = v7::compress(&prose, 9);
+    let hdr9 = v7::frame::parse_header(&z9).unwrap();
+    let mut p = hdr9.body_offset;
+    let bhdr9 = v7::frame::read_varint(&z9, &mut p).unwrap();
+    let tid9 = bhdr9 & 0x0F;
+    let hdr8 = v7::frame::parse_header(&z8).unwrap();
+    let mut p8 = hdr8.body_offset;
+    let tid8 = v7::frame::read_varint(&z8, &mut p8).unwrap() & 0x0F;
+    assert_ne!(tid8, 10, "L8 must stay off BwtCm for fast decode");
+    assert_eq!(tid9, 10, "L9 should route prose/text to BwtCm (TransformId = 10)");
+    assert_eq!(v7::decompress(&z9, prose.len()).unwrap(), prose);
+    let mut bd = v7::V7Decoder::new_limited(Cursor::new(&z9), prose.len()).unwrap();
+    let mut bo = Vec::new();
+    bd.read_to_end(&mut bo).unwrap();
+    bd.ensure_eof().unwrap();
+    assert_eq!(bo, prose);
+    let _ = v7::router::route(&prose, v7::V7Options::for_level(3, prose.len()));
+
+    // 3. Cross-block streaming sliding-window parity (300 KiB of unique 24B records repeated 6x:
+    //    `row_` anchors `DFast2` step=1 while payloads are completely unique inside each 300 KiB period!).
+    let mut pat = Vec::with_capacity(300 * 1024);
+    let mut ps = 0x1122_3344_5566_7788u64;
+    let mut ri = 0u32;
+    while pat.len() + 24 <= 300 * 1024 {
+        let r = xorshift64(&mut ps);
+        pat.extend_from_slice(format!("rec_{ri:04}_{r:014x}\n").as_bytes());
+        ri += 1;
+    }
+    pat.truncate(300 * 1024);
+    let mut stream_in = Vec::with_capacity(pat.len() * 6);
+    for _ in 0..6 {
+        stream_in.extend_from_slice(&pat);
+    }
+    let opts3 = v7::V7Options::for_level(3, 0);
+    let mut enc = v7::V7Encoder::new(Vec::new(), opts3);
+    for ch in stream_in.chunks(32 * 1024) {
+        enc.write_all(ch).unwrap();
+    }
+    let sz_stream = enc.finish().unwrap();
+    let sz_file = v7::compress(&stream_in, 3);
+    let mut sdec = v7::V7Decoder::new_limited(Cursor::new(&sz_stream), stream_in.len()).unwrap();
+    let mut sout = Vec::new();
+    sdec.read_to_end(&mut sout).unwrap();
+    sdec.ensure_eof().unwrap();
+    assert_eq!(sout, stream_in);
+    println!(
+        "stream_cross_block_300k*6: file={} B  stream={} B (ratio {:.1}x)",
+        sz_file.len(),
+        sz_stream.len(),
+        stream_in.len() as f64 / sz_stream.len() as f64
+    );
+    assert!(
+        sz_stream.len() <= sz_file.len() + 4096 && sz_stream.len() < stream_in.len() / 2,
+        "streaming cross-block window failed to match across 512 KiB boundaries: stream={} file={}",
+        sz_stream.len(),
+        sz_file.len()
+    );
+
+    // Dense streaming sliding-window parity (small 1.2 MiB repeating 400 KiB block across 1 MiB chunk boundary).
+    let mut d_in = Vec::new();
+    let mut dpat = gen_random(400 * 1024, 0x9988_7766_5544_3322);
+    for b in &mut dpat {
+        *b &= 0x7F;
+    }
+    for _ in 0..4 {
+        d_in.extend_from_slice(&dpat);
+    }
+    let opts9 = v7::V7Options::for_level(9, 0);
+    let mut denc = v7::V7Encoder::new(Vec::new(), opts9);
+    for ch in d_in.chunks(64 * 1024) {
+        denc.write_all(ch).unwrap();
+    }
+    let dz = denc.finish().unwrap();
+    let mut ddec = v7::V7Decoder::new_limited(Cursor::new(&dz), d_in.len()).unwrap();
+    let mut dout = Vec::new();
+    ddec.read_to_end(&mut dout).unwrap();
+    ddec.ensure_eof().unwrap();
+    assert_eq!(dout, d_in);
+    assert!(
+        dz.len() < d_in.len() / 2,
+        "dense streaming failed cross-chunk window match: {} vs {}",
+        dz.len(),
+        d_in.len()
+    );
+
+    // 4. Streaming parity on local dev fixtures when available (pg1342.txt, sqlite3.exe, kodim01.png, CSV).
+    for path in [
+        "../../target/nontable/pg1342.txt",
+        "../../target/nontable/sqlite3.exe",
+        "../../target/nontable/kodim01.png",
+        "../../target/production.72LiCdx7/8518750-water_level.csv",
+    ] {
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        let f3 = v7::compress(&bytes, 3);
+        let mut e3 = v7::V7Encoder::new(Vec::new(), v7::V7Options::for_level(3, 0));
+        e3.write_all(&bytes).unwrap();
+        let s3 = e3.finish().unwrap();
+        let mut d3 = v7::V7Decoder::new_limited(Cursor::new(&s3), bytes.len()).unwrap();
+        let mut o3 = Vec::new();
+        d3.read_to_end(&mut o3).unwrap();
+        d3.ensure_eof().unwrap();
+        assert_eq!(o3, bytes, "stream L3 mismatch on {path}");
+        let f9 = v7::compress(&bytes, 9);
+        let mut e9 = v7::V7Encoder::new(Vec::new(), v7::V7Options::for_level(9, 0));
+        e9.write_all(&bytes).unwrap();
+        let s9 = e9.finish().unwrap();
+        let mut d9 = v7::V7Decoder::new_limited(Cursor::new(&s9), bytes.len()).unwrap();
+        let mut o9 = Vec::new();
+        d9.read_to_end(&mut o9).unwrap();
+        d9.ensure_eof().unwrap();
+        assert_eq!(o9, bytes, "stream L9 mismatch on {path}");
+        println!(
+            "stream_parity {:32} L3: file={:7} stream={:7}  L9: file={:7} stream={:7}",
+            Path::new(path).file_name().unwrap().to_str().unwrap(),
+            f3.len(), s3.len(), f9.len(), s9.len()
+        );
+    }
+}

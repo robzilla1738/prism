@@ -1,0 +1,9 @@
+file,category,raw_bytes,codec,out_bytes,ratio,enc_med_ms,enc_iqr_ms,enc_mbs,dec_med_ms,dec_iqr_ms,dec_mbs,roundtrip_ok,joint_vs_zstd3,joint_vs_br11,joint_vs_zstd22
+silesia.raw,silesia,211938580,v7:auto,65832365,3.219,506.5785,8.2699,418.37,102.7026,0.9885,2063.61,true,no,-,-
+silesia.raw,silesia,211938580,v7:l6,64308755,3.296,627.1925,6.3462,337.92,100.3120,1.1142,2112.79,true,no,-,-
+silesia.raw,silesia,211938580,lzx:1,72769023,2.912,410.3392,18.7155,516.50,104.8168,6.7863,2021.99,true,no,-,-
+silesia.raw,silesia,211938580,lzx:3,65367680,3.242,579.9025,9.9927,365.47,113.9379,1.3608,1860.12,true,no,-,-
+silesia.raw,silesia,211938580,lzx:6,59535968,3.560,1709.0160,95.3838,124.01,112.3484,0.6317,1886.44,true,no,-,-
+silesia.raw,silesia,211938580,zstd:3,66123601,3.205,448.2120,9.3263,472.85,123.1616,5.8744,1720.82,true,no,-,-
+silesia.raw,silesia,211938580,br:5,59661139,3.552,2092.3810,26.6538,101.29,323.6532,4.8073,654.83,true,no,-,-
+silesia.raw,silesia,211938580,lz4:1,100320469,2.113,221.7937,1.8206,955.57,45.4591,3.1894,4662.18,true,no,-,-
