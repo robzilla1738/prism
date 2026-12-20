@@ -811,3 +811,41 @@ fn table_v2_transitive_eq_mask_map_and_stateful_src_roundtrip() {
     let err = table_v2::decompress(&crafted, 256).unwrap_err();
     assert_eq!(err, "chained eq_mask/map reference rejected");
 }
+
+#[test]
+fn records_copy_prev_from_raw_roundtrip() {
+    // JSONL where two fields hold identical high-cardinality raw strings (CopyPrev -> Raw).
+    // Previously emit_dec_col re-dispatched Raw and double-advanced Raw::pos ("truncated varint").
+    let mut jsonl = String::new();
+    for i in 0..200usize {
+        let u = format!("u-{i:04}-{:06x}", (i.wrapping_mul(2654435761)) & 0xFF_FFFF);
+        jsonl.push_str(&format!(
+            "{{\"ts\":\"2025-01-24T21:00:{:02}Z\",\"a\":\"{u}\",\"b\":\"{u}\",\"c\":\"{u}\"}}\n",
+            i % 60
+        ));
+    }
+    let jb = jsonl.as_bytes();
+    assert!(records::probe(jb));
+    for level in [3u8, 9] {
+        let p = records::compress(jb, level).expect("compress records copy_prev raw");
+        let back = records::decompress(&p, jb.len()).expect("decompress records copy_prev raw");
+        assert_eq!(back, jb, "mismatch at level {level}");
+    }
+
+    // Log lines where k=v repeats a raw timestamp-like token with non-uniform suffix.
+    let mut logs = String::new();
+    for i in 0..200usize {
+        let tok = format!("tok_{i}_{}", (i * 131) % 997);
+        logs.push_str(&format!(
+            "2025-01-24T21:07:{:02}.{:03}Z id={tok} ref={tok} status=200\n",
+            i % 60, (i * 37) % 1000
+        ));
+    }
+    let lb = logs.as_bytes();
+    assert!(records::probe(lb));
+    for level in [3u8, 9] {
+        let p = records::compress(lb, level).expect("compress logs copy_prev raw");
+        let back = records::decompress(&p, lb.len()).expect("decompress logs copy_prev raw");
+        assert_eq!(back, lb, "logs mismatch at level {level}");
+    }
+}

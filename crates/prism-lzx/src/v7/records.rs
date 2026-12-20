@@ -1367,12 +1367,8 @@ fn emit_dec_col(
             out.extend_from_slice(b);
             return Ok(());
         }
-        DecCol::CopyPrev(src) => {
-            let s = *src;
-            if s >= ci {
-                return Err("invalid forward copy".to_string());
-            }
-            return emit_dec_col(cols, s, row, out, expected_len, day_cache);
+        DecCol::CopyPrev(_) => {
+            return Err("copy_prev dispatch".to_string());
         }
         DecCol::IntSeries(vals) => {
             let x = *vals.get(row).ok_or_else(|| "int row OOB".to_string())?;
@@ -1710,6 +1706,8 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         return Ok(out);
     }
 
+    let max_cols = schemas.iter().map(|s| s.cols.len()).max().unwrap_or(0);
+    let mut row_ranges = vec![(0usize, 0usize); max_cols];
     for (idx, &sid) in schema_ids.iter().enumerate() {
         if sid == 0 {
             let len = usize::try_from(read_varint(&verb_bytes, &mut vpos)?)
@@ -1735,7 +1733,22 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
                     return Err("record lit overrun".to_string());
                 }
                 out.extend_from_slice(lit);
-                emit_dec_col(&mut sd.cols, ci, r, &mut out, expected_len, &mut day_cache)?;
+                let cs = out.len();
+                if let DecCol::CopyPrev(src) = &sd.cols[ci] {
+                    let s = *src;
+                    if s >= ci {
+                        return Err("invalid forward copy".to_string());
+                    }
+                    let (rs, re) = row_ranges[s];
+                    let len = re.checked_sub(rs).ok_or_else(|| "record copy range invalid".to_string())?;
+                    if len > expected_len.saturating_sub(cs) || re > cs {
+                        return Err("record copy overrun".to_string());
+                    }
+                    out.extend_from_within(rs..re);
+                } else {
+                    emit_dec_col(&mut sd.cols, ci, r, &mut out, expected_len, &mut day_cache)?;
+                }
+                row_ranges[ci] = (cs, out.len());
             }
             let last_lit = &sd.literals[ncols];
             if last_lit.len() > expected_len.saturating_sub(out.len()) {

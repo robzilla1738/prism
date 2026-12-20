@@ -445,12 +445,35 @@ fn main() {
         entries.push(Entry { name, category: category.clone(), path: p });
     }
     assert!(!entries.is_empty() && rounds > 0 && threads > 0, "need >=1 input, rounds > 0, threads > 0");
-    let codecs = codecs.unwrap_or_else(default_codecs);
+    let mut codecs = codecs.unwrap_or_else(default_codecs);
+
+    let zstd_mt = unsafe {
+        let cctx = ZSTD_createCCtx();
+        if cctx.is_null() {
+            false
+        } else {
+            let ok = ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_C_NB_WORKERS, 1)) == 0;
+            ZSTD_freeCCtx(cctx);
+            ok
+        }
+    };
+    let mut zstd_mt_skipped = false;
+    if threads > 1 && !zstd_mt && codecs.iter().any(|c| c.starts_with("zstd:") || c == "zstd") {
+        codecs.retain(|c| !c.starts_with("zstd:") && c != "zstd");
+        zstd_mt_skipped = true;
+        unsafe {
+            eprintln!(
+                "status=skipped_no_mt codec=zstd libzstd={} threads={threads} (no silent ST fallback)",
+                ZSTD_versionNumber()
+            );
+        }
+    }
 
     unsafe {
         eprintln!(
-            "versions: zstd={} brotli={:#x} lz4={} lzma={} v7={} v7_bwt={} v7_mt={} threads={} mt_dec={} rounds={} warmup={} seed={}",
+            "versions: zstd={} zstd_mt={} brotli={:#x} lz4={} lzma={} v7={} v7_bwt={} v7_mt={} threads={} mt_dec={} rounds={} warmup={} seed={}",
             ZSTD_versionNumber(),
+            zstd_mt,
             BrotliEncoderVersion(),
             LZ4_versionNumber(),
             lzma_version_number(),
@@ -588,6 +611,13 @@ fn main() {
         Some(p) => Box::new(std::fs::File::create(p).expect("create summary")),
         None => Box::new(std::io::stderr()),
     };
+    if zstd_mt_skipped {
+        writeln!(
+            sum_out,
+            "\n_Note: `zstd:*` skipped (`status=skipped_no_mt`) — `libzstd` built without `ZSTD_c_nbWorkers` support; no silent ST fallback._"
+        )
+        .unwrap();
+    }
     writeln!(
         sum_out,
         "\n| Category | Codec | Files | Raw B | Out B | Ratio | Enc MB/s | Dec MB/s | Joint vs zstd:3 | Joint vs br:11 | Joint vs zstd:22 | 10x(s+e) br:11 | 10x(s+e) zstd:22 |"
