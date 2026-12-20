@@ -30,7 +30,11 @@ all metadata in the frame. It buffers the file in memory (1 GiB input limit).
 PZS v5 requires the new reader. Unsupported layouts use PZS v3. Neither
 format includes a content checksum. Keep the original data.
 
-See the [public table benchmark](lab/realworld/production/README.md).
+In the [18-file public table benchmark](lab/realworld/production/README.md),
+this preset produced smaller files and encoded faster than Brotli 11 and
+Zstandard 19 and 22 on every input. Zstandard 3 encoded and decoded faster
+on every input. The [Linux replication](lab/realworld/production/linux/summary.md)
+covers three held-out rainfall CSVs from one provider.
 
 ## Experimental text compression
 
