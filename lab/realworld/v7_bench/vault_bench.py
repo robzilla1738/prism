@@ -348,10 +348,13 @@ def bench_prism_vault(
     one_edit_sync_data_ms = None
     one_edit_changed_full_ms = None
     one_edit_changed_sync_ms = None
+    one_edit_changed_deferred_ms = None
+    one_edit_deferred_flush_ms = None
     if "--v7" in extra_snap_flags or "--ultra" in extra_snap_flags:
         sd_runs = []
         ch_full_runs = []
         ch_sd_runs = []
+        ch_def_runs = []
         for i in range(3):
             one_file.write_bytes(orig_bytes + f"\n# sd-{i}\n".encode("utf-8"))
             ms, _, _ = run_timed_rss([
@@ -373,9 +376,19 @@ def bench_prism_vault(
                 "--label", f"one-chs-{i}", "--changed", sample_rel, "--sync-data", "--json",
             ] + extra_snap_flags)
             ch_sd_runs.append(ms)
+        for i in range(3):
+            one_file.write_bytes(orig_bytes + f"\n# chd-{i}\n".encode("utf-8"))
+            ms, _, _ = run_timed_rss([
+                str(prism_bin), "vault", "snapshot", str(vault_dir), str(work_dir),
+                "--label", f"one-chd-{i}", "--changed", sample_rel, "--deferred-flush", "--json",
+            ] + extra_snap_flags)
+            ch_def_runs.append(ms)
+        fl_ms, _, _ = run_timed_rss([str(prism_bin), "vault", "flush", str(vault_dir)] + key_flags)
         one_edit_sync_data_ms = statistics.median(sd_runs)
         one_edit_changed_full_ms = statistics.median(ch_full_runs)
         one_edit_changed_sync_ms = statistics.median(ch_sd_runs)
+        one_edit_changed_deferred_ms = statistics.median(ch_def_runs)
+        one_edit_deferred_flush_ms = fl_ms
     one_file.write_bytes(orig_bytes)
 
     total_logical = sum(e[2] for e in expected)
@@ -407,6 +420,8 @@ def bench_prism_vault(
         "one_file_sync_data_med_ms": one_edit_sync_data_ms,
         "one_file_changed_full_fsync_med_ms": one_edit_changed_full_ms,
         "one_file_changed_sync_data_med_ms": one_edit_changed_sync_ms,
+        "one_file_changed_deferred_med_ms": one_edit_changed_deferred_ms,
+        "one_file_deferred_flush_ms": one_edit_deferred_flush_ms,
         "one_file_edit_pack_bytes": one_edit_pack_bytes,
         "one_file_edit_manifest_bytes": one_edit_manifest_bytes,
         "latest_restore_ms": latest_restore_ms,
@@ -713,6 +728,8 @@ def main() -> int:
                     f", 1-file full/SyncData={r['one_file_sync_data_med_ms']:.1f} ms"
                     f", --changed/FullFsync={r['one_file_changed_full_fsync_med_ms']:.1f} ms"
                     f", --changed/SyncData={r['one_file_changed_sync_data_med_ms']:.1f} ms"
+                    f", --changed/DeferredFlush(non-durable)={r['one_file_changed_deferred_med_ms']:.1f} ms"
+                    f" + flush={r['one_file_deferred_flush_ms']:.1f} ms"
                 )
             print(
                 f"  {r['mode']}: packs={r['packs_bytes']:,} B, manifests={r['manifests_bytes']:,} B, "

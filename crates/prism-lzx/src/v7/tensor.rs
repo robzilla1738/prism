@@ -36,6 +36,7 @@ const PLANE_TANS: u8 = 2;
 const PLANE_TANS4F: u8 = 3;
 const PLANE_HUFF8: u8 = 4;    // 8-lane branchless 11-bit canonical Huffman (zero multiplies/state chain!)
 const PLANE_PACK_PAL: u8 = 5; // 1-bit / 2-bit palette packing (20+ GB/s on {0,1} / {0,64,128,192} planes!)
+const CHUNK_ZERO_STRIP: u8 = 0x80; // optional chunk prefix: 1-bit mask strips exact all-zero FP32/FP64 elements!
 
 const HUFF_MAX_BITS: usize = 11;
 const HUFF_LUT_SIZE: usize = 1 << HUFF_MAX_BITS; // 2048 * u16 = 4 KiB L1D!
@@ -778,9 +779,6 @@ fn decode_pack_pal_into(src: &[u8], expected_len: usize, dst: &mut Vec<u8>) -> R
     let pal_sl = src.get(2..hdr_end).ok_or_else(|| "truncated pack_pal palette".to_string())?;
     let mut pal = [0u8; 4];
     pal[..k].copy_from_slice(pal_sl);
-    if k == 3 {
-        pal[3] = pal[0];
-    }
     let per_byte = 8 / (bits as usize);
     let need = expected_len.div_ceil(per_byte);
     let body = src.get(hdr_end..).ok_or_else(|| "truncated pack_pal body".to_string())?;
@@ -1730,7 +1728,9 @@ fn encode_plane(
             return;
         }
         // Branchless 8-lane 11-bit canonical Huffman for low-entropy float exponents (3-5+ GB/s!).
-        if nuniq >= 2 && encode_huff8(plane, &freq, rsc, out) {
+        // Skip Huffman when sample entropy < 1.1 bpb so tANS4F beats Huffman's 1-bit/symbol floor
+        // on sparse masks & ultra-skewed exponent planes (e.g. HOG L2-Hys 0.61 bpb).
+        if nuniq >= 2 && hp >= 1.1 && encode_huff8(plane, &freq, rsc, out) {
             return;
         }
         if encode_tans4f(plane, &freq, rsc, out) {
@@ -1831,6 +1831,7 @@ fn encode_typed_payload(
     let mut p5 = Vec::with_capacity(chunk_elems);
     let mut p6 = Vec::with_capacity(chunk_elems);
     let mut p7 = Vec::with_capacity(chunk_elems);
+    let mut zmask = Vec::new();
 
     let mut off = 0usize;
     while off < total_elems {
@@ -1878,65 +1879,161 @@ fn encode_typed_payload(
                 encode_plane(&p2, sc, rsc, enc, out);
             }
             DType::Fp32 => {
-                p0.resize(n, 0);
-                p1.resize(n, 0);
-                p2.resize(n, 0);
-                p3.resize(n, 0);
-                for (i, c) in chunk.chunks_exact(4).enumerate() {
-                    let r = u32::from_le_bytes([c[0], c[1], c[2], c[3]]).rotate_left(1);
-                    let b = r.to_le_bytes();
-                    p0[i] = b[0];
-                    p1[i] = b[1];
-                    p2[i] = b[2];
-                    p3[i] = b[3];
+                let zeros = chunk
+                    .chunks_exact(4)
+                    .filter(|c| c[0] == 0 && c[1] == 0 && c[2] == 0 && c[3] == 0)
+                    .count();
+                if n >= 1024 && zeros * 100 >= n * 10 && zeros < n {
+                    let nz = n - zeros;
+                    zmask.clear();
+                    zmask.resize(n.div_ceil(8), 0);
+                    p0.resize(nz, 0);
+                    p1.resize(nz, 0);
+                    p2.resize(nz, 0);
+                    p3.resize(nz, 0);
+                    let mut wi = 0usize;
+                    for (i, c) in chunk.chunks_exact(4).enumerate() {
+                        let u = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                        if u != 0 {
+                            zmask[i >> 3] |= 1u8 << (i & 7);
+                            let b = u.rotate_left(1).to_le_bytes();
+                            p0[wi] = b[0];
+                            p1[wi] = b[1];
+                            p2[wi] = b[2];
+                            p3[wi] = b[3];
+                            wi += 1;
+                        }
+                    }
+                    out.push(CHUNK_ZERO_STRIP);
+                    encode_plane(&zmask, sc, rsc, enc, out);
+                    encode_plane(&p3, sc, rsc, enc, out);
+                    encode_plane(&p2, sc, rsc, enc, out);
+                    encode_plane(&p1, sc, rsc, enc, out);
+                    encode_plane(&p0, sc, rsc, enc, out);
+                } else {
+                    p0.resize(n, 0);
+                    p1.resize(n, 0);
+                    p2.resize(n, 0);
+                    p3.resize(n, 0);
+                    for (i, c) in chunk.chunks_exact(4).enumerate() {
+                        let r = u32::from_le_bytes([c[0], c[1], c[2], c[3]]).rotate_left(1);
+                        let b = r.to_le_bytes();
+                        p0[i] = b[0];
+                        p1[i] = b[1];
+                        p2[i] = b[2];
+                        p3[i] = b[3];
+                    }
+                    encode_plane(&p3, sc, rsc, enc, out);
+                    encode_plane(&p2, sc, rsc, enc, out);
+                    encode_plane(&p1, sc, rsc, enc, out);
+                    encode_plane(&p0, sc, rsc, enc, out);
                 }
-                encode_plane(&p3, sc, rsc, enc, out);
-                encode_plane(&p2, sc, rsc, enc, out);
-                encode_plane(&p1, sc, rsc, enc, out);
-                encode_plane(&p0, sc, rsc, enc, out);
             }
             DType::Fp64 => {
-                p0.resize(n, 0);
-                p1.resize(n, 0);
-                p2.resize(n, 0);
-                p3.resize(n, 0);
-                p4.resize(n, 0);
-                p5.resize(n, 0);
-                p6.resize(n, 0);
-                p7.resize(n, 0);
-                for (i, c) in chunk.chunks_exact(8).enumerate() {
-                    let r = u64::from_le_bytes(c.try_into().unwrap()).rotate_left(1);
-                    let b = r.to_le_bytes();
-                    p0[i] = b[0];
-                    p1[i] = b[1];
-                    p2[i] = b[2];
-                    p3[i] = b[3];
-                    p4[i] = b[4];
-                    p5[i] = b[5];
-                    p6[i] = b[6];
-                    p7[i] = b[7];
+                let zeros = chunk
+                    .chunks_exact(8)
+                    .filter(|c| u64::from_le_bytes((*c).try_into().unwrap()) == 0)
+                    .count();
+                if n >= 1024 && zeros * 100 >= n * 6 && zeros < n {
+                    let nz = n - zeros;
+                    zmask.clear();
+                    zmask.resize(n.div_ceil(8), 0);
+                    p0.resize(nz, 0);
+                    p1.resize(nz, 0);
+                    p2.resize(nz, 0);
+                    p3.resize(nz, 0);
+                    p4.resize(nz, 0);
+                    p5.resize(nz, 0);
+                    p6.resize(nz, 0);
+                    p7.resize(nz, 0);
+                    let mut wi = 0usize;
+                    for (i, c) in chunk.chunks_exact(8).enumerate() {
+                        let u = u64::from_le_bytes(c.try_into().unwrap());
+                        if u != 0 {
+                            zmask[i >> 3] |= 1u8 << (i & 7);
+                            let b = u.rotate_left(1).to_le_bytes();
+                            p0[wi] = b[0];
+                            p1[wi] = b[1];
+                            p2[wi] = b[2];
+                            p3[wi] = b[3];
+                            p4[wi] = b[4];
+                            p5[wi] = b[5];
+                            p6[wi] = b[6];
+                            p7[wi] = b[7];
+                            wi += 1;
+                        }
+                    }
+                    out.push(CHUNK_ZERO_STRIP);
+                    encode_plane(&zmask, sc, rsc, enc, out);
+                    encode_plane(&p7, sc, rsc, enc, out);
+                    encode_plane(&p6, sc, rsc, enc, out);
+                    encode_plane(&p5, sc, rsc, enc, out);
+                    encode_plane(&p4, sc, rsc, enc, out);
+                    encode_plane(&p3, sc, rsc, enc, out);
+                    encode_plane(&p2, sc, rsc, enc, out);
+                    encode_plane(&p1, sc, rsc, enc, out);
+                    encode_plane(&p0, sc, rsc, enc, out);
+                } else {
+                    p0.resize(n, 0);
+                    p1.resize(n, 0);
+                    p2.resize(n, 0);
+                    p3.resize(n, 0);
+                    p4.resize(n, 0);
+                    p5.resize(n, 0);
+                    p6.resize(n, 0);
+                    p7.resize(n, 0);
+                    for (i, c) in chunk.chunks_exact(8).enumerate() {
+                        let r = u64::from_le_bytes(c.try_into().unwrap()).rotate_left(1);
+                        let b = r.to_le_bytes();
+                        p0[i] = b[0];
+                        p1[i] = b[1];
+                        p2[i] = b[2];
+                        p3[i] = b[3];
+                        p4[i] = b[4];
+                        p5[i] = b[5];
+                        p6[i] = b[6];
+                        p7[i] = b[7];
+                    }
+                    encode_plane(&p7, sc, rsc, enc, out);
+                    encode_plane(&p6, sc, rsc, enc, out);
+                    encode_plane(&p5, sc, rsc, enc, out);
+                    encode_plane(&p4, sc, rsc, enc, out);
+                    encode_plane(&p3, sc, rsc, enc, out);
+                    encode_plane(&p2, sc, rsc, enc, out);
+                    encode_plane(&p1, sc, rsc, enc, out);
+                    encode_plane(&p0, sc, rsc, enc, out);
                 }
-                encode_plane(&p7, sc, rsc, enc, out);
-                encode_plane(&p6, sc, rsc, enc, out);
-                encode_plane(&p5, sc, rsc, enc, out);
-                encode_plane(&p4, sc, rsc, enc, out);
-                encode_plane(&p3, sc, rsc, enc, out);
-                encode_plane(&p2, sc, rsc, enc, out);
-                encode_plane(&p1, sc, rsc, enc, out);
-                encode_plane(&p0, sc, rsc, enc, out);
             }
         }
         off += n;
     }
 }
 
-fn decode_typed_payload(
+fn decode_zero_mask_count(mask: &[u8], n: usize) -> Result<usize, String> {
+    let rem = n & 7;
+    if rem != 0 {
+        let last = *mask.last().ok_or_else(|| "empty zero mask".to_string())?;
+        if (last >> rem) != 0 {
+            return Err("nonzero padding bits in zero mask".to_string());
+        }
+    }
+    let nz: usize = mask.iter().map(|b| b.count_ones() as usize).sum();
+    if nz > n {
+        return Err("zero mask count overflow".to_string());
+    }
+    Ok(nz)
+}
+
+fn decode_typed_payload_sink<F>(
     src: &[u8],
     pos: &mut usize,
     raw_len: usize,
     dtype: DType,
-    out: &mut Vec<u8>,
-) -> Result<(), String> {
+    mut on_chunk: F,
+) -> Result<(), String>
+where
+    F: FnMut(&[u8]) -> Result<(), String>,
+{
     let es = dtype.elem_size();
     if raw_len % es != 0 {
         return Err("tensor payload size not aligned to dtype".to_string());
@@ -1956,17 +2053,19 @@ fn decode_typed_payload(
     let mut p5 = Vec::new();
     let mut p6 = Vec::new();
     let mut p7 = Vec::new();
+    let mut zmask = Vec::new();
+    let mut chunk_out = Vec::with_capacity(chunk_elems.min(total_elems) * es);
 
     let mut off = 0usize;
     while off < total_elems {
         let n = (total_elems - off).min(chunk_elems);
+        chunk_out.clear();
+        chunk_out.resize(n * es, 0);
         match dtype {
             DType::Bf16 => {
                 decode_plane(src, pos, n, &mut p0)?;
                 decode_plane(src, pos, n, &mut p1)?;
-                let start = out.len();
-                out.resize(start + n * 2, 0);
-                for (i, dst) in out[start..start + n * 2].chunks_exact_mut(2).enumerate() {
+                for (i, dst) in chunk_out.chunks_exact_mut(2).enumerate() {
                     let exp = p0[i] as u16;
                     let sm = p1[i] as u16;
                     let u = ((sm & 0x80) << 8) | (exp << 7) | (sm & 0x7F);
@@ -1978,12 +2077,10 @@ fn decode_typed_payload(
                 decode_plane(src, pos, n, &mut p0)?;
                 decode_plane(src, pos, n, &mut p1)?;
                 decode_plane(src, pos, p2_len, &mut p2)?;
-                let start = out.len();
-                out.resize(start + n * 2, 0);
                 let mut acc = 0u32;
                 let mut abits = 0u32;
                 let mut bi = 0usize;
-                for (i, dst) in out[start..start + n * 2].chunks_exact_mut(2).enumerate() {
+                for (i, dst) in chunk_out.chunks_exact_mut(2).enumerate() {
                     while abits < 3 {
                         acc |= (*p2.get(bi).ok_or_else(|| "truncated fp16 sm2 lane".to_string())? as u32) << abits;
                         bi += 1;
@@ -2002,37 +2099,91 @@ fn decode_typed_payload(
                 }
             }
             DType::Fp32 => {
-                decode_plane(src, pos, n, &mut p3)?;
-                decode_plane(src, pos, n, &mut p2)?;
-                decode_plane(src, pos, n, &mut p1)?;
-                decode_plane(src, pos, n, &mut p0)?;
-                let start = out.len();
-                out.resize(start + n * 4, 0);
-                for (i, dst) in out[start..start + n * 4].chunks_exact_mut(4).enumerate() {
-                    let r = u32::from_le_bytes([p0[i], p1[i], p2[i], p3[i]]);
-                    dst.copy_from_slice(&r.rotate_right(1).to_le_bytes());
+                if src.get(*pos) == Some(&CHUNK_ZERO_STRIP) {
+                    *pos += 1;
+                    let mlen = n.div_ceil(8);
+                    decode_plane(src, pos, mlen, &mut zmask)?;
+                    let nz = decode_zero_mask_count(&zmask, n)?;
+                    decode_plane(src, pos, nz, &mut p3)?;
+                    decode_plane(src, pos, nz, &mut p2)?;
+                    decode_plane(src, pos, nz, &mut p1)?;
+                    decode_plane(src, pos, nz, &mut p0)?;
+                    let mut ri = 0usize;
+                    for (i, dst) in chunk_out.chunks_exact_mut(4).enumerate() {
+                        if (zmask[i >> 3] & (1u8 << (i & 7))) != 0 {
+                            let r = u32::from_le_bytes([p0[ri], p1[ri], p2[ri], p3[ri]]);
+                            dst.copy_from_slice(&r.rotate_right(1).to_le_bytes());
+                            ri += 1;
+                        }
+                    }
+                } else {
+                    decode_plane(src, pos, n, &mut p3)?;
+                    decode_plane(src, pos, n, &mut p2)?;
+                    decode_plane(src, pos, n, &mut p1)?;
+                    decode_plane(src, pos, n, &mut p0)?;
+                    for (i, dst) in chunk_out.chunks_exact_mut(4).enumerate() {
+                        let r = u32::from_le_bytes([p0[i], p1[i], p2[i], p3[i]]);
+                        dst.copy_from_slice(&r.rotate_right(1).to_le_bytes());
+                    }
                 }
             }
             DType::Fp64 => {
-                decode_plane(src, pos, n, &mut p7)?;
-                decode_plane(src, pos, n, &mut p6)?;
-                decode_plane(src, pos, n, &mut p5)?;
-                decode_plane(src, pos, n, &mut p4)?;
-                decode_plane(src, pos, n, &mut p3)?;
-                decode_plane(src, pos, n, &mut p2)?;
-                decode_plane(src, pos, n, &mut p1)?;
-                decode_plane(src, pos, n, &mut p0)?;
-                let start = out.len();
-                out.resize(start + n * 8, 0);
-                for (i, dst) in out[start..start + n * 8].chunks_exact_mut(8).enumerate() {
-                    let r = u64::from_le_bytes([p0[i], p1[i], p2[i], p3[i], p4[i], p5[i], p6[i], p7[i]]);
-                    dst.copy_from_slice(&r.rotate_right(1).to_le_bytes());
+                if src.get(*pos) == Some(&CHUNK_ZERO_STRIP) {
+                    *pos += 1;
+                    let mlen = n.div_ceil(8);
+                    decode_plane(src, pos, mlen, &mut zmask)?;
+                    let nz = decode_zero_mask_count(&zmask, n)?;
+                    decode_plane(src, pos, nz, &mut p7)?;
+                    decode_plane(src, pos, nz, &mut p6)?;
+                    decode_plane(src, pos, nz, &mut p5)?;
+                    decode_plane(src, pos, nz, &mut p4)?;
+                    decode_plane(src, pos, nz, &mut p3)?;
+                    decode_plane(src, pos, nz, &mut p2)?;
+                    decode_plane(src, pos, nz, &mut p1)?;
+                    decode_plane(src, pos, nz, &mut p0)?;
+                    let mut ri = 0usize;
+                    for (i, dst) in chunk_out.chunks_exact_mut(8).enumerate() {
+                        if (zmask[i >> 3] & (1u8 << (i & 7))) != 0 {
+                            let r = u64::from_le_bytes([
+                                p0[ri], p1[ri], p2[ri], p3[ri], p4[ri], p5[ri], p6[ri], p7[ri],
+                            ]);
+                            dst.copy_from_slice(&r.rotate_right(1).to_le_bytes());
+                            ri += 1;
+                        }
+                    }
+                } else {
+                    decode_plane(src, pos, n, &mut p7)?;
+                    decode_plane(src, pos, n, &mut p6)?;
+                    decode_plane(src, pos, n, &mut p5)?;
+                    decode_plane(src, pos, n, &mut p4)?;
+                    decode_plane(src, pos, n, &mut p3)?;
+                    decode_plane(src, pos, n, &mut p2)?;
+                    decode_plane(src, pos, n, &mut p1)?;
+                    decode_plane(src, pos, n, &mut p0)?;
+                    for (i, dst) in chunk_out.chunks_exact_mut(8).enumerate() {
+                        let r = u64::from_le_bytes([p0[i], p1[i], p2[i], p3[i], p4[i], p5[i], p6[i], p7[i]]);
+                        dst.copy_from_slice(&r.rotate_right(1).to_le_bytes());
+                    }
                 }
             }
         }
+        on_chunk(&chunk_out)?;
         off += n;
     }
     Ok(())
+}
+
+fn decode_typed_payload(
+    src: &[u8],
+    pos: &mut usize,
+    raw_len: usize,
+    dtype: DType,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    decode_typed_payload_sink(src, pos, raw_len, dtype, |chunk| {
+        out.extend_from_slice(chunk);
+        Ok(())
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -2061,10 +2212,24 @@ pub fn probe(input: &[u8]) -> bool {
 /// Compress an ML tensor or container losslessly into a `PTN\x01` payload.
 /// Returns `None` if unsupported or not smaller than `input`.
 pub fn compress(input: &[u8]) -> Option<Vec<u8>> {
+    compress_inner(input, None)
+}
+
+/// Same as [`compress`], prepending a 1-byte format prefix (e.g. `FMT_TENSOR = 0x90`)
+/// directly into the single output buffer — eliminating a full-tensor copy on large models!
+pub fn compress_with_prefix(input: &[u8], prefix: u8) -> Option<Vec<u8>> {
+    compress_inner(input, Some(prefix))
+}
+
+fn compress_inner(input: &[u8], prefix: Option<u8>) -> Option<Vec<u8>> {
     let mut sc = Scratch::new();
     let mut rsc = RansScratch::new();
     let mut enc = Vec::new();
-    let mut out = Vec::with_capacity(input.len());
+    let extra = usize::from(prefix.is_some());
+    let mut out = Vec::with_capacity(input.len() + extra);
+    if let Some(p) = prefix {
+        out.push(p);
+    }
     out.extend_from_slice(MAGIC_TENSOR);
 
     if let Some((data_off, spans)) = parse_safetensors(input) {
@@ -2113,6 +2278,187 @@ pub fn compress(input: &[u8]) -> Option<Vec<u8>> {
     out.push(dtype.tag());
     encode_typed_payload(input, dtype, &mut sc, &mut rsc, &mut enc, &mut out);
     (out.len() < input.len()).then_some(out)
+}
+
+/// Stream-compress a tensor directly to `writer` using bounded (`<= ~12 MiB`) scratch RAM
+/// (zero full-tensor output `Vec` allocation — ideal for multi-GB `.safetensors` models!).
+/// Returns `Ok(true)` if encoded, `Ok(false)` if unsupported (nothing written).
+pub fn compress_stream<W: std::io::Write>(input: &[u8], writer: &mut W) -> Result<bool, String> {
+    let mut sc = Scratch::new();
+    let mut rsc = RansScratch::new();
+    let mut enc = Vec::new();
+    let mut chunk_buf = Vec::with_capacity(CHUNK_ELEMS_16 * 2 + 128);
+    let flush = |w: &mut W, b: &mut Vec<u8>| -> Result<(), String> {
+        w.write_all(b).map_err(|e| e.to_string())?;
+        b.clear();
+        Ok(())
+    };
+    let stream_typed = |data: &[u8], dt: DType, sc: &mut Scratch, rsc: &mut RansScratch, enc: &mut Vec<u8>, cb: &mut Vec<u8>, w: &mut W| -> Result<(), String> {
+        let es = dt.elem_size();
+        let step_bytes = match dt {
+            DType::Bf16 | DType::Fp16 => CHUNK_ELEMS_16 * es,
+            DType::Fp32 => CHUNK_ELEMS_32 * es,
+            DType::Fp64 => CHUNK_ELEMS_64 * es,
+        };
+        for part in data.chunks(step_bytes) {
+            encode_typed_payload(part, dt, sc, rsc, enc, cb);
+            flush(w, cb)?;
+        }
+        Ok(())
+    };
+
+    if let Some((data_off, spans)) = parse_safetensors(input) {
+        chunk_buf.extend_from_slice(MAGIC_TENSOR);
+        chunk_buf.push(FMT_SAFETENSORS);
+        write_varint(&mut chunk_buf, data_off as u64);
+        encode_plane(&input[..data_off], &mut sc, &mut rsc, &mut enc, &mut chunk_buf);
+        let data = &input[data_off..];
+        let mut cursor = 0usize;
+        let mut segs: Vec<(u8, usize, usize)> = Vec::with_capacity(spans.len() * 2 + 1);
+        for t in &spans {
+            if t.start > cursor {
+                segs.push((FMT_RAW_BYTES, cursor, t.start));
+            }
+            if t.end > t.start {
+                let tag = t.dtype.map(|d| d.tag()).unwrap_or(FMT_RAW_BYTES);
+                segs.push((tag, t.start, t.end));
+            }
+            cursor = t.end;
+        }
+        if cursor < data.len() {
+            segs.push((FMT_RAW_BYTES, cursor, data.len()));
+        }
+        write_varint(&mut chunk_buf, segs.len() as u64);
+        flush(writer, &mut chunk_buf)?;
+        for (tag, s, e) in segs {
+            chunk_buf.push(tag);
+            write_varint(&mut chunk_buf, (e - s) as u64);
+            flush(writer, &mut chunk_buf)?;
+            if let Some(dt) = DType::from_tag(tag) {
+                stream_typed(&data[s..e], dt, &mut sc, &mut rsc, &mut enc, &mut chunk_buf, writer)?;
+            } else {
+                encode_plane(&data[s..e], &mut sc, &mut rsc, &mut enc, &mut chunk_buf);
+                flush(writer, &mut chunk_buf)?;
+            }
+        }
+        return Ok(true);
+    }
+
+    if let Some((data_off, dtype)) = parse_npy(input) {
+        chunk_buf.extend_from_slice(MAGIC_TENSOR);
+        chunk_buf.push(FMT_NPY);
+        chunk_buf.push(dtype.tag());
+        write_varint(&mut chunk_buf, data_off as u64);
+        encode_plane(&input[..data_off], &mut sc, &mut rsc, &mut enc, &mut chunk_buf);
+        flush(writer, &mut chunk_buf)?;
+        stream_typed(&input[data_off..], dtype, &mut sc, &mut rsc, &mut enc, &mut chunk_buf, writer)?;
+        return Ok(true);
+    }
+
+    let Some(dtype) = detect_raw_dtype(input) else {
+        return Ok(false);
+    };
+    chunk_buf.extend_from_slice(MAGIC_TENSOR);
+    chunk_buf.push(dtype.tag());
+    flush(writer, &mut chunk_buf)?;
+    stream_typed(input, dtype, &mut sc, &mut rsc, &mut enc, &mut chunk_buf, writer)?;
+    Ok(true)
+}
+
+/// Stream-decompress a `PTN\x01` payload directly to `writer` using bounded (`<= ~8 MiB`) scratch RAM.
+pub fn decompress_stream<W: std::io::Write>(
+    src: &[u8],
+    expected_len: usize,
+    writer: &mut W,
+) -> Result<(), String> {
+    if src.len() < 5 || &src[..4] != MAGIC_TENSOR {
+        return Err("bad tensor magic".to_string());
+    }
+    let mut pos = 4usize;
+    let fmt = src[pos];
+    pos += 1;
+    let mut tmp = Vec::new();
+    let mut produced = 0usize;
+
+    match fmt {
+        FMT_BF16 | FMT_FP16 | FMT_FP32 | FMT_FP64 => {
+            let dt = DType::from_tag(fmt).unwrap();
+            decode_typed_payload_sink(src, &mut pos, expected_len, dt, |chunk| {
+                writer.write_all(chunk).map_err(|e| e.to_string())?;
+                produced += chunk.len();
+                Ok(())
+            })?;
+        }
+        FMT_NPY => {
+            let dtag = *src.get(pos).ok_or_else(|| "truncated npy dtype".to_string())?;
+            pos += 1;
+            let dt = DType::from_tag(dtag).ok_or_else(|| "invalid npy dtype".to_string())?;
+            let hdr_len = usize::try_from(read_varint(src, &mut pos)?)
+                .map_err(|_| "npy hdr overflow".to_string())?;
+            if hdr_len > expected_len || hdr_len > MAX_CONTAINER_HEADER + 12 {
+                return Err("npy hdr exceeds bounds".to_string());
+            }
+            decode_plane(src, &mut pos, hdr_len, &mut tmp)?;
+            writer.write_all(&tmp).map_err(|e| e.to_string())?;
+            produced += tmp.len();
+            decode_typed_payload_sink(src, &mut pos, expected_len - hdr_len, dt, |chunk| {
+                writer.write_all(chunk).map_err(|e| e.to_string())?;
+                produced += chunk.len();
+                Ok(())
+            })?;
+        }
+        FMT_SAFETENSORS => {
+            let hdr_len = usize::try_from(read_varint(src, &mut pos)?)
+                .map_err(|_| "safetensors hdr overflow".to_string())?;
+            if hdr_len > expected_len || hdr_len > MAX_CONTAINER_HEADER + 8 {
+                return Err("safetensors hdr exceeds bounds".to_string());
+            }
+            decode_plane(src, &mut pos, hdr_len, &mut tmp)?;
+            writer.write_all(&tmp).map_err(|e| e.to_string())?;
+            produced += tmp.len();
+            let nsegs = usize::try_from(read_varint(src, &mut pos)?)
+                .map_err(|_| "safetensors seg count overflow".to_string())?;
+            if nsegs > MAX_TENSORS * 2 + 1 {
+                return Err("safetensors seg count exceeds limit".to_string());
+            }
+            let mut seg_sum = hdr_len;
+            for _ in 0..nsegs {
+                let tag = *src.get(pos).ok_or_else(|| "truncated tensor seg tag".to_string())?;
+                pos += 1;
+                let slen = usize::try_from(read_varint(src, &mut pos)?)
+                    .map_err(|_| "tensor seg len overflow".to_string())?;
+                seg_sum = seg_sum
+                    .checked_add(slen)
+                    .filter(|&p| p <= expected_len)
+                    .ok_or_else(|| "tensor seg exceeds expected_len".to_string())?;
+                if let Some(dt) = DType::from_tag(tag) {
+                    decode_typed_payload_sink(src, &mut pos, slen, dt, |chunk| {
+                        writer.write_all(chunk).map_err(|e| e.to_string())?;
+                        produced += chunk.len();
+                        Ok(())
+                    })?;
+                } else if tag == FMT_RAW_BYTES {
+                    decode_plane(src, &mut pos, slen, &mut tmp)?;
+                    writer.write_all(&tmp).map_err(|e| e.to_string())?;
+                    produced += tmp.len();
+                } else {
+                    return Err("unknown safetensors segment tag".to_string());
+                }
+            }
+            if seg_sum != expected_len {
+                return Err("safetensors segment sum mismatch".to_string());
+            }
+        }
+        _ => return Err("unknown tensor format tag".to_string()),
+    }
+
+    if pos != src.len() {
+        return Err("trailing bytes in tensor payload".to_string());
+    }
+    if produced != expected_len {
+        return Err("tensor decoded length mismatch".to_string());
+    }
+    Ok(())
 }
 
 /// Compress a raw contiguous tensor with an explicit known `DType` (useful for tests/APIs).

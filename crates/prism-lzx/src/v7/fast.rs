@@ -138,6 +138,8 @@ const SEQ_EMPTY: u8 = 0;
 const SEQ_CONST: u8 = 1;
 const SEQ_TANS: u8 = 2;
 const SEQ_REPEAT: u8 = 3;
+const SEQ_CMD_SPLIT: u8 = 4;
+const SEQ_CMD_SPLIT3: u8 = 5;
 
 // Fast canonical Huffman sequence mode (`0x00` sentinel after `nseq`, invalid for legacy `cmd`).
 const SEQ_HUFF_SENTINEL: u8 = 0;
@@ -233,6 +235,365 @@ impl PrevHuffTab {
     fn new() -> Self {
         Self { lens: [0; 256], enc: [0; 256], valid: false }
     }
+}
+
+/// Builds canonical LSB-first codes of length `<= 5` (`6` = sole active symbol, 0 bits).
+fn build_split_nibble_codes(freq16: &[u32; 16]) -> ([u8; 16], [u16; 16]) {
+    let mut active = 0usize;
+    let mut sole = 0usize;
+    let mut f256 = [0u32; 256];
+    for i in 0..16 {
+        f256[i] = freq16[i];
+        if freq16[i] > 0 {
+            active += 1;
+            sole = i;
+        }
+    }
+    let mut raw_lens = [0u8; 16];
+    let mut codes = [0u16; 16];
+    if active == 1 {
+        raw_lens[sole] = 6;
+        return (raw_lens, codes);
+    }
+    let mut l256 = [0u8; 256];
+    huff_build_lengths_max(&f256, 5, &mut l256);
+    let mut bl_count = [0u32; 8];
+    for i in 0..16 {
+        let l = l256[i];
+        raw_lens[i] = l;
+        if l > 0 {
+            bl_count[l as usize] += 1;
+        }
+    }
+    let mut next = [0u32; 8];
+    let mut code = 0u32;
+    for bits in 1..=5 {
+        code = (code + bl_count[bits - 1]) << 1;
+        next[bits] = code;
+    }
+    for i in 0..16 {
+        let l = raw_lens[i];
+        if l > 0 {
+            let c = next[l as usize];
+            next[l as usize] += 1;
+            codes[i] = (c as u16).reverse_bits() >> (16 - l as u32);
+        }
+    }
+    (raw_lens, codes)
+}
+
+fn validate_split_nibble_codes(raw_lens: &[u8; 16]) -> Result<([u8; 16], [u16; 16]), String> {
+    let mut active = 0usize;
+    let mut has_sole = false;
+    let mut bl_count = [0u32; 8];
+    for &l in raw_lens {
+        if l == 6 {
+            has_sole = true;
+            active += 1;
+        } else if (1..=5).contains(&l) {
+            bl_count[l as usize] += 1;
+            active += 1;
+        } else if l != 0 {
+            return Err(format!("invalid split cmd length {l}"));
+        }
+    }
+    if active == 0 {
+        return Err("empty split cmd table".to_string());
+    }
+    if has_sole {
+        if active != 1 {
+            return Err("invalid sole marker in split cmd table".to_string());
+        }
+        return Ok((*raw_lens, [0u16; 16]));
+    }
+    let mut kraft = 0u32;
+    for bits in 1..=5 {
+        kraft += bl_count[bits] << (5 - bits);
+    }
+    if kraft != 32 {
+        return Err("incomplete split cmd Huffman code".to_string());
+    }
+    let mut next = [0u32; 8];
+    let mut code = 0u32;
+    for bits in 1..=5 {
+        code = (code + bl_count[bits - 1]) << 1;
+        next[bits] = code;
+    }
+    let mut codes = [0u16; 16];
+    for i in 0..16 {
+        let l = raw_lens[i];
+        if (1..=5).contains(&l) {
+            let c = next[l as usize];
+            next[l as usize] += 1;
+            codes[i] = (c as u16).reverse_bits() >> (16 - l as u32);
+        }
+    }
+    Ok((*raw_lens, codes))
+}
+
+#[inline]
+fn huff1_encode(lits: &[u8], lens: &[u8; 256], out: &mut Vec<u8>) {
+    let mut enc = [0u32; 256];
+    huff_build_enc(lens, &mut enc);
+    out.clear();
+    huff_write_lens(out, lens);
+    let mut acc = 0u64;
+    let mut nb = 0u32;
+    for &b in lits {
+        let e = enc[b as usize];
+        let n = e >> 16;
+        acc |= ((e & 0xFFFF) as u64) << nb;
+        nb += n;
+        while nb >= 8 {
+            out.push(acc as u8);
+            acc >>= 8;
+            nb -= 8;
+        }
+    }
+    if nb > 0 {
+        out.push(acc as u8);
+    }
+}
+
+#[inline]
+fn huff1_decode(data: &[u8], n: usize, lut: &[u16; HUFF_LUT_LEN], bits: u32, out: &mut [u8]) -> Result<(), String> {
+    if out.len() < n {
+        return Err("huff1 output buffer too small".to_string());
+    }
+    if bits == 0 {
+        out[..n].fill((lut[0] >> 8) as u8);
+        return Ok(());
+    }
+    let end_bits = (data.len() as u64) << 3;
+    let mut bp = 0u64;
+    let dp = data.as_ptr();
+    let lim = if data.len() >= 8 { ((data.len() - 8) as u64) << 3 } else { 0 };
+    let has_pad = data.len() >= 8;
+    let mut i = 0usize;
+    if has_pad {
+        while i < n && bp <= lim {
+            // SAFETY: `bp <= (data.len() - 8) * 8`, so reading 8 bytes at `bp >> 3` stays in `data`.
+            let x = unsafe { core::ptr::read_unaligned(dp.add((bp >> 3) as usize) as *const u64) }.to_le() >> (bp & 7);
+            let e = lut[(x & 0x7FF) as usize];
+            let l = (e & 0xFF) as u64;
+            if l == 0 {
+                return Err("invalid huff1 code".to_string());
+            }
+            out[i] = (e >> 8) as u8;
+            bp += l;
+            i += 1;
+        }
+    }
+    while i < n {
+        let x = peek_tail(data, bp);
+        let e = lut[(x & 0x7FF) as usize];
+        let l = (e & 0xFF) as u64;
+        if l == 0 || bp + l > end_bits {
+            return Err("truncated huff1 bitstream".to_string());
+        }
+        out[i] = (e >> 8) as u8;
+        bp += l;
+        i += 1;
+    }
+    if bp > end_bits {
+        return Err("huff1 bitstream overrun".to_string());
+    }
+    Ok(())
+}
+
+/// Encodes `cmd` table using the minimum total byte cost of `SEQ_REPEAT`, `SEQ_CMD_SPLIT3`
+/// (17 B factored `ll_class` × `ml_class` product code), and joint `SEQ_TANS` (`huff_write_lens`).
+fn write_huff_cmd_table(
+    out: &mut Vec<u8>,
+    counts: &[u32],
+    prev: &mut PrevHuffTab,
+    enc_out: &mut [u32; 256],
+) -> u8 {
+    let mut freq = [0u32; 256];
+    let mut active = 0usize;
+    let mut sole = 0u8;
+    let mut hlcl = [0u32; 16];
+    let mut hmcl = [0u32; 16];
+    for s in 0..CMD_ALPHA {
+        let c = counts[s];
+        freq[s] = c;
+        if c > 0 {
+            active += 1;
+            sole = s as u8;
+            hlcl[s >> 4] += c;
+            hmcl[s & 15] += c;
+        }
+    }
+    if active == 0 {
+        prev.valid = false;
+        out.push(SEQ_EMPTY);
+        enc_out.fill(0);
+        return SEQ_EMPTY;
+    }
+    if active == 1 {
+        prev.valid = false;
+        out.push(SEQ_CONST);
+        out.push(sole);
+        enc_out.fill(0);
+        return SEQ_CONST;
+    }
+    let mut lens = [0u8; 256];
+    huff_build_lengths_max(&freq, HUFF_SEQ_MAX_BITS, &mut lens);
+    let mut hdr_buf = Vec::with_capacity(140);
+    huff_write_lens(&mut hdr_buf, &lens);
+    let fresh_data_bits: u64 = (0..CMD_ALPHA).map(|s| freq[s] as u64 * lens[s] as u64).sum();
+    let fresh_tot = (1 + hdr_buf.len() as u64) * 8 + fresh_data_bits;
+
+    let rep_tot = if prev.valid {
+        let mut ok = true;
+        let mut rb = 0u64;
+        for s in 0..CMD_ALPHA {
+            if freq[s] > 0 {
+                if prev.lens[s] == 0 {
+                    ok = false;
+                    break;
+                }
+                rb += freq[s] as u64 * prev.lens[s] as u64;
+            }
+        }
+        if ok { 8 + rb } else { u64::MAX }
+    } else {
+        u64::MAX
+    };
+
+    let (ll_raw, ll_codes) = build_split_nibble_codes(&hlcl);
+    let (ml_raw, ml_codes) = build_split_nibble_codes(&hmcl);
+    let split_data_bits: u64 = (0..16)
+        .map(|i| {
+            let ll = if ll_raw[i] == 6 { 0 } else { ll_raw[i] as u64 };
+            let ml = if ml_raw[i] == 6 { 0 } else { ml_raw[i] as u64 };
+            hlcl[i] as u64 * ll + hmcl[i] as u64 * ml
+        })
+        .sum();
+    let split_tot = 13 * 8 + split_data_bits;
+
+    if rep_tot <= fresh_tot && rep_tot <= split_tot {
+        out.push(SEQ_REPEAT);
+        enc_out.copy_from_slice(&prev.enc);
+        return SEQ_REPEAT;
+    }
+    if split_tot < fresh_tot {
+        let mut slens = [0u8; 256];
+        let mut senc = [0u32; 256];
+        for lcl in 0..16 {
+            let lr = ll_raw[lcl];
+            if lr == 0 { continue; }
+            let l_len = if lr == 6 { 0 } else { lr };
+            let l_code = ll_codes[lcl] as u32;
+            for mcl in 0..16 {
+                let mr = ml_raw[mcl];
+                if mr == 0 { continue; }
+                let m_len = if mr == 6 { 0 } else { mr };
+                let m_code = ml_codes[mcl] as u32;
+                let s = (lcl << 4) | mcl;
+                let len = l_len + m_len;
+                slens[s] = len;
+                senc[s] = (l_code | (m_code << l_len)) | ((len as u32) << 16);
+            }
+        }
+        prev.lens = slens;
+        prev.enc = senc;
+        prev.valid = true;
+        enc_out.copy_from_slice(&senc);
+        out.push(SEQ_CMD_SPLIT3);
+        let mut pack3 = |vals: &[u8; 16]| {
+            for grp in 0..2 {
+                let mut w = 0u32;
+                for k in 0..8 {
+                    w |= (vals[grp * 8 + k] as u32 & 7) << (k * 3);
+                }
+                let b = w.to_le_bytes();
+                out.extend_from_slice(&b[..3]);
+            }
+        };
+        pack3(&ll_raw);
+        pack3(&ml_raw);
+        return SEQ_CMD_SPLIT3;
+    }
+    let mut enc = [0u32; 256];
+    huff_build_enc(&lens, &mut enc);
+    prev.lens = lens;
+    prev.enc = enc;
+    prev.valid = true;
+    enc_out.copy_from_slice(&enc);
+    out.push(SEQ_TANS);
+    out.extend_from_slice(&hdr_buf);
+    SEQ_TANS
+}
+
+fn read_huff_cmd_table(
+    data: &[u8],
+    pos: &mut usize,
+    lut: &mut [u32; HUFF_SEQ_LUT],
+    valid: &mut bool,
+) -> Result<(u8, u8), String> {
+    let mode = *data.get(*pos).ok_or_else(|| "truncated huff cmd mode".to_string())?;
+    if mode != SEQ_CMD_SPLIT && mode != SEQ_CMD_SPLIT3 {
+        return read_huff_seq_table_map(data, pos, CMD_ALPHA, lut, valid, pack_hcmd);
+    }
+    *pos += 1;
+    let mut ll_nib = [0u8; 16];
+    let mut ml_nib = [0u8; 16];
+    if mode == SEQ_CMD_SPLIT {
+        let end = pos.checked_add(16).filter(|&e| e <= data.len()).ok_or_else(|| "truncated split cmd table".to_string())?;
+        let raw = &data[*pos..end];
+        *pos = end;
+        for pair in 0..8 {
+            ll_nib[pair * 2] = raw[pair] & 0x0F;
+            ll_nib[pair * 2 + 1] = raw[pair] >> 4;
+            ml_nib[pair * 2] = raw[8 + pair] & 0x0F;
+            ml_nib[pair * 2 + 1] = raw[8 + pair] >> 4;
+        }
+    } else {
+        let end = pos.checked_add(12).filter(|&e| e <= data.len()).ok_or_else(|| "truncated split3 cmd table".to_string())?;
+        let raw = &data[*pos..end];
+        *pos = end;
+        let unpack3 = |src: &[u8], dst: &mut [u8; 16]| {
+            for grp in 0..2 {
+                let s = &src[grp * 3..grp * 3 + 3];
+                let w = u32::from_le_bytes([s[0], s[1], s[2], 0]);
+                for k in 0..8 {
+                    dst[grp * 8 + k] = ((w >> (k * 3)) & 7) as u8;
+                }
+            }
+        };
+        unpack3(&raw[..6], &mut ll_nib);
+        unpack3(&raw[6..12], &mut ml_nib);
+    }
+    let (ll_raw, ll_codes) = validate_split_nibble_codes(&ll_nib)?;
+    let (ml_raw, ml_codes) = validate_split_nibble_codes(&ml_nib)?;
+    if ll_raw.contains(&6) && ml_raw.contains(&6) {
+        return Err("degenerate sole-sole split cmd table".to_string());
+    }
+    for lcl in 0..16 {
+        let lr = ll_raw[lcl];
+        if lr == 0 { continue; }
+        let l_len = if lr == 6 { 0usize } else { lr as usize };
+        let l_code = ll_codes[lcl] as usize;
+        for mcl in 0..16 {
+            let mr = ml_raw[mcl];
+            if mr == 0 { continue; }
+            let m_len = if mr == 6 { 0usize } else { mr as usize };
+            let m_code = ml_codes[mcl] as usize;
+            let len = l_len + m_len;
+            debug_assert!(len <= HUFF_SEQ_MAX_BITS as usize);
+            let pat = l_code | (m_code << l_len);
+            let val = pack_hcmd(((lcl << 4) | mcl) as u8, len as u8);
+            let step = 1usize << len;
+            let mut j = pat;
+            while j < HUFF_SEQ_LUT {
+                lut[j] = val;
+                j += step;
+            }
+        }
+    }
+    *valid = true;
+    Ok((SEQ_TANS, 0))
 }
 
 fn write_huff_seq_table(
@@ -1450,9 +1811,12 @@ impl FastEncoder {
                             use_rep = true;
                         }
                     }
+                    let use_h1 = !use_rep && nl <= 2048;
                     if use_rep {
                         let prev = self.prev_huff_lens.unwrap();
                         huff4_encode(lit_src, &prev, false, &mut self.entropy.huff_buf, &mut self.lit_sec);
+                    } else if use_h1 {
+                        huff1_encode(lit_src, &lens, &mut self.lit_sec);
                     } else {
                         huff4_encode(lit_src, &lens, true, &mut self.entropy.huff_buf, &mut self.lit_sec);
                     }
@@ -1460,11 +1824,11 @@ impl FastEncoder {
                         out.push(0);
                         out.extend_from_slice(lit_src);
                     } else {
-                        let mode = if use_rep { 4u8 } else { 2u8 };
+                        let mode = if use_rep { 4u8 } else if use_h1 { 7u8 } else { 2u8 };
                         out.push(mode);
                         write_varint(out, self.lit_sec.len() as u64);
                         out.extend_from_slice(&self.lit_sec);
-                        if mode == 2 {
+                        if mode == 2 || mode == 7 {
                             self.prev_huff_lens = Some(lens);
                         }
                     }
@@ -1491,7 +1855,7 @@ impl FastEncoder {
             use_al = bits + 128 < (al_tot as u64) * 4;
         }
         let pf_hint = long_hits * 100 >= nseq * 40;
-        let use_ilp2 = nseq >= 64;
+        let use_ilp2 = nseq >= 256;
         let mut flags = 0u8;
         if use_al {
             flags |= HUFF_FLAG_AL;
@@ -1514,7 +1878,7 @@ impl FastEncoder {
         let mut ec_ml = [0u32; 256];
         let mut ec_of = [0u32; 256];
         let mut ec_al = [0u32; 256];
-        let _ = write_huff_seq_table(out, &hcmd, CMD_ALPHA, &mut self.ph_cmd, &mut ec_cmd);
+        let _ = write_huff_cmd_table(out, &hcmd, &mut self.ph_cmd, &mut ec_cmd);
         let _ = write_huff_seq_table(out, &hll, LL_ALPHA, &mut self.ph_ll, &mut ec_ll);
         let _ = write_huff_seq_table(out, &hml, ML_ALPHA, &mut self.ph_ml, &mut ec_ml);
         let _ = write_huff_seq_table(out, &hof, OF_ALPHA, &mut self.ph_of, &mut ec_of);
@@ -1942,6 +2306,18 @@ impl FastDecoder {
                     huff4_decode(&body[pos..end], nl, &self.huff_lut, bits, &mut self.lits[..nl])?;
                     pos = end;
                 }
+                7 => {
+                    let sec = usize::try_from(read_varint(body, &mut pos)?).map_err(|_| "lit sec overflow".to_string())?;
+                    let end = pos.checked_add(sec).filter(|&e| e <= body.len()).ok_or_else(|| "truncated lit sec".to_string())?;
+                    let slice = &body[pos..end];
+                    pos = end;
+                    let mut sp = 0;
+                    let mut lens = [0u8; 256];
+                    let bits = huff_read_lens(slice, &mut sp, &mut lens)?;
+                    huff_fill_lut(&lens, bits, &mut self.huff_lut);
+                    self.huff_bits = Some(bits);
+                    huff1_decode(&slice[sp..], nl, &self.huff_lut, bits, &mut self.lits[..nl])?;
+                }
                 _ => return Err(format!("invalid fast lit mode {lmode}")),
             }
         }
@@ -2231,13 +2607,11 @@ impl FastDecoder {
             return Err(format!("invalid huff sep_al flags {flags:#x}"));
         }
 
-        let (mcmd, _) = read_huff_seq_table_map(
+        let (mcmd, _) = read_huff_cmd_table(
             body,
             &mut pos,
-            CMD_ALPHA,
             &mut self.hcmd_lut,
             &mut self.h_valid[0],
-            pack_hcmd,
         )?;
         let ll_base = &self.ll_base;
         let (mll, _) = read_huff_seq_table_map(

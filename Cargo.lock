@@ -58,6 +58,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "prism-search"
+version = "0.1.0"
+dependencies = [
+ "prism-lzx",
+ "prism-vault",
+]
+
+[[package]]
 name = "prism-vault"
 version = "1.1.0"
 dependencies = [

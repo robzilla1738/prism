@@ -1263,3 +1263,120 @@ fn query_compressed_domain_exactness_and_skip() {
     let exp_isum: f64 = exp_i.iter().map(|&x| x as f64).sum();
     assert!((isum.sum - exp_isum).abs() < 1.0);
 }
+
+#[test]
+fn tensor_zero_strip_prefix_and_streaming() {
+    let mut rng = Rng(0x2E10_571F_0010_A001);
+
+    // 1) Sparse-zero FP32 and FP64 with non-multiple-of-8 lengths and special bit patterns.
+    let mut fp32 = Vec::with_capacity(4_101 * 4);
+    for i in 0..4_101usize {
+        let u: u32 = match i {
+            1 => (-0.0f32).to_bits(),
+            2 => f32::INFINITY.to_bits(),
+            3 => f32::NEG_INFINITY.to_bits(),
+            4 => 0x7fc0_1234, // NaN payload
+            5 => 1,           // subnormal
+            _ if i % 4 == 0 => 0,
+            _ => 0x3f80_0000 | ((rng.next_u64() as u32) & 0x007f_ffff),
+        };
+        fp32.extend_from_slice(&u.to_le_bytes());
+    }
+    let fp32_p = tensor::compress(&fp32).expect("compress sparse fp32");
+    assert_eq!(fp32_p[4], 3, "expected FMT_FP32");
+    assert_eq!(fp32_p[5], 0x80, "expected CHUNK_ZERO_STRIP prefix on sparse fp32");
+    assert_eq!(tensor::decompress(&fp32_p, fp32.len()).unwrap(), fp32);
+
+    let mut fp64 = Vec::with_capacity(4_103 * 8);
+    for i in 0..4_103usize {
+        let u: u64 = match i {
+            1 => (-0.0f64).to_bits(),
+            2 => f64::INFINITY.to_bits(),
+            3 => f64::NEG_INFINITY.to_bits(),
+            4 => 0x7ff8_0000_0000_5678, // NaN payload
+            5 => 1,                     // subnormal
+            _ if i % 5 == 0 => 0,
+            _ => 0x3ff0_0000_0000_0000 | (rng.next_u64() & 0x000f_ffff_ffff_ffff),
+        };
+        fp64.extend_from_slice(&u.to_le_bytes());
+    }
+    let fp64_p = tensor::compress(&fp64).expect("compress sparse fp64");
+    assert_eq!(fp64_p[5], 0x80, "expected CHUNK_ZERO_STRIP prefix on sparse fp64");
+    assert_eq!(tensor::decompress(&fp64_p, fp64.len()).unwrap(), fp64);
+
+    // Explicit .npy <f8 guarantees DType::Fp64 path hits CHUNK_ZERO_STRIP (0x80) directly.
+    let mut npy = Vec::from(&b"\x93NUMPY\x01\x00"[..]);
+    let mut hdr = b"{'descr': '<f8', 'fortran_order': False, 'shape': (4103,), }".to_vec();
+    while (10 + hdr.len() + 1) % 64 != 0 {
+        hdr.push(b' ');
+    }
+    hdr.push(b'\n');
+    npy.extend_from_slice(&(hdr.len() as u16).to_le_bytes());
+    npy.extend_from_slice(&hdr);
+    npy.extend_from_slice(&fp64);
+    let npy_p = tensor::compress(&npy).expect("compress sparse npy fp64");
+    assert_eq!(npy_p[4], 11, "expected FMT_NPY");
+    assert_eq!(npy_p[5], 4, "expected FMT_FP64 inside npy");
+    assert!(npy_p.contains(&0x80) && npy_p.len() < npy.len() - (fp64.len() / 8), "expected FP64 zero-strip savings");
+    assert_eq!(tensor::decompress(&npy_p, npy.len()).unwrap(), npy);
+
+    // 2) Crafted nonzero padding bit in zero-strip mask must be rejected (n=1029 -> rem=5).
+    let n_pad = 1_029usize;
+    let mlen = n_pad.div_ceil(8);
+    let mut bad_zmask = vec![0u8; mlen];
+    bad_zmask[mlen - 1] = 0x80; // illegal high padding bit (bits 5..7 must be 0)
+    let mut bad_frame = Vec::from(&b"PTN\x01"[..]);
+    bad_frame.push(3); // FMT_FP32
+    bad_frame.push(0x80); // CHUNK_ZERO_STRIP
+    bad_frame.push(0); // PLANE_RAW for zmask (no length prefix; caller knows mlen)
+    bad_frame.extend_from_slice(&bad_zmask);
+    assert_eq!(
+        tensor::decompress(&bad_frame, n_pad * 4).unwrap_err(),
+        "nonzero padding bits in zero mask"
+    );
+
+    // 3) Truncation + 500-case mutation fuzz across zero-stripped FP32/FP64.
+    for cut in 0..fp64_p.len().min(120) {
+        assert!(tensor::decompress(&fp64_p[..cut], fp64.len()).is_err());
+    }
+    for _ in 0..250 {
+        let mut bad = fp32_p.clone();
+        let idx = rng.usize(bad.len());
+        bad[idx] ^= (1 + rng.usize(255)) as u8;
+        let _ = tensor::decompress(&bad, fp32.len());
+        let mut bad64 = fp64_p.clone();
+        let idx64 = rng.usize(bad64.len());
+        bad64[idx64] ^= (1 + rng.usize(255)) as u8;
+        let _ = tensor::decompress(&bad64, fp64.len());
+    }
+
+    // 4) compress_with_prefix places the caller tag byte directly at index 0.
+    let prefixed = tensor::compress_with_prefix(&fp64, 0x90).expect("compress_with_prefix");
+    assert_eq!(prefixed[0], 0x90);
+    assert_eq!(&prefixed[1..], fp64_p.as_slice());
+    assert_eq!(tensor::decompress(&prefixed[1..], fp64.len()).unwrap(), fp64);
+
+    // 5) compress_stream / decompress_stream match compress byte-for-byte on raw, .npy, .safetensors.
+    let mut st_hdr = format!(
+        "{{\"w\":{{\"dtype\":\"F32\",\"shape\":[4101],\"data_offsets\":[0,{}]}}}}" ,
+        fp32.len()
+    )
+    .into_bytes();
+    while st_hdr.len() % 8 != 0 {
+        st_hdr.push(b' ');
+    }
+    let mut st = Vec::with_capacity(8 + st_hdr.len() + fp32.len());
+    st.extend_from_slice(&(st_hdr.len() as u64).to_le_bytes());
+    st.extend_from_slice(&st_hdr);
+    st.extend_from_slice(&fp32);
+
+    for raw in [&fp64, &npy, &st] {
+        let inmem = tensor::compress(raw).expect("tensor::compress");
+        let mut streamed = Vec::new();
+        assert!(tensor::compress_stream(raw, &mut streamed).unwrap());
+        assert_eq!(streamed, inmem);
+        let mut back = Vec::new();
+        tensor::decompress_stream(&streamed, raw.len(), &mut back).unwrap();
+        assert_eq!(&back, raw);
+    }
+}

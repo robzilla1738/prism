@@ -41,13 +41,29 @@ pub struct VaultSession<'a> {
     chunk_refcounts: HashMap<[u8; 32], usize>,
     chunk_index: ChunkIndex,
     stat_cache: StatCache,
+    stat_cache_loaded: bool,
     index_exists: bool,
+    dirty_wal: bool,
 }
 
 impl<'a> VaultSession<'a> {
     /// Open a warm session anchored at `vault`'s current `HEAD`.
     pub fn open(vault: &'a Vault) -> Result<Self> {
-        let parent_id = vault.head()?;
+        Self::open_with_opts(vault, true, None, None)
+    }
+
+    /// Open a warm session with optional preloaded `ChunkIndex` / `HEAD` (avoids
+    /// duplicate reads after WAL recovery) and lazy stat-cache loading.
+    pub(crate) fn open_with_opts(
+        vault: &'a Vault,
+        load_stat_cache: bool,
+        preloaded_index: Option<ChunkIndex>,
+        preloaded_head: Option<Option<SnapshotId>>,
+    ) -> Result<Self> {
+        let parent_id = match preloaded_head {
+            Some(h) => h,
+            None => vault.head()?,
+        };
         let (parent_entries, parent_depth) = match &parent_id {
             Some(id) => {
                 let (pm, _, depth) = vault.load_manifest_any_depth(id, 0)?;
@@ -80,9 +96,15 @@ impl<'a> VaultSession<'a> {
                 }
             }
         }
-        let chunk_index = vault.load_or_init_index()?;
-        let index_exists = crate::index::index_path(vault.root()).exists();
-        let stat_cache = if vault.config().use_stat_cache {
+        let (chunk_index, index_exists) = match preloaded_index {
+            Some(idx) => (idx, true),
+            None => (
+                vault.load_or_init_index()?,
+                crate::index::index_path(vault.root()).exists(),
+            ),
+        };
+        let stat_cache_loaded = load_stat_cache && vault.config().use_stat_cache;
+        let stat_cache = if stat_cache_loaded {
             stat_cache::load_or_empty(vault.root())
         } else {
             StatCache::default()
@@ -99,12 +121,25 @@ impl<'a> VaultSession<'a> {
             chunk_refcounts,
             chunk_index,
             stat_cache,
+            stat_cache_loaded,
             index_exists,
+            dirty_wal: false,
         })
     }
 
     pub fn head(&self) -> Option<&SnapshotId> {
         self.parent_id.as_ref()
+    }
+
+    /// Flush buffered [`crate::DurabilityMode::DeferredFlush`] commits with a
+    /// single hardware `F_FULLFSYNC` barrier on `commit.wal` (and checkpoint if
+    /// over the compaction threshold). No-op if nothing is pending.
+    pub fn flush(&mut self) -> Result<()> {
+        if self.dirty_wal {
+            metadata_v3::sync_commit_wal(self.vault.root())?;
+            self.dirty_wal = false;
+        }
+        Ok(())
     }
 
     /// Incrementally snapshot known changed relative paths without walking the
@@ -178,7 +213,7 @@ impl<'a> VaultSession<'a> {
                 return Ok(res);
             }
             let stat = FileStatKey::from_metadata(&meta);
-            if cfg.use_stat_cache {
+            if self.stat_cache_loaded {
                 if let (Some(ce), Some(&pidx)) =
                     (self.stat_cache.get(rel), self.parent_by_path.get(rel))
                 {
@@ -439,6 +474,9 @@ impl<'a> VaultSession<'a> {
             &rec,
             cfg.durability,
         )?;
+        if cfg.durability == crypto::DurabilityMode::DeferredFlush {
+            self.dirty_wal = true;
+        }
         // Only mutate resident ChunkIndex and parent state after WAL commit succeeds.
         for (digest, loc) in &rec.index_entries {
             self.chunk_index.insert_if_absent(*digest, loc.clone());
@@ -462,16 +500,20 @@ impl<'a> VaultSession<'a> {
             format!("{}\n", snapshot_id.as_str()).as_bytes(),
             "head",
         )?;
-        if wal_total >= metadata_v3::COMMIT_WAL_COMPACT_BYTES {
+        if cfg.durability != crypto::DurabilityMode::DeferredFlush
+            && wal_total >= metadata_v3::COMMIT_WAL_COMPACT_BYTES
+        {
             let _ = metadata_v3::checkpoint_commit_wal(self.vault.root());
         }
         if cfg.use_stat_cache && (!stat_upserts.is_empty() || !stat_removed.is_empty()) {
             let _ = metadata_v3::append_stat_wal(self.vault.root(), &stat_upserts, &stat_removed, false);
-            for p in &stat_removed {
-                self.stat_cache.remove(p);
-            }
-            for (p, e) in stat_upserts {
-                self.stat_cache.insert(p, e);
+            if self.stat_cache_loaded {
+                for p in &stat_removed {
+                    self.stat_cache.remove(p);
+                }
+                for (p, e) in stat_upserts {
+                    self.stat_cache.insert(p, e);
+                }
             }
         }
 

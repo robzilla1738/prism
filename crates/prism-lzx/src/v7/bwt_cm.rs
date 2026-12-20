@@ -340,14 +340,65 @@ impl<'a> RcDec<'a> {
     fn decode_bit(&mut self, prob_one: u32) -> bool {
         let bound = (self.range >> PROB_BITS) * prob_one;
         let bit = self.code < bound;
-        if bit {
-            self.range = bound;
-        } else {
-            self.code -= bound;
-            self.range -= bound;
-        }
+        self.range = if bit { bound } else { self.range - bound };
+        self.code = if bit { self.code } else { self.code - bound };
         self.renorm();
         bit
+    }
+
+    /// Branchless bit decode for callers that maintain `self.pos + 64 <= self.data.len()`.
+    #[inline(always)]
+    fn decode_bit_fast(&mut self, prob: &mut u16, sh: u32) -> usize {
+        let pv = *prob as u32;
+        let bound = (self.range >> PROB_BITS) * pv;
+        let is_one = self.code < bound;
+        let new_r = if is_one { bound } else { self.range - bound };
+        let new_c = if is_one { self.code } else { self.code - bound };
+        *prob = (if is_one {
+            pv + ((4096 - pv) >> sh)
+        } else {
+            pv - (pv >> sh)
+        }) as u16;
+        if new_r < RC_TOP {
+            let b0 = self.data[self.pos] as u32;
+            self.pos += 1;
+            let mut c1 = (new_c << 8) | b0;
+            let mut r1 = new_r << 8;
+            if r1 < RC_TOP {
+                let b1 = self.data[self.pos] as u32;
+                self.pos += 1;
+                c1 = (c1 << 8) | b1;
+                r1 <<= 8;
+            }
+            self.code = c1;
+            self.range = r1;
+        } else {
+            self.code = new_c;
+            self.range = new_r;
+        }
+        usize::from(is_one)
+    }
+
+    /// Branchless direct-bit decode for callers that maintain `self.pos + 64 <= self.data.len()`.
+    #[inline(always)]
+    fn decode_direct_fast(&mut self, nbits: u32) -> usize {
+        let mut v = 0usize;
+        for _ in 0..nbits {
+            let r = self.range >> 1;
+            let is_ge = self.code >= r;
+            let c = if is_ge { self.code - r } else { self.code };
+            v = (v << 1) | usize::from(is_ge);
+            if r < RC_TOP {
+                let b0 = self.data[self.pos] as u32;
+                self.pos += 1;
+                self.code = (c << 8) | b0;
+                self.range = r << 8;
+            } else {
+                self.code = c;
+                self.range = r;
+            }
+        }
+        v
     }
 
     #[inline(always)]
@@ -3302,6 +3353,182 @@ fn lzrc_decode(src: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
     let mut rep = [1usize; 4];
     let mut state = 0usize;
     let mut pos = 0usize;
+    let safe_lim = src.len().saturating_sub(64);
+
+    // Mispredict-free fast path (max 62 bytes renorm per op for fbits <= 22: 2+2+4+16+12+18+8).
+    while pos < expected_len && rc.pos < safe_lim {
+        let ps = pos & 3;
+        if rc.decode_bit_fast(&mut pr.is_match[state * 4 + ps], sh) == 0 {
+            let prev = if pos > 0 { out[pos - 1] } else { 0 };
+            let sub = ((prev >> 5) as usize) * 768;
+            let lit = &mut pr.lit[sub..sub + 768];
+            let sym = if state < 7 {
+                let mut m = 1usize;
+                for _ in 0..8 {
+                    m = (m << 1) | rc.decode_bit_fast(&mut lit[m], sh);
+                }
+                m - 256
+            } else {
+                let mb = if pos >= rep[0] { out[pos - rep[0]] } else { 0 };
+                let mut m = 1usize;
+                let mut matched = true;
+                for i in (0..8).rev() {
+                    let b = if matched {
+                        let mbit = ((mb >> i) & 1) as usize;
+                        let bit = rc.decode_bit_fast(&mut lit[((1 + mbit) << 8) + m], sh);
+                        if bit != mbit {
+                            matched = false;
+                        }
+                        bit
+                    } else {
+                        rc.decode_bit_fast(&mut lit[m], sh)
+                    };
+                    m = (m << 1) | b;
+                }
+                m - 256
+            };
+            out[pos] = sym as u8;
+            pos += 1;
+            state = lzrc_ns_lit(state);
+        } else {
+            let len = if rc.decode_bit_fast(&mut pr.is_rep[state], sh) != 0 {
+                if rc.decode_bit_fast(&mut pr.is_rep_g0[state], sh) == 0 {
+                    if rc.decode_bit_fast(&mut pr.is_rep0_long[state * 4 + ps], sh) == 0 {
+                        if rep[0] == 0 || rep[0] > pos {
+                            return Err("bwt_cm lzrc invalid short rep0".to_string());
+                        }
+                        out[pos] = out[pos - rep[0]];
+                        pos += 1;
+                        state = lzrc_ns_srep(state);
+                        continue;
+                    }
+                } else if rc.decode_bit_fast(&mut pr.is_rep_g1[state], sh) == 0 {
+                    rep.swap(0, 1);
+                } else if rc.decode_bit_fast(&mut pr.is_rep_g2[state], sh) == 0 {
+                    let d = rep[2];
+                    rep[2] = rep[1];
+                    rep[1] = rep[0];
+                    rep[0] = d;
+                } else {
+                    let d = rep[3];
+                    rep[3] = rep[2];
+                    rep[2] = rep[1];
+                    rep[1] = rep[0];
+                    rep[0] = d;
+                }
+                let l = if rc.decode_bit_fast(&mut pr.mc[2], sh) == 0 {
+                    let mut m = 1usize;
+                    let t = &mut pr.ml[(4 + ps) * 8..][..8];
+                    m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                    m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                    m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                    m - 8
+                } else if rc.decode_bit_fast(&mut pr.mc[3], sh) == 0 {
+                    let mut m = 1usize;
+                    let t = &mut pr.mm[(4 + ps) * 8..][..8];
+                    m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                    m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                    m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                    m
+                } else {
+                    let mut m = 1usize;
+                    let t = &mut pr.mh[256..512];
+                    for _ in 0..8 {
+                        m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                    }
+                    16 + m - 256
+                };
+                state = lzrc_ns_rep(state);
+                l + 2
+            } else {
+                let l = if rc.decode_bit_fast(&mut pr.mc[0], sh) == 0 {
+                    let mut m = 1usize;
+                    let t = &mut pr.ml[ps * 8..][..8];
+                    m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                    m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                    m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                    m - 8
+                } else if rc.decode_bit_fast(&mut pr.mc[1], sh) == 0 {
+                    let mut m = 1usize;
+                    let t = &mut pr.mm[ps * 8..][..8];
+                    m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                    m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                    m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                    m
+                } else {
+                    let mut m = 1usize;
+                    let t = &mut pr.mh[..256];
+                    for _ in 0..8 {
+                        m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                    }
+                    16 + m - 256
+                };
+                let lctx = l.min(3);
+                let mut m = 1usize;
+                let t = &mut pr.pos_slot[lctx * 64..][..64];
+                for _ in 0..6 {
+                    m = (m << 1) | rc.decode_bit_fast(&mut t[m], sh);
+                }
+                let slot = m - 64;
+                let d0 = if slot < 4 {
+                    slot
+                } else {
+                    let fbits = (slot >> 1) - 1;
+                    if fbits > 22 {
+                        return Err("bwt_cm lzrc distance exceeds MAX_BLOCK_SIZE".to_string());
+                    }
+                    let base = (2 | (slot & 1)) << fbits;
+                    let rem = if slot < 14 {
+                        let mut m = 1usize;
+                        let mut v = 0usize;
+                        let sp = &mut pr.spec[(base - slot)..];
+                        for i in 0..fbits {
+                            let b = rc.decode_bit_fast(&mut sp[m], sh);
+                            m = (m << 1) | b;
+                            v |= b << i;
+                        }
+                        v
+                    } else {
+                        let hi = rc.decode_direct_fast((fbits - 4) as u32) << 4;
+                        let mut m = 1usize;
+                        let mut v = 0usize;
+                        for i in 0..4 {
+                            let b = rc.decode_bit_fast(&mut pr.align[m], sh);
+                            m = (m << 1) | b;
+                            v |= b << i;
+                        }
+                        hi | v
+                    };
+                    base + rem
+                };
+                let dist = d0
+                    .checked_add(1)
+                    .ok_or_else(|| "bwt_cm lzrc dist overflow".to_string())?;
+                rep[3] = rep[2];
+                rep[2] = rep[1];
+                rep[1] = rep[0];
+                rep[0] = dist;
+                state = lzrc_ns_match(state);
+                l + 2
+            };
+            let d = rep[0];
+            let next_pos = pos
+                .checked_add(len)
+                .filter(|&np| np <= expected_len)
+                .ok_or_else(|| "bwt_cm lzrc match exceeds output".to_string())?;
+            if d == 0 || d > pos {
+                return Err("bwt_cm lzrc invalid match distance".to_string());
+            }
+            if d >= len {
+                out.copy_within(pos - d..pos - d + len, pos);
+            } else {
+                for k in 0..len {
+                    out[pos + k] = out[pos - d + k];
+                }
+            }
+            pos = next_pos;
+        }
+    }
 
     while pos < expected_len {
         let ps = pos & 3;
@@ -3536,7 +3763,13 @@ fn encode_bwt_stage(
         || rans_bytes.len() * 8 < raw_len;
     let (kind, body) = if run_ema {
         let ema_bytes = ema_encode_bwt(&bwt, &present, alpha);
-        if ema_bytes.len() < rans_bytes.len() {
+        // At L9 (`!try_ema`), keep fast 4-way rANS unless EMA16 saves >= 6% (avoids ~5x dec slowdown for 1-2%).
+        let pick_ema = if try_ema {
+            ema_bytes.len() < rans_bytes.len()
+        } else {
+            ema_bytes.len() * 100 <= rans_bytes.len() * 94
+        };
+        if pick_ema {
             (BLK_BWT_EMA, ema_bytes)
         } else {
             (BLK_BWT_RANS, rans_bytes)
@@ -3597,7 +3830,7 @@ fn encode_block(block: &[u8], level: u8, allow_lzrc: bool, prev_lzrc: bool, out:
         && level >= 9
         && (level >= 10
             || prev_lzrc
-            || block.len() <= 32 * 1024
+            || block.len() <= 128 * 1024
             || (block.len() <= MAX_BLOCK_SIZE && has_mid_lz_density(block)))
     {
         let depth = if level >= 10 { 64 } else { 32 };

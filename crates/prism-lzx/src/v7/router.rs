@@ -156,10 +156,20 @@ fn route_for_level(input: &[u8], opts: V7Options, user_level: u8) -> RouteDecisi
     }
     if has_compressed_magic(input) {
         let f = extract_features(input);
-        if f.entropy_mb > 7600 && f.repeat4_hits < 24 {
-            let mid = input.len().saturating_sub(16 * 1024) / 2;
-            let end = (mid + 16 * 1024).min(input.len());
-            if quick_match_permille(&input[mid..end]) < 40 {
+        if f.entropy_mb > 7920 && f.repeat4_hits < 10 {
+            let bail = if input.len() >= 128 * 1024 {
+                let q1 = (input.len() / 4).min(input.len() - 16 * 1024);
+                let q2 = (input.len() / 2).min(input.len() - 16 * 1024);
+                let q3 = (input.len() * 3 / 4).min(input.len() - 16 * 1024);
+                quick_match_permille(&input[q1..q1 + 16 * 1024]) < 10
+                    && quick_match_permille(&input[q2..q2 + 16 * 1024]) < 10
+                    && quick_match_permille(&input[q3..q3 + 16 * 1024]) < 10
+            } else {
+                let mid = input.len().saturating_sub(16 * 1024) / 2;
+                let end = (mid + 16 * 1024).min(input.len());
+                quick_match_permille(&input[mid..end]) < 10
+            };
+            if bail {
                 return RouteDecision::Raw;
             }
         }
@@ -390,10 +400,20 @@ pub fn route_streaming_chunk(
     }
     if has_compressed_magic(chunk) {
         let f = extract_features(chunk);
-        if f.entropy_mb > 7600 && f.repeat4_hits < 24 {
-            let mid = chunk.len().saturating_sub(16 * 1024) / 2;
-            let end = (mid + 16 * 1024).min(chunk.len());
-            if quick_match_permille(&chunk[mid..end]) < 40 {
+        if f.entropy_mb > 7920 && f.repeat4_hits < 10 {
+            let bail = if chunk.len() >= 128 * 1024 {
+                let q1 = (chunk.len() / 4).min(chunk.len() - 16 * 1024);
+                let q2 = (chunk.len() / 2).min(chunk.len() - 16 * 1024);
+                let q3 = (chunk.len() * 3 / 4).min(chunk.len() - 16 * 1024);
+                quick_match_permille(&chunk[q1..q1 + 16 * 1024]) < 10
+                    && quick_match_permille(&chunk[q2..q2 + 16 * 1024]) < 10
+                    && quick_match_permille(&chunk[q3..q3 + 16 * 1024]) < 10
+            } else {
+                let mid = chunk.len().saturating_sub(16 * 1024) / 2;
+                let end = (mid + 16 * 1024).min(chunk.len());
+                quick_match_permille(&chunk[mid..end]) < 10
+            };
+            if bail {
                 return StreamChunkAction::Raw;
             }
         }
@@ -581,7 +601,12 @@ fn compress_inner(input: &[u8], user_level: u8, checksum: bool) -> Vec<u8> {
         return raw_out;
     }
 
-    let mut out = Vec::with_capacity(input.len().div_ceil(4).min(64 * 1024 * 1024) + 64);
+    let out_cap = if decision == RouteDecision::BcjLz {
+        64
+    } else {
+        input.len().div_ceil(4).min(64 * 1024 * 1024) + 64
+    };
+    let mut out = Vec::with_capacity(out_cap);
     write_header(&mut out, flags, opts.window_log, Some(input.len() as u64));
     let mut handled = false;
 
@@ -708,7 +733,12 @@ fn encode_inner_lz(data: &[u8], opts: V7Options) -> Vec<u8> {
         checksum: false,
         dense: opts.dense,
     };
-    let mut frame = Vec::with_capacity(data.len().min(64 * 1024) + 32);
+    let init_cap = if opts.dense {
+        data.len().min(64 * 1024) + 32
+    } else {
+        data.len().div_ceil(2).min(128 * 1024 * 1024) + 64
+    };
+    let mut frame = Vec::with_capacity(init_cap);
     write_header(&mut frame, 0, inner_opts.window_log, Some(data.len() as u64));
     encode_lz_blocks(data, inner_opts, &mut frame);
     frame
@@ -739,30 +769,38 @@ fn emit_wrapped_or_raw(
     out: &mut Vec<u8>,
 ) {
     let (inner_mode, inner_t) = encode_transform_inner(tid, mode, transformed, opts, user_level);
-    let mut wrapped = Vec::with_capacity(inner_t.len() + meta.len() + 24);
-    write_varint(&mut wrapped, raw.len() as u64);
-    wrapped.push(inner_mode);
-    write_varint(&mut wrapped, meta.len() as u64);
-    wrapped.extend_from_slice(meta);
-    write_varint(&mut wrapped, inner_t.len() as u64);
-    wrapped.extend_from_slice(&inner_t);
+    let mut hdr_prefix = Vec::with_capacity(meta.len() + 32);
+    write_varint(&mut hdr_prefix, raw.len() as u64);
+    hdr_prefix.push(inner_mode);
+    write_varint(&mut hdr_prefix, meta.len() as u64);
+    hdr_prefix.extend_from_slice(meta);
+    write_varint(&mut hdr_prefix, inner_t.len() as u64);
+    let body_len = hdr_prefix.len() + inner_t.len();
 
     let single_pass = matches!(tid, TransformId::BcjLz)
         || (matches!(tid, TransformId::TextV2Lz) && raw.len() >= 128 * 1024 && transformed.len() <= raw.len());
     if single_pass {
-        if wrapped.len() + 2 < raw.len() {
-            write_block(out, tid, true, &wrapped);
+        if body_len + 2 < raw.len() {
+            let hdr = ((body_len as u64) << 5) | (1u64 << 4) | (tid as u64);
+            out.reserve(body_len + 16);
+            write_varint(out, hdr);
+            out.extend_from_slice(&hdr_prefix);
+            out.extend_from_slice(&inner_t);
         } else {
             emit_raw_blocks(raw, out);
         }
         return;
     }
 
-    let mut raw_blocks = Vec::with_capacity(wrapped.len());
+    let mut raw_blocks = Vec::with_capacity(body_len);
     encode_lz_blocks(raw, opts, &mut raw_blocks);
 
-    if wrapped.len() + 2 < raw_blocks.len() {
-        write_block(out, tid, true, &wrapped);
+    if body_len + 2 < raw_blocks.len() {
+        let hdr = ((body_len as u64) << 5) | (1u64 << 4) | (tid as u64);
+        out.reserve(body_len + 16);
+        write_varint(out, hdr);
+        out.extend_from_slice(&hdr_prefix);
+        out.extend_from_slice(&inner_t);
     } else {
         out.extend_from_slice(&raw_blocks);
     }
@@ -838,7 +876,7 @@ pub fn decode_transform_block(
                 .ok_or_else(|| "truncated transform inner frame".to_string())?;
             let inner = &body[bp..inner_end];
             let inner_cap = raw_len.saturating_mul(2).saturating_add(4096).min(DEFAULT_MAX_OUTPUT);
-            let transformed = if (mode & INNER_BWT_FLAG) != 0 {
+            let mut transformed = if (mode & INNER_BWT_FLAG) != 0 {
                 if tid != TransformId::BcjLz || (mode & !INNER_BWT_FLAG) != BCJ_MODE_WASM_V2 {
                     return Err(format!("invalid bwt-wrapped transform mode {mode:#x}"));
                 }
@@ -853,7 +891,17 @@ pub fn decode_transform_block(
                 decompress_inner_lz(inner, inner_cap)?
             };
             match tid {
-                TransformId::BcjLz => bcj::inverse(&transformed, meta, raw_len)?,
+                TransformId::BcjLz => {
+                    if matches!(mode, 1 | 2 | 4) {
+                        if transformed.len() != raw_len {
+                            return Err("bcj in-place length mismatch".to_string());
+                        }
+                        bcj::inverse_in_place(&mut transformed, meta)?;
+                        transformed
+                    } else {
+                        bcj::inverse(&transformed, meta, raw_len)?
+                    }
+                }
                 TransformId::TextV2Lz => text_v2::inverse(&transformed, meta, raw_len)?,
                 _ => unreachable!(),
             }

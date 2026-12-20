@@ -47,12 +47,12 @@ Segmented payload (flags & SEGMENTED != 0):
 | ID | Variant | Body Encoding | Shared Window? |
 | ---: | --- | --- | --- |
 | `0` | `Raw` | Uncompressed literal bytes of length `csize` | No |
-| `1` | `LzFast` | `raw_len:varint` + fast LZ + FSE/Huffman payload (`HUFF_FLAG_SEP_AL`, `lmode=6` byte-delta) | Yes |
+| `1` | `LzFast` | `raw_len:varint` + fast LZ + FSE/Huffman payload (`HUFF_FLAG_SEP_AL`, `lmode=6` byte-delta, `lmode=7` 1-stream canonical Huffman `huff1`, `SEQ_CMD_SPLIT=4` 16 B nibble / `SEQ_CMD_SPLIT3=5` 12 B 3-bit factored `ll_class × ml_class` tables with `6` = sole 0-bit sentinel) | Yes |
 | `2` | `LzDense` | `raw_len:varint` + optimal-parse LZ + context-tANS payload | Yes |
 | `3` | `TableV2` | `raw_len:varint` + standalone typed columnar CSV/TSV payload (`MAX_COLUMNS=255`) | No |
 | `4` | `Records` | `raw_len:varint` + standalone schema-grouped JSONL/log payload | No |
-| `5` | `NumericVec` | `raw_len:varint` + standalone IEEE float/int array / ALP / `FMT_TENSOR = 0x90` (`PTN\x01`: `PLANE_TANS4F=3`, `PLANE_HUFF8=4`, `PLANE_PACK_PAL=5`) payload | No |
-| `6` | `RasterV2` | `raw_len:varint` + standalone PGM/PPM/BMP (incl. OS/2 `dib=12`, `BI_BITFIELDS` 32-bit)/PFM (`MODE_FAST_UP=9`, `MODE_PNM16_FAST=10`, `MODE_PFM=11` `submode=0|1`) | No |
+| `5` | `NumericVec` | `raw_len:varint` + standalone IEEE float/int array / ALP / `FMT_TENSOR = 0x90` (`PTN\x01`: `PLANE_TANS4F=3`, `PLANE_HUFF8=4`, `PLANE_PACK_PAL=5`, `CHUNK_ZERO_STRIP=0x80` FP32/FP64 exact-zero bitmask prefix) payload | No |
+| `6` | `RasterV2` | `raw_len:varint` + standalone PGM/PPM/BMP (incl. OS/2 `dib=12`, `BI_BITFIELDS` 32-bit)/PFM (`MODE_FAST_UP=9`, `MODE_PNM16_FAST=10`, `MODE_PFM=11` `submode=0|1`, `MODE_BMP_IDX=12` 8-bit palette + PackBits zero-RLE) | No |
 | `7` | `Audio` | `raw_len:varint` + standalone `RIFF`/`RIFX` PCM WAV (`VER_V4_PFOR=0x40` L3 + LPC dense; `CH_HDR_RLE_FLAG=0x80` header/trailer zero-RLE) | No |
 | `8` | `BcjLz` | `mode:u8` (`MODE_WASM_V2=5` at `L6+`; `INNER_BWT_FLAG=0x80` enables non-recursive `bwt_cm` inner stream on `mode==5` at `L9+`) + `meta_len:varint` + `meta` + inner payload | Inner only |
 | `9` | `TextV2Lz` | `mode:u8` + `meta_len:varint` + `meta` + inner LZ block (`INNER_BWT_FLAG` rejected) | Inner only |
@@ -74,6 +74,6 @@ Segmented payload (flags & SEGMENTED != 0):
 ### Compatibility & Determinism Rules
 
 1. Every `PZS\x07` frame is self-contained with zero external dictionaries or side channels.
-2. Compressed output bytes are deterministic across CPU architectures (verified bit-exact on **310/310** `v7:*` file×codec pairs across Intel Xeon Platinum 8573C, AMD EPYC 9V74, and ARM Neoverse-N2 in `bench_v7.yml` run [`50676185142`](https://github.com/robzilla1738/prism/actions/runs/50676185142)).
+2. Compressed output bytes are deterministic across CPU architectures (verified bit-exact on **310/310** `v7:*` file×codec pairs across Intel Xeon Platinum 8573C, Intel Xeon 6975P-C, and ARM Neoverse-N2 in `bench_v7.yml` run [`50691468399`](https://github.com/robzilla1738/prism/actions/runs/50691468399) at `phase9-checkpoint`).
 3. New incompatible wire versions must bump the magic byte or submodule version tag while preserving decode support for previously frozen formats.
 4. `PZS\x07` frames provide integrity checking (CRC32C) only — **no encryption or sender authentication**.

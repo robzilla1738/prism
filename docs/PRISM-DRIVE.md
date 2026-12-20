@@ -94,3 +94,16 @@ hot read, 200 iterations, uncontended macOS 27.2.1 arm64, `buffered` hot tier):
   contention outlier in `run_log.txt`.)
 - `PrismDrive` itself still keeps `#![forbid(unsafe_code)]`, zero external
   crates, and runs exclusively on disposable fixtures under `target/w-vault/tmp/`.
+
+## 7. Phase 10B.2 Uncontended Burst-Commit & Hot-Read Notes
+
+- Added `DurabilityMode::DeferredFlush` (`--deferred-flush`, **explicitly NOT
+  crash-durable until `VaultSession::flush()` / `Vault::flush()` / `prism vault
+  flush`**) so `PrismDrive` / IDE save bursts can amortize a single hardware
+  `F_FULLFSYNC` barrier across many edits (uncontended Phase 10B.2 600-file:
+  warm `VaultSession` `3.73 ms` med / **`1.34 ms` min**, in-process
+  `full_walk` `9.11 ms` / `7.60 ms` min, cold CLI `--changed` `15.89 ms` med /
+  `15.34 ms` min + batched `flush`).
+- Phase 10B.2 `vault_drive::hot_file_read_overhead_measurement` (3× isolated,
+  `target/w-verifier`): `raw=21.8/22.2/21.4 us`, `drive=23.1/22.1/22.6 us`,
+  median **`+5.6%`** (mean **`+3.7%`**, `-0.1` to `+1.3 us` delta).

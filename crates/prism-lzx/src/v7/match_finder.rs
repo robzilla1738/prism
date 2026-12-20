@@ -491,35 +491,30 @@ impl DFast2Tables {
                     }
                 }
                 if let Some(c) = ok_tag(ip, tag_s, is) {
-                    let dist = ip - c;
-                    if r32(d, c) == w as u32
-                        && (dist <= 131_072 || unsafe { *dp.add(c + 4) } == (w >> 32) as u8)
-                    {
-                        let cand_l = 4 + count_simd(d, c + 4, ip + 4, be);
-                        if cand_l >= 5 || (cand_l == 4 && dist <= 131_072) {
-                            if cand_l < 12 {
-                                let (h3, t3, m3) = if ip1 == ip + 1 {
-                                    (h_l1, tag_l1, il1)
-                                } else {
-                                    let (hn, tn) = hash8_tag(r64(d, ip + 1), hl_bits);
-                                    (hn, tn, unsafe { *hl.add(hn) })
-                                };
-                                let st1 = base.wrapping_add((ip + 1) as u32);
-                                unsafe { *hl.add(h3) = st1 | t3 };
-                                if let Some(c3) = ok_tag(ip + 1, t3, m3) {
-                                    if r64(d, c3) == r64(d, ip + 1) {
-                                        ms = ip + 1;
-                                        src = c3;
-                                        l = 8 + count_simd(d, c3 + 8, ip + 9, be);
-                                        break;
-                                    }
+                    if r32(d, c) == w as u32 && unsafe { *dp.add(c + 4) } == (w >> 32) as u8 {
+                        let cand_l = 5 + count_simd(d, c + 5, ip + 5, be);
+                        if cand_l < 12 {
+                            let (h3, t3, m3) = if ip1 == ip + 1 {
+                                (h_l1, tag_l1, il1)
+                            } else {
+                                let (hn, tn) = hash8_tag(r64(d, ip + 1), hl_bits);
+                                (hn, tn, unsafe { *hl.add(hn) })
+                            };
+                            let st1 = base.wrapping_add((ip + 1) as u32);
+                            unsafe { *hl.add(h3) = st1 | t3 };
+                            if let Some(c3) = ok_tag(ip + 1, t3, m3) {
+                                if r64(d, c3) == r64(d, ip + 1) {
+                                    ms = ip + 1;
+                                    src = c3;
+                                    l = 8 + count_simd(d, c3 + 8, ip + 9, be);
+                                    break;
                                 }
                             }
-                            ms = ip;
-                            src = c;
-                            l = cand_l;
-                            break;
                         }
+                        ms = ip;
+                        src = c;
+                        l = cand_l;
+                        break;
                     }
                 }
                 step = (1 + ((ip - anchor) >> 7)).min(16);
@@ -722,30 +717,27 @@ impl DFast2Tables {
                     }
                 }
                 if let Some(c) = ok_tag(ip, tag_s, is) {
-                    if r32(d, c) == w as u32 {
-                        let cand_l = 4 + count_simd(d, c + 4, ip + 4, be);
-                        let dist = ip - c;
-                        if cand_l >= 5 || (cand_l == 4 && dist <= 131_072) {
-                            let (h3, t3, m3) = if ip1 == ip + 1 {
-                                (h_l1, tag_l1, il1)
-                            } else {
-                                let (hn, tn) = hash8_tag(r64(d, ip + 1), hl_bits);
-                                (hn, tn, unsafe { *hl.get_unchecked(hn) })
-                            };
-                            unsafe { *hl.get_unchecked_mut(h3) = base.wrapping_add((ip + 1) as u32) | t3 };
-                            if let Some(c3) = ok_tag(ip + 1, t3, m3) {
-                                if r64(d, c3) == r64(d, ip + 1) {
-                                    ms = ip + 1;
-                                    src = c3;
-                                    l = 8 + count_simd(d, c3 + 8, ip + 9, be);
-                                    break;
-                                }
+                    if r32(d, c) == w as u32 && unsafe { *d.get_unchecked(c + 4) } == (w >> 32) as u8 {
+                        let cand_l = 5 + count_simd(d, c + 5, ip + 5, be);
+                        let (h3, t3, m3) = if ip1 == ip + 1 {
+                            (h_l1, tag_l1, il1)
+                        } else {
+                            let (hn, tn) = hash8_tag(r64(d, ip + 1), hl_bits);
+                            (hn, tn, unsafe { *hl.get_unchecked(hn) })
+                        };
+                        unsafe { *hl.get_unchecked_mut(h3) = base.wrapping_add((ip + 1) as u32) | t3 };
+                        if let Some(c3) = ok_tag(ip + 1, t3, m3) {
+                            if r64(d, c3) == r64(d, ip + 1) {
+                                ms = ip + 1;
+                                src = c3;
+                                l = 8 + count_simd(d, c3 + 8, ip + 9, be);
+                                break;
                             }
-                            ms = ip;
-                            src = c;
-                            l = cand_l;
-                            break;
                         }
+                        ms = ip;
+                        src = c;
+                        l = cand_l;
+                        break;
                     }
                 }
                 step = (1 + ((ip - anchor) >> 7)).min(16);

@@ -379,8 +379,22 @@ fn raster_v2_roundtrips_and_edges() {
     }
     assert!(raster_v2::probe(&p6_16));
     let c16c = raster_v2::compress(&p6_16, 3).expect("p6 16-bit should compress");
-    assert_eq!(c16c[0], 10);
+    assert_eq!(c16c[0], 6); // <4096 samples uses MODE_PNM16 (avoids huff11_8way header bloat)
     assert_eq!(raster_v2::decompress(&c16c, p6_16.len()).unwrap(), p6_16);
+    let mut p6_16_lg = b"P6\n48 32\n1023\n".to_vec(); // 4,608 samples >= 4,096 -> MODE_PNM16_FAST
+    for y in 0..32u16 {
+        for x in 0..48u16 {
+            let r = (x * 19 + y * 13) & 1023;
+            let g = (r + 1) & 1023;
+            let b = (x * 7 + y * 29) & 1023;
+            for v in [r, g, b] {
+                p6_16_lg.extend_from_slice(&v.to_be_bytes());
+            }
+        }
+    }
+    let c16lg = raster_v2::compress(&p6_16_lg, 3).expect("large p6 16-bit should compress");
+    assert_eq!(c16lg[0], 10);
+    assert_eq!(raster_v2::decompress(&c16lg, p6_16_lg.len()).unwrap(), p6_16_lg);
     let c16c_l6 = raster_v2::compress(&p6_16, 6).expect("p6 16-bit L6 should compress");
     assert_eq!(c16c_l6[0], 6);
     assert_eq!(raster_v2::decompress(&c16c_l6, p6_16.len()).unwrap(), p6_16);
@@ -1728,7 +1742,13 @@ fn phase9_rifx_hdr_rle_period_pfm_os2_bmp_and_adversarial() {
     let os2_1 = make_os2_bmp(64, 64, 1, 2 * 3, &vec![0u8; 8 * 64]);
     assert!(!raster_v2::probe(&os2_1));
     let os2_8 = make_os2_bmp(64, 64, 8, 256 * 3, &vec![0u8; 64 * 64]);
-    assert!(!raster_v2::probe(&os2_8));
+    assert!(raster_v2::probe(&os2_8));
+    let os2_8_c = raster_v2::compress(&os2_8, 3).expect("small os2 8-bit should compress via MODE_BMP_IDX");
+    assert_eq!(os2_8_c[0], 12);
+    assert_eq!(raster_v2::decompress(&os2_8_c, os2_8.len()).unwrap(), os2_8);
+    // Larger (>64 KiB body) OS/2 8-bit BMP returns None so LZ/BWT handles it.
+    let os2_8_lg = make_os2_bmp(256, 260, 8, 256 * 3, &vec![0u8; 256 * 260]);
+    assert!(raster_v2::compress(&os2_8_lg, 6).is_none());
 
     let st24 = (32 * 3 + 3) & !3;
     let mut b24_body = vec![0u8; st24 * 32];
@@ -1773,4 +1793,125 @@ fn phase9_rifx_hdr_rle_period_pfm_os2_bmp_and_adversarial() {
         let c = raster_v2::compress(&bf32, lvl).expect("bf32 should compress");
         assert_eq!(raster_v2::decompress(&c, bf32.len()).unwrap(), bf32);
     }
+}
+
+#[test]
+fn phase10_bmp_idx_small_pnm16_and_bcj_in_place() {
+    let mut seed = 0x1010_2026_BEEF_7777u64;
+    let mut next_u64 = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed
+    };
+
+    // 1. MODE_BMP_IDX = 12: 8-bit BMP with linear 256-entry RGBQUAD palette + planar ramp body.
+    let mut bmp8 = Vec::with_capacity(1078 + 128 * 64);
+    bmp8.extend_from_slice(b"BM");
+    bmp8.extend_from_slice(&((1078u32 + 128 * 64)).to_le_bytes());
+    bmp8.extend_from_slice(&[0; 4]);
+    bmp8.extend_from_slice(&1078u32.to_le_bytes());
+    bmp8.extend_from_slice(&40u32.to_le_bytes());
+    bmp8.extend_from_slice(&127i32.to_le_bytes());
+    bmp8.extend_from_slice(&64i32.to_le_bytes());
+    bmp8.extend_from_slice(&1u16.to_le_bytes());
+    bmp8.extend_from_slice(&8u16.to_le_bytes());
+    bmp8.extend_from_slice(&[0; 24]);
+    for i in 0..256u32 {
+        let v = i as u8;
+        bmp8.extend_from_slice(&[v, v, v, 0]);
+    }
+    for y in 0..64usize {
+        for x in 0..128usize {
+            bmp8.push(((x * 2 + y * 3) & 255) as u8);
+        }
+    }
+    assert!(raster_v2::probe(&bmp8));
+    for lvl in [3u8, 6, 10] {
+        let c = raster_v2::compress(&bmp8, lvl).expect("bmp_idx must compress");
+        assert_eq!(c[0], 12);
+        assert!(c.len() < 700, "unexpectedly large MODE_BMP_IDX: {}", c.len());
+        assert_eq!(raster_v2::decompress(&c, bmp8.len()).unwrap(), bmp8);
+        for _ in 0..300 {
+            let mut m = c.clone();
+            let idx = (next_u64() as usize) % m.len();
+            m[idx] ^= (next_u64() as u8).max(1);
+            let _ = raster_v2::decompress(&m, bmp8.len());
+        }
+        for n in 0..c.len().min(64) {
+            assert!(raster_v2::decompress(&c[..n], bmp8.len()).is_err());
+        }
+    }
+    // Reject bad MODE_BMP_IDX flags & truncated payloads.
+    assert!(raster_v2::decompress(&[12, 10, 10, 4, 4, 0, 5, 0, 0, 0], 26).is_err());
+    assert!(raster_v2::decompress(&[12, 0xFF, 0xFF, 0xFF], 64).is_err());
+
+    // 2. Small 16-bit PGM (<4096 samples) uses MODE_PNM16 (6) even at L3.
+    let mut p16_small = b"P5\n20 100\n65535\n".to_vec();
+    for y in 0..100u16 {
+        let val = 65535u16.wrapping_sub(y.wrapping_mul(662));
+        for _ in 0..20 {
+            p16_small.extend_from_slice(&val.to_be_bytes());
+        }
+    }
+    let c16 = raster_v2::compress(&p16_small, 3).expect("small p16 should compress");
+    assert_eq!(c16[0], 6);
+    assert!(c16.len() < 265, "small p16 L3 too large: {}", c16.len());
+    assert_eq!(raster_v2::decompress(&c16, p16_small.len()).unwrap(), p16_small);
+
+    // 3. bcj::inverse_in_place for fixed-length modes (1=x86, 2=ARM64, 4=RISC-V) + WASM rejection.
+    let pe = make_x86_pe_like();
+    let (mut pe_tr, pe_meta) = bcj::forward_fast(&pe, bcj::MODE_X86).unwrap();
+    assert_eq!(pe_meta[1], 0);
+    bcj::inverse_in_place(&mut pe_tr, &pe_meta).unwrap();
+    assert_eq!(pe_tr, pe);
+    let (mut pe_ext, pe_ext_meta) = bcj::forward(&pe, bcj::MODE_X86).unwrap();
+    bcj::inverse_in_place(&mut pe_ext, &pe_ext_meta).unwrap();
+    assert_eq!(pe_ext, pe);
+
+    // Dense random E8/E9 x86 buffer (exercises 16B lazy dual-SWAR tail & spillover edges).
+    let mut x86_rand = vec![0u8; 4097];
+    for b in &mut x86_rand {
+        let r = next_u64() as u8;
+        *b = if r < 80 { 0xE8 | (r & 1) } else { r };
+    }
+    let (mut xr_tr, xr_meta) = bcj::forward_fast(&x86_rand, bcj::MODE_X86).unwrap();
+    let xr_ref = bcj::inverse(&xr_tr, &xr_meta, x86_rand.len()).unwrap();
+    assert_eq!(xr_ref, x86_rand);
+    bcj::inverse_in_place(&mut xr_tr, &xr_meta).unwrap();
+    assert_eq!(xr_tr, x86_rand);
+
+    // ARM64 branchless 4-word unroll + tail (length not divisible by 16).
+    let mut arm_code = Vec::new();
+    for i in 0..131u32 {
+        let insn = match i % 3 {
+            0 => 0x9400_0000u32 | (0x1234u32.wrapping_sub(i * 4) & 0x03FF_FFFF),
+            1 => 0x9000_0001u32 | (((i & 3) << 29) | (((0x20u32 + i) & 0x7FFFF) << 5)),
+            _ => 0xD503_201Fu32, // NOP
+        };
+        arm_code.extend_from_slice(&insn.to_le_bytes());
+    }
+    let arm_elf = make_synth_elf64(183, &arm_code);
+    let (mut arm_tr, arm_meta) = bcj::forward_fast(&arm_elf, bcj::MODE_ARM64).unwrap();
+    bcj::inverse_in_place(&mut arm_tr, &arm_meta).unwrap();
+    assert_eq!(arm_tr, arm_elf);
+
+    // RISC-V MODE_RISCV = 4.
+    let mut rv_code = Vec::new();
+    for i in 0..64u32 {
+        rv_code.extend_from_slice(&(((i << 12) | (6 << 7) | 0x17u32).to_le_bytes()));
+        rv_code.extend_from_slice(&((((i * 4) << 20) | (6 << 15) | (1 << 7) | 0x67u32).to_le_bytes()));
+    }
+    let rv_elf = make_synth_elf64(243, &rv_code);
+    let (mut rv_tr, rv_meta) = bcj::forward(&rv_elf, bcj::MODE_RISCV).unwrap();
+    bcj::inverse_in_place(&mut rv_tr, &rv_meta).unwrap();
+    assert_eq!(rv_tr, rv_elf);
+
+    // Variable-length WASM modes (3 and 5) and corrupt meta must return Err in inverse_in_place.
+    let wasm = make_synth_wasm(false);
+    let (mut w1, wm1) = bcj::forward(&wasm, bcj::MODE_WASM).unwrap();
+    assert!(bcj::inverse_in_place(&mut w1, &wm1).is_err());
+    let (mut w2, wm2) = bcj::forward(&wasm, bcj::MODE_WASM_V2).unwrap();
+    assert!(bcj::inverse_in_place(&mut w2, &wm2).is_err());
+    assert!(bcj::inverse_in_place(&mut [0u8; 8], &[]).is_err());
+    assert!(bcj::inverse_in_place(&mut [0u8; 8], &[1, 2, 1, 0, 8]).is_err());
+    assert!(bcj::inverse_in_place(&mut [0u8; 8], &[1, 0, 1, 4, 8]).is_err());
 }

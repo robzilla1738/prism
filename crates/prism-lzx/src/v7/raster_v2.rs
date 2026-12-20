@@ -14,6 +14,7 @@ const MODE_CONT_RAW: u8 = 8;
 const MODE_FAST_UP: u8 = 9;
 const MODE_PNM16_FAST: u8 = 10;
 const MODE_PFM: u8 = 11;
+const MODE_BMP_IDX: u8 = 12;
 
 const CT_NONE: u8 = 0;
 const CT_SUB_GREEN: u8 = 1;
@@ -170,6 +171,7 @@ impl Layout {
                     let st = (rb + 3) & !3;
                     (st, 1, st)
                 }
+                8 => (w_px, 1, (w_px + 3) & !3),
                 24 => (w_px, 3, (w_px.checked_mul(3)?.checked_add(3)?) & !3),
                 _ => return None,
             };
@@ -5644,11 +5646,278 @@ fn decode_pfm(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+fn packbits_zrle_encode(src: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(src.len() / 2 + 8);
+    let mut i = 0usize;
+    let n = src.len();
+    while i < n {
+        if src[i] == 0 {
+            let mut z = 1usize;
+            while i + z < n && src[i + z] == 0 && z < 128 {
+                z += 1;
+            }
+            out.push((127 + z) as u8);
+            i += z;
+        } else {
+            let start = i;
+            let mut l = 1usize;
+            while i + l < n && l < 128 {
+                if src[i + l] == 0 && i + l + 1 < n && src[i + l + 1] == 0 {
+                    break;
+                }
+                l += 1;
+            }
+            out.push((l - 1) as u8);
+            out.extend_from_slice(&src[start..start + l]);
+            i += l;
+        }
+    }
+    out
+}
+
+fn packbits_zrle_decode(src: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let mut out = vec![0u8; expected_len];
+    let mut ip = 0usize;
+    let mut op = 0usize;
+    while ip < src.len() {
+        let tok = src[ip];
+        ip += 1;
+        if tok >= 128 {
+            let z = (tok - 127) as usize;
+            let end = op.checked_add(z).ok_or_else(|| "bmp_idx zrle ovf".to_string())?;
+            if end > expected_len {
+                return Err("bmp_idx zrle OOB".to_string());
+            }
+            op = end; // already zero-initialized
+        } else {
+            let l = (tok as usize) + 1;
+            let iend = ip.checked_add(l).ok_or_else(|| "bmp_idx lit src ovf".to_string())?;
+            let oend = op.checked_add(l).ok_or_else(|| "bmp_idx lit dst ovf".to_string())?;
+            if iend > src.len() || oend > expected_len {
+                return Err("bmp_idx lit OOB".to_string());
+            }
+            out[op..oend].copy_from_slice(&src[ip..iend]);
+            ip = iend;
+            op = oend;
+        }
+    }
+    if op != expected_len {
+        return Err("bmp_idx zrle len mismatch".to_string());
+    }
+    Ok(out)
+}
+
+fn pal_stride_delta(pal: &[u8], ps: usize, order: u8) -> Vec<u8> {
+    if order == 0 || ps == 0 || pal.len() <= ps {
+        return pal.to_vec();
+    }
+    let mut d1 = vec![0u8; pal.len()];
+    d1[..ps].copy_from_slice(&pal[..ps]);
+    for i in ps..pal.len() {
+        d1[i] = pal[i].wrapping_sub(pal[i - ps]);
+    }
+    if order == 1 || pal.len() <= ps * 2 {
+        return d1;
+    }
+    let mut d2 = vec![0u8; pal.len()];
+    d2[..ps].copy_from_slice(&d1[..ps]);
+    for i in ps..pal.len() {
+        d2[i] = d1[i].wrapping_sub(d1[i - ps]);
+    }
+    d2
+}
+
+fn pal_stride_undelta(res: &[u8], ps: usize, order: u8) -> Vec<u8> {
+    if order == 0 || ps == 0 || res.len() <= ps {
+        return res.to_vec();
+    }
+    let mut out = res.to_vec();
+    if order == 2 && out.len() > ps * 2 {
+        for i in ps..out.len() {
+            out[i] = out[i].wrapping_add(out[i - ps]);
+        }
+    }
+    for i in ps..out.len() {
+        out[i] = out[i].wrapping_add(out[i - ps]);
+    }
+    out
+}
+
+fn bmp_idx_residual(body: &[u8], stride: usize, height: usize, pred: u8) -> Vec<u8> {
+    let mut res = vec![0u8; stride * height];
+    for y in 0..height {
+        let ro = y * stride;
+        for x in 0..stride {
+            let v = body[ro + x];
+            let p = match pred {
+                0 => if y > 0 { body[ro - stride + x] } else { 0 },
+                1 => if x > 0 { body[ro + x - 1] } else { 0 },
+                _ => {
+                    let a = if x > 0 { body[ro + x - 1] } else { 0 };
+                    let u = if y > 0 { body[ro - stride + x] } else { 0 };
+                    let ul = if x > 0 && y > 0 { body[ro - stride + x - 1] } else { 0 };
+                    a.wrapping_add(u).wrapping_sub(ul)
+                }
+            };
+            res[ro + x] = v.wrapping_sub(p);
+        }
+    }
+    res
+}
+
+fn encode_bmp_idx(data: &[u8], l: &Layout, level: u8) -> Option<Vec<u8>> {
+    let dib = u32::from_le_bytes(data.get(14..18)?.try_into().ok()?) as usize;
+    let hdr_end = 14usize.checked_add(dib)?;
+    if hdr_end > l.start || l.start > data.len() {
+        return None;
+    }
+    let ps = if dib == 12 { 3usize } else { 4usize };
+    let pal = &data[hdr_end..l.start];
+    let mut best_pal_mode = 0u8;
+    let mut best_pal_enc = packbits_zrle_encode(pal);
+    for order in [1u8, 2u8] {
+        let d = pal_stride_delta(pal, ps, order);
+        let e = packbits_zrle_encode(&d);
+        if e.len() < best_pal_enc.len() {
+            best_pal_enc = e;
+            best_pal_mode = order;
+        }
+    }
+    let body = &data[l.start..l.end];
+    let mut best_pred = 0u8;
+    let mut best_enc = 0u8;
+    let mut best_body_bytes = Vec::new();
+    let mut best_zrle_len = 0usize;
+    for pred in 0u8..3u8 {
+        let res = bmp_idx_residual(body, l.stride, l.height, pred);
+        let z = packbits_zrle_encode(&res);
+        let z_len = z.len();
+        if (level >= 6 || res.len() <= 32_768) && res.len() >= 512 {
+            let r = rans_encode(&z);
+            if best_body_bytes.is_empty() || r.len() < best_body_bytes.len() {
+                best_pred = pred;
+                best_enc = 1;
+                best_zrle_len = z_len;
+                best_body_bytes = r;
+            }
+        }
+        if best_body_bytes.is_empty() || z_len < best_body_bytes.len() {
+            best_pred = pred;
+            best_enc = 0;
+            best_zrle_len = z_len;
+            best_body_bytes = z;
+        }
+    }
+    let trailer = &data[l.end..];
+    let mut out = Vec::with_capacity(hdr_end + best_pal_enc.len() + best_body_bytes.len() + trailer.len() + 32);
+    out.push(MODE_BMP_IDX);
+    write_varint(&mut out, l.start as u64);
+    write_varint(&mut out, hdr_end as u64);
+    write_varint(&mut out, l.stride as u64);
+    write_varint(&mut out, l.height as u64);
+    write_varint(&mut out, trailer.len() as u64);
+    out.push(ps as u8);
+    out.push(best_pal_mode);
+    out.push(best_pred);
+    out.push(best_enc);
+    out.extend_from_slice(&data[..hdr_end]);
+    write_varint(&mut out, best_pal_enc.len() as u64);
+    out.extend_from_slice(&best_pal_enc);
+    if best_enc == 1 {
+        write_varint(&mut out, best_zrle_len as u64);
+    }
+    write_varint(&mut out, best_body_bytes.len() as u64);
+    out.extend_from_slice(&best_body_bytes);
+    out.extend_from_slice(trailer);
+    (out.len() < data.len()).then_some(out)
+}
+
+fn decode_bmp_idx(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let mut pos = 1usize;
+    let start = read_len(payload, &mut pos)?;
+    let hdr_end = read_len(payload, &mut pos)?;
+    let stride = read_len(payload, &mut pos)?;
+    let height = read_len(payload, &mut pos)?;
+    let trailer_len = read_len(payload, &mut pos)?;
+    let ps = *payload.get(pos).ok_or_else(|| "trunc bmp_idx ps".to_string())? as usize;
+    let pal_mode = *payload.get(pos + 1).ok_or_else(|| "trunc bmp_idx pm".to_string())?;
+    let pred = *payload.get(pos + 2).ok_or_else(|| "trunc bmp_idx pred".to_string())?;
+    let enc = *payload.get(pos + 3).ok_or_else(|| "trunc bmp_idx enc".to_string())?;
+    pos += 4;
+    if !matches!(ps, 3 | 4) || pal_mode > 2 || pred > 2 || enc > 1 {
+        return Err("invalid bmp_idx flags".to_string());
+    }
+    if hdr_end > start || start > MAX_TRAILER_OR_HEADER || trailer_len > MAX_TRAILER_OR_HEADER {
+        return Err("invalid bmp_idx header bounds".to_string());
+    }
+    if stride == 0 || height == 0 || stride > MAX_DIM * 4 || height > MAX_DIM {
+        return Err("invalid bmp_idx geometry".to_string());
+    }
+    let body_len = stride.checked_mul(height).ok_or_else(|| "bmp_idx body ovf".to_string())?;
+    let total = start
+        .checked_add(body_len)
+        .and_then(|v| v.checked_add(trailer_len))
+        .ok_or_else(|| "bmp_idx total ovf".to_string())?;
+    if total != expected_len {
+        return Err("bmp_idx size mismatch".to_string());
+    }
+    let hdr = take_slice(payload, &mut pos, hdr_end)?;
+    let pal_enc_len = read_len(payload, &mut pos)?;
+    let pal_enc = take_slice(payload, &mut pos, pal_enc_len)?;
+    let zrle_len = if enc == 1 {
+        let zl = read_len(payload, &mut pos)?;
+        if zl > body_len.saturating_mul(2).saturating_add(16) {
+            return Err("bmp_idx zrle len OOB".to_string());
+        }
+        zl
+    } else {
+        0
+    };
+    let body_enc_len = read_len(payload, &mut pos)?;
+    let body_enc = take_slice(payload, &mut pos, body_enc_len)?;
+    let trailer = take_slice(payload, &mut pos, trailer_len)?;
+    if pos != payload.len() {
+        return Err("trailing bmp_idx bytes".to_string());
+    }
+    let pal_len = start - hdr_end;
+    let pal_res = packbits_zrle_decode(pal_enc, pal_len)?;
+    let pal = pal_stride_undelta(&pal_res, ps, pal_mode);
+    let res = if enc == 1 {
+        let z = rans_decode(body_enc, zrle_len)?;
+        packbits_zrle_decode(&z, body_len)?
+    } else {
+        packbits_zrle_decode(body_enc, body_len)?
+    };
+    let mut out = vec![0u8; expected_len];
+    out[..hdr_end].copy_from_slice(hdr);
+    out[hdr_end..start].copy_from_slice(&pal);
+    for y in 0..height {
+        let dst_ro = start + y * stride;
+        let res_ro = y * stride;
+        for x in 0..stride {
+            let p = match pred {
+                0 => if y > 0 { out[dst_ro - stride + x] } else { 0 },
+                1 => if x > 0 { out[dst_ro + x - 1] } else { 0 },
+                _ => {
+                    let a = if x > 0 { out[dst_ro + x - 1] } else { 0 };
+                    let u = if y > 0 { out[dst_ro - stride + x] } else { 0 };
+                    let ul = if x > 0 && y > 0 { out[dst_ro - stride + x - 1] } else { 0 };
+                    a.wrapping_add(u).wrapping_sub(ul)
+                }
+            };
+            out[dst_ro + x] = res[res_ro + x].wrapping_add(p);
+        }
+    }
+    out[start + body_len..].copy_from_slice(trailer);
+    Ok(out)
+}
+
 // ---------- public API ----------
 
 pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     if let Some(p16) = Pnm16Layout::parse(input) {
-        return if level <= 5 {
+        let n = p16.width.saturating_mul(p16.height).saturating_mul(p16.channels);
+        return if level <= 5 && n >= 4096 {
             encode_pnm16_fast(input, &p16)
         } else {
             encode_pnm16(input, &p16)
@@ -5670,6 +5939,16 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
             return None;
         }
         return try_encode_palette_ctx(input, &l).filter(|p| p.len() < input.len());
+    }
+    if l.is_bmp && l.channels == 1 && l.start >= 256 {
+        if (l.end - l.start) < 65_536 {
+            return encode_bmp_idx(input, &l, level);
+        }
+        // Larger OS/2 8-bit indexed BMPs (e.g., >64 KiB UI bitmaps) compress tighter in LZ/BWT.
+        let dib = u32::from_le_bytes(input.get(14..18)?.try_into().ok()?);
+        if dib == 12 {
+            return None;
+        }
     }
     let use_fast = level <= 5;
     let use_archival = level >= 10;
@@ -5761,6 +6040,7 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         Some(MODE_FAST_UP) => decode_fast_up(payload, expected_len),
         Some(MODE_PNM16_FAST) => decode_pnm16_fast(payload, expected_len),
         Some(MODE_PFM) => decode_pfm(payload, expected_len),
+        Some(MODE_BMP_IDX) => decode_bmp_idx(payload, expected_len),
         _ => Err("unknown raster_v2 mode".to_string()),
     }
 }

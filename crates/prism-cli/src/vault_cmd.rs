@@ -37,6 +37,7 @@ pub fn run_vault(args: &[String]) {
         "restore-file" => cmd_restore_file(rest),
         "inspect" => cmd_inspect(rest),
         "drive" => cmd_drive(rest),
+        "flush" => cmd_flush(rest),
         "rebuild-index" => cmd_rebuild_index(rest),
         "--help" | "-h" | "help" => {
             crate::print_usage();
@@ -367,6 +368,12 @@ fn cmd_snapshot(args: &[String]) {
                 }
                 durability = DurabilityMode::SyncData;
             }
+            "--deferred-flush" => {
+                if inline.is_some() {
+                    usage_error("--deferred-flush does not take a value");
+                }
+                durability = DurabilityMode::DeferredFlush;
+            }
             "--key-file" => {
                 let val = flag_value(args, i, "--key-file", inline);
                 key_file = Some(PathBuf::from(val));
@@ -414,7 +421,7 @@ fn cmd_snapshot(args: &[String]) {
     }
     if positionals.len() != 2 {
         usage_error(
-            "vault snapshot requires <vault_dir> <input_dir> [--label <label>] [--v7 | --ultra] [--no-stat-cache] [--sync-data] [--key-file <path>] [--changed <rel> | --changed-paths <file>] [--json]",
+            "vault snapshot requires <vault_dir> <input_dir> [--label <label>] [--v7 | --ultra] [--no-stat-cache] [--sync-data | --deferred-flush] [--key-file <path>] [--changed <rel> | --changed-paths <file>] [--json]",
         );
     }
     let pack_codec = if use_ultra {
@@ -432,20 +439,40 @@ fn cmd_snapshot(args: &[String]) {
         None
     };
     let encryption_key = load_key_file(key_file.as_deref());
-    let vault = open_existing_vault_opts(
-        vault_dir,
-        pack_codec,
-        use_stat_cache,
-        meta_fmt,
-        durability,
-        encryption_key,
-    );
     let (id, st) = if !changed_paths.is_empty() {
-        match vault.snapshot_paths(input_dir, &changed_paths, &label) {
+        if !vault_dir.is_dir()
+            || !vault_dir.join("manifests").is_dir()
+            || !vault_dir.join("packs").is_dir()
+        {
+            data_error(&format!(
+                "not a prism vault (missing manifests/ or packs/): {}",
+                vault_dir.display()
+            ));
+        }
+        let mut cfg = VaultConfig::default();
+        cfg.pack_codec = pack_codec;
+        cfg.use_stat_cache = use_stat_cache;
+        cfg.metadata_format = meta_fmt;
+        cfg.durability = durability;
+        cfg.encryption_key = encryption_key;
+        match read_cdc_config(vault_dir) {
+            Ok(Some(cdc)) => cfg.cdc = cdc,
+            Ok(None) => {}
+            Err(e) => data_error(&e),
+        }
+        match Vault::open_and_snapshot_paths(vault_dir, cfg, input_dir, &changed_paths, &label) {
             Ok(res) => res,
             Err(e) => data_error(&format!("vault snapshot failed: {}", e)),
         }
     } else {
+        let vault = open_existing_vault_opts(
+            vault_dir,
+            pack_codec,
+            use_stat_cache,
+            meta_fmt,
+            durability,
+            encryption_key,
+        );
         match vault.create_snapshot_with_stats(input_dir, &label) {
             Ok(res) => res,
             Err(e) => data_error(&format!("vault snapshot failed: {}", e)),
@@ -1290,6 +1317,25 @@ fn cmd_drive(args: &[String]) {
         }
         other => usage_error(&format!("unknown vault drive subcommand: {}", other)),
     }
+}
+
+fn cmd_flush(args: &[String]) {
+    let (key_file, args) = extract_key_file(args);
+    let mut positionals: Vec<&str> = Vec::new();
+    for arg in &args {
+        if arg.starts_with('-') {
+            usage_error(&format!("unknown flag for vault flush: {}", arg));
+        }
+        positionals.push(arg);
+    }
+    if positionals.len() != 1 {
+        usage_error("vault flush requires <vault_dir> [--key-file <path>]");
+    }
+    let vault = open_existing_vault_keyed(Path::new(positionals[0]), load_key_file(key_file.as_deref()));
+    if let Err(e) = vault.flush() {
+        data_error(&format!("vault flush failed: {}", e));
+    }
+    println!("Flushed vault commit journal at {}", positionals[0]);
 }
 
 fn cmd_rebuild_index(args: &[String]) {

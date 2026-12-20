@@ -1,13 +1,14 @@
 # Prism Vault & Prism Inspector
 
-> **Status (Phase 9B.2):** Pure Rust (`#![forbid(unsafe_code)]`, zero external
+> **Status (Phase 10B.2):** Pure Rust (`#![forbid(unsafe_code)]`, zero external
 > crates), backward-compatible with all prior `PRISM_VAULT_MANIFEST_V1`,
 > `PRISM_VAULT_MANIFEST_V2` (`PVZ\x01`), `PZM\x01`, `PV7P\x01`, `PVCI\x01`,
 > `PVDL\x01`, `PVSC\x01`, and `PVM3\x01` formats. Clean uncontended measurements
 > are archived in
-> [`lab/realworld/v7_bench/evidence/phase8/vault/`](../lab/realworld/v7_bench/evidence/phase8/vault/)
+> [`lab/realworld/v7_bench/evidence/phase8/vault/`](../lab/realworld/v7_bench/evidence/phase8/vault/),
+> [`lab/realworld/v7_bench/evidence/phase9/vault/`](../lab/realworld/v7_bench/evidence/phase9/vault/),
 > and
-> [`lab/realworld/v7_bench/evidence/phase9/vault/`](../lab/realworld/v7_bench/evidence/phase9/vault/).
+> [`lab/realworld/v7_bench/evidence/phase10/vault/`](../lab/realworld/v7_bench/evidence/phase10/vault/).
 
 ## 1. Architecture & On-Disk Layout
 
@@ -250,8 +251,40 @@ Read-only OS-aware storage accounting engine (`prism vault inspect <dir>
 
 Already dispatched via `"vault"` in `crates/prism-cli/src/main.rs` (no `main.rs`
 logic change required; usage text update optional):
+- **Cold-open `--changed` reuse & `DurabilityMode::DeferredFlush` (Phase 10A):**
+  - `recover_commit_wal_with_index` returns any already-decoded `ChunkIndex` and
+    parsed `HEAD` straight into `Vault::open_and_snapshot_paths` /
+    `VaultSession::open_with_opts` (eliminating duplicate `chunks.idx`
+    decompress, duplicate `HEAD` reads, and full 60 KiB `stat_cache.bin` load
+    on single-shot `--changed` calls; skips redundant `create_dir_all` when dirs
+    exist).
+  - `DurabilityMode::DeferredFlush` (`--deferred-flush` on CLI) appends
+    CRC32C-framed records to `commit.wal` with **no** `fsync`/`F_FULLFSYNC` per
+    snapshot — **explicitly NOT crash-durable until `VaultSession::flush()` /
+    `Vault::flush()` / `prism vault flush <vault_dir>`** executes one batched
+    hardware `F_FULLFSYNC` barrier on `commit.wal` (auto-checkpoint is also
+    deferred until `flush()`).
+  - Phase 10B.2 uncontended 600-file numbers (`target/w-verifier/release/prism`,
+    load `4.81 → 5.45`; full 15-commit table in
+    [`evidence/phase10/vault/scorecard.md`](../lab/realworld/v7_bench/evidence/phase10/vault/scorecard.md)):
+    - Cold CLI `--changed`: `FullFsync` `20.12 ms` (`min 15.74`), `SyncData`
+      `22.94 ms`, `DeferredFlush` (non-durable) **`15.89 ms` (`min 15.34`)**
+      + `flush` `21.68 ms`. (Spawn baseline `--version`: `5.20 ms` med.)
+    - In-process `full_walk`: `FullFsync` **`12.74 ms`** (`< 15 ms`!),
+      `SyncData` `15.50 ms`, `DeferredFlush` **`9.11 ms` (`min 7.60`)**.
+    - Warm `VaultSession::snapshot_changed`: `FullFsync` **`7.92 ms`**
+      (`min 5.31`), `SyncData` **`7.54 ms`** (`min 5.31`), `DeferredFlush`
+      **`3.73 ms` med (`min 1.34 ms`)** (`< 2 ms` engine floor!).
+    - 15-commit repo (`4c3b609 .. eff4651`, `101.28 MiB` logical): **all three**
+      modern modes beat `git gc` `.git/` (`3,668,749 B`): `--ultra`
+      **`2,975,613 B` (`-18.9%`, packs `-26.1%`)**, `--v7` `3,649,763 B`,
+      `--v7 (PVAE)` `3,651,255 B` (`+1,492 B` = **`+0.041%`** encryption
+      overhead!). `--ultra --changed/FullFsync`: **`32.6 ms`** (`2.55×` vs Git
+      `83.0 ms`). *Note: `restic` was detected at `/opt/homebrew/bin/restic`
+      (not yet wired into `vault_bench.py`); `borg`/`kopia` not installed.*
+- `prism vault flush <vault> [--key-file <path>]`
 - `prism vault init <vault> [--chunk-kb <avg>] [--key-file <path>]`
-- `prism vault snapshot <vault> <src> [--v7 | --ultra] [--legacy-meta] [--no-stat-cache] [--sync-data] [--key-file <path>] [--changed <rel> | --changed-paths <file>] [--label <l>] [--json]`
+- `prism vault snapshot <vault> <src> [--v7 | --ultra] [--legacy-meta] [--no-stat-cache] [--sync-data | --deferred-flush] [--key-file <path>] [--changed <rel> | --changed-paths <file>] [--label <l>] [--json]`
 - `prism vault <list|stats|restore|restore-file|verify|export|pin|unpin|pins|gc|compact|rebuild-index> ... [--key-file <path>]`
 - `prism vault inspect <dir> [--vault <vault>] [--json]`
 - `prism vault drive <init|write|read|stat|ls|rename|rm|checkpoint|evict|restore-version|status> ...`

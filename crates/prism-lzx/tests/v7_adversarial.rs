@@ -263,7 +263,122 @@ fn all_seed_frames() -> Vec<(&'static str, Vec<u8>, Vec<u8>)> {
     let mixed_copy = make_random_then_repeat();
     seeds.push(("mixed_copy_l3", router::compress(&mixed_copy, 3), mixed_copy));
 
+    // Phase 10 synthetic seeds: small ASCII (huff1 lmode=7 + SEQ_CMD_SPLIT3=5),
+    // sparse zero-stripped FP32 / .npy FP64 (CHUNK_ZERO_STRIP=0x80), 8-bit indexed
+    // palette BMP (MODE_BMP_IDX=12), and small 16-bit PGM (MODE_PNM16 at L3).
+    let split3_small = make_split3_huff1_sample();
+    seeds.push(("split3_huff1_l3", router::compress(&split3_small, 3), split3_small));
+
+    let sparse_fp32 = make_sparse_fp32(4101);
+    seeds.push(("sparse_fp32_l3", router::compress(&sparse_fp32, 3), sparse_fp32));
+
+    let sparse_npy64 = make_sparse_npy_fp64(4103);
+    seeds.push(("sparse_npy64_l3", router::compress(&sparse_npy64, 3), sparse_npy64));
+
+    let bmp_idx8 = make_bmp_idx8(127, 64);
+    seeds.push(("bmp_idx8_l3", router::compress(&bmp_idx8, 3), bmp_idx8.clone()));
+    seeds.push(("bmp_idx8_l9", router::compress(&bmp_idx8, 9), bmp_idx8));
+
+    let small_pnm16 = make_small_pnm16(20, 100);
+    seeds.push(("small_pnm16_l3", router::compress(&small_pnm16, 3), small_pnm16));
+
     seeds
+}
+
+fn make_split3_huff1_sample() -> Vec<u8> {
+    let base = b"fn alpha_beta(val: u32, idx: usize) -> u64 { let acc = (val as u64).wrapping_mul(0x9E37) + idx as u64; acc ^ (acc >> 7) }\n";
+    let mut v = Vec::from(&base[..]);
+    let mut rng = Rng(0x5F17_3100_CAFE_1234);
+    for i in 0..22usize {
+        let off = rng.next_usize(base.len() - 28);
+        let mlen = 6 + (i % 14) * 2;
+        v.extend_from_slice(&base[off..off + mlen.min(base.len() - off)]);
+        for _ in 0..(1 + (i % 11)) {
+            v.push(b'a' + (rng.next_usize(26) as u8));
+        }
+    }
+    v
+}
+
+fn make_sparse_fp32(count: usize) -> Vec<u8> {
+    let mut rng = Rng(0xF320_0080_1010_A001);
+    let mut v = Vec::with_capacity(count * 4);
+    for i in 0..count {
+        let u: u32 = match i {
+            1 => (-0.0f32).to_bits(),
+            2 => f32::INFINITY.to_bits(),
+            3 => 0x7fc0_1234,
+            4 => 1,
+            _ if i % 4 == 0 => 0,
+            _ => 0x3f80_0000 | ((rng.next_u64() as u32) & 0x007f_ffff),
+        };
+        v.extend_from_slice(&u.to_le_bytes());
+    }
+    v
+}
+
+fn make_sparse_npy_fp64(count: usize) -> Vec<u8> {
+    let mut rng = Rng(0xF640_0080_1010_B002);
+    let mut body = Vec::with_capacity(count * 8);
+    for i in 0..count {
+        let u: u64 = match i {
+            1 => (-0.0f64).to_bits(),
+            2 => f64::NEG_INFINITY.to_bits(),
+            3 => 0x7ff8_0000_0000_5678,
+            4 => 1,
+            _ if i % 5 == 0 => 0,
+            _ => 0x3ff0_0000_0000_0000 | (rng.next_u64() & 0x000f_ffff_ffff_ffff),
+        };
+        body.extend_from_slice(&u.to_le_bytes());
+    }
+    let mut npy = Vec::from(&b"\x93NUMPY\x01\x00"[..]);
+    let mut hdr = format!("{{'descr': '<f8', 'fortran_order': False, 'shape': ({count},), }}").into_bytes();
+    while (10 + hdr.len() + 1) % 64 != 0 {
+        hdr.push(b' ');
+    }
+    hdr.push(b'\n');
+    npy.extend_from_slice(&(hdr.len() as u16).to_le_bytes());
+    npy.extend_from_slice(&hdr);
+    npy.extend_from_slice(&body);
+    npy
+}
+
+fn make_bmp_idx8(w: usize, h: usize) -> Vec<u8> {
+    let stride = (w + 3) & !3;
+    let start = 1078u32;
+    let fsz = start + (stride * h) as u32;
+    let mut v = Vec::with_capacity(fsz as usize);
+    v.extend_from_slice(b"BM");
+    v.extend_from_slice(&fsz.to_le_bytes());
+    v.extend_from_slice(&[0; 4]);
+    v.extend_from_slice(&start.to_le_bytes());
+    v.extend_from_slice(&40u32.to_le_bytes());
+    v.extend_from_slice(&(w as i32).to_le_bytes());
+    v.extend_from_slice(&(h as i32).to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&8u16.to_le_bytes());
+    v.extend_from_slice(&[0; 24]);
+    for i in 0..256u32 {
+        let p = i as u8;
+        v.extend_from_slice(&[p, p, p, 0]);
+    }
+    for y in 0..h {
+        for x in 0..stride {
+            v.push(((x * 2 + y * 3) & 255) as u8);
+        }
+    }
+    v
+}
+
+fn make_small_pnm16(w: usize, h: usize) -> Vec<u8> {
+    let mut v = format!("P5\n{w} {h}\n65535\n").into_bytes();
+    for y in 0..h {
+        let val = 65535u16.wrapping_sub((y as u16).wrapping_mul(662));
+        for _ in 0..w {
+            v.extend_from_slice(&val.to_be_bytes());
+        }
+    }
+    v
 }
 
 fn make_rifx_wav(samples: usize) -> Vec<u8> {
@@ -628,6 +743,37 @@ fn crafted_bombs_varints_and_direct_module_rejection() {
         assert!(router::decompress(&wrap_single_block(TransformId::LzFast, 1024, g), 1024).is_err());
         assert!(router::decompress(&wrap_single_block(TransformId::LzDense, 1024, g), 1024).is_err());
     }
+
+    // Phase 10 targeted module rejections: CHUNK_ZERO_STRIP nonzero mask padding,
+    // MODE_BMP_IDX bad flags/geometry, bcj::inverse_in_place mode 3/5 rejection,
+    // and malformed SEQ_CMD_SPLIT3 / lmode=7 huff1 blocks.
+    let n_pad = 1_029usize;
+    let mut bad_zmask = vec![0u8; n_pad.div_ceil(8)];
+    *bad_zmask.last_mut().unwrap() = 0x80;
+    let mut bad_ptn = Vec::from(&b"PTN\x01\x03\x80\x00"[..]);
+    bad_ptn.extend_from_slice(&bad_zmask);
+    assert!(prism_lzx::v7::tensor::decompress(&bad_ptn, n_pad * 4).is_err());
+
+    assert!(raster_v2::decompress(&[12, 10, 10, 4, 4, 0, 5, 0, 0, 0], 26).is_err());
+    assert!(raster_v2::decompress(&[12, 0xFF, 0xFF, 0xFF], 64).is_err());
+
+    assert!(bcj::inverse_in_place(&mut [0u8; 8], &[3, 0, 0]).is_err());
+    assert!(bcj::inverse_in_place(&mut [0u8; 8], &[5, 0, 0]).is_err());
+    assert!(bcj::inverse_in_place(&mut [0u8; 8], &[1, 0, 1, 4, 8]).is_err());
+    let mut x86_buf = make_x86_stub(4096);
+    x86_buf[18] = 0x3E;
+    x86_buf[19] = 0x00;
+    let (mut x86_tr, x86_meta) = bcj::forward_fast(&x86_buf, bcj::MODE_X86).unwrap();
+    bcj::inverse_in_place(&mut x86_tr, &x86_meta).unwrap();
+    assert_eq!(x86_tr, x86_buf);
+    let mut bad_h1 = Vec::new();
+    frame::write_varint(&mut bad_h1, 32);
+    frame::write_varint(&mut bad_h1, 32);
+    bad_h1.push(7); // lmode=7 huff1
+    frame::write_varint(&mut bad_h1, 2);
+    bad_h1.extend_from_slice(&[2, 0x11]); // malformed table
+    frame::write_varint(&mut bad_h1, 0);
+    assert!(router::decompress(&wrap_single_block(TransformId::LzFast, 32, &bad_h1), 64).is_err());
 }
 
 #[test]

@@ -11,6 +11,7 @@ members = [
     "crates/prism-vault",
     "crates/prism-ffi",
     "crates/prism-lzx",
+    "crates/prism-search",
 ]
 exclude = ["fuzz"]
 

@@ -1,0 +1,8 @@
+{
+  "meta": {"threads":1,"mt_dec":false,"rounds":5,"warmup":1,"seed":20261507,"shuffle_files":false,"zstd_mt":true,"zstd_mt_skipped":false,"rss_after_bw_probe_bytes":136790016,"proc_peak_rss_bytes":986644480,"largest_file":"silesia.raw"},
+  "versions": {"zstd":10600,"brotli":"0x1002001","lz4":11101,"lzma":50080052,"zlib":"1.2.12","bz2":"1.0.8, 13-Jul-2019","lzfse":"libcompression"},
+  "bw_ceiling": {"probe_bytes":67108864,"memcpy_st_mbs":69729.51,"write_st_mbs":139422.94,"memcpy_mt_mbs":69729.51,"write_mt_mbs":139422.94,"threads":1},
+  "comparisons": {
+    "v7:auto_vs_zstd:3": {"all": {"n_total":1,"n_pass":1,"n_fail":0,"raw_bytes_pass":211938580,"cand_bytes":64237301,"base_bytes":66123601,"size_delta_pct":-2.85,"eq_cat_delta_pct":-2.85,"cand_enc_mbs":499.57,"base_enc_mbs":533.47,"cand_dec_mbs":2466.93,"base_dec_mbs":1952.27,"smaller":1,"size_enc":0,"strict_joint":0,"t10_se":0,"size_delta_p10":-2.85,"size_delta_p50":-2.85,"size_delta_p90":-2.85,"size_delta_worst":-2.85,"enc_speedup_p50":0.94,"dec_speedup_p50":1.26,"worst_10_by_bytes":[{"file":"silesia.raw","category":"silesia","delta_bytes":-1886300,"delta_pct":-2.85}]}, "excl_each_category": {}}
+  }
+}

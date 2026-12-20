@@ -179,6 +179,7 @@ fn warm_vault_session_changed_paths_and_latency_probe() {
     for (label, durability) in [
         ("FullFsync", DurabilityMode::FullFsync),
         ("SyncData", DurabilityMode::SyncData),
+        ("DeferredFlush", DurabilityMode::DeferredFlush),
     ] {
         let vd = vdir.join(label);
         let cfg = VaultConfig {
@@ -209,12 +210,22 @@ fn warm_vault_session_changed_paths_and_latency_probe() {
             assert_eq!(st.stat_cache_hits, 599);
             last_id = Some(sid);
         }
+        let flush_ms = if durability == DurabilityMode::DeferredFlush {
+            let tf = Instant::now();
+            sess.flush().unwrap();
+            tf.elapsed().as_secs_f64() * 1000.0
+        } else {
+            0.0
+        };
         // Compare against in-process full-walk create_snapshot_with_stats on same 600-file fixture.
         for rev in 0..3u32 {
             fs::write(&target_abs, format!("pub fn f0() -> u32 {{ {} }}\n", 2000 + rev)).unwrap();
             let t0 = Instant::now();
             let _ = v.create_snapshot_with_stats(&src, &format!("fw{rev}")).unwrap();
             full_samples_ms.push(t0.elapsed().as_secs_f64() * 1000.0);
+        }
+        if durability == DurabilityMode::DeferredFlush {
+            v.flush().unwrap();
         }
         // Reopen session after full-walk snapshots so del/add tests track HEAD.
         sess = VaultSession::open(&v).unwrap();
@@ -228,14 +239,16 @@ fn warm_vault_session_changed_paths_and_latency_probe() {
         let (s_add, _) = sess
             .snapshot_changed(&src, std::slice::from_ref(&target_rel), "add")
             .unwrap();
+        sess.flush().unwrap();
         assert_eq!(v.read_file(&s_add, &target_rel).unwrap(), b"pub fn f0() -> u32 { 9999 }\n");
-        v.verify_snapshot(&s_add).unwrap();
-        v.verify_snapshot(&last_id.unwrap()).unwrap();
+        let reopened = Vault::init(&vd).unwrap();
+        reopened.verify_snapshot(&s_add).unwrap();
+        reopened.verify_snapshot(&last_id.unwrap()).unwrap();
 
         samples_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
         full_samples_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
         eprintln!(
-            "VaultSession 1-file edit ({label}, 600 files): open={open_ms:.2} ms, warm={:.3} ms (min {:.3}, all {:?}), full_walk={:.3} ms (all {:?})",
+            "VaultSession 1-file edit ({label}, 600 files): open={open_ms:.2} ms, warm={:.3} ms (min {:.3}, all {:?}), flush={flush_ms:.2} ms, full_walk={:.3} ms (all {:?})",
             samples_ms[samples_ms.len() / 2],
             samples_ms[0],
             samples_ms.iter().map(|x| format!("{x:.2}")).collect::<Vec<_>>(),

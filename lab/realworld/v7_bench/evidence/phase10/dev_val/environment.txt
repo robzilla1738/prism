@@ -1,0 +1,11 @@
+timestamp_utc=2026-12-20T23:41:37Z
+git_head=eff465108b946a35e0ce065165d552115f86a24a + uncommitted Phase 10A working tree
+load_before={ 4.00 6.93 9.02 }
+active_rustc_cargo=0
+cpu=Apple M5 Max
+cores=18
+ram_bytes=137438953472
+macos=27.2.1
+note=holdout-v4 is RECLASSIFIED as dev-retrospective in Phase 10; holdout-v5 remains strictly sealed.
+load_after={ 5.45 5.21 7.60 }
+active_rustc_cargo_after=0

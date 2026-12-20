@@ -273,10 +273,14 @@ pub enum DurabilityMode {
     /// Hardware write-cache flush via `File::sync_all()` (`F_FULLFSYNC` on macOS).
     #[default]
     FullFsync,
-    /// Data-barrier flush via `File::sync_data()` (OS crash durable; matches
-    /// default POSIX `fsync` behavior when the underlying FS implements it
-    /// separately from `F_FULLFSYNC`).
+    /// Data-barrier flush via `File::sync_data()` (OS crash durable; uses
+    /// `fdatasync` on Linux, while Rust std on macOS still calls `F_FULLFSYNC`).
     SyncData,
+    /// Buffered WAL append with **no** `fsync`/`F_FULLFSYNC` per snapshot.
+    /// **NOT crash-durable until [`crate::VaultSession::flush`] or
+    /// [`crate::Vault::flush`] completes.** Intended for IDE/FSEvents/Drive
+    /// save bursts that amortize one hardware flush barrier across many edits.
+    DeferredFlush,
 }
 
 #[cfg(test)]

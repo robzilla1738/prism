@@ -688,7 +688,7 @@ fn append_wal_record_mode(
         Some(crate::crypto::DurabilityMode::SyncData) => {
             f.sync_data()?;
         }
-        None => {}
+        Some(crate::crypto::DurabilityMode::DeferredFlush) | None => {}
     }
     Ok(cur_len + buf.len() as u64)
 }
@@ -1169,27 +1169,53 @@ pub(crate) fn checkpoint_commit_wal(vault_root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Recover any valid uncommitted-to-disk transactions from `commit.wal` and
-/// truncate any torn trailing bytes so subsequent commits append cleanly.
-/// Returns `true` if at least one transaction was replayed onto disk.
-pub(crate) fn recover_commit_wal(vault_root: &Path) -> Result<bool> {
+/// Flush `commit.wal` with a single hardware barrier (`F_FULLFSYNC` on macOS)
+/// and checkpoint it if it exceeds the compaction threshold. Used to commit a
+/// burst of [`crate::DurabilityMode::DeferredFlush`] snapshots durably.
+pub(crate) fn sync_commit_wal(vault_root: &Path) -> Result<()> {
+    let p = commit_wal_path(vault_root);
+    let len = match fs::metadata(&p) {
+        Ok(m) => m.len(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    if len == 0 {
+        return Ok(());
+    }
+    let f = OpenOptions::new().write(true).open(&p)?;
+    f.sync_all()?;
+    drop(f);
+    sync_dir(vault_root);
+    if len >= COMMIT_WAL_COMPACT_BYTES {
+        checkpoint_commit_wal(vault_root)?;
+    }
+    Ok(())
+}
+
+/// Same as `recover_commit_wal`, also returning any already-decoded
+/// [`ChunkIndex`] and parsed `HEAD` string so cold `--changed` opens avoid
+/// re-reading `HEAD` and double-decoding `chunks.idx`.
+pub(crate) fn recover_commit_wal_with_index(
+    vault_root: &Path,
+) -> Result<(bool, Option<crate::index::ChunkIndex>, Option<String>)> {
     let path = commit_wal_path(vault_root);
     let file_len = match fs::metadata(&path) {
         Ok(m) => m.len(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((false, None, None)),
         Err(e) => return Err(e.into()),
     };
     if file_len == 0 {
         let _ = fs::remove_file(&path);
-        return Ok(false);
+        return Ok((false, None, None));
     }
     let (records, valid_len) = read_wal_records(&path, COMMIT_WAL_MAGIC)?;
-    let cur_head = fs::read_to_string(vault_root.join("HEAD"))
+    let mut cur_head = fs::read_to_string(vault_root.join("HEAD"))
         .ok()
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty());
 
     let mut replayed = false;
+    let mut cached_index: Option<crate::index::ChunkIndex> = None;
     // Replay records whose snapshot is ahead of (or not yet materialized for) HEAD.
     let mut decoded_records = Vec::with_capacity(records.len());
     for raw in &records {
@@ -1217,12 +1243,20 @@ pub(crate) fn recover_commit_wal(vault_root: &Path) -> Result<bool> {
                 .join("manifests")
                 .join(format!("{}.manifest", rec.snapshot_id.as_str()))
                 .exists();
-            let idx_ok = rec.index_entries.is_empty()
+            let idx_ok = if rec.index_entries.is_empty()
                 || !vault_root.join("index").join("chunks.idx").exists()
-                || crate::index::try_load_index(vault_root)
-                    .ok()
-                    .flatten()
-                    .map_or(false, |ci| rec.index_entries.iter().all(|(d, _)| ci.contains_key(d)));
+            {
+                true
+            } else {
+                match crate::index::try_load_index(vault_root) {
+                    Ok(Some(ci)) => {
+                        let ok = rec.index_entries.iter().all(|(d, _)| ci.contains_key(d));
+                        cached_index = Some(ci);
+                        ok
+                    }
+                    _ => false,
+                }
+            };
             if pack_ok && man_ok && idx_ok {
                 idx + 1
             } else {
@@ -1260,6 +1294,8 @@ pub(crate) fn recover_commit_wal(vault_root: &Path) -> Result<bool> {
             }
         }
         materialize_commit_record(vault_root, rec)?;
+        cur_head = Some(rec.snapshot_id.as_str().to_string());
+        cached_index = None;
         replayed = true;
     }
 
@@ -1270,7 +1306,7 @@ pub(crate) fn recover_commit_wal(vault_root: &Path) -> Result<bool> {
         // Sync materialized state after recovery so repeated crashes stay safe.
         checkpoint_commit_wal(vault_root)?;
     }
-    Ok(replayed)
+    Ok((replayed, cached_index, cur_head))
 }
 
 /// Helper used by `Vault::create_snapshot` when writing a snapshot manifest file

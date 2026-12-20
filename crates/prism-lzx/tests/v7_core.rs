@@ -1527,3 +1527,221 @@ fn phase9_tagged_dfast2_step_cap_nseq1_and_wasm_bwt() {
         if last { break; }
     }
 }
+
+#[test]
+fn phase10_split3_huff1_magic_and_bcj_in_place() {
+    use v7::fast::{FastDecoder, FastEncoder};
+    use v7::frame::{write_varint, TransformId, V7Options};
+    use v7::router::decode_transform_block;
+
+    // 1. Small ASCII payload with varied match/literal runs exercises `lmode = 7` (huff1) + `SEQ_CMD_SPLIT3 = 5` (13 B).
+    let base_pat = b"fn alpha_beta(val: u32, idx: usize) -> u64 { let acc = (val as u64).wrapping_mul(0x9E37) + idx as u64; acc ^ (acc >> 7) }\n";
+    let mut small = Vec::new();
+    small.extend_from_slice(base_pat);
+    let mut rng_s = 0xCAFE_1234_5678_9ABCu64;
+    for i in 0..22 {
+        let off = (xorshift64(&mut rng_s) as usize) % (base_pat.len() - 28);
+        let mlen = 6 + (i % 14) * 2;
+        small.extend_from_slice(&base_pat[off..off + mlen.min(base_pat.len() - off)]);
+        let lit_n = 1 + (i % 11);
+        for _ in 0..lit_n {
+            let ch = b'a' + (xorshift64(&mut rng_s) as u8 % 26);
+            small.push(ch);
+        }
+    }
+    let opts = V7Options::for_level(3, small.len());
+    let mut enc = FastEncoder::new(opts);
+    let mut blk_stream = Vec::new();
+    enc.encode_all(&small, &mut blk_stream);
+    let mut p = 0usize;
+    let bhdr = v7::frame::read_varint(&blk_stream, &mut p).unwrap();
+    assert_eq!(TransformId::from_u8((bhdr & 0x0F) as u8), Ok(TransformId::LzFast));
+    let clen = (bhdr >> 5) as usize;
+    let blk = &blk_stream[p..p + clen];
+    let mut bp = 0usize;
+    let _raw_l = v7::frame::read_varint(blk, &mut bp).unwrap();
+    let nl = v7::frame::read_varint(blk, &mut bp).unwrap() as usize;
+    assert!(nl >= 32 && nl <= 2048, "expected small nl={nl}");
+    let lmode = blk[bp];
+    assert_eq!(lmode, 7, "expected huff1 lmode=7 for small ASCII literals, got {lmode}");
+    bp += 1;
+    let lsec_len = v7::frame::read_varint(blk, &mut bp).unwrap() as usize;
+    bp += lsec_len;
+    let nseq = v7::frame::read_varint(blk, &mut bp).unwrap() as usize;
+    assert!(nseq > 0 && nseq < 256, "expected single-lane small nseq={nseq}");
+    assert_eq!(blk[bp], 0, "expected SEQ_HUFF_SENTINEL");
+    let flags = blk[bp + 1];
+    assert_eq!(flags & 0x04, 0, "expected HUFF_FLAG_ILP2 off for nseq < 256");
+    let ctag = blk[bp + 2];
+    assert_eq!(ctag, 5, "expected SEQ_CMD_SPLIT3=5, got {ctag}");
+    let mut dec = FastDecoder::default();
+    let mut out = Vec::new();
+    dec.decode_block(blk, &mut out, 1 << opts.window_log, small.len()).unwrap();
+    assert_eq!(out, small);
+
+    // 2. Construct valid `SEQ_CMD_SPLIT` (4) and `SEQ_CMD_SPLIT3` (5) blocks (incl. sole sentinel 6)
+    //    and reject malformed variants (invalid nibble 7, incomplete Kraft, bad sole, sole-sole, trunc).
+    let pack3 = |vals: &[u8; 16]| -> [u8; 6] {
+        let mut out = [0u8; 6];
+        for grp in 0..2 {
+            let mut w = 0u32;
+            for k in 0..8 {
+                w |= (vals[grp * 8 + k] as u32 & 7) << (k * 3);
+            }
+            let b = w.to_le_bytes();
+            out[grp * 3..grp * 3 + 3].copy_from_slice(&b[..3]);
+        }
+        out
+    };
+    let make_split_blk = |ctag: u8, payload: &[u8], lmode: u8, lsec: &[u8], raw_len: usize, nl: usize, nseq: usize| -> Vec<u8> {
+        let mut b = Vec::new();
+        write_varint(&mut b, raw_len as u64);
+        write_varint(&mut b, nl as u64);
+        if nl > 0 {
+            b.push(lmode);
+            if lmode == 0 || lmode == 1 {
+                b.extend_from_slice(lsec);
+            } else {
+                write_varint(&mut b, lsec.len() as u64);
+                b.extend_from_slice(lsec);
+            }
+        }
+        write_varint(&mut b, nseq as u64);
+        b.push(0); // SEQ_HUFF_SENTINEL
+        b.push(0); // flags
+        b.push(ctag);
+        b.extend_from_slice(payload);
+        // ll=EMPTY, ml=EMPTY, of=CONST(0 -> rep0=1)
+        b.push(0);
+        b.push(0);
+        b.push(1);
+        b.push(0);
+        write_varint(&mut b, 0); // la
+        write_varint(&mut b, 0); // lb
+        b
+    };
+    // Valid sole ll=1 (sentinel 6), ml={0:1, 1:1} => 2 sequences: (ll=1,ml=3,rep0=1), (ll=1,ml=4,rep0=1).
+    let mut ll_sole = [0u8; 16];
+    ll_sole[1] = 6;
+    let mut ml_pair = [0u8; 16];
+    ml_pair[0] = 1;
+    ml_pair[1] = 1;
+    let mut p3 = Vec::new();
+    p3.extend_from_slice(&pack3(&ll_sole));
+    p3.extend_from_slice(&pack3(&ml_pair));
+    let mut p3_blk = make_split_blk(5, &p3, 0, b"AB", 9, 2, 2);
+    let tail_pos = p3_blk.len() - 2;
+    p3_blk.truncate(tail_pos);
+    write_varint(&mut p3_blk, 1); // la = 1
+    write_varint(&mut p3_blk, 0); // lb = 0
+    p3_blk.push(0b10); // seq0: ml_class 0 (3), seq1: ml_class 1 (4)
+    let mut dec_s3 = FastDecoder::default();
+    let mut out_s3 = Vec::new();
+    dec_s3.decode_block(&p3_blk, &mut out_s3, 1 << 16, 9).unwrap();
+    assert_eq!(out_s3, b"AAAABBBBB");
+
+    // Same payload encoded via legacy `SEQ_CMD_SPLIT = 4` (16-byte nibble table).
+    let mut p4 = Vec::new();
+    for pair in 0..8 {
+        p4.push(ll_sole[pair * 2] | (ll_sole[pair * 2 + 1] << 4));
+    }
+    for pair in 0..8 {
+        p4.push(ml_pair[pair * 2] | (ml_pair[pair * 2 + 1] << 4));
+    }
+    let mut p4_blk = make_split_blk(4, &p4, 0, b"AB", 9, 2, 2);
+    let t4 = p4_blk.len() - 2;
+    p4_blk.truncate(t4);
+    write_varint(&mut p4_blk, 1);
+    write_varint(&mut p4_blk, 0);
+    p4_blk.push(0b10);
+    let mut out_s4 = Vec::new();
+    FastDecoder::default().decode_block(&p4_blk, &mut out_s4, 1 << 16, 9).unwrap();
+    assert_eq!(out_s4, b"AAAABBBBB");
+
+    // Malformed `SEQ_CMD_SPLIT3` & `SEQ_CMD_SPLIT` cases must all fail cleanly.
+    let mut bad_val7 = ll_sole;
+    bad_val7[0] = 7;
+    let mut bad_kraft = [0u8; 16];
+    bad_kraft[0] = 2; // sum = 8 != 32
+    let mut bad_sole = ll_sole;
+    bad_sole[0] = 1; // sentinel 6 paired with another active symbol
+    let mut sole_sole = Vec::new();
+    sole_sole.extend_from_slice(&pack3(&ll_sole));
+    sole_sole.extend_from_slice(&pack3(&ll_sole));
+    for (tag, bad_payload) in [
+        (5u8, [&pack3(&bad_val7)[..], &pack3(&ml_pair)[..]].concat()),
+        (5u8, [&pack3(&bad_kraft)[..], &pack3(&ml_pair)[..]].concat()),
+        (5u8, [&pack3(&bad_sole)[..], &pack3(&ml_pair)[..]].concat()),
+        (5u8, sole_sole),
+        (5u8, p3[..11].to_vec()),
+        (4u8, p4[..15].to_vec()),
+    ] {
+        let b = make_split_blk(tag, &bad_payload, 0, b"AB", 11, 2, 2);
+        let mut o = Vec::new();
+        assert!(FastDecoder::default().decode_block(&b, &mut o, 1 << 16, 64).is_err(), "accepted bad split tag={tag}");
+    }
+
+    // Malformed `lmode = 7` (huff1): truncated stream / invalid table must fail cleanly.
+    for bad_sec in [&[2u8, 0x11][..], &[2u8, 0x21][..], &[2u8, 0x12][..]] {
+        let mut h1_bad = Vec::new();
+        write_varint(&mut h1_bad, 32);
+        write_varint(&mut h1_bad, 32);
+        h1_bad.push(7);
+        write_varint(&mut h1_bad, bad_sec.len() as u64);
+        h1_bad.extend_from_slice(bad_sec);
+        write_varint(&mut h1_bad, 0);
+        assert!(FastDecoder::default().decode_block(&h1_bad, &mut Vec::new(), 1 << 16, 64).is_err(), "accepted bad huff1 {bad_sec:?}");
+    }
+
+    // 3. `has_compressed_magic` non-bypass: compressible payload wearing gzip magic must still compress.
+    let mut gz_spoof = Vec::with_capacity(192 * 1024);
+    gz_spoof.extend_from_slice(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03");
+    let mut rng = 0x1234_5678_9ABC_DEF0u64;
+    for _ in 0..(128 * 1024) {
+        gz_spoof.push(xorshift64(&mut rng) as u8);
+    }
+    // Append repetitive 64 KiB tail so `repeat4_hits` stays high despite noisy prefix.
+    for i in 0..(64 * 1024) {
+        gz_spoof.push(b"ABCD1234"[i & 7]);
+    }
+    let gz_c = v7::compress(&gz_spoof, 3);
+    assert_eq!(v7::decompress(&gz_c, gz_spoof.len() + 64).unwrap(), gz_spoof);
+    assert!(gz_c.len() < gz_spoof.len() - 40_000, "gzip-magic compressible payload bypassed: {} vs {}", gz_c.len(), gz_spoof.len());
+
+    // 4. `bcj::inverse_in_place` wired in `router::decode_transform_block` for modes 1 & 2,
+    //    and rejects `raw_len != transformed.len()`.
+    let mut x86 = vec![0x90u8; 4096];
+    x86[0..4].copy_from_slice(b"\x7fELF");
+    x86[18] = 0x3E;
+    x86[19] = 0x00;
+    for k in (128..3900).step_by(32) {
+        x86[k] = 0xE8;
+        let rel = (0x4000i32 - k as i32).to_le_bytes();
+        x86[k + 1..k + 5].copy_from_slice(&rel);
+    }
+    let (x86_tr, x86_meta) = v7::bcj::forward_fast(&x86, 1).unwrap();
+    let mut inner_x = Vec::new();
+    v7::frame::write_header(&mut inner_x, 0, 16, Some(x86_tr.len() as u64));
+    v7::frame::write_raw_block(&mut inner_x, &x86_tr, true);
+    let mut bbody = Vec::new();
+    write_varint(&mut bbody, x86.len() as u64);
+    bbody.push(1);
+    write_varint(&mut bbody, x86_meta.len() as u64);
+    bbody.extend_from_slice(&x86_meta);
+    write_varint(&mut bbody, inner_x.len() as u64);
+    bbody.extend_from_slice(&inner_x);
+    let mut fd = FastDecoder::default();
+    let mut dd = v7::dense::DenseDecoder::default();
+    let mut bout = Vec::new();
+    decode_transform_block(TransformId::BcjLz, &bbody, &mut bout, 1 << 16, x86.len(), &mut fd, &mut dd).unwrap();
+    assert_eq!(bout, x86);
+    // Mismatched raw_len must fail before calling `bcj::inverse_in_place`.
+    let mut bbody_bad = Vec::new();
+    write_varint(&mut bbody_bad, (x86.len() + 1) as u64);
+    bbody_bad.push(1);
+    write_varint(&mut bbody_bad, x86_meta.len() as u64);
+    bbody_bad.extend_from_slice(&x86_meta);
+    write_varint(&mut bbody_bad, inner_x.len() as u64);
+    bbody_bad.extend_from_slice(&inner_x);
+    assert!(decode_transform_block(TransformId::BcjLz, &bbody_bad, &mut bout, 1 << 16, x86.len() + 16, &mut fd, &mut dd).is_err());
+}

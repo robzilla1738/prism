@@ -1279,13 +1279,23 @@ impl Vault {
 
     /// Initialise (or open) a vault with explicit [`VaultConfig`].
     pub fn init_with_config(path: &Path, config: VaultConfig) -> Result<Self> {
+        Ok(Self::init_with_config_reusing_index(path, config)?.0)
+    }
+
+    fn init_with_config_reusing_index(
+        path: &Path,
+        config: VaultConfig,
+    ) -> Result<(Self, Option<ChunkIndex>, Option<SnapshotId>)> {
         config
             .cdc
             .validate()
             .map_err(|e| VaultError::InvalidManifest(format!("invalid cdc config: {e}")))?;
-        fs::create_dir_all(path.join("manifests"))?;
-        fs::create_dir_all(path.join("packs"))?;
-        fs::create_dir_all(path.join(index::INDEX_REL_DIR))?;
+        for sub in ["manifests", "packs", index::INDEX_REL_DIR] {
+            let d = path.join(sub);
+            if !d.is_dir() {
+                fs::create_dir_all(&d)?;
+            }
+        }
         // Persist/verify vault key metadata BEFORE WAL replay so a missing or
         // wrong key never mutates the vault directory.
         let keymeta_path = path.join("vault.keymeta");
@@ -1352,15 +1362,21 @@ impl Vault {
             km.extend_from_slice(&crc.to_le_bytes());
             write_atomic(&keymeta_path, &km, "keymeta")?;
         }
-        if metadata_v3::commit_wal_path(path).exists() {
-            let _ = metadata_v3::recover_commit_wal(path)?;
-        }
+        let (cached_index, cached_head_str) = if metadata_v3::commit_wal_path(path).exists() {
+            let (_, ci, ch) = metadata_v3::recover_commit_wal_with_index(path)?;
+            (ci, ch)
+        } else {
+            (None, None)
+        };
         let v = Vault {
             root: path.to_path_buf(),
             config,
         };
-        let _ = v.head()?;
-        Ok(v)
+        let head = match cached_head_str {
+            Some(s) if is_hex64(&s) => Some(SnapshotId(s)),
+            _ => v.head()?,
+        };
+        Ok((v, cached_index, head))
     }
 
     pub fn root(&self) -> &Path {
@@ -1601,8 +1617,30 @@ impl Vault {
         changed_rel_paths: &[String],
         label: &str,
     ) -> Result<(SnapshotId, SnapshotCreateStats)> {
-        let mut sess = VaultSession::open(self)?;
+        let mut sess = VaultSession::open_with_opts(self, false, None, None)?;
         sess.snapshot_changed(src_dir, changed_rel_paths, label)
+    }
+
+    /// Cold-open single-shot helper for CLI `--changed` / `--changed-paths`:
+    /// reuses any `ChunkIndex` and `HEAD` read during `commit.wal` recovery and
+    /// skips loading the full `stat_cache.bin` table.
+    pub fn open_and_snapshot_paths(
+        vault_dir: &Path,
+        config: VaultConfig,
+        src_dir: &Path,
+        changed_rel_paths: &[String],
+        label: &str,
+    ) -> Result<(SnapshotId, SnapshotCreateStats)> {
+        let (vault, cached_idx, head) = Self::init_with_config_reusing_index(vault_dir, config)?;
+        let mut sess = VaultSession::open_with_opts(&vault, false, cached_idx, Some(head))?;
+        sess.snapshot_changed(src_dir, changed_rel_paths, label)
+    }
+
+    /// Flush any buffered [`DurabilityMode::DeferredFlush`] commits in
+    /// `commit.wal` with a single hardware `F_FULLFSYNC` barrier (and
+    /// checkpoint if over the compaction threshold).
+    pub fn flush(&self) -> Result<()> {
+        metadata_v3::sync_commit_wal(&self.root)
     }
 
     /// Load `index/chunks.idx`. If the file is missing (e.g., deleted or
@@ -2311,7 +2349,9 @@ impl Vault {
             )?;
             injected(FaultPoint::AfterHeadPublish, "AfterHeadPublish")?;
 
-            if wal_total >= metadata_v3::COMMIT_WAL_COMPACT_BYTES {
+            if self.config.durability != DurabilityMode::DeferredFlush
+                && wal_total >= metadata_v3::COMMIT_WAL_COMPACT_BYTES
+            {
                 let _ = metadata_v3::checkpoint_commit_wal(&self.root);
             }
             if sim_dirty {

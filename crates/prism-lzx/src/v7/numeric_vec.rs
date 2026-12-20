@@ -1641,13 +1641,8 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
         return Some(alp);
     }
     if super::tensor::probe(input) {
-        if let Some(ten) = super::tensor::compress(input) {
-            if ten.len() + 1 < input.len() {
-                let mut out = Vec::with_capacity(ten.len() + 1);
-                out.push(FMT_TENSOR);
-                out.extend_from_slice(&ten);
-                return Some(out);
-            }
+        if let Some(out) = super::tensor::compress_with_prefix(input, FMT_TENSOR) {
+            return Some(out);
         }
     }
     let width = detect_width(input)?;

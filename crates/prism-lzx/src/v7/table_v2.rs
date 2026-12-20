@@ -1797,6 +1797,7 @@ fn try_encode_dict(
     col: &RawCol,
     level: u8,
     allow_split: bool,
+    max_cap: usize,
     sc: &mut Scratch,
     out: &mut Vec<u8>,
 ) -> bool {
@@ -1810,7 +1811,7 @@ fn try_encode_dict(
     let mut prev_cell: &[u8] = &[];
     let mut prev_id = 0u32;
     let mut have_prev = false;
-    let max_entries = MAX_DICT_ENTRIES.min(rows / 2);
+    let max_entries = max_cap.min(MAX_DICT_ENTRIES.min(rows / 2));
     if max_entries == 0 {
         return false;
     }
@@ -2197,8 +2198,11 @@ fn encode_raw_or_best_inner(
     }
 
     if best.is_empty() || (level >= 5 && best.len() > 256) || best.len() * 2 >= rows {
+        // When typed encoding already succeeded at fast levels, only retry low-cardinality dicts
+        // (<= 256 entries, 1-byte IDs): avoids wasted FxHash/i64-ID work on float/ID columns.
+        let max_cap = if level <= 3 && !best.is_empty() { 256 } else { MAX_DICT_ENTRIES };
         let mut dict = Vec::new();
-        if try_encode_dict(input, col, level, allow_split, sc, &mut dict) && (best.is_empty() || dict.len() < best.len()) {
+        if try_encode_dict(input, col, level, allow_split, max_cap, sc, &mut dict) && (best.is_empty() || dict.len() < best.len()) {
             best = dict;
         }
     }
@@ -2386,6 +2390,10 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     })?;
 
     let rows = cols[0].len();
+    // Skip expensive columnar encoding on tiny wide/prose tables at fast levels (yield to LzFast).
+    if level <= 3 && rows < 128 && input.len() < 64 * 1024 && input.len() > rows * 256 {
+        return None;
+    }
     let mut out = Vec::with_capacity(input.len() / 8 + 64);
     out.push(flags);
     out.push(sep);
@@ -2437,7 +2445,8 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     // Yield tiny/prose-heavy CSVs to BwtCm (L7+) or LzFast (L3) when columnar overhead loses.
     if level >= 7
         && ((rows < 1000 && raw_cols * 2 >= cols.len())
-            || (rows < 512 && input.len() < 64 * 1024 && out.len() * 10 >= input.len() * 3))
+            || (rows < 512 && input.len() < 64 * 1024 && out.len() * 10 >= input.len() * 3)
+            || (rows < 2000 && out.len() * 4 >= input.len()))
     {
         return None;
     }

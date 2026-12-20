@@ -1,0 +1,10 @@
+[package]
+name = "prism-search"
+version = "0.1.0"
+edition = "2021"
+description = "Prism Search: lossless, natively searchable compressed information platform"
+license.workspace = true
+
+[dependencies]
+prism-lzx = { path = "../prism-lzx" }
+prism-vault = { path = "../prism-vault" }
