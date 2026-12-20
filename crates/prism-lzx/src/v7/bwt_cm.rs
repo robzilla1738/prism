@@ -1,21 +1,25 @@
 //! Non-LZ77 high-density block-sorting & context-modeling codec for `PZS\x07` (`TransformId = 10`).
 //!
-//! Pipeline per block (`<= MAX_BLOCK_SIZE`):
+//! Pipeline per block (`<= MAX_BLOCK_SIZE`, non-aliasing `2 MiB - 1021` default blocks):
 //! 1. Raw/RLE shortcut for tiny or uniform blocks.
 //! 2. Optional Order-4 hash LZP pre-pass (`min_match = 64`) using the least-frequent byte as
 //!    escape (zero escape cost on ASCII web/source/prose). When LZP collapses `> 90%` of a block,
 //!    also checks raw BWT so extreme-repetition inputs never lose BWT `RUNA`/`RUNB` efficiency.
 //! 3. Pure-safe `u32` linear-time SA-IS BWT with virtual end sentinel and 32 checkpointed LF
 //!    chains for blocks `>= 64 KiB` (enabling 32-way parallel-ILP inverse BWT with chain-endpoint
-//!    integrity checks and zero extra build pass).
-//! 4. Division-free power-of-2 `EMA16` multi-symbol Range Coder over bijective `RLE0`
-//!    (`RUNA`/`RUNB`) + `MTF-0` ranks: each row sums to exactly `4096`, mixing 7 contexts to exact
-//!    power-of-2 total `32768` (`range >> 15`), zero `OnceLock` or float LUTs.
+//!    integrity checks and zero extra build pass). Non-power-of-2 block sizing prevents 32-way
+//!    L1D cache-set aliasing across chains.
+//! 4. Fast default (`level <= 9`): 4-way interleaved multi-table alias-table `rANS` (`TLOG = 10`,
+//!    `RANS_L = 1 << 16`, zero tANS quantization redundancy, up to `16` EM/Viterbi-clustered
+//!    16-class tables over `G = 24`-token groups, adaptive Order-1 range-coded selector, inline
+//!    `u64`-register `MTF-0` + `RLE0` decode, and exact final-state integrity verification).
+//!    Max-density (`level >= 10`): also evaluates the division-free 4096-sum `EMA16` multi-symbol
+//!    Range Coder (7 mixed contexts summing to `32768`) and picks the strictly smaller block.
 //!
-//! Zero static dictionaries, zero hardcoded corpus strings, zero external crates.
+//! Zero static dictionaries, zero hardcoded corpus strings, zero external crates, zero float.
 #![forbid(unsafe_code)]
 
-pub const VERSION: u8 = 2;
+pub const VERSION: u8 = 3;
 pub const MAX_BLOCK_SIZE: usize = 4 * 1024 * 1024;
 const CKPT_LARGE: usize = 32;
 const CKPT_THRESH: usize = 64 * 1024;
@@ -23,7 +27,17 @@ const CKPT_THRESH: usize = 64 * 1024;
 const BLK_RAW: u8 = 0;
 const BLK_RLE: u8 = 1;
 const BLK_BWT_EMA: u8 = 2;
+const BLK_BWT_RANS: u8 = 3;
 const FLAG_LZP: u8 = 0x04;
+
+const RANS_LOG: u32 = 10;
+const RANS_SIZE: usize = 1 << RANS_LOG; // 1024
+const RANS_MASK: u32 = (RANS_SIZE - 1) as u32;
+const RANS_L: u32 = 1 << 16;
+const RANS_MAX: u32 = 1 << 24;
+const RANS_GSZ: usize = 24;
+const MAX_RANS_TABLES: usize = 16;
+const RANS_ITERS: usize = 5;
 
 const MIN_PROBE_LEN: usize = 1024;
 const LZP_HASH_BITS: usize = 18;
@@ -203,6 +217,14 @@ impl RcEnc {
     }
 
     #[inline(always)]
+    fn encode_sym(&mut self, cum: u32, freq: u32, total: u32) {
+        let r = self.range / total;
+        self.low += (r * cum) as u64;
+        self.range = r * freq;
+        self.renorm();
+    }
+
+    #[inline(always)]
     fn encode_bit(&mut self, bit: bool, prob_one: u32) {
         let bound = (self.range >> PROB_BITS) * prob_one;
         if bit {
@@ -275,6 +297,12 @@ impl<'a> RcDec<'a> {
     #[inline(always)]
     fn target_p2(&self, bits: u32) -> (u32, u32) {
         let r = self.range >> bits;
+        (r, self.code / r)
+    }
+
+    #[inline(always)]
+    fn target(&self, total: u32) -> (u32, u32) {
+        let r = self.range / total;
         (r, self.code / r)
     }
 
@@ -1324,6 +1352,770 @@ fn ema_decode_bwt(src: &[u8], out_len: usize, present: &[u8; 32], alpha: usize) 
     Ok(bwt)
 }
 
+// ---------- 4-way interleaved multi-table alias-table rANS over RLE0/MTF-0 ----------
+
+// Pure-integer Q8 log2 approximation (bit-identical across architectures, zero float).
+#[inline]
+fn log2_q8(x: u32) -> u32 {
+    const MANT: [u16; 17] = [
+        0, 22, 44, 63, 82, 100, 118, 134, 150, 165, 179, 193, 207, 220, 232, 244, 256,
+    ];
+    if x <= 1 {
+        return 0;
+    }
+    let e = 31 - x.leading_zeros();
+    let (idx, frac) = if e >= 4 {
+        let sh = e - 4;
+        let idx = ((x >> sh) & 15) as usize;
+        let mask = (1u32 << sh) - 1;
+        let f = if sh == 0 {
+            0
+        } else {
+            ((x & mask) << 8) >> sh
+        };
+        (idx, f)
+    } else {
+        (((x << (4 - e)) & 15) as usize, 0)
+    };
+    let lo = MANT[idx] as u32;
+    let hi = MANT[idx + 1] as u32;
+    (e << 8) + lo + (((hi - lo) * frac) >> 8)
+}
+
+#[inline(always)]
+fn normalize_rans(row: &[u32; NCLS], norm: &mut [u16; NCLS]) {
+    let tot: u64 = row.iter().map(|&c| c as u64).sum();
+    if tot == 0 {
+        norm.fill(0);
+        norm[0] = RANS_SIZE as u16;
+        return;
+    }
+    let mut sum = 0i32;
+    let mut max_i = 0usize;
+    let mut max_v = 0u16;
+    for s in 0..NCLS {
+        let v = if row[s] == 0 {
+            0
+        } else {
+            (((row[s] as u64 * RANS_SIZE as u64) + tot / 2) / tot).max(1) as u16
+        };
+        norm[s] = v;
+        sum += v as i32;
+        if v > max_v {
+            max_v = v;
+            max_i = s;
+        }
+    }
+    while sum > RANS_SIZE as i32 {
+        let mut bi = 0usize;
+        let mut bv = 1u16;
+        for s in 0..NCLS {
+            if norm[s] > bv {
+                bv = norm[s];
+                bi = s;
+            }
+        }
+        let take = (bv as i32 - 1).min(sum - RANS_SIZE as i32).max(1);
+        norm[bi] -= take as u16;
+        sum -= take;
+    }
+    if sum < RANS_SIZE as i32 {
+        norm[max_i] += (RANS_SIZE as i32 - sum) as u16;
+    }
+}
+
+fn build_rans_dec(norm: &[u16; NCLS], out: &mut [u32; RANS_SIZE]) {
+    let mut cum = 0usize;
+    for (s, &f_u16) in norm.iter().enumerate() {
+        let f = f_u16 as usize;
+        let ob = CLS_BITS[s];
+        for bias in 0..f {
+            // Pack: [25..28: ob] [21..25: s] [11..21: bias] [0..11: f (1..=1024)]
+            out[cum + bias] = (ob << 25) | ((s as u32) << 21) | ((bias as u32) << 11) | (f as u32);
+        }
+        cum += f;
+    }
+}
+
+#[inline(always)]
+fn rans_renorm(st: &mut u32, data: &[u8], pos: &mut usize) -> bool {
+    while *st < RANS_L {
+        if *pos >= data.len() {
+            return false;
+        }
+        *st = (*st << 8) | data[*pos] as u32;
+        *pos += 1;
+    }
+    true
+}
+
+#[derive(Clone, Copy)]
+struct SelFreq {
+    p: [u16; MAX_RANS_TABLES],
+    cnt: u8,
+}
+
+impl SelFreq {
+    fn uniform(nt: usize) -> Self {
+        let mut p = [0u16; MAX_RANS_TABLES];
+        let base = (PROB_SCALE as usize / nt) as u16;
+        let rem = (PROB_SCALE as usize % nt) as u16;
+        for (i, slot) in p[..nt].iter_mut().enumerate() {
+            *slot = base + u16::from(i < rem as usize);
+        }
+        Self { p, cnt: 0 }
+    }
+
+    #[inline(always)]
+    fn update(&mut self, sym: usize, nt: usize) {
+        let sh = (self.cnt as u32 + 1).min(3);
+        if self.cnt < 15 {
+            self.cnt += 1;
+        }
+        let mut removed = 0u16;
+        for v in &mut self.p[..nt] {
+            let d = (*v - 1) >> sh;
+            *v -= d;
+            removed += d;
+        }
+        self.p[sym] += removed;
+    }
+}
+
+fn encode_sel_stream(sel: &[u8], nt: usize) -> Vec<u8> {
+    if nt <= 1 || sel.is_empty() {
+        return Vec::new();
+    }
+    let mut rc = RcEnc::with_capacity(sel.len() / 2 + 16);
+    rc.out.push(sel[0]);
+    let mut same_p = [3072u16; MAX_RANS_TABLES];
+    let mut chg = [SelFreq::uniform(nt); MAX_RANS_TABLES];
+    let mut prev = sel[0] as usize;
+    for &cur_b in &sel[1..] {
+        let cur = cur_b as usize;
+        let same = cur == prev;
+        let sp = same_p[prev] as u32;
+        rc.encode_bit(same, sp);
+        let spi = sp as i32;
+        same_p[prev] = (spi + if same { (PROB_SCALE - spi) >> 3 } else { -(spi >> 3) })
+            .clamp(1, PROB_SCALE - 1) as u16;
+        if !same {
+            let row = &chg[prev].p;
+            let total = (PROB_SCALE as u32) - row[prev] as u32;
+            let mut cum = 0u32;
+            for (s, &w) in row[..cur].iter().enumerate() {
+                if s != prev {
+                    cum += w as u32;
+                }
+            }
+            rc.encode_sym(cum, row[cur] as u32, total);
+            chg[prev].update(cur, nt);
+            prev = cur;
+        }
+    }
+    rc.finish()
+}
+
+fn decode_sel_stream(src: &[u8], ng: usize, nt: usize) -> Result<Vec<u8>, String> {
+    if ng == 0 {
+        return Ok(Vec::new());
+    }
+    if nt == 1 {
+        return Ok(vec![0u8; ng]);
+    }
+    let first = *src
+        .first()
+        .ok_or_else(|| "bwt_cm truncated rans selector stream".to_string())?;
+    if first as usize >= nt {
+        return Err("bwt_cm invalid initial rans selector".to_string());
+    }
+    let mut sel = Vec::with_capacity(ng);
+    sel.push(first);
+    if ng == 1 {
+        if src.len() != 1 {
+            return Err("bwt_cm trailing bytes in rans selector stream".to_string());
+        }
+        return Ok(sel);
+    }
+    let mut rc = RcDec::new(&src[1..])?;
+    let mut same_p = [3072u16; MAX_RANS_TABLES];
+    let mut chg = [SelFreq::uniform(nt); MAX_RANS_TABLES];
+    let mut prev = first as usize;
+    for _ in 1..ng {
+        let sp = same_p[prev] as u32;
+        let same = rc.decode_bit(sp);
+        let spi = sp as i32;
+        same_p[prev] = (spi + if same { (PROB_SCALE - spi) >> 3 } else { -(spi >> 3) })
+            .clamp(1, PROB_SCALE - 1) as u16;
+        if !same {
+            let row = &chg[prev].p;
+            let total = (PROB_SCALE as u32) - row[prev] as u32;
+            let (r_step, tgt) = rc.target(total);
+            let mut cum = 0u32;
+            let mut cur = nt;
+            for (s, &w) in row[..nt].iter().enumerate() {
+                if s == prev {
+                    continue;
+                }
+                let next = cum + w as u32;
+                if tgt < next {
+                    cur = s;
+                    break;
+                }
+                cum = next;
+            }
+            if cur >= nt {
+                return Err("bwt_cm invalid rans selector symbol".to_string());
+            }
+            rc.consume(r_step, cum, row[cur] as u32);
+            chg[prev].update(cur, nt);
+            prev = cur;
+        }
+        if rc.overread > 4 {
+            return Err("bwt_cm rans selector stream truncated".to_string());
+        }
+        sel.push(prev as u8);
+    }
+    rc.finish()?;
+    Ok(sel)
+}
+
+fn write_rans_norm(out: &mut Vec<u8>, norm: &[u16; NCLS]) {
+    let mut mask = 0u16;
+    let mut last = 0usize;
+    for (s, &v) in norm.iter().enumerate() {
+        if v > 0 {
+            mask |= 1u16 << s;
+            last = s;
+        }
+    }
+    out.extend_from_slice(&mask.to_le_bytes());
+    for (s, &v) in norm.iter().enumerate() {
+        if v > 0 && s != last {
+            write_varint(out, (v - 1) as u64);
+        }
+    }
+}
+
+fn read_rans_norm(data: &[u8], pos: &mut usize) -> Result<[u16; NCLS], String> {
+    let end = pos
+        .checked_add(2)
+        .filter(|&e| e <= data.len())
+        .ok_or_else(|| "truncated bwt_cm rans table mask".to_string())?;
+    let mask = u16::from_le_bytes([data[*pos], data[*pos + 1]]);
+    *pos = end;
+    if mask == 0 {
+        return Err("empty bwt_cm rans table mask".to_string());
+    }
+    let last = 15 - mask.leading_zeros() as usize;
+    let mut norm = [0u16; NCLS];
+    let mut sum = 0usize;
+    for (s, slot) in norm.iter_mut().enumerate() {
+        if (mask >> s) & 1 == 0 {
+            continue;
+        }
+        if s == last {
+            if sum >= RANS_SIZE {
+                return Err("bwt_cm rans norm sum overflow".to_string());
+            }
+            *slot = (RANS_SIZE - sum) as u16;
+            sum = RANS_SIZE;
+        } else {
+            let v = read_varint(data, pos)?;
+            if v >= RANS_SIZE as u64 {
+                return Err("bwt_cm rans norm entry overflow".to_string());
+            }
+            let freq = (v as usize) + 1;
+            sum = sum
+                .checked_add(freq)
+                .filter(|&x| x < RANS_SIZE)
+                .ok_or_else(|| "bwt_cm rans norm sum overflow".to_string())?;
+            *slot = freq as u16;
+        }
+    }
+    if sum != RANS_SIZE {
+        return Err("bwt_cm rans norm sum mismatch".to_string());
+    }
+    Ok(norm)
+}
+
+fn rans_encode_with_nt(
+    toks: &[u8],
+    offs: &[u8],
+    g_hist: &[[u16; NCLS]],
+    nt: usize,
+) -> Vec<u8> {
+    let n = toks.len();
+    let ng = g_hist.len();
+    let mut sel = vec![0u8; ng];
+    let mut cnts = vec![[0u32; NCLS]; nt];
+    let mut cost_q8 = vec![[2048u16; NCLS]; nt];
+
+    let update_costs = |cnts: &mut [[u32; NCLS]], cost_q8: &mut [[u16; NCLS]], sel: &[u8], k: usize| {
+        cnts[..k].fill([0; NCLS]);
+        for (gi, gh) in g_hist.iter().enumerate() {
+            let dst = &mut cnts[sel[gi] as usize];
+            for s in 0..NCLS {
+                dst[s] += gh[s] as u32;
+            }
+        }
+        for t in 0..k {
+            let tot2: u32 = cnts[t].iter().map(|&v| v * 2 + 1).sum();
+            let log_tot = log2_q8(tot2);
+            for s in 0..NCLS {
+                let c2 = cnts[t][s] * 2 + 1;
+                cost_q8[t][s] = log_tot.saturating_sub(log2_q8(c2)).clamp(4, 11 * 256) as u16;
+            }
+        }
+    };
+
+    // Pure-integer binary-splitting (LBG) init: split highest-cost cluster on max-variance symbol.
+    let mut cur_nt = 1usize;
+    let mut cl_g: Vec<usize> = Vec::with_capacity(ng);
+    while cur_nt < nt {
+        update_costs(&mut cnts, &mut cost_q8, &sel, cur_nt);
+        let mut cls_cost = [0u64; MAX_RANS_TABLES];
+        for (gi, gh) in g_hist.iter().enumerate() {
+            let t = sel[gi] as usize;
+            let ct = &cost_q8[t];
+            let mut sum = 0u64;
+            for s in 0..NCLS {
+                sum += gh[s] as u64 * ct[s] as u64;
+            }
+            cls_cost[t] += sum;
+        }
+        let split_t = (0..cur_nt).max_by_key(|&t| cls_cost[t]).unwrap_or(0);
+        cl_g.clear();
+        for (gi, &st) in sel.iter().enumerate() {
+            if st as usize == split_t {
+                cl_g.push(gi);
+            }
+        }
+        if cl_g.len() < 2 {
+            break;
+        }
+        let cl_len = cl_g.len() as u64;
+        let mut best_s = 0usize;
+        let mut best_var = 0u64;
+        let mut best_sum = 0u64;
+        for s in 0..NCLS {
+            let mut sum = 0u64;
+            let mut sum_sq = 0u64;
+            for &gi in &cl_g {
+                let v = g_hist[gi][s] as u64;
+                sum += v;
+                sum_sq += v * v;
+            }
+            // Var * N^2 = N * sum_sq - sum^2 (exact integer, zero float!).
+            let var_n2 = (cl_len * sum_sq).saturating_sub(sum * sum);
+            if var_n2 > best_var {
+                best_var = var_n2;
+                best_s = s;
+                best_sum = sum;
+            }
+        }
+        if best_var == 0 {
+            break;
+        }
+        let mut moved = false;
+        for &gi in &cl_g {
+            if (g_hist[gi][best_s] as u64) * cl_len > best_sum {
+                sel[gi] = cur_nt as u8;
+                moved = true;
+            }
+        }
+        if !moved {
+            break;
+        }
+        cur_nt += 1;
+        for _ in 0..2 {
+            update_costs(&mut cnts, &mut cost_q8, &sel, cur_nt);
+            for (gi, gh) in g_hist.iter().enumerate() {
+                let mut best_t = 0usize;
+                let mut best_c = u32::MAX;
+                for (t, ct) in cost_q8[..cur_nt].iter().enumerate() {
+                    let mut sum = 0u32;
+                    for s in 0..NCLS {
+                        sum += gh[s] as u32 * ct[s] as u32;
+                    }
+                    if sum < best_c {
+                        best_c = sum;
+                        best_t = t;
+                    }
+                }
+                sel[gi] = best_t as u8;
+            }
+        }
+    }
+    let nt = cur_nt;
+
+    let mut dp_prev = vec![0u64; nt];
+    let mut dp_cur = vec![0u64; nt];
+    let mut back = vec![0u8; ng * nt];
+    let lambda = if nt >= 16 { 1050u64 } else { 750u64 };
+
+    for iter in 0..RANS_ITERS {
+        update_costs(&mut cnts, &mut cost_q8, &sel, nt);
+        if iter + 1 < RANS_ITERS && nt > 1 && ng > 1 {
+            for t in 0..nt {
+                let mut sum = 0u64;
+                for s in 0..NCLS {
+                    sum += g_hist[0][s] as u64 * cost_q8[t][s] as u64;
+                }
+                dp_prev[t] = sum;
+            }
+            for gi in 1..ng {
+                let mut min_p = u64::MAX;
+                let mut arg_min = 0usize;
+                for (pt, &dv) in dp_prev.iter().enumerate() {
+                    if dv < min_p {
+                        min_p = dv;
+                        arg_min = pt;
+                    }
+                }
+                let sw = min_p.saturating_add(lambda);
+                let gh = &g_hist[gi];
+                let brow = &mut back[gi * nt..(gi + 1) * nt];
+                for t in 0..nt {
+                    let (base_c, bp) = if dp_prev[t] <= sw {
+                        (dp_prev[t], t)
+                    } else {
+                        (sw, arg_min)
+                    };
+                    let ct = &cost_q8[t];
+                    let mut sum = base_c;
+                    for s in 0..NCLS {
+                        sum += gh[s] as u64 * ct[s] as u64;
+                    }
+                    dp_cur[t] = sum;
+                    brow[t] = bp as u8;
+                }
+                std::mem::swap(&mut dp_prev, &mut dp_cur);
+            }
+            let mut bt = (0..nt).min_by_key(|&t| dp_prev[t]).unwrap_or(0);
+            sel[ng - 1] = bt as u8;
+            for gi in (1..ng).rev() {
+                bt = back[gi * nt + bt] as usize;
+                sel[gi - 1] = bt as u8;
+            }
+        }
+    }
+
+    let mut norms = vec![[0u16; NCLS]; nt];
+    let mut cums = vec![[0u16; NCLS]; nt];
+    for t in 0..nt {
+        normalize_rans(&cnts[t], &mut norms[t]);
+        let mut c = 0u16;
+        for s in 0..NCLS {
+            cums[t][s] = c;
+            c += norms[t][s];
+        }
+    }
+
+    // Encode reverse order so decoder reads forward byte-aligned stream with zero BitReader.
+    let mut st = [RANS_L; 4];
+    let mut stream = Vec::with_capacity(n / 2 + 64);
+    for i in (0..n).rev() {
+        let s = toks[i] as usize;
+        let lane = i & 3;
+        let mut x = st[lane];
+        let ob = CLS_BITS[s];
+        if ob > 0 {
+            let off_lim = RANS_MAX >> ob;
+            while x >= off_lim {
+                stream.push(x as u8);
+                x >>= 8;
+            }
+            x = (x << ob) | offs[i] as u32;
+        }
+        let tid = sel[i / RANS_GSZ] as usize;
+        let f = norms[tid][s] as u32;
+        let x_lim = f << 14; // ((RANS_L >> RANS_LOG) * f) << 8 == f << 14
+        while x >= x_lim {
+            stream.push(x as u8);
+            x >>= 8;
+        }
+        st[lane] = ((x / f) << RANS_LOG) + (x % f) + cums[tid][s] as u32;
+    }
+    stream.reverse();
+    let sel_bytes = encode_sel_stream(&sel, nt);
+
+    let mut out = Vec::with_capacity(32 + nt * 18 + sel_bytes.len() + stream.len());
+    write_varint(&mut out, n as u64);
+    out.push(nt as u8);
+    for norm in &norms {
+        write_rans_norm(&mut out, norm);
+    }
+    write_varint(&mut out, sel_bytes.len() as u64);
+    out.extend_from_slice(&sel_bytes);
+    for &s in &st {
+        // 24-bit initial state per lane (always in [RANS_L, RANS_MAX)).
+        out.push(s as u8);
+        out.push((s >> 8) as u8);
+        out.push((s >> 16) as u8);
+    }
+    write_varint(&mut out, stream.len() as u64);
+    out.extend_from_slice(&stream);
+    out
+}
+
+fn rans_encode_bwt(bwt: &[u8], present: &[u8; 32], alpha: usize) -> Vec<u8> {
+    let mut mtf = init_mtf(present, alpha).expect("valid present bitmap");
+    let mut pos = [0u8; 256];
+    for (idx, &b) in mtf[..alpha].iter().enumerate() {
+        pos[b as usize] = idx as u8;
+    }
+    let mut toks = Vec::with_capacity(bwt.len() / 2 + 16);
+    let mut offs = Vec::with_capacity(bwt.len() / 2 + 16);
+    let mut zrun = 0usize;
+    for &b in bwt {
+        let r = pos[b as usize] as usize;
+        if r == 0 {
+            zrun += 1;
+            continue;
+        }
+        if zrun > 0 {
+            let mut n = zrun;
+            zrun = 0;
+            while n > 0 {
+                n -= 1;
+                toks.push((n & 1) as u8);
+                offs.push(0);
+                n >>= 1;
+            }
+        }
+        let tok = rank_to_cls(r);
+        toks.push(tok as u8);
+        offs.push((r - CLS_BASE[tok]) as u8);
+        for j in (0..r).rev() {
+            let sym = mtf[j];
+            mtf[j + 1] = sym;
+            pos[sym as usize] = (j + 1) as u8;
+        }
+        mtf[0] = b;
+        pos[b as usize] = 0;
+    }
+    if zrun > 0 {
+        let mut n = zrun;
+        while n > 0 {
+            n -= 1;
+            toks.push((n & 1) as u8);
+            offs.push(0);
+            n >>= 1;
+        }
+    }
+
+    let ng = toks.len().div_ceil(RANS_GSZ);
+    let mut g_hist = vec![[0u16; NCLS]; ng];
+    for (gi, ch) in toks.chunks(RANS_GSZ).enumerate() {
+        for &t in ch {
+            g_hist[gi][t as usize] += 1;
+        }
+    }
+
+    if ng < 4 {
+        rans_encode_with_nt(&toks, &offs, &g_hist, 1)
+    } else if ng < 32 {
+        rans_encode_with_nt(&toks, &offs, &g_hist, 4)
+    } else if ng <= 6000 {
+        let a = rans_encode_with_nt(&toks, &offs, &g_hist, 8);
+        let b = rans_encode_with_nt(&toks, &offs, &g_hist, 16);
+        if b.len() < a.len() { b } else { a }
+    } else {
+        rans_encode_with_nt(&toks, &offs, &g_hist, 16)
+    }
+}
+
+fn rans_decode_bwt(
+    src: &[u8],
+    out_len: usize,
+    present: &[u8; 32],
+    alpha: usize,
+) -> Result<Vec<u8>, String> {
+    if !(2..=256).contains(&alpha) {
+        return Err("bwt_cm invalid alphabet size".to_string());
+    }
+    let mut pos = 0usize;
+    let n_toks = read_len(src, &mut pos)?;
+    if n_toks == 0 || n_toks > out_len {
+        return Err("bwt_cm rans token count out of range".to_string());
+    }
+    let nt = *src
+        .get(pos)
+        .ok_or_else(|| "truncated bwt_cm rans table count".to_string())? as usize;
+    pos += 1;
+    if !(1..=MAX_RANS_TABLES).contains(&nt) {
+        return Err("bwt_cm invalid rans table count".to_string());
+    }
+    let mut dt = vec![[0u32; RANS_SIZE]; nt];
+    for tab in &mut dt {
+        let norm = read_rans_norm(src, &mut pos)?;
+        build_rans_dec(&norm, tab);
+    }
+
+    let ng = n_toks.div_ceil(RANS_GSZ);
+    let sel_len = read_len(src, &mut pos)?;
+    let sel_end = pos
+        .checked_add(sel_len)
+        .filter(|&e| e <= src.len())
+        .ok_or_else(|| "truncated bwt_cm rans selector payload".to_string())?;
+    let sel = decode_sel_stream(&src[pos..sel_end], ng, nt)?;
+    pos = sel_end;
+
+    let hdr_end = pos
+        .checked_add(12)
+        .filter(|&e| e <= src.len())
+        .ok_or_else(|| "truncated bwt_cm rans state header".to_string())?;
+    let mut st = [0u32; 4];
+    for (i, slot) in st.iter_mut().enumerate() {
+        let base = pos + i * 3;
+        let v = (src[base] as u32) | ((src[base + 1] as u32) << 8) | ((src[base + 2] as u32) << 16);
+        if !(RANS_L..RANS_MAX).contains(&v) {
+            return Err("bwt_cm rans initial state out of range".to_string());
+        }
+        *slot = v;
+    }
+    pos = hdr_end;
+
+    let stream_len = read_len(src, &mut pos)?;
+    let stream_end = pos
+        .checked_add(stream_len)
+        .filter(|&e| e <= src.len())
+        .ok_or_else(|| "truncated bwt_cm rans bitstream".to_string())?;
+    let stream = &src[pos..stream_end];
+    pos = stream_end;
+    if pos != src.len() {
+        return Err("trailing bytes in bwt_cm rans payload".to_string());
+    }
+
+    let mut mtf = init_mtf(present, alpha)?;
+    let mut mlo = u64::from_le_bytes(mtf[..8].try_into().unwrap());
+    let mut sp = 0usize;
+    let mut bwt = vec![0u8; out_len];
+    let mut op = 0usize;
+    let mut rp = 0u32;
+    let mut i = 0usize;
+    let mut gi = 0usize;
+
+    #[inline(always)]
+    fn finish_lane(
+        e: u32,
+        st_l: &mut u32,
+        stream: &[u8],
+        sp: &mut usize,
+        mlo: &mut u64,
+        mtf: &mut [u8; 256],
+        bwt: &mut [u8],
+        op: &mut usize,
+        rp: &mut u32,
+        out_len: usize,
+        alpha: usize,
+    ) -> Result<(), String> {
+        let s = ((e >> 21) & 0xF) as usize;
+        if !rans_renorm(st_l, stream, sp) {
+            return Err("bwt_cm rans stream truncated".to_string());
+        }
+        if s < 2 {
+            if *rp >= 24 {
+                return Err("bwt_cm zero-run exponent overflow".to_string());
+            }
+            let cnt = (s + 1) << *rp;
+            if cnt > out_len - *op {
+                return Err("bwt_cm zero-run exceeds block length".to_string());
+            }
+            let b0 = *mlo as u8;
+            if cnt <= 8 && *op + 8 <= out_len {
+                let rep = (b0 as u64).wrapping_mul(0x0101_0101_0101_0101);
+                bwt[*op..*op + 8].copy_from_slice(&rep.to_le_bytes());
+            } else {
+                bwt[*op..*op + cnt].fill(b0);
+            }
+            *op += cnt;
+            *rp += 1;
+            return Ok(());
+        }
+        *rp = 0;
+        let b = if s < 9 {
+            let r = s - 1;
+            if r >= alpha {
+                return Err("bwt_cm decoded rank out of alphabet bounds".to_string());
+            }
+            let sh = r << 3;
+            let b = (*mlo >> sh) as u8;
+            let hi = if r == 7 {
+                0
+            } else {
+                *mlo & (!0u64 << (sh + 8))
+            };
+            let lo = (*mlo & ((1u64 << sh) - 1)) << 8;
+            *mlo = hi | lo | b as u64;
+            b
+        } else {
+            let ob = e >> 25;
+            let off = (*st_l & ((1u32 << ob) - 1)) as usize;
+            *st_l >>= ob;
+            if !rans_renorm(st_l, stream, sp) {
+                return Err("bwt_cm rans stream truncated".to_string());
+            }
+            let r = CLS_BASE[s] + off;
+            if r >= alpha {
+                return Err("bwt_cm decoded rank out of alphabet bounds".to_string());
+            }
+            let b = mtf[r];
+            let spill = (*mlo >> 56) as u8;
+            if r > 8 {
+                mtf.copy_within(8..r, 9);
+            }
+            mtf[8] = spill;
+            *mlo = (*mlo << 8) | b as u64;
+            b
+        };
+        if *op >= out_len {
+            return Err("bwt_cm rans output overflow".to_string());
+        }
+        bwt[*op] = b;
+        *op += 1;
+        Ok(())
+    }
+
+    while i < n_toks {
+        let g_end = (i + RANS_GSZ).min(n_toks);
+        let tab = &dt[sel[gi] as usize];
+        gi += 1;
+        while i + 4 <= g_end {
+            // Hoist all 4 independent alias lookups + multiply-adds for full 4-way ILP.
+            let e0 = tab[(st[0] & RANS_MASK) as usize];
+            let e1 = tab[(st[1] & RANS_MASK) as usize];
+            let e2 = tab[(st[2] & RANS_MASK) as usize];
+            let e3 = tab[(st[3] & RANS_MASK) as usize];
+            st[0] = (e0 & 0x7FF) * (st[0] >> RANS_LOG) + ((e0 >> 11) & 0x3FF);
+            st[1] = (e1 & 0x7FF) * (st[1] >> RANS_LOG) + ((e1 >> 11) & 0x3FF);
+            st[2] = (e2 & 0x7FF) * (st[2] >> RANS_LOG) + ((e2 >> 11) & 0x3FF);
+            st[3] = (e3 & 0x7FF) * (st[3] >> RANS_LOG) + ((e3 >> 11) & 0x3FF);
+            finish_lane(e0, &mut st[0], stream, &mut sp, &mut mlo, &mut mtf, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
+            finish_lane(e1, &mut st[1], stream, &mut sp, &mut mlo, &mut mtf, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
+            finish_lane(e2, &mut st[2], stream, &mut sp, &mut mlo, &mut mtf, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
+            finish_lane(e3, &mut st[3], stream, &mut sp, &mut mlo, &mut mtf, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
+            i += 4;
+        }
+        while i < g_end {
+            let lane = i & 3;
+            let e = tab[(st[lane] & RANS_MASK) as usize];
+            st[lane] = (e & 0x7FF) * (st[lane] >> RANS_LOG) + ((e >> 11) & 0x3FF);
+            finish_lane(e, &mut st[lane], stream, &mut sp, &mut mlo, &mut mtf, &mut bwt, &mut op, &mut rp, out_len, alpha)?;
+            i += 1;
+        }
+    }
+
+    if sp != stream.len() || st != [RANS_L; 4] {
+        return Err("bwt_cm rans final state check failed".to_string());
+    }
+    if op != out_len {
+        return Err("bwt_cm decoded BWT length mismatch".to_string());
+    }
+    Ok(bwt)
+}
+
 // ---------- block codec & public API ----------
 
 #[inline]
@@ -1355,6 +2147,7 @@ fn encode_bwt_stage(
     esc: u8,
     stage: &[u8],
     stage_hist: &[u32; 256],
+    try_ema: bool,
 ) -> Vec<u8> {
     let mut present = [0u8; 32];
     let mut alpha = 0usize;
@@ -1377,8 +2170,18 @@ fn encode_bwt_stage(
     }
 
     let (bwt, pid, ckpts) = bwt_forward(stage);
-    let rc_bytes = ema_encode_bwt(&bwt, &present, alpha);
-    blk.push(BLK_BWT_EMA | if use_lzp { FLAG_LZP } else { 0 });
+    let rans_bytes = rans_encode_bwt(&bwt, &present, alpha);
+    let (kind, body) = if try_ema {
+        let ema_bytes = ema_encode_bwt(&bwt, &present, alpha);
+        if ema_bytes.len() < rans_bytes.len() {
+            (BLK_BWT_EMA, ema_bytes)
+        } else {
+            (BLK_BWT_RANS, rans_bytes)
+        }
+    } else {
+        (BLK_BWT_RANS, rans_bytes)
+    };
+    blk.push(kind | if use_lzp { FLAG_LZP } else { 0 });
     write_varint(&mut blk, raw_len as u64);
     if use_lzp {
         blk.push(esc);
@@ -1389,12 +2192,12 @@ fn encode_bwt_stage(
         write_varint(&mut blk, c as u64);
     }
     blk.extend_from_slice(&present);
-    write_varint(&mut blk, rc_bytes.len() as u64);
-    blk.extend_from_slice(&rc_bytes);
+    write_varint(&mut blk, body.len() as u64);
+    blk.extend_from_slice(&body);
     blk
 }
 
-fn encode_block(block: &[u8], out: &mut Vec<u8>) {
+fn encode_block(block: &[u8], try_ema: bool, out: &mut Vec<u8>) {
     if block.len() <= 64 {
         out.push(BLK_RAW);
         write_varint(out, block.len() as u64);
@@ -1413,16 +2216,16 @@ fn encode_block(block: &[u8], out: &mut Vec<u8>) {
     let mut best = match &lzp_res {
         Some((esc, buf)) => {
             let sh = hist256(buf);
-            let cand = encode_bwt_stage(block.len(), true, *esc, buf, &sh);
+            let cand = encode_bwt_stage(block.len(), true, *esc, buf, &sh, try_ema);
             // Extreme LZP collapse (>90%) can hurt BWT RUNA/RUNB on highly repetitive structured files.
             if buf.len() * 10 < block.len() {
-                let raw_cand = encode_bwt_stage(block.len(), false, 0, block, &hist);
+                let raw_cand = encode_bwt_stage(block.len(), false, 0, block, &hist, try_ema);
                 if raw_cand.len() < cand.len() { raw_cand } else { cand }
             } else {
                 cand
             }
         }
-        None => encode_bwt_stage(block.len(), false, 0, block, &hist),
+        None => encode_bwt_stage(block.len(), false, 0, block, &hist, try_ema),
     };
 
     if best.len() < block.len() {
@@ -1435,10 +2238,11 @@ fn encode_block(block: &[u8], out: &mut Vec<u8>) {
 }
 
 fn block_size_for_level(level: u8) -> usize {
+    // Non-power-of-2 sizes prevent 32-way L1D cache-set aliasing across inverse-BWT chains.
     match level {
-        0..=6 => 1024 * 1024,
-        7..=8 => 2 * 1024 * 1024,
-        _ => MAX_BLOCK_SIZE,
+        0..=6 => 1024 * 1024 - 1021,
+        7..=9 => 2 * 1024 * 1024 - 1021,
+        _ => MAX_BLOCK_SIZE - 1021,
     }
 }
 
@@ -1449,12 +2253,13 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
         return None;
     }
     let bsize = block_size_for_level(level);
+    let try_ema = level >= 10;
     let mut out = Vec::with_capacity(input.len() / 2 + 64);
     out.push(VERSION);
     write_varint(&mut out, input.len().div_ceil(bsize) as u64);
 
     for chunk in input.chunks(bsize) {
-        encode_block(chunk, &mut out);
+        encode_block(chunk, try_ema, &mut out);
     }
 
     if out.len() < input.len() {
@@ -1537,7 +2342,7 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
                     out.resize(out.len() + raw_len, byte);
                 }
             }
-            BLK_BWT_EMA => {
+            BLK_BWT_EMA | BLK_BWT_RANS => {
                 let (esc, stage_len) = if use_lzp {
                     let e = *payload
                         .get(pos)
@@ -1571,15 +2376,19 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
                 present.copy_from_slice(&payload[pos..p_end]);
                 pos = p_end;
                 let alpha: usize = present.iter().map(|b| b.count_ones() as usize).sum();
-                let rc_len = read_len(payload, &mut pos)?;
-                let rc_end = pos
-                    .checked_add(rc_len)
+                let body_len = read_len(payload, &mut pos)?;
+                let body_end = pos
+                    .checked_add(body_len)
                     .filter(|&e| e <= payload.len())
-                    .ok_or_else(|| "truncated bwt_cm range payload".to_string())?;
-                let rc_slice = &payload[pos..rc_end];
-                pos = rc_end;
+                    .ok_or_else(|| "truncated bwt_cm entropy payload".to_string())?;
+                let body_slice = &payload[pos..body_end];
+                pos = body_end;
 
-                let bwt = ema_decode_bwt(rc_slice, stage_len, &present, alpha)?;
+                let bwt = if kind == BLK_BWT_RANS {
+                    rans_decode_bwt(body_slice, stage_len, &present, alpha)?
+                } else {
+                    ema_decode_bwt(body_slice, stage_len, &present, alpha)?
+                };
                 let stage = bwt_inverse(&bwt, pid, &ckpts)?;
                 if use_lzp {
                     let decoded = lzp_decode(&stage, esc, raw_len, LZP_MIN_MATCH)?;

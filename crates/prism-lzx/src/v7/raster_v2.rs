@@ -9,6 +9,8 @@ const MODE_FAST_RANS: u8 = 3;
 const MODE_PAL_CTX: u8 = 4;
 const MODE_CONT_RANS: u8 = 5;
 const MODE_PNM16: u8 = 6;
+const MODE_FAST_HUFF: u8 = 7;
+const MODE_CONT_RAW: u8 = 8;
 
 const CT_NONE: u8 = 0;
 const CT_SUB_GREEN: u8 = 1;
@@ -3091,6 +3093,990 @@ fn decode_pnm16(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> 
     Ok(out)
 }
 
+// ---------- fast 4-lane canonical Huffman (level <= 5, <=11-bit LUT = 4 KiB L1D) ----------
+
+const HUFF_MAX_BITS: u32 = 11;
+const HUFF_LUT_SIZE: usize = 1 << HUFF_MAX_BITS;
+
+fn build_huff11_lengths(counts: &[u32; 256]) -> ([u8; 256], usize) {
+    let mut active_syms = [0usize; 256];
+    let mut active = 0usize;
+    for (s, &c) in counts.iter().enumerate() {
+        if c > 0 {
+            active_syms[active] = s;
+            active += 1;
+        }
+    }
+    let mut lens = [0u8; 256];
+    if active == 0 {
+        return (lens, 0);
+    }
+    if active == 1 {
+        lens[active_syms[0]] = 1;
+        return (lens, 1);
+    }
+    // Build optimal Huffman tree on <=256 leaves (<=511 total nodes).
+    let mut weight = [0u64; 512];
+    let mut parent = [u16::MAX; 512];
+    let mut heap: Vec<usize> = Vec::with_capacity(active);
+    for i in 0..active {
+        weight[i] = counts[active_syms[i]] as u64;
+        heap.push(i);
+    }
+    let mut next_node = active;
+    while heap.len() > 1 {
+        let mut m1 = 0usize;
+        for i in 1..heap.len() {
+            if weight[heap[i]] < weight[heap[m1]] {
+                m1 = i;
+            }
+        }
+        let a = heap.swap_remove(m1);
+        let mut m2 = 0usize;
+        for i in 1..heap.len() {
+            if weight[heap[i]] < weight[heap[m2]] {
+                m2 = i;
+            }
+        }
+        let b = heap.swap_remove(m2);
+        weight[next_node] = weight[a] + weight[b];
+        parent[a] = next_node as u16;
+        parent[b] = next_node as u16;
+        heap.push(next_node);
+        next_node += 1;
+    }
+    for i in 0..active {
+        let mut d = 0u8;
+        let mut cur = i;
+        while parent[cur] != u16::MAX {
+            d = d.saturating_add(1);
+            cur = parent[cur] as usize;
+        }
+        lens[active_syms[i]] = d.clamp(1, HUFF_MAX_BITS as u8);
+    }
+    // Enforce exact Kraft sum == 2^11 for bounded-length canonical Huffman.
+    let mut order = active_syms[..active].to_vec();
+    order.sort_by_key(|&s| (counts[s], s));
+    let mut kraft: u32 = order
+        .iter()
+        .map(|&s| 1u32 << (HUFF_MAX_BITS - lens[s] as u32))
+        .sum();
+    while kraft > HUFF_LUT_SIZE as u32 {
+        let idx = order
+            .iter()
+            .copied()
+            .find(|&s| (lens[s] as u32) < HUFF_MAX_BITS)
+            .expect("active <= 256 guarantees Kraft <= 2048");
+        lens[idx] += 1;
+        kraft -= 1u32 << (HUFF_MAX_BITS - lens[idx] as u32);
+    }
+    while kraft < HUFF_LUT_SIZE as u32 {
+        let gap = HUFF_LUT_SIZE as u32 - kraft;
+        let idx = order
+            .iter()
+            .rev()
+            .copied()
+            .find(|&s| lens[s] > 1 && (1u32 << (HUFF_MAX_BITS - lens[s] as u32)) <= gap)
+            .expect("Kraft gap divisible by smallest weight");
+        kraft += 1u32 << (HUFF_MAX_BITS - lens[idx] as u32);
+        lens[idx] -= 1;
+    }
+    (lens, active)
+}
+
+fn canonical_codes(lens: &[u8; 256]) -> [u16; 256] {
+    let mut bl_count = [0u32; HUFF_MAX_BITS as usize + 1];
+    for &l in lens {
+        if l > 0 {
+            bl_count[l as usize] += 1;
+        }
+    }
+    let mut next_code = [0u32; HUFF_MAX_BITS as usize + 1];
+    let mut code = 0u32;
+    for b in 1..=HUFF_MAX_BITS as usize {
+        code = (code + bl_count[b - 1]) << 1;
+        next_code[b] = code;
+    }
+    let mut codes = [0u16; 256];
+    for s in 0..256 {
+        let l = lens[s] as usize;
+        if l > 0 {
+            codes[s] = next_code[l] as u16;
+            next_code[l] += 1;
+        }
+    }
+    codes
+}
+
+fn huff11_encode_4way(data: &[u8], counts: &[u32; 256]) -> Vec<u8> {
+    if data.is_empty() {
+        return vec![0];
+    }
+    let (lens, active) = build_huff11_lengths(counts);
+    if active == 1 {
+        let sym = lens.iter().position(|&l| l > 0).unwrap() as u8;
+        return vec![1, sym];
+    }
+    let codes = canonical_codes(&lens);
+    let q_cap = data.len() / 4 + 16;
+    let (mut b0, mut b1, mut b2, mut b3) = (0u64, 0u64, 0u64, 0u64);
+    let (mut n0, mut n1, mut n2, mut n3) = (0u32, 0u32, 0u32, 0u32);
+    let mut l0 = Vec::with_capacity(q_cap);
+    let mut l1 = Vec::with_capacity(q_cap);
+    let mut l2 = Vec::with_capacity(q_cap);
+    let mut l3 = Vec::with_capacity(q_cap);
+    let mut chunks = data.chunks_exact(4);
+    for ch in &mut chunks {
+        let (s0, s1, s2, s3) = (ch[0] as usize, ch[1] as usize, ch[2] as usize, ch[3] as usize);
+        let (c0, len0) = (codes[s0] as u64, lens[s0] as u32);
+        let (c1, len1) = (codes[s1] as u64, lens[s1] as u32);
+        let (c2, len2) = (codes[s2] as u64, lens[s2] as u32);
+        let (c3, len3) = (codes[s3] as u64, lens[s3] as u32);
+        n0 += len0; b0 |= c0 << (64 - n0);
+        n1 += len1; b1 |= c1 << (64 - n1);
+        n2 += len2; b2 |= c2 << (64 - n2);
+        n3 += len3; b3 |= c3 << (64 - n3);
+        if n0 >= 32 { l0.extend_from_slice(&((b0 >> 32) as u32).to_be_bytes()); b0 <<= 32; n0 -= 32; }
+        if n1 >= 32 { l1.extend_from_slice(&((b1 >> 32) as u32).to_be_bytes()); b1 <<= 32; n1 -= 32; }
+        if n2 >= 32 { l2.extend_from_slice(&((b2 >> 32) as u32).to_be_bytes()); b2 <<= 32; n2 -= 32; }
+        if n3 >= 32 { l3.extend_from_slice(&((b3 >> 32) as u32).to_be_bytes()); b3 <<= 32; n3 -= 32; }
+    }
+    let mut bufs = [b0, b1, b2, b3];
+    let mut bits = [n0, n1, n2, n3];
+    let mut lanes = [l0, l1, l2, l3];
+    for (lane, &b) in chunks.remainder().iter().enumerate() {
+        let s = b as usize;
+        let l = lens[s] as u32;
+        let c = codes[s] as u64;
+        let nb = bits[lane] + l;
+        bufs[lane] |= c << (64 - nb);
+        if nb >= 32 {
+            lanes[lane].extend_from_slice(&((bufs[lane] >> 32) as u32).to_be_bytes());
+            bufs[lane] <<= 32;
+            bits[lane] = nb - 32;
+        } else {
+            bits[lane] = nb;
+        }
+    }
+    for lane in 0..4usize {
+        while bits[lane] > 0 {
+            lanes[lane].push((bufs[lane] >> 56) as u8);
+            bufs[lane] <<= 8;
+            bits[lane] = bits[lane].saturating_sub(8);
+        }
+    }
+    let total_lanes: usize = lanes.iter().map(|v| v.len()).sum();
+    if total_lanes + active * 2 + 24 >= data.len() + 1 {
+        let mut raw = Vec::with_capacity(data.len() + 1);
+        raw.push(3);
+        raw.extend_from_slice(data);
+        return raw;
+    }
+    let mut out = Vec::with_capacity(total_lanes + active * 2 + 24);
+    out.push(2);
+    write_varint(&mut out, active as u64);
+    for s in 0..256 {
+        if lens[s] > 0 {
+            out.push(s as u8);
+            out.push(lens[s]);
+        }
+    }
+    for lane in &lanes {
+        write_varint(&mut out, lane.len() as u64);
+    }
+    for lane in &lanes {
+        out.extend_from_slice(lane);
+    }
+    out
+}
+
+fn huff11_decode_4way(src: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    if src.is_empty() {
+        return Err("empty huff11 stream".to_string());
+    }
+    match src[0] {
+        0 => {
+            if expected_len == 0 && src.len() == 1 {
+                Ok(Vec::new())
+            } else {
+                Err("huff11 empty mismatch".to_string())
+            }
+        }
+        1 => {
+            if src.len() != 2 {
+                return Err("huff11 const len".to_string());
+            }
+            Ok(vec![src[1]; expected_len])
+        }
+        3 => {
+            if expected_len.checked_add(1) != Some(src.len()) {
+                return Err("huff11 raw len".to_string());
+            }
+            Ok(src[1..].to_vec())
+        }
+        2 => {
+            let mut pos = 1usize;
+            let active = read_len(src, &mut pos)?;
+            if active < 2 || active > 256 {
+                return Err("huff11 active count".to_string());
+            }
+            let mut lens = [0u8; 256];
+            let mut kraft = 0u32;
+            for _ in 0..active {
+                let sym = *src.get(pos).ok_or_else(|| "huff11 trunc sym".to_string())? as usize;
+                let l = *src.get(pos + 1).ok_or_else(|| "huff11 trunc len".to_string())?;
+                pos += 2;
+                if l == 0 || (l as u32) > HUFF_MAX_BITS || lens[sym] != 0 {
+                    return Err("huff11 invalid code len".to_string());
+                }
+                lens[sym] = l;
+                kraft += 1u32 << (HUFF_MAX_BITS - l as u32);
+            }
+            if kraft != HUFF_LUT_SIZE as u32 {
+                return Err("huff11 invalid kraft sum".to_string());
+            }
+            let l0 = read_len(src, &mut pos)?;
+            let l1 = read_len(src, &mut pos)?;
+            let l2 = read_len(src, &mut pos)?;
+            let l3 = read_len(src, &mut pos)?;
+            let s0 = take_slice(src, &mut pos, l0)?;
+            let s1 = take_slice(src, &mut pos, l1)?;
+            let s2 = take_slice(src, &mut pos, l2)?;
+            let s3 = take_slice(src, &mut pos, l3)?;
+            if pos != src.len() {
+                return Err("huff11 trailing bytes".to_string());
+            }
+
+            // Build 4 KiB L1D-resident decode LUT: sym | (len << 8).
+            let codes = canonical_codes(&lens);
+            let mut tab = [0u16; HUFF_LUT_SIZE];
+            for s in 0..256 {
+                let l = lens[s] as u32;
+                if l > 0 {
+                    let sh = HUFF_MAX_BITS - l;
+                    let start = (codes[s] as usize) << sh;
+                    let span = 1usize << sh;
+                    let entry = (s as u16) | ((l as u16) << 8);
+                    tab[start..start + span].fill(entry);
+                }
+            }
+
+            let mut out = vec![0u8; expected_len];
+            let (mut bp0, mut bp1, mut bp2, mut bp3) = (0usize, 0usize, 0usize, 0usize);
+            let lim0 = s0.len().saturating_sub(8);
+            let lim1 = s1.len().saturating_sub(8);
+            let lim2 = s2.len().saturating_sub(8);
+            let lim3 = s3.len().saturating_sub(8);
+            let can_fast = s0.len() >= 8 && s1.len() >= 8 && s2.len() >= 8 && s3.len() >= 8;
+            let mut i = 0usize;
+            if can_fast {
+                // 4 symbols per lane per u64 load (4 * 11 = 44 <= 57 valid bits, zero branches).
+                while i + 16 <= expected_len {
+                    let p0 = bp0 >> 3;
+                    let p1 = bp1 >> 3;
+                    let p2 = bp2 >> 3;
+                    let p3 = bp3 >> 3;
+                    if p0 > lim0 || p1 > lim1 || p2 > lim2 || p3 > lim3 {
+                        break;
+                    }
+                    let mut b0 = u64::from_be_bytes(s0[p0..p0 + 8].try_into().unwrap()) << (bp0 & 7);
+                    let mut b1 = u64::from_be_bytes(s1[p1..p1 + 8].try_into().unwrap()) << (bp1 & 7);
+                    let mut b2 = u64::from_be_bytes(s2[p2..p2 + 8].try_into().unwrap()) << (bp2 & 7);
+                    let mut b3 = u64::from_be_bytes(s3[p3..p3 + 8].try_into().unwrap()) << (bp3 & 7);
+                    let mut t0 = 0usize;
+                    let mut t1 = 0usize;
+                    let mut t2 = 0usize;
+                    let mut t3 = 0usize;
+                    for step in 0..4usize {
+                        let e0 = tab[(b0 >> 53) as usize];
+                        let e1 = tab[(b1 >> 53) as usize];
+                        let e2 = tab[(b2 >> 53) as usize];
+                        let e3 = tab[(b3 >> 53) as usize];
+                        let n0 = (e0 >> 8) as usize;
+                        let n1 = (e1 >> 8) as usize;
+                        let n2 = (e2 >> 8) as usize;
+                        let n3 = (e3 >> 8) as usize;
+                        let o = i + step * 4;
+                        out[o] = e0 as u8;
+                        out[o + 1] = e1 as u8;
+                        out[o + 2] = e2 as u8;
+                        out[o + 3] = e3 as u8;
+                        b0 <<= n0; b1 <<= n1; b2 <<= n2; b3 <<= n3;
+                        t0 += n0; t1 += n1; t2 += n2; t3 += n3;
+                    }
+                    bp0 += t0; bp1 += t1; bp2 += t2; bp3 += t3;
+                    i += 16;
+                }
+                while i + 8 <= expected_len {
+                    let p0 = bp0 >> 3;
+                    let p1 = bp1 >> 3;
+                    let p2 = bp2 >> 3;
+                    let p3 = bp3 >> 3;
+                    if p0 > lim0 || p1 > lim1 || p2 > lim2 || p3 > lim3 {
+                        break;
+                    }
+                    let b0 = u64::from_be_bytes(s0[p0..p0 + 8].try_into().unwrap()) << (bp0 & 7);
+                    let b1 = u64::from_be_bytes(s1[p1..p1 + 8].try_into().unwrap()) << (bp1 & 7);
+                    let b2 = u64::from_be_bytes(s2[p2..p2 + 8].try_into().unwrap()) << (bp2 & 7);
+                    let b3 = u64::from_be_bytes(s3[p3..p3 + 8].try_into().unwrap()) << (bp3 & 7);
+
+                    let e0a = tab[(b0 >> 53) as usize];
+                    let e1a = tab[(b1 >> 53) as usize];
+                    let e2a = tab[(b2 >> 53) as usize];
+                    let e3a = tab[(b3 >> 53) as usize];
+                    let n0a = (e0a >> 8) as u32;
+                    let n1a = (e1a >> 8) as u32;
+                    let n2a = (e2a >> 8) as u32;
+                    let n3a = (e3a >> 8) as u32;
+
+                    let e0b = tab[((b0 << n0a) >> 53) as usize];
+                    let e1b = tab[((b1 << n1a) >> 53) as usize];
+                    let e2b = tab[((b2 << n2a) >> 53) as usize];
+                    let e3b = tab[((b3 << n3a) >> 53) as usize];
+
+                    out[i] = e0a as u8;
+                    out[i + 1] = e1a as u8;
+                    out[i + 2] = e2a as u8;
+                    out[i + 3] = e3a as u8;
+                    out[i + 4] = e0b as u8;
+                    out[i + 5] = e1b as u8;
+                    out[i + 6] = e2b as u8;
+                    out[i + 7] = e3b as u8;
+
+                    bp0 += (n0a + (e0b >> 8) as u32) as usize;
+                    bp1 += (n1a + (e1b >> 8) as u32) as usize;
+                    bp2 += (n2a + (e2b >> 8) as u32) as usize;
+                    bp3 += (n3a + (e3b >> 8) as u32) as usize;
+                    i += 8;
+                }
+            }
+            let lanes = [s0, s1, s2, s3];
+            let mut bps = [bp0, bp1, bp2, bp3];
+            while i < expected_len {
+                let lane = i & 3;
+                let s = lanes[lane];
+                let bp = bps[lane];
+                let p = bp >> 3;
+                let max_bits = s.len().checked_mul(8).ok_or_else(|| "huff11 bits overflow".to_string())?;
+                if bp >= max_bits {
+                    return Err("huff11 underrun".to_string());
+                }
+                let mut tmp = [0u8; 8];
+                let avail = (s.len() - p).min(8);
+                tmp[..avail].copy_from_slice(&s[p..p + avail]);
+                let b = u64::from_be_bytes(tmp) << (bp & 7);
+                let e = tab[(b >> 53) as usize];
+                let l = (e >> 8) as usize;
+                if l == 0 || bp + l > max_bits {
+                    return Err("huff11 tail underrun".to_string());
+                }
+                out[i] = e as u8;
+                bps[lane] = bp + l;
+                i += 1;
+            }
+            for (lane, s) in lanes.iter().enumerate() {
+                if (bps[lane] + 7) / 8 != s.len() {
+                    return Err("huff11 lane len mismatch".to_string());
+                }
+            }
+            Ok(out)
+        }
+        _ => Err("unknown huff11 tag".to_string()),
+    }
+}
+
+fn encode_fast_huff(data: &[u8], l: &Layout) -> Vec<u8> {
+    let (ct, mut preds) = probe_color_and_pred(data, l);
+    let ch = l.channels;
+    let w = l.width;
+    if l.height >= 16 && l.width >= 32 {
+        let sample_rows = l.height.min(16);
+        let step = (l.height / sample_rows).max(1);
+        let cols = w.min(512);
+        let mut up_sad = [0u64; 4];
+        let mut best_sad = [0u64; 4];
+        for sr in 1..sample_rows {
+            let y = sr * step;
+            let r_off = l.start + y * l.stride;
+            let p_off = l.start + (y - 1) * l.stride;
+            let (mut pa0, mut pa1, mut pa2, mut pa3) = (0u8, 0u8, 0u8, 0u8);
+            let (mut pc0, mut pc1, mut pc2, mut pc3) = (0u8, 0u8, 0u8, 0u8);
+            for x in 0..cols {
+                let ro = r_off + x * ch;
+                let po = p_off + x * ch;
+                let (cur0, cur1, cur2, cur3, b0, b1, b2, b3) = if ch == 1 {
+                    (data[ro], 0, 0, 0, data[po], 0, 0, 0)
+                } else {
+                    let (c0, c1, c2) = fwd_color(data[ro], data[ro + 1], data[ro + 2], ct);
+                    let (pb0, pb1, pb2) = fwd_color(data[po], data[po + 1], data[po + 2], ct);
+                    let c3 = if ch == 4 { data[ro + 3] } else { 0 };
+                    let pb3 = if ch == 4 { data[po + 3] } else { 0 };
+                    (c0, c1, c2, c3, pb0, pb1, pb2, pb3)
+                };
+                if x > 0 {
+                    let cur = [cur0, cur1, cur2, cur3];
+                    let a = [pa0, pa1, pa2, pa3];
+                    let b = [b0, b1, b2, b3];
+                    let c = [pc0, pc1, pc2, pc3];
+                    for k in 0..ch {
+                        let du = cur[k].wrapping_sub(b[k]);
+                        up_sad[k] += (du as i8).unsigned_abs() as u64;
+                        let db = cur[k].wrapping_sub(predict_val(a[k], b[k], c[k], preds[k]));
+                        best_sad[k] += (db as i8).unsigned_abs() as u64;
+                    }
+                }
+                pa0 = cur0; pa1 = cur1; pa2 = cur2; pa3 = cur3;
+                pc0 = b0; pc1 = b1; pc2 = b2; pc3 = b3;
+            }
+        }
+        for k in 0..ch {
+            if up_sad[k] <= best_sad[k].saturating_mul(142) / 100 {
+                preds[k] = PRED_UP;
+            }
+        }
+    }
+
+    let mut prev = vec![0u8; ch * w];
+    let mut cur = vec![0u8; ch * w];
+    let mut res = vec![0u8; ch * w * l.height];
+    let mut counts = [0u32; 256];
+    let mut ri = 0usize;
+    for y in 0..l.height {
+        let row = &data[l.start + y * l.stride..][..w * ch];
+        if ch == 1 {
+            cur.copy_from_slice(row);
+        } else if ch == 3 {
+            for (x, px) in row.chunks_exact(3).enumerate() {
+                let (c0, c1, c2) = fwd_color(px[0], px[1], px[2], ct);
+                cur[x] = c0;
+                cur[w + x] = c1;
+                cur[2 * w + x] = c2;
+            }
+        } else {
+            for (x, px) in row.chunks_exact(4).enumerate() {
+                let (c0, c1, c2) = fwd_color(px[0], px[1], px[2], ct);
+                cur[x] = c0;
+                cur[w + x] = c1;
+                cur[2 * w + x] = c2;
+                cur[3 * w + x] = px[3];
+            }
+        }
+        for k in 0..ch {
+            let pr = &prev[k * w..(k + 1) * w];
+            let cr = &cur[k * w..(k + 1) * w];
+            let rrow = &mut res[ri..ri + w];
+            ri += w;
+            if y == 0 {
+                rrow[0] = cr[0];
+                counts[rrow[0] as usize] += 1;
+                for x in 1..w {
+                    let v = cr[x].wrapping_sub(cr[x - 1]);
+                    rrow[x] = v;
+                    counts[v as usize] += 1;
+                }
+            } else {
+                rrow[0] = cr[0].wrapping_sub(pr[0]);
+                counts[rrow[0] as usize] += 1;
+                match preds[k] {
+                    PRED_LEFT => {
+                        for x in 1..w {
+                            let v = cr[x].wrapping_sub(cr[x - 1]);
+                            rrow[x] = v;
+                            counts[v as usize] += 1;
+                        }
+                    }
+                    PRED_UP => {
+                        for ((d, &cv), &pv) in rrow[1..].iter_mut().zip(&cr[1..]).zip(&pr[1..]) {
+                            let v = cv.wrapping_sub(pv);
+                            *d = v;
+                            counts[v as usize] += 1;
+                        }
+                    }
+                    PRED_AVG => {
+                        for x in 1..w {
+                            let p = ((cr[x - 1] as u16 + pr[x] as u16) >> 1) as u8;
+                            let v = cr[x].wrapping_sub(p);
+                            rrow[x] = v;
+                            counts[v as usize] += 1;
+                        }
+                    }
+                    PRED_PAETH => {
+                        for x in 1..w {
+                            let v = cr[x].wrapping_sub(paeth(cr[x - 1], pr[x], pr[x - 1]));
+                            rrow[x] = v;
+                            counts[v as usize] += 1;
+                        }
+                    }
+                    _ => {
+                        for x in 1..w {
+                            let v = cr[x].wrapping_sub(med(cr[x - 1], pr[x], pr[x - 1]));
+                            rrow[x] = v;
+                            counts[v as usize] += 1;
+                        }
+                    }
+                }
+            }
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+
+    let comp = huff11_encode_4way(&res, &counts);
+    let mut out = Vec::with_capacity(comp.len() + 128);
+    out.push(MODE_FAST_HUFF);
+    write_frame_meta(&mut out, data, l);
+    out.push(ct);
+    out.extend_from_slice(&preds[..ch]);
+    write_varint(&mut out, comp.len() as u64);
+    out.extend_from_slice(&comp);
+    out
+}
+
+fn decode_fast_huff(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let (mut out, l, mut pos, _trailer) = read_frame_meta(payload, expected_len)?;
+    let ch = l.channels;
+    let w = l.width;
+    let ct = *payload.get(pos).ok_or_else(|| "trunc ct".to_string())?;
+    pos += 1;
+    if ct > CT_SUB_BLUE {
+        return Err("bad color transform".to_string());
+    }
+    let preds = take_slice(payload, &mut pos, ch)?;
+    for &p in preds {
+        if p > PRED_MED {
+            return Err("bad predictor".to_string());
+        }
+    }
+    let comp_len = read_len(payload, &mut pos)?;
+    let comp = take_slice(payload, &mut pos, comp_len)?;
+    if pos != payload.len() {
+        return Err("trailing bytes in fast huff raster frame".to_string());
+    }
+    let n_samples = ch
+        .checked_mul(w)
+        .and_then(|v| v.checked_mul(l.height))
+        .ok_or_else(|| "fast huff raster overflow".to_string())?;
+    let res = huff11_decode_4way(comp, n_samples)?;
+
+    if ch == 1 {
+        let mut ri = 0usize;
+        if preds[0] == PRED_UP {
+            let first = &mut out[l.start..l.start + w];
+            first[0] = res[0];
+            for x in 1..w {
+                first[x] = first[x - 1].wrapping_add(res[x]);
+            }
+            ri = w;
+            for y in 1..l.height {
+                let (prev_half, cur_half) = out[l.start..].split_at_mut(y * l.stride);
+                let pr = &prev_half[(y - 1) * l.stride..][..w];
+                let cr = &mut cur_half[..w];
+                let rrow = &res[ri..ri + w];
+                ri += w;
+                for ((d, &pv), &rv) in cr.iter_mut().zip(pr).zip(rrow) {
+                    *d = pv.wrapping_add(rv);
+                }
+            }
+        } else {
+            let mut prev = vec![0u8; w];
+            for y in 0..l.height {
+                let cr = &mut out[l.start + y * l.stride..][..w];
+                let rrow = &res[ri..ri + w];
+                ri += w;
+                if y == 0 {
+                    cr[0] = rrow[0];
+                    for x in 1..w {
+                        cr[x] = cr[x - 1].wrapping_add(rrow[x]);
+                    }
+                } else {
+                    cr[0] = prev[0].wrapping_add(rrow[0]);
+                    match preds[0] {
+                        PRED_LEFT => {
+                            for x in 1..w {
+                                cr[x] = cr[x - 1].wrapping_add(rrow[x]);
+                            }
+                        }
+                        PRED_AVG => {
+                            for x in 1..w {
+                                cr[x] = (((cr[x - 1] as u16 + prev[x] as u16) >> 1) as u8).wrapping_add(rrow[x]);
+                            }
+                        }
+                        PRED_PAETH => {
+                            for x in 1..w {
+                                cr[x] = paeth(cr[x - 1], prev[x], prev[x - 1]).wrapping_add(rrow[x]);
+                            }
+                        }
+                        _ => {
+                            for x in 1..w {
+                                cr[x] = med(cr[x - 1], prev[x], prev[x - 1]).wrapping_add(rrow[x]);
+                            }
+                        }
+                    }
+                }
+                prev.copy_from_slice(cr);
+            }
+        }
+        return Ok(out);
+    }
+
+    let mut prev = vec![0u8; ch * w];
+    let mut cur = vec![0u8; ch * w];
+    let mut ri = 0usize;
+    for y in 0..l.height {
+        for k in 0..ch {
+            let pr = &prev[k * w..(k + 1) * w];
+            let cr = &mut cur[k * w..(k + 1) * w];
+            let rrow = &res[ri..ri + w];
+            ri += w;
+            if y == 0 {
+                cr[0] = rrow[0];
+                for x in 1..w {
+                    cr[x] = cr[x - 1].wrapping_add(rrow[x]);
+                }
+            } else {
+                cr[0] = pr[0].wrapping_add(rrow[0]);
+                match preds[k] {
+                    PRED_LEFT => {
+                        for x in 1..w {
+                            cr[x] = cr[x - 1].wrapping_add(rrow[x]);
+                        }
+                    }
+                    PRED_UP => {
+                        for ((d, &pv), &rv) in cr[1..].iter_mut().zip(&pr[1..]).zip(&rrow[1..]) {
+                            *d = pv.wrapping_add(rv);
+                        }
+                    }
+                    PRED_AVG => {
+                        for x in 1..w {
+                            let p = ((cr[x - 1] as u16 + pr[x] as u16) >> 1) as u8;
+                            cr[x] = p.wrapping_add(rrow[x]);
+                        }
+                    }
+                    PRED_PAETH => {
+                        for x in 1..w {
+                            cr[x] = paeth(cr[x - 1], pr[x], pr[x - 1]).wrapping_add(rrow[x]);
+                        }
+                    }
+                    _ => {
+                        for x in 1..w {
+                            cr[x] = med(cr[x - 1], pr[x], pr[x - 1]).wrapping_add(rrow[x]);
+                        }
+                    }
+                }
+            }
+        }
+        let row_out = &mut out[l.start + y * l.stride..][..w * ch];
+        if ch == 3 {
+            for (x, px) in row_out.chunks_exact_mut(3).enumerate() {
+                let (r, g, b) = inv_color(cur[x], cur[w + x], cur[2 * w + x], ct);
+                px[0] = r; px[1] = g; px[2] = b;
+            }
+        } else {
+            for (x, px) in row_out.chunks_exact_mut(4).enumerate() {
+                let (r, g, b) = inv_color(cur[x], cur[w + x], cur[2 * w + x], ct);
+                px[0] = r; px[1] = g; px[2] = b; px[3] = cur[3 * w + x];
+            }
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    Ok(out)
+}
+
+// ---------- Flat-run + adaptive raw-byte Range Coder (sharp edges / anti-aliased graphics) ----------
+
+fn rc_model_update(freqs: &mut [u16; 256], total: &mut u32, sym: usize) {
+    let step = if *total < 512 { 8 } else { 16 };
+    freqs[sym] += step;
+    *total += step as u32;
+    if *total > 4096 {
+        let mut nt = 0u32;
+        for f in freqs.iter_mut() {
+            *f = (*f >> 1).max(1);
+            nt += *f as u32;
+        }
+        *total = nt;
+    }
+}
+
+fn rc_encode_sym(enc: &mut RangeEnc, freqs: &mut [u16; 256], total: &mut u32, sym: usize) {
+    let mut cum = 0u32;
+    for &f in &freqs[..sym] {
+        cum += f as u32;
+    }
+    enc.encode(cum, freqs[sym] as u32, *total);
+    rc_model_update(freqs, total, sym);
+}
+
+fn rc_decode_sym(dec: &mut RangeDec<'_>, freqs: &mut [u16; 256], total: &mut u32) -> Result<u8, String> {
+    let (r, tgt) = dec.target(*total);
+    let mut cum = 0u32;
+    let mut sym = 0usize;
+    while sym < 255 {
+        let f = freqs[sym] as u32;
+        if cum + f > tgt {
+            break;
+        }
+        cum += f;
+        sym += 1;
+    }
+    if sym >= 256 {
+        return Err("cont_raw sym OOB".to_string());
+    }
+    dec.consume(r, cum, freqs[sym] as u32);
+    rc_model_update(freqs, total, sym);
+    Ok(sym as u8)
+}
+
+fn encode_cont_raw(data: &[u8], l: &Layout) -> Vec<u8> {
+    let gray_dup = is_gray_rgb(data, l);
+    let (mut ct, _) = probe_color_and_pred(data, l);
+    let ch = l.channels;
+    let enc_ch = if gray_dup {
+        ct = CT_GRAY_DUP;
+        if ch == 4 { 2 } else { 1 }
+    } else {
+        ch
+    };
+    let w = l.width;
+    let mut rbw = BitWriter::with_capacity(data.len() / 8 + 64);
+    let mut enc = RangeEnc::new();
+    let mut f_term = [1u16; 256];
+    let mut t_term = 256u32;
+    let mut f_raw = [1u16; 256];
+    let mut t_raw = 256u32;
+    let mut run_idx = [0usize; 4];
+    let mut prev = vec![0u8; enc_ch * w];
+    let mut cur = vec![0u8; enc_ch * w];
+
+    for y in 0..l.height {
+        let row = &data[l.start + y * l.stride..][..w * ch];
+        if ch == 1 {
+            cur.copy_from_slice(row);
+        } else if gray_dup && ch == 3 {
+            for (x, px) in row.chunks_exact(3).enumerate() {
+                cur[x] = px[0];
+            }
+        } else if gray_dup {
+            for (x, px) in row.chunks_exact(4).enumerate() {
+                cur[x] = px[0];
+                cur[w + x] = px[3];
+            }
+        } else if ch == 3 {
+            for (x, px) in row.chunks_exact(3).enumerate() {
+                let (c0, c1, c2) = fwd_color(px[0], px[1], px[2], ct);
+                cur[x] = c0; cur[w + x] = c1; cur[2 * w + x] = c2;
+            }
+        } else {
+            for (x, px) in row.chunks_exact(4).enumerate() {
+                let (c0, c1, c2) = fwd_color(px[0], px[1], px[2], ct);
+                cur[x] = c0; cur[w + x] = c1; cur[2 * w + x] = c2; cur[3 * w + x] = px[3];
+            }
+        }
+        for k in 0..enc_ch {
+            let pr = &prev[k * w..(k + 1) * w];
+            let cr = &cur[k * w..(k + 1) * w];
+            let r_i = &mut run_idx[k];
+            let mut x = 0usize;
+            while x < w {
+                let (a, b, c, d) = if y > 0 && x > 0 && x + 1 < w {
+                    (cr[x - 1], pr[x], pr[x - 1], pr[x + 1])
+                } else if y == 0 {
+                    let av = if x == 0 { 0 } else { cr[x - 1] };
+                    (av, av, av, av)
+                } else if x == 0 {
+                    let bv = pr[0];
+                    (bv, bv, bv, if w > 1 { pr[1] } else { bv })
+                } else {
+                    (cr[x - 1], pr[x], pr[x - 1], pr[x])
+                };
+                if ((a ^ b) | (b ^ c) | (c ^ d)) == 0 {
+                    let mut run = 0usize;
+                    while x + run < w && cr[x + run] == a {
+                        run += 1;
+                    }
+                    let mut rem = run;
+                    let mut px_x = x;
+                    loop {
+                        let j = J_TABLE[*r_i] as u32;
+                        let step = 1usize << j;
+                        if px_x + step <= w {
+                            if rem >= step {
+                                rbw.write_bits(1, 1);
+                                rem -= step;
+                                px_x += step;
+                                *r_i = (*r_i + 1).min(31);
+                                if px_x == w {
+                                    break;
+                                }
+                            } else {
+                                rbw.write_bits(rem as u64, 1 + j);
+                                *r_i = r_i.saturating_sub(1);
+                                px_x += rem;
+                                let diff = cr[px_x].wrapping_sub(a);
+                                rc_encode_sym(&mut enc, &mut f_term, &mut t_term, diff as usize);
+                                px_x += 1;
+                                break;
+                            }
+                        } else if px_x + rem == w {
+                            rbw.write_bits(1, 1);
+                            px_x = w;
+                            break;
+                        } else {
+                            rbw.write_bits(rem as u64, 1 + j);
+                            *r_i = r_i.saturating_sub(1);
+                            px_x += rem;
+                            let diff = cr[px_x].wrapping_sub(a);
+                            rc_encode_sym(&mut enc, &mut f_term, &mut t_term, diff as usize);
+                            px_x += 1;
+                            break;
+                        }
+                    }
+                    x = px_x;
+                } else {
+                    rc_encode_sym(&mut enc, &mut f_raw, &mut t_raw, cr[x] as usize);
+                    x += 1;
+                }
+            }
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+
+    let rbs = rbw.finish();
+    let rc = enc.finish();
+    let mut out = Vec::with_capacity(rbs.len() + rc.len() + 128);
+    out.push(MODE_CONT_RAW);
+    write_frame_meta(&mut out, data, l);
+    out.push(ct);
+    write_varint(&mut out, rbs.len() as u64);
+    out.extend_from_slice(&rbs);
+    write_varint(&mut out, rc.len() as u64);
+    out.extend_from_slice(&rc);
+    out
+}
+
+fn decode_cont_raw(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let (mut out, l, mut pos, _trailer) = read_frame_meta(payload, expected_len)?;
+    let ch = l.channels;
+    let w = l.width;
+    let ct = *payload.get(pos).ok_or_else(|| "trunc ct".to_string())?;
+    pos += 1;
+    if ct > CT_GRAY_DUP || (ct == CT_GRAY_DUP && ch < 3) {
+        return Err("bad color transform".to_string());
+    }
+    let gray_dup = ct == CT_GRAY_DUP;
+    let enc_ch = if gray_dup {
+        if ch == 4 { 2 } else { 1 }
+    } else {
+        ch
+    };
+    let rbs_len = read_len(payload, &mut pos)?;
+    let rbs = take_slice(payload, &mut pos, rbs_len)?;
+    let rc_len = read_len(payload, &mut pos)?;
+    let rc = take_slice(payload, &mut pos, rc_len)?;
+    if pos != payload.len() {
+        return Err("trailing bytes in cont_raw frame".to_string());
+    }
+
+    let mut br = BitReader::new(rbs);
+    let mut dec = RangeDec::new(rc);
+    let mut f_term = [1u16; 256];
+    let mut t_term = 256u32;
+    let mut f_raw = [1u16; 256];
+    let mut t_raw = 256u32;
+    let mut run_idx = [0usize; 4];
+    let mut prev = vec![0u8; enc_ch * w];
+    let mut cur = vec![0u8; enc_ch * w];
+
+    for y in 0..l.height {
+        for k in 0..enc_ch {
+            let pr = &prev[k * w..(k + 1) * w];
+            let cr = &mut cur[k * w..(k + 1) * w];
+            let r_i = &mut run_idx[k];
+            let mut x = 0usize;
+            while x < w {
+                let (a, b, c, d) = if y > 0 && x > 0 && x + 1 < w {
+                    (cr[x - 1], pr[x], pr[x - 1], pr[x + 1])
+                } else if y == 0 {
+                    let av = if x == 0 { 0 } else { cr[x - 1] };
+                    (av, av, av, av)
+                } else if x == 0 {
+                    let bv = pr[0];
+                    (bv, bv, bv, if w > 1 { pr[1] } else { bv })
+                } else {
+                    (cr[x - 1], pr[x], pr[x - 1], pr[x])
+                };
+                if ((a ^ b) | (b ^ c) | (c ^ d)) == 0 {
+                    loop {
+                        let j = J_TABLE[*r_i] as u32;
+                        let step = 1usize << j;
+                        let bit = br.read_bit()?;
+                        if bit == 1 {
+                            if x + step <= w {
+                                cr[x..x + step].fill(a);
+                                x += step;
+                                *r_i = (*r_i + 1).min(31);
+                                if x == w {
+                                    break;
+                                }
+                            } else {
+                                cr[x..w].fill(a);
+                                x = w;
+                                break;
+                            }
+                        } else {
+                            let rem = br.read_bits(j)? as usize;
+                            if rem >= step || x + rem >= w {
+                                return Err("invalid cont_raw run remainder".to_string());
+                            }
+                            cr[x..x + rem].fill(a);
+                            x += rem;
+                            *r_i = r_i.saturating_sub(1);
+                            let diff = rc_decode_sym(&mut dec, &mut f_term, &mut t_term)?;
+                            if diff == 0 {
+                                return Err("cont_raw zero run diff".to_string());
+                            }
+                            cr[x] = a.wrapping_add(diff);
+                            x += 1;
+                            break;
+                        }
+                    }
+                } else {
+                    cr[x] = rc_decode_sym(&mut dec, &mut f_raw, &mut t_raw)?;
+                    x += 1;
+                }
+            }
+        }
+        let row_out = &mut out[l.start + y * l.stride..][..w * ch];
+        if ch == 1 {
+            row_out.copy_from_slice(&cur);
+        } else if gray_dup && ch == 3 {
+            for (x, px) in row_out.chunks_exact_mut(3).enumerate() {
+                let g = cur[x];
+                px[0] = g; px[1] = g; px[2] = g;
+            }
+        } else if gray_dup {
+            for (x, px) in row_out.chunks_exact_mut(4).enumerate() {
+                let g = cur[x];
+                px[0] = g; px[1] = g; px[2] = g; px[3] = cur[w + x];
+            }
+        } else if ch == 3 {
+            for (x, px) in row_out.chunks_exact_mut(3).enumerate() {
+                let (r, g, b) = inv_color(cur[x], cur[w + x], cur[2 * w + x], ct);
+                px[0] = r; px[1] = g; px[2] = b;
+            }
+        } else {
+            for (x, px) in row_out.chunks_exact_mut(4).enumerate() {
+                let (r, g, b) = inv_color(cur[x], cur[w + x], cur[2 * w + x], ct);
+                px[0] = r; px[1] = g; px[2] = b; px[3] = cur[3 * w + x];
+            }
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    if out.len() != expected_len {
+        return Err("cont_raw decoded length mismatch".to_string());
+    }
+    Ok(out)
+}
+
 // ---------- public API ----------
 
 pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
@@ -3113,11 +4099,14 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
                 } else {
                     let cr = encode_cont_rans(input, &l);
                     let f = encode_continuous(input, &l, level);
-                    let c = match cr {
-                        Some(v) if v.len() < f.len() => v,
-                        _ => f,
-                    };
-                    if p.len() <= c.len() { p } else { c }
+                    let raw_rc = encode_cont_raw(input, &l);
+                    let mut best = p;
+                    for cand in [cr, Some(f), Some(raw_rc)].into_iter().flatten() {
+                        if cand.len() < best.len() {
+                            best = cand;
+                        }
+                    }
+                    best
                 }
             } else if use_archival {
                 encode_cont_rans(input, &l).unwrap_or_else(|| encode_continuous(input, &l, level))
@@ -3127,7 +4116,7 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
         } else if let Some(p) = try_encode_palette(input, &l) {
             p
         } else {
-            encode_fast_rans(input, &l)
+            encode_fast_huff(input, &l)
         }
     } else if l.channels == 1 && probe_palette_worthwhile(input, &l) && l.width * l.height >= 4096 {
         if !use_fast {
@@ -3161,8 +4150,10 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
         } else if let Some(p) = try_encode_palette(input, &l) {
             p
         } else {
-            encode_fast_rans(input, &l)
+            encode_fast_huff(input, &l)
         }
+    } else if use_fast {
+        encode_fast_huff(input, &l)
     } else if !use_archival {
         encode_fast_rans(input, &l)
     } else if let Some(cr) = encode_cont_rans(input, &l) {
@@ -3181,6 +4172,8 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         Some(MODE_PAL_CTX) => decode_palette_ctx(payload, expected_len),
         Some(MODE_CONT_RANS) => decode_cont_rans(payload, expected_len),
         Some(MODE_PNM16) => decode_pnm16(payload, expected_len),
+        Some(MODE_FAST_HUFF) => decode_fast_huff(payload, expected_len),
+        Some(MODE_CONT_RAW) => decode_cont_raw(payload, expected_len),
         _ => Err("unknown raster_v2 mode".to_string()),
     }
 }

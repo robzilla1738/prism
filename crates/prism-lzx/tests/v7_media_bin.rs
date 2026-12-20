@@ -682,6 +682,23 @@ fn fuzz_5000_plus_mutations_no_panics() {
     }
     let ras_c = raster_v2::compress(&pgm, 10).unwrap();
     let ras_f = raster_v2::compress(&pgm, 3).unwrap();
+    // Anti-aliased grayscale-in-RGB BMP with >200 distinct grays (exercises MODE_CONT_RAW).
+    let mut edge_px = Vec::with_capacity(64 * 48 * 3);
+    for y in 0..48usize {
+        for x in 0..64usize {
+            let g = if x < 24 {
+                0u8
+            } else if x < 40 {
+                (((y * 17 + x * 13) % 240) + 8) as u8
+            } else {
+                255u8
+            };
+            edge_px.extend_from_slice(&[g, g, g]);
+        }
+    }
+    let edge_bmp = make_bmp(64, 48, 24, &edge_px, 0, b"");
+    let edge_c = raster_v2::compress(&edge_bmp, 6).unwrap();
+    assert_eq!(raster_v2::decompress(&edge_c, edge_bmp.len()).unwrap(), edge_bmp);
     let mut pgm67 = b"P5\n35 67\n255\n".to_vec();
     for y in 0..67 {
         for x in 0..35 {
@@ -810,6 +827,10 @@ fn fuzz_5000_plus_mutations_no_panics() {
         if let Ok(out) = raster_v2::decompress(&m, p16.len()) {
             assert_eq!(out.len(), p16.len());
         }
+        let m = mutate(&mut rng, &edge_c);
+        if let Ok(out) = raster_v2::decompress(&m, edge_bmp.len()) {
+            assert_eq!(out.len(), edge_bmp.len());
+        }
         let m = mutate(&mut rng, &aud_c);
         if let Ok(out) = audio::decompress(&m, wav.len()) {
             assert_eq!(out.len(), wav.len());
@@ -860,6 +881,9 @@ fn fuzz_5000_plus_mutations_no_panics() {
     for n in 0..p16_c.len() {
         assert!(raster_v2::decompress(&p16_c[..n], p16.len()).is_err());
     }
+    for n in 0..edge_c.len() {
+        assert!(raster_v2::decompress(&edge_c[..n], edge_bmp.len()).is_err());
+    }
     for n in 0..aud_c.len() {
         assert!(audio::decompress(&aud_c[..n], wav.len()).is_err());
     }
@@ -906,8 +930,8 @@ fn adversarial_headers_and_u64_max_no_panics() {
     w_nc.extend_from_slice(&noncanon);
     assert!(bcj::inverse(&[0; 4], &w_nc, 4).unwrap_err().contains("invalid varint"));
 
-    // Regression 3: raster_v2 u64::MAX lengths across all 6 modes & non-canonical varint.
-    for mode in [1u8, 2, 3, 4, 5, 6] {
+    // Regression 3: raster_v2 u64::MAX lengths across all 8 modes & non-canonical varint.
+    for mode in [1u8, 2, 3, 4, 5, 6, 7, 8] {
         let mut p = vec![mode, 0, 4, 4, 1, 0, 4, 0];
         p.extend_from_slice(&umax);
         assert!(raster_v2::decompress(&p, 16).is_err());
@@ -915,6 +939,12 @@ fn adversarial_headers_and_u64_max_no_panics() {
         p2.extend_from_slice(&noncanon);
         assert!(raster_v2::decompress(&p2, 16).unwrap_err().contains("invalid varint"));
     }
+    // MODE_FAST_HUFF invalid Kraft sum (2 syms with len=2 -> sum=1024 != 2048).
+    let bad_huff = vec![7u8, 0, 4, 4, 1, 0, 4, 0, 0, 0, 6, 2, 2, 0, 2, 1, 2];
+    assert!(raster_v2::decompress(&bad_huff, 16).unwrap_err().contains("huff11 invalid kraft sum"));
+    // MODE_CONT_RAW ct=CT_GRAY_DUP(5) must be rejected on 1-channel frames.
+    let bad_cr_ct5 = vec![8u8, 0, 4, 4, 1, 0, 4, 0, 5];
+    assert!(raster_v2::decompress(&bad_cr_ct5, 16).unwrap_err().contains("bad color transform"));
     // MODE_CONT ct=CT_GRAY_DUP(5) must be rejected on 1-channel frames.
     let bad_ct5 = vec![2u8, 0, 4, 4, 1, 0, 4, 0, 5];
     assert!(raster_v2::decompress(&bad_ct5, 16).unwrap_err().contains("bad color transform"));

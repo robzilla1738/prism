@@ -95,8 +95,8 @@ pub fn probe(input: &[u8]) -> bool {
         return false;
     };
     let first = first.strip_suffix(b"\r").unwrap_or(first);
-    if first.is_empty() {
-        return false;
+    if first.is_empty() || (first.starts_with(b"{") && first.ends_with(b"}")) {
+        return false; // Let `records` handle JSONL objects directly.
     }
     let commas = first.iter().filter(|&&b| b == b',').count();
     let tabs = first.iter().filter(|&&b| b == b'\t').count();
@@ -1155,9 +1155,16 @@ fn try_encode_affix_series(
     expected_stamp[10] = ts_sep;
     let mut expected_t = -1i64;
     let mut expected_step = 0i64;
+    let mut exp_h = 0i64;
+    let mut exp_m = 0i64;
+    let mut exp_s = 0i64;
     let mut prev_t = -1i64;
     let mut date_bytes = [0u8; 10];
     let mut midnight = 0i64;
+    // Repeat-tail memo: skips scanning & hashing `nvar` columns on 85-93% of consecutive rows!
+    let mut prev_tail = [0u8; 128];
+    let mut prev_tail_len = 0usize;
+    let mut prev_tail_ids = [0u32; 6];
     let mut rest = data;
 
     while !rest.is_empty() {
@@ -1172,17 +1179,48 @@ fn try_encode_affix_series(
         let t = if expected_t >= 0 && rest[..19] == expected_stamp {
             let v = expected_t;
             expected_t += expected_step;
-            let day = expected_t.div_euclid(86400);
-            let rem = expected_t.rem_euclid(86400);
-            if rem < expected_step {
-                expected_stamp[..10].copy_from_slice(&format_day(day, true));
+            if expected_step < 3600 {
+                exp_s += expected_step;
+                if exp_s >= 60 {
+                    let dm = exp_s / 60;
+                    exp_s -= dm * 60;
+                    exp_m += dm;
+                    if exp_m >= 60 {
+                        let dh = exp_m / 60;
+                        exp_m -= dh * 60;
+                        exp_h += dh;
+                        if exp_h >= 24 {
+                            exp_h -= 24;
+                            expected_stamp[..10].copy_from_slice(&format_day(expected_t.div_euclid(86400), true));
+                        }
+                    }
+                    let hm = DIGIT_PAIRS[exp_m as usize];
+                    expected_stamp[14] = hm[0];
+                    expected_stamp[15] = hm[1];
+                }
+                let hh = DIGIT_PAIRS[exp_h as usize];
+                expected_stamp[11] = hh[0];
+                expected_stamp[12] = hh[1];
+                let ss = DIGIT_PAIRS[exp_s as usize];
+                expected_stamp[17] = ss[0];
+                expected_stamp[18] = ss[1];
+            } else {
+                let day = expected_t.div_euclid(86400);
+                let rem = expected_t.rem_euclid(86400);
+                if rem < expected_step {
+                    expected_stamp[..10].copy_from_slice(&format_day(day, true));
+                }
+                exp_h = rem / 3600;
+                let rh = rem - exp_h * 3600;
+                exp_m = rh / 60;
+                exp_s = rh - exp_m * 60;
+                let h = DIGIT_PAIRS[exp_h as usize];
+                let m = DIGIT_PAIRS[exp_m as usize];
+                let s = DIGIT_PAIRS[exp_s as usize];
+                expected_stamp[11] = h[0]; expected_stamp[12] = h[1]; expected_stamp[13] = b':';
+                expected_stamp[14] = m[0]; expected_stamp[15] = m[1]; expected_stamp[16] = b':';
+                expected_stamp[17] = s[0]; expected_stamp[18] = s[1];
             }
-            let h = DIGIT_PAIRS[(rem / 3600) as usize];
-            let m = DIGIT_PAIRS[((rem / 60) % 60) as usize];
-            let s = DIGIT_PAIRS[(rem % 60) as usize];
-            expected_stamp[11] = h[0]; expected_stamp[12] = h[1]; expected_stamp[13] = b':';
-            expected_stamp[14] = m[0]; expected_stamp[15] = m[1]; expected_stamp[16] = b':';
-            expected_stamp[17] = s[0]; expected_stamp[18] = s[1];
             v
         } else {
             if rest[10] != ts_sep || rest[13] != b':' || rest[16] != b':' {
@@ -1205,9 +1243,13 @@ fn try_encode_affix_series(
                 let day = expected_t.div_euclid(86400);
                 let rem = expected_t.rem_euclid(86400);
                 expected_stamp[..10].copy_from_slice(&format_day(day, true));
-                let hh = DIGIT_PAIRS[(rem / 3600) as usize];
-                let mm = DIGIT_PAIRS[((rem / 60) % 60) as usize];
-                let ss = DIGIT_PAIRS[(rem % 60) as usize];
+                exp_h = rem / 3600;
+                let rh = rem - exp_h * 3600;
+                exp_m = rh / 60;
+                exp_s = rh - exp_m * 60;
+                let hh = DIGIT_PAIRS[exp_h as usize];
+                let mm = DIGIT_PAIRS[exp_m as usize];
+                let ss = DIGIT_PAIRS[exp_s as usize];
                 expected_stamp[11] = hh[0]; expected_stamp[12] = hh[1]; expected_stamp[13] = b':';
                 expected_stamp[14] = mm[0]; expected_stamp[15] = mm[1]; expected_stamp[16] = b':';
                 expected_stamp[17] = ss[0]; expected_stamp[18] = ss[1];
@@ -1245,6 +1287,14 @@ fn try_encode_affix_series(
             rest = &rest[need..];
         }
 
+        if prev_tail_len > 0 && rest.len() >= prev_tail_len && &rest[..prev_tail_len] == &prev_tail[..prev_tail_len] {
+            for v in 0..nvar {
+                var_ids[v].push(prev_tail_ids[v]);
+            }
+            rest = &rest[prev_tail_len..];
+            continue;
+        }
+
         let mut vp = 0usize;
         let max_scan = rest.len().min(256);
         for v in 0..nvar {
@@ -1280,6 +1330,8 @@ fn try_encode_affix_series(
             }
             let id = if cell == row0[var_start + v] {
                 0u32
+            } else if cell == var_entries[v][prev_tail_ids[v] as usize].as_slice() {
+                prev_tail_ids[v]
             } else if let Some(&eid) = var_maps[v].get(cell) {
                 eid
             } else {
@@ -1291,7 +1343,14 @@ fn try_encode_affix_series(
                 var_entries[v].push(cell.to_vec());
                 eid
             };
+            prev_tail_ids[v] = id;
             var_ids[v].push(id);
+        }
+        if vp <= prev_tail.len() {
+            prev_tail[..vp].copy_from_slice(&rest[..vp]);
+            prev_tail_len = vp;
+        } else {
+            prev_tail_len = 0;
         }
         rest = &rest[vp..];
     }
@@ -3127,18 +3186,27 @@ fn try_decode_affix_template(
     let mut ss = rem_h0 - mm * 60;
     let step_small = t_step < 3600;
 
+    // Pre-collect only the `Dict` tail columns so unchanged-row checks skip `Const` columns.
+    let mut dict_tail: [(usize, &[u32]); 8] = [(0, &[]); 8];
+    let mut n_dict_tail = 0usize;
+    for (ti, c) in tail_cols.iter().enumerate() {
+        if let DecodedCol::Dict { ids, .. } = c {
+            dict_tail[n_dict_tail] = (ti, ids.as_slice());
+            n_dict_tail += 1;
+        }
+    }
+    let dt = &dict_tail[..n_dict_tail];
+
     for row in 0..rows {
         let mut changed = first_row;
-        for (ti, c) in tail_cols.iter().enumerate() {
-            if let DecodedCol::Dict { ids, .. } = c {
-                let id = match ids.get(row) {
-                    Some(&v) => v,
-                    None => return Some(Err("affix dict row OOB".to_string())),
-                };
-                if id != prev_ids[ti] {
-                    changed = true;
-                    prev_ids[ti] = id;
-                }
+        for &(ti, ids) in dt {
+            let id = match ids.get(row) {
+                Some(&v) => v,
+                None => return Some(Err("affix dict row OOB".to_string())),
+            };
+            if id != prev_ids[ti] {
+                changed = true;
+                prev_ids[ti] = id;
             }
         }
         if changed {
@@ -3489,54 +3557,63 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
             let n_bins = active_cols.len() - 2;
             let (v0, lo0, hi0, v1, lo1, hi1) = (*v0, *lo0, *hi0, *v1, *lo1, *hi1);
             let suf = suffix.as_slice();
-            for row in 0..rows {
-                stamp[11..16].copy_from_slice(&MINUTES[inc_min as usize]);
-                if max_row <= expected_len - cursor {
-                    let dst = &mut out[cursor..];
-                    dst[..16].copy_from_slice(&stamp);
-                    dst[16] = sep0;
-                    let mut rp = 17 + write_decimal_slice(&mut dst[17..], v0[row], lo0, hi0);
-                    dst[rp] = sep1;
-                    rp += 1;
-                    rp += write_decimal_slice(&mut dst[rp..], v1[row], lo1, hi1);
-                    if n_bins >= 1 {
-                        dst[rp] = bins[0].1;
-                        dst[rp + 1] = bins[0].0[row];
-                        rp += 2;
-                        if n_bins == 2 {
-                            dst[rp] = bins[1].1;
-                            dst[rp + 1] = bins[1].0[row];
-                            rp += 2;
+            macro_rules! run_fast_bins {
+                ($nb:expr) => {
+                    for row in 0..rows {
+                        stamp[11..16].copy_from_slice(&MINUTES[inc_min as usize]);
+                        if max_row <= expected_len - cursor {
+                            let dst = &mut out[cursor..];
+                            dst[..16].copy_from_slice(&stamp);
+                            dst[16] = sep0;
+                            let mut rp = 17 + write_decimal_slice(&mut dst[17..], v0[row], lo0, hi0);
+                            dst[rp] = sep1;
+                            rp += 1;
+                            rp += write_decimal_slice(&mut dst[rp..], v1[row], lo1, hi1);
+                            if $nb >= 1 {
+                                dst[rp] = bins[0].1;
+                                dst[rp + 1] = bins[0].0[row];
+                                rp += 2;
+                            }
+                            if $nb == 2 {
+                                dst[rp] = bins[1].1;
+                                dst[rp + 1] = bins[1].0[row];
+                                rp += 2;
+                            }
+                            dst[rp..rp + suf.len()].copy_from_slice(suf);
+                            cursor += rp + suf.len();
+                        } else {
+                            row_tmp.clear();
+                            row_tmp.extend_from_slice(&stamp);
+                            row_tmp.push(sep0);
+                            write_decimal_fast(&mut row_tmp, v0[row], lo0, hi0);
+                            row_tmp.push(sep1);
+                            write_decimal_fast(&mut row_tmp, v1[row], lo1, hi1);
+                            for b in &bins[..$nb] {
+                                row_tmp.push(b.1);
+                                row_tmp.push(b.0[row]);
+                            }
+                            row_tmp.extend_from_slice(suf);
+                            if row_tmp.len() > expected_len - cursor {
+                                return Err("table fast overrun".to_string());
+                            }
+                            out[cursor..cursor + row_tmp.len()].copy_from_slice(&row_tmp);
+                            cursor += row_tmp.len();
+                        }
+                        inc_min += t_step;
+                        if inc_min >= 1440 {
+                            inc_min -= 1440;
+                            inc_day += 1;
+                            if row + 1 < rows {
+                                stamp[..10].copy_from_slice(&format_day(inc_day, true));
+                            }
                         }
                     }
-                    dst[rp..rp + suf.len()].copy_from_slice(suf);
-                    cursor += rp + suf.len();
-                } else {
-                    row_tmp.clear();
-                    row_tmp.extend_from_slice(&stamp);
-                    row_tmp.push(sep0);
-                    write_decimal_fast(&mut row_tmp, v0[row], lo0, hi0);
-                    row_tmp.push(sep1);
-                    write_decimal_fast(&mut row_tmp, v1[row], lo1, hi1);
-                    for b in &bins[..n_bins] {
-                        row_tmp.push(b.1);
-                        row_tmp.push(b.0[row]);
-                    }
-                    row_tmp.extend_from_slice(suf);
-                    if row_tmp.len() > expected_len - cursor {
-                        return Err("table fast overrun".to_string());
-                    }
-                    out[cursor..cursor + row_tmp.len()].copy_from_slice(&row_tmp);
-                    cursor += row_tmp.len();
-                }
-                inc_min += t_step;
-                if inc_min >= 1440 {
-                    inc_min -= 1440;
-                    inc_day += 1;
-                    if row + 1 < rows {
-                        stamp[..10].copy_from_slice(&format_day(inc_day, true));
-                    }
-                }
+                };
+            }
+            match n_bins {
+                0 => run_fast_bins!(0),
+                1 => run_fast_bins!(1),
+                _ => run_fast_bins!(2),
             }
             if cursor != expected_len {
                 return Err("table fast length mismatch".to_string());

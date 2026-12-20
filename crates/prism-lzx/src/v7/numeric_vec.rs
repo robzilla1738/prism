@@ -117,26 +117,18 @@ fn entropy_bpb_corrected(data: &[u8]) -> f64 {
     (h + bias).min(8.0)
 }
 
-/// Returns the best element width (2, 4, or 8 bytes) if byte-plane entropy drops sharply
-/// versus raw bytes. Uses at most 4 KiB total and rejects ASCII/random inputs.
-fn detect_width(input: &[u8]) -> Option<usize> {
-    if input.len() < 1024 || has_known_non_array_magic(input) {
-        return None;
-    }
-    let sample_len = 4096.min(input.len()) & !7;
-    if sample_len < 1024 {
-        return None;
-    }
-    let mid = ((input.len() / 2) & !7).min(input.len() - sample_len);
-    let sample = &input[mid..mid + sample_len];
+fn sample_is_ascii(sample: &[u8]) -> bool {
     let ascii = sample
         .iter()
         .filter(|&&b| (0x20..=0x7E).contains(&b) || matches!(b, b'\n' | b'\r' | b'\t'))
         .count();
-    if ascii * 10 >= sample.len() * 9 {
+    ascii * 10 >= sample.len() * 9
+}
+
+fn best_width_on_sample(sample: &[u8]) -> Option<usize> {
+    if sample_is_ascii(sample) {
         return None;
     }
-
     let h_raw = entropy_bpb_corrected(sample);
     if h_raw < 0.5 {
         return None;
@@ -178,28 +170,38 @@ fn detect_width(input: &[u8]) -> Option<usize> {
     (best_w != 0).then_some(best_w)
 }
 
+/// Returns the best element width (2, 4, or 8 bytes) if byte-plane entropy drops sharply
+/// versus raw bytes. For inputs >=64 KiB, requires consistent width across 1/4, 1/2, and 3/4
+/// samples so heterogeneous archives/tarballs never false-positive.
+fn detect_width(input: &[u8]) -> Option<usize> {
+    if input.len() < 1024 || has_known_non_array_magic(input) {
+        return None;
+    }
+    let sample_len = 4096.min(input.len()) & !7;
+    if sample_len < 1024 {
+        return None;
+    }
+    let mid = ((input.len() / 2) & !7).min(input.len() - sample_len);
+    let w_mid = best_width_on_sample(&input[mid..mid + sample_len])?;
+    if input.len() >= 65_536 {
+        let q1 = ((input.len() / 4) & !7).min(input.len() - sample_len);
+        let q3 = ((input.len() * 3 / 4) & !7).min(input.len() - sample_len);
+        if best_width_on_sample(&input[q1..q1 + sample_len]) != Some(w_mid)
+            || best_width_on_sample(&input[q3..q3 + sample_len]) != Some(w_mid)
+        {
+            return None;
+        }
+    }
+    Some(w_mid)
+}
+
 /// Fast O(1) sample probe (<=8 KiB).
 pub fn probe(input: &[u8]) -> bool {
     detect_alp(input).is_some() || detect_width(input).is_some()
 }
 
-/// Detects bit-exact ALP decimal-origin float64/float32 arrays on a <=8 KiB sample.
-/// Returns `(width, channel_stride, exp10_per_ch, use_div_per_ch)` when >=85% of samples roundtrip bit-exact.
-fn detect_alp(input: &[u8]) -> Option<(usize, usize, [u8; 8], u8)> {
-    if input.len() < 1024 || has_known_non_array_magic(input) {
-        return None;
-    }
-    let sample_bytes = 8192.min(input.len()) & !7;
-    if sample_bytes < 1024 {
-        return None;
-    }
-    let mid = ((input.len() / 2) & !7).min(input.len() - sample_bytes);
-    let sample = &input[mid..mid + sample_bytes];
-    let ascii = sample
-        .iter()
-        .filter(|&&b| (0x20..=0x7E).contains(&b) || matches!(b, b'\n' | b'\r' | b'\t'))
-        .count();
-    if ascii * 10 >= sample.len() * 9 {
+fn detect_alp_on_sample(sample: &[u8]) -> Option<(usize, usize, [u8; 8], u8)> {
+    if sample_is_ascii(sample) {
         return None;
     }
     // Try f64 first (higher payoff: 8 -> ~0.8 B/sample), then f32.
@@ -268,6 +270,31 @@ fn detect_alp(input: &[u8]) -> Option<(usize, usize, [u8; 8], u8)> {
         }
     }
     None
+}
+
+/// Detects bit-exact ALP decimal-origin float64/float32 arrays on <=8 KiB samples.
+/// For inputs >=64 KiB, verifies consistent float width across 1/4, 1/2, and 3/4 samples.
+fn detect_alp(input: &[u8]) -> Option<(usize, usize, [u8; 8], u8)> {
+    if input.len() < 1024 || has_known_non_array_magic(input) {
+        return None;
+    }
+    let sample_bytes = 8192.min(input.len()) & !7;
+    if sample_bytes < 1024 {
+        return None;
+    }
+    let mid = ((input.len() / 2) & !7).min(input.len() - sample_bytes);
+    let res = detect_alp_on_sample(&input[mid..mid + sample_bytes])?;
+    if input.len() >= 65_536 {
+        let qlen = sample_bytes.min(4096);
+        let q1 = ((input.len() / 4) & !7).min(input.len() - qlen);
+        let q3 = ((input.len() * 3 / 4) & !7).min(input.len() - qlen);
+        if detect_alp_on_sample(&input[q1..q1 + qlen]).map(|r| r.0) != Some(res.0)
+            || detect_alp_on_sample(&input[q3..q3 + qlen]).map(|r| r.0) != Some(res.0)
+        {
+            return None;
+        }
+    }
+    Some(res)
 }
 
 fn best_alp_exp(sample: &[u8], width: usize, ch: usize, offset: usize) -> Option<(u8, bool)> {
@@ -1621,21 +1648,16 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
         &[MODE_RAW_SHUFFLE, MODE_XOR_SHUFFLE, MODE_ZIG_D1, MODE_ZIG_D2, MODE_FLOAT_P2_OSUB]
     };
 
-    // If raw words repeat frequently across a 128 KiB window (e.g. quantized multi-channel floats),
-    // full-word LZ beats byte-plane entropy when byte-planes compress poorly (>50% of raw).
-    let raw_dup_rate = if input.len() >= 16_384 && width >= 4 {
-        let win = input.len().min(131_072) / width * width;
-        let tab_len = 4096usize;
-        let mut seen = [u64::MAX; 4096];
+    // Measure raw 4-byte word repetition across a 64 KiB window: repeating structs/records
+    // compress far better with full-word LZ than byte-plane entropy when byte-plane ratio is modest.
+    let raw_dup4_rate = if input.len() >= 16_384 {
+        let win = input.len().min(65_536) & !3;
+        let mut seen = [u32::MAX; 4096];
         let mut dups = 0usize;
         let mut total_w = 0usize;
-        for c in input[..win].chunks_exact(width) {
-            let w = if width == 8 {
-                u64::from_le_bytes(c.try_into().unwrap())
-            } else {
-                u32::from_le_bytes([c[0], c[1], c[2], c[3]]) as u64
-            };
-            let h = ((w.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 52) as usize & (tab_len - 1);
+        for c in input[..win].chunks_exact(4) {
+            let w = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+            let h = (w.wrapping_mul(0x9E37_79B1) >> 20) as usize & 4095;
             if seen[h] == w {
                 dups += 1;
             } else {
@@ -1712,8 +1734,11 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
                 &mut sc,
             );
         }
-        // Early bail-out to outer LZ when byte-plane coding compresses poorly vs raw repeating words.
-        if offset == 0 && raw_dup_rate >= 0.08 && block_enc.len() * 2 > chunk_len {
+        // Early bail-out to outer LZ when raw 4-byte words repeat frequently (structs/tarballs/records).
+        if offset == 0
+            && ((raw_dup4_rate >= 0.08 && block_enc.len() * 2 >= chunk_len)
+                || (raw_dup4_rate >= 0.65 && block_enc.len() * 4 >= chunk_len))
+        {
             return None;
         }
         if block_enc.len() + 1 < chunk_len {

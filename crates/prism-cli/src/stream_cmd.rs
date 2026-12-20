@@ -252,8 +252,10 @@ pub fn cmd_compress(args: &[String]) {
                     return enc.finish()?.flush();
                 }
                 let mut bytes = match a.input.as_deref().and_then(|p| fs::metadata(p).ok()) {
-                    Some(m) => Vec::with_capacity((m.len() as usize).min(LZX_MAX_RAW)),
-                    None => Vec::new(),
+                    Some(m) if m.is_file() => {
+                        Vec::with_capacity((m.len() as usize).min(64 * 1024 * 1024))
+                    }
+                    _ => Vec::new(),
                 };
                 input.take(LZX_MAX_RAW as u64 + 1).read_to_end(&mut bytes)?;
                 if bytes.len() > LZX_MAX_RAW {
@@ -294,7 +296,6 @@ pub fn cmd_decompress(args: &[String]) {
     let result = (|| -> io::Result<()> {
         let mut magic = [0; 4];
         input.read_exact(&mut magic)?;
-        let stream = magic.as_slice().chain(input);
         type Decoder = fn(&[u8], usize) -> Result<Vec<u8>, prism_lzx::Error>;
         let preset: Option<Decoder> = match magic {
             prism_lzx::text::MAGIC => Some(prism_lzx::text::decompress),
@@ -303,19 +304,53 @@ pub fn cmd_decompress(args: &[String]) {
             _ => None,
         };
         if let Some(decode) = preset {
-            let frame = read_frame_input(stream, PRESET_MAX_FRAME)?;
+            let frame = read_frame_input(magic.as_slice().chain(input), PRESET_MAX_FRAME)?;
             let decoded = decode(frame.as_slice(), LZX_MAX_RAW)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             out.write_all(&decoded)?;
             return out.flush();
         }
         if magic == prism_lzx::v7::MAGIC {
-            let mut dec = prism_lzx::v7::V7Decoder::new_limited(stream, LZX_MAX_RAW)
+            // For regular files carrying `FrameFlags::SEGMENTED`, use parallel `decompress_mt`.
+            if let Some(p) = a.input.as_deref().filter(|&p| p != "-") {
+                let mut rest_hdr = [0u8; 2];
+                if input.read_exact(&mut rest_hdr).is_ok() {
+                    let prefix = [magic[0], magic[1], magic[2], magic[3], rest_hdr[0], rest_hdr[1]];
+                    let full = prefix.as_slice().chain(input);
+                    if rest_hdr[0] & prism_lzx::v7::FrameFlags::SEGMENTED != 0 {
+                        let mut frame = match fs::metadata(p).ok() {
+                            Some(m) if m.is_file() => {
+                                Vec::with_capacity((m.len() as usize).min(64 * 1024 * 1024))
+                            }
+                            _ => Vec::new(),
+                        };
+                        full.take(LZX_MAX_FRAME as u64 + 1).read_to_end(&mut frame)?;
+                        if frame.len() > LZX_MAX_FRAME {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                format!("input exceeds {} MiB", LZX_MAX_FRAME >> 20),
+                            ));
+                        }
+                        let decoded = prism_lzx::v7::decompress_mt(&frame, LZX_MAX_RAW, lzx_threads(0))
+                            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                        out.write_all(&decoded)?;
+                        return out.flush();
+                    }
+                    let mut dec = prism_lzx::v7::V7Decoder::new_limited(full, LZX_MAX_RAW)
+                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                    io::copy(&mut dec, &mut out)?;
+                    dec.ensure_eof()?;
+                    return out.flush();
+                }
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "truncated PZS v7 header"));
+            }
+            let mut dec = prism_lzx::v7::V7Decoder::new_limited(magic.as_slice().chain(input), LZX_MAX_RAW)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             io::copy(&mut dec, &mut out)?;
             dec.ensure_eof()?;
             return out.flush();
         }
+        let stream = magic.as_slice().chain(input);
         if magic == prism_lzx::MAGIC {
             let frame = read_frame_input(stream, LZX_MAX_FRAME)?;
             let mut decoded = Vec::new();

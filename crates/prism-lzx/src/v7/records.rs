@@ -526,6 +526,12 @@ fn format_iso_ts(out: &mut Vec<u8>, secs: i64, ts_flags: u8, day_cache: &mut (i6
 /// Caller guarantees `dst.len() >= 24`.
 #[inline]
 fn write_dec_slice(dst: &mut [u8], x: i64, low: u8, high: u8) -> usize {
+    let mut dummy = (0u64, [0u8; 7]);
+    write_dec_slice_cached(dst, x, low, high, &mut dummy)
+}
+
+#[inline]
+fn write_dec_slice_cached(dst: &mut [u8], x: i64, low: u8, high: u8, ms_cache: &mut (u64, [u8; 7])) -> usize {
     let mut rp = 0usize;
     if x < 0 {
         dst[0] = b'-';
@@ -560,27 +566,25 @@ fn write_dec_slice(dst: &mut [u8], x: i64, low: u8, high: u8) -> usize {
             dst[rp + 3] = b[1];
             return rp + 4;
         }
-        // Fast fixed-width 6-digit tail split cuts serial 64-bit divisions (e.g. epoch-ms timestamps!).
+        // Cached 13-digit epoch-ms formatter: 2 compares + 1 u32 sub on consecutive rows (zero u64 divs!).
         if n >= 1_000_000_000_000 && n < 10_000_000_000_000 {
-            let hi = (n / 1_000_000) as u32;
-            let lo = (n % 1_000_000) as u32;
-            let h0 = hi / 10_000;
-            let p0 = DIGIT_PAIRS[(h0 % 100) as usize];
-            let p1 = DIGIT_PAIRS[((hi / 100) % 100) as usize];
-            let p2 = DIGIT_PAIRS[(hi % 100) as usize];
-            dst[rp] = b'0' + (h0 / 100) as u8;
-            dst[rp + 1] = p0[0];
-            dst[rp + 2] = p0[1];
-            dst[rp + 3] = p1[0];
-            dst[rp + 4] = p1[1];
-            dst[rp + 5] = p2[0];
-            dst[rp + 6] = p2[1];
-            let l0 = lo / 10_000;
-            let l1 = (lo / 100) % 100;
-            let l2 = lo % 100;
-            let q0 = DIGIT_PAIRS[l0 as usize];
-            let q1 = DIGIT_PAIRS[l1 as usize];
-            let q2 = DIGIT_PAIRS[l2 as usize];
+            let lo = if ms_cache.0 != 0 && n >= ms_cache.0 && n - ms_cache.0 < 1_000_000 {
+                (n - ms_cache.0) as u32
+            } else {
+                let hi = (n / 1_000_000) as u32;
+                let rem = (n - hi as u64 * 1_000_000) as u32;
+                let h0 = hi / 10_000;
+                let p0 = DIGIT_PAIRS[(h0 % 100) as usize];
+                let p1 = DIGIT_PAIRS[((hi / 100) % 100) as usize];
+                let p2 = DIGIT_PAIRS[(hi % 100) as usize];
+                ms_cache.0 = hi as u64 * 1_000_000;
+                ms_cache.1 = [b'0' + (h0 / 100) as u8, p0[0], p0[1], p1[0], p1[1], p2[0], p2[1]];
+                rem
+            };
+            dst[rp..rp + 7].copy_from_slice(&ms_cache.1);
+            let q0 = DIGIT_PAIRS[(lo / 10_000) as usize];
+            let q1 = DIGIT_PAIRS[((lo / 100) % 100) as usize];
+            let q2 = DIGIT_PAIRS[(lo % 100) as usize];
             dst[rp + 7] = q0[0];
             dst[rp + 8] = q0[1];
             dst[rp + 9] = q1[0];
@@ -589,7 +593,7 @@ fn write_dec_slice(dst: &mut [u8], x: i64, low: u8, high: u8) -> usize {
             dst[rp + 12] = q2[1];
             return rp + 13;
         }
-    } else if high == 2 && n < 10_000 && (low == 2 || n % 10 != 0) {
+    } else if high == 2 && n < 100_000 && (low == 2 || n % 10 != 0) {
         let n32 = n as u32;
         let ip = n32 / 100;
         let fp = DIGIT_PAIRS[(n32 % 100) as usize];
@@ -599,7 +603,7 @@ fn write_dec_slice(dst: &mut [u8], x: i64, low: u8, high: u8) -> usize {
             dst[rp + 2] = fp[0];
             dst[rp + 3] = fp[1];
             return rp + 4;
-        } else {
+        } else if ip < 100 {
             let p = DIGIT_PAIRS[ip as usize];
             dst[rp] = p[0];
             dst[rp + 1] = p[1];
@@ -607,6 +611,15 @@ fn write_dec_slice(dst: &mut [u8], x: i64, low: u8, high: u8) -> usize {
             dst[rp + 3] = fp[0];
             dst[rp + 4] = fp[1];
             return rp + 5;
+        } else {
+            let p = DIGIT_PAIRS[(ip % 100) as usize];
+            dst[rp] = b'0' + (ip / 100) as u8;
+            dst[rp + 1] = p[0];
+            dst[rp + 2] = p[1];
+            dst[rp + 3] = b'.';
+            dst[rp + 4] = fp[0];
+            dst[rp + 5] = fp[1];
+            return rp + 6;
         }
     }
     let mut scale = high as usize;
@@ -1557,9 +1570,44 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         .collect();
 
     // Fast path when all schemas have bounded row sizes (no Raw/CopyPrev columns):
-    // writes into a reusable row buffer and appends via one `extend_from_slice` (no `expected_len` zero-memset!).
+    // flattens `Dict` slices + eliminates double `sd.cols[pl.active[ai]]` indirection!
     if plans.iter().all(|p| !p.has_raw) {
+        enum FastOp<'a> {
+            Lit(&'a [u8]),
+            Int(&'a [i64]),
+            Dec(&'a [i64], u8, u8),
+            Iso(&'a [i64], u8),
+            Clf(&'a [i64]),
+            Dict(Vec<&'a [u8]>, &'a [u32]),
+        }
+        let mut flat_ops: Vec<Vec<FastOp<'_>>> = Vec::with_capacity(schemas.len());
+        for (si, sd) in schemas.iter().enumerate() {
+            let pl = &plans[si];
+            let mut ops = Vec::with_capacity(pl.active.len() * 2 + 1);
+            for (ai, &ci) in pl.active.iter().enumerate() {
+                if !pl.lits[ai].is_empty() {
+                    ops.push(FastOp::Lit(&pl.lits[ai]));
+                }
+                match &sd.cols[ci] {
+                    DecCol::IntSeries(v) => ops.push(FastOp::Int(v)),
+                    DecCol::DecSeries { low, high, vals } => ops.push(FastOp::Dec(vals, *low, *high)),
+                    DecCol::IsoSeries { ts_flags, vals } => ops.push(FastOp::Iso(vals, *ts_flags)),
+                    DecCol::ClfSeries(v) => ops.push(FastOp::Clf(v)),
+                    DecCol::Dict { bytes, offsets, ids } => {
+                        let slices = offsets.iter().map(|&(a, b)| &bytes[a as usize..b as usize]).collect();
+                        ops.push(FastOp::Dict(slices, ids));
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            if !pl.lits[pl.active.len()].is_empty() {
+                ops.push(FastOp::Lit(&pl.lits[pl.active.len()]));
+            }
+            flat_ops.push(ops);
+        }
+        let mut cursors = vec![0usize; schemas.len()];
         let mut clf_cache = (-1i64, [0u8; 20]);
+        let mut ms_cache = (0u64, [0u8; 7]);
         let max_all = plans.iter().map(|p| p.max_row).max().unwrap_or(0);
         let mut row_buf = vec![0u8; max_all.max(64)];
         for (idx, &sid) in schema_ids.iter().enumerate() {
@@ -1584,25 +1632,24 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
                 }
             } else {
                 let si = (sid - 1) as usize;
-                let sd = &schemas[si];
-                let pl = &plans[si];
-                let r = sd.cursor;
-                if r >= sd.rows {
+                let r = cursors[si];
+                if r >= schemas[si].rows {
                     return Err("schema cursor overrun".to_string());
                 }
                 let mut rp = 0usize;
-                for (ai, &ci) in pl.active.iter().enumerate() {
-                    let lit = pl.lits[ai].as_slice();
-                    row_buf[rp..rp + lit.len()].copy_from_slice(lit);
-                    rp += lit.len();
-                    match &sd.cols[ci] {
-                        DecCol::IntSeries(vals) => {
-                            rp += write_dec_slice(&mut row_buf[rp..], vals[r], 0, 0);
+                for op in &flat_ops[si] {
+                    match op {
+                        FastOp::Lit(lit) => {
+                            row_buf[rp..rp + lit.len()].copy_from_slice(lit);
+                            rp += lit.len();
                         }
-                        DecCol::DecSeries { low, high, vals } => {
-                            rp += write_dec_slice(&mut row_buf[rp..], vals[r], *low, *high);
+                        FastOp::Int(vals) => {
+                            rp += write_dec_slice_cached(&mut row_buf[rp..], vals[r], 0, 0, &mut ms_cache);
                         }
-                        DecCol::IsoSeries { ts_flags, vals } => {
+                        FastOp::Dec(vals, low, high) => {
+                            rp += write_dec_slice_cached(&mut row_buf[rp..], vals[r], *low, *high, &mut ms_cache);
+                        }
+                        FastOp::Iso(vals, ts_flags) => {
                             let secs = vals[r];
                             let day = secs.div_euclid(86400);
                             if secs < 0 || day >= 10_000 * 372 {
@@ -1632,21 +1679,16 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
                                 rp += 1;
                             }
                         }
-                        DecCol::ClfSeries(vals) => {
+                        FastOp::Clf(vals) => {
                             rp += write_clf_ts_slice(&mut row_buf[rp..], vals[r], &mut clf_cache)?;
                         }
-                        DecCol::Dict { bytes, offsets, ids } => {
-                            let (a, b) = offsets[ids[r] as usize];
-                            let sl = &bytes[a as usize..b as usize];
+                        FastOp::Dict(slices, ids) => {
+                            let sl = slices[ids[r] as usize];
                             row_buf[rp..rp + sl.len()].copy_from_slice(sl);
                             rp += sl.len();
                         }
-                        _ => unreachable!(),
                     }
                 }
-                let last_lit = pl.lits[pl.active.len()].as_slice();
-                row_buf[rp..rp + last_lit.len()].copy_from_slice(last_lit);
-                rp += last_lit.len();
                 if need_nl {
                     if crlf {
                         row_buf[rp] = b'\r';
@@ -1659,7 +1701,7 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
                     return Err("record line overrun".to_string());
                 }
                 out.extend_from_slice(&row_buf[..rp]);
-                schemas[si].cursor = r + 1;
+                cursors[si] = r + 1;
             }
         }
         if vpos != verb_bytes.len() || out.len() != expected_len {

@@ -100,7 +100,75 @@ Every dataset below is **development/regression evidence only**, never a holdout
 | EXP-001 | 2026-12-20 | kept | auto-vs-zstd3 / ultra-vs-br11-zstd22 / 10x-non-table | Phase 2B unified `PZS\x07` scorecard (all 15 `v7/` modules + CLI `--v7`/`--ultra`) | `v7:auto` **0/48** joint vs `zstd:3`; `v7:ultra` **12/24** joint vs `br:11` on tables, **8/18** 10×(s+e), `-4.58%` on `nontable`, `+5.72%` on `web_dev` ex-WHATWG, `+2.34%` on `web_hold` | working tree (`target/w-inmem/v7-p2b/`, `target/w-bench-p2b/`) |
 | EXP-002 | 2026-12-20 | kept | auto-vs-zstd3 / ultra-vs-br11-zstd22 / 10x-non-table | Phase 3.5 clean uncontended integrated `PZS\x07` scorecard (57 files / 7 suites incl. `dev-extra`) | `v7:auto` **6/57** joint vs `zstd:3` (`silesia` `65.55M @ 292/1,313`); `v7:ultra` **20/56** joint vs `br:11` (**40/40** smaller also faster enc), **5/56** vs `zstd:22`, **8/18** 10×(s+e); `web_dev` ex-WHATWG `+5.56%`, `web_hold` `+2.47%` vs `br:11` | working tree (`target/w-inmem/v7-p35/`) |
 | EXP-003 | 2026-12-20 | kept | auto-vs-zstd3 / ultra-vs-br11-zstd22 / 10x-non-table | Phase 4 clean uncontended integrated `PZS\x07` checkpoint (`parse_fused`, `InlineLitDec` flat, `affix` template, `MODE_ZIG_D1/D2`) | `v7:auto` **6/57** joint (`41/57` smaller, `silesia` `65.66M @ 389/1,521`, `rain-*` `8.2–8.9 GB/s` dec); `v7:ultra` **26/56** joint vs `br:11` (**40/40** smaller+faster enc), **6/56** vs `zstd:22`, **11/24** tables at 10×(s+e) | `cc4c37d` / tag `phase4-checkpoint` (`lab/realworld/v7_bench/evidence/phase4/`) |
-| EXP-004 | 2026-12-20 | kept | auto-vs-zstd3 / ultra-vs-br11-zstd22 / 10x-non-table / streaming / mt | Phase 5 integrated breakthroughs (`bwt_cm` v2 `EMA16+RLE0+K=32`, ALP floats, `audio` fast L3 + LPC, `bcj` ARM64/RISC-V, 16-bit PNM, `HuffFast2`, 16-lane PMULL/PCLMUL CRC32C, rolling streaming window, `-T N` MT) | `v7:auto` **16/57** joint vs `zstd:3` (`silesia` `65.83M @ 418/2,064`, `-T8` `2,004 MB/s`); `v7:ultra` **51/56** s/s+e & **26/56** j vs `br:11` (**8/8** `web_dev`), **56/56** s / **54/56** s+e / **10/56** j vs `zstd:22`; CLI stream penalty `+34.2%→+1.89%` (`10/14` joint vs `zstd-3`) | `phase5-checkpoint` (`lab/realworld/v7_bench/evidence/phase5/`) |
+| EXP-004 | 2026-12-20 | kept | auto-vs-zstd3 / ultra-vs-br11-zstd22 / 10x-non-table / streaming / mt | Phase 5 integrated breakthroughs (`bwt_cm` v2 `EMA16+RLE0+K=32`, ALP floats, `audio` fast L3 + LPC, `bcj` ARM64/RISC-V, 16-bit PNM, `HuffFast2`, 16-lane PMULL/PCLMUL CRC32C, rolling streaming window, `-T N` MT) | `v7:auto` **16/57** joint vs `zstd:3` (`silesia` `65.83M @ 418/2,064`, `-T8` `2,004 MB/s`); `v7:ultra` **51/56** s/s+e & **26/56** j vs `br:11` (**8/8** `web_dev`), **56/56** s / **54/56** s+e / **10/56** j vs `zstd:22`; CLI stream penalty `+34.2%→+1.89%` (`10/14` joint vs `zstd-3`); sealed `holdout-v1` `-3.83%` vs `br:11` / `-8.52%` vs `zstd:22` | `92ee1ec` / tag `phase5-checkpoint` (`lab/realworld/v7_bench/evidence/phase5/`) |
+| EXP-005 | 2026-12-20 | kept | auto-vs-zstd3 / ultra-vs-br11-zstd22 / 10x-non-table / mt | Phase 6 (`bwt_cm` v3 4-way alias `rANS` + non-aliasing blocks + `u64` Viterbi, `FastTok8` + `parse_raw_batched`, CLI `decompress_mt`, `MODE_FAST_HUFF=7` + `MODE_CONT_RAW=8`, `audio` fused stereo, `numeric_vec` 3-sample, `table_v2` repeat-tail memo + JSONL guard, `records` `FastOp`) | `v7:auto` **24/57** s+e (**16/57** j) vs `zstd:3`, **`silesia` `-T8` `5,371 MB/s` MT dec (`3.05×` vs `z3 -T8`)**, `rain` **`6.8–7.9 GB/s` enc**, `QCIF_00.bmp` **`2,579 B` (`-13.0%` vs `br:11`)**, web `v7:ultra` dec **`2.48–3.77×`** (`177–191 MB/s`); `v7:l10` `51/56` s/s+e vs `br:11`, `56/56` s vs `zstd:22` | `phase6-checkpoint` (`lab/realworld/v7_bench/evidence/phase6/`) |
+
+## EXP-005: Phase 6 Clean Integrated `PZS\x07` Scorecard & Breakthroughs
+
+- **Date (UTC):** 2026-12-20
+- **Status:** frozen, tagged (`phase6-checkpoint`); `holdout-v1` remains strictly sealed as Phase 5's one-shot unseen evaluation
+- **Branch / Base SHA / Tag:** `main` / `92ee1ece792773fb4bf190d9db40bcf612d28966` (`phase5-checkpoint`) / `phase6-checkpoint`
+- **Authors:** `domain-transforms` (`#164`, approved `#166`), `v7-media-bin` (`#167`, approved `#168`), `core-arch` (`#169`, approved `#170`), `v7-web-bwt` (`#171` + `u64` Viterbi fix `#174`, approved `#175`), `baseline-bench` (`#178`), audited & verified by `verifier`
+- **Track:** `auto-vs-zstd3` / `ultra-vs-br11-zstd22` / `10x-non-table` / `mt`
+
+### Strongest Supported Headlines (Dev / Regression Only — Zero Static Dicts, Zero Hints, CRC32C Charged)
+> - **MT Decode Breakthrough (`silesia.raw`, 211.94 MB):** Eliminated the `numeric_vec` heterogeneous-segment false positive (`67.57 → 65.55 MB`, **`-663 KB` vs `zstd:3 -T4/-T8`**) and wired `decompress_mt` into `prism decompress` for regular `SEGMENTED` files. **`-T4` `decompress_mt`: `3,842.03 MB/s` (`2.19×` faster than `zstd:3 -T4` `1,756.89`); `-T8` `decompress_mt`: `5,370.94 MB/s` (`3.05×` faster than `zstd:3 -T8` `1,758.33`)!**
+> - **Web / Text `bwt_cm` v3 Decode Leap (`2.48–3.77×`):** Non-power-of-2 block sizing (`1/2/4 MiB - 1021`, eliminating 32-way L1D cache-set aliasing) + 4-way interleaved alias-table `rANS` (`RANS_L = 1<<16`, `TLOG = 10`, pure-integer `log2_q8`, `u64` Viterbi DP, `VERSION = 3`) lifted `v7:ultra` aggregate decode on `web_dev` **`69.4 → 177.19 MB/s` (`2.55×`)**, `web_hold` **`76.8 → 190.66 MB/s` (`2.48×`)**, `pg1342.txt` **`37.1 → 139.7 MB/s` (`3.77×`)**, and `rust_source.rs` **`48.2 → 132.0 MB/s` (`2.74×`)**.
+> - **5/5 Raw Images Beat `brotli-11`:** `MODE_CONT_RAW = 8` cut `QCIF_00.bmp` `L8/L9/L10` to **`2,579 B` (`-13.0%` vs `br:11` `2,965 B`)**; `MODE_FAST_HUFF = 7` lifted `tulips.pgm`/`group.pgm` L3 decode to **`962.0 / 988.4 MB/s`** (from `583 / 288`).
+> - **`v7:auto` Size+Enc Surge (`13 → 18 → 24/57`):** `FastTok8` + `DFast2Tables::parse_raw_batched`, fused stereo `audio.rs` (`harmonic_16b.wav` enc `812 → 1,194.1 MB/s`), `table_v2` 128 B repeat-tail memo (`rain-{031555,435510,603111}` **`6.83–7.86 GB/s` enc / `11.59–13.19 GB/s` dec!**), and `table_v2` JSONL probe guard + `records` `FastOp` (`jsonl_telemetry.jsonl` enc **`230 → 515.9 MB/s`**, `2.24×`).
+> - **Ultra vs `zstd-22` / `zstd-19`:** `v7:ultra` (L9) and `v7:l10` (`min(rANS, EMA16)`) are **56/56 smaller (100%)**, **54/56 s+e**, **`10/56` / `11/56` strict joint vs `zstd:22`** (`12/56` at `v7:l8` vs `zstd:19`), and **`11/56` simultaneous `10×(s+e)`** vs `br:11`/`zstd:19`/`zstd:22`.
+
+### Win-Count Progression (`P4 → P5 → P6`, Verified Directly From `lab/realworld/v7_bench/evidence/phase6/*.csv`)
+*(Host load caveat: `active_rustc_cargo: 0`, external non-cargo `load_before: { 11.98 11.08 11.93 } → load_after: { 10.00 10.86 11.50 }`; `zstd:3` on `silesia.raw` measured `443.48 MB/s` vs `472.85 MB/s` in P5, `-6.2%`, so raw speeds carry slight shared-host variance while byte counts and within-run ratios are exact. `dev_extra` separated from 47/46 external RW.)*
+
+| Comparison | Smaller (ALL / RW) | **Size + Enc (ALL / RW)** | **Strict Joint (ALL / RW)** | `10×(s+e)` |
+| --- | ---: | ---: | ---: | ---: |
+| `P4 v7:auto` vs `zstd:3` | 41/57 (32/47) | 13/57 (12/47) | 6/57 (6/47) | — |
+| `P5 v7:auto` vs `zstd:3` | 41/57 (32/47) | 18/57 (14/47) | 16/57 (13/47) | — |
+| **`P6 v7:auto` vs `zstd:3`** | **41/57 (32/47)** | **24/57 (19/47)** | **16/57 (14/47)** | 11/57 |
+| `P6 v7:l6` vs `zstd:3` | 42/57 (33/47) | 14/57 (12/47) | 9/57 (8/47) | — |
+| `P6 v7:l8` vs `br:11` | 40/56 (32/46) | 40/56 (32/46) | **27/56 (21/46)** | 11/56 |
+| **`P6 v7:ultra` (L9 `rANS`) vs `br:11`** | 50/56 (41/46) | 50/56 (41/46) | 26/56 (20/46) | 11/56 |
+| **`P6 v7:l10` (min) vs `br:11`** | **51/56 (43/46)** | **51/56 (43/46)** | **26/56 (21/46)** | 11/56 |
+| **`P6 v7:ultra` vs `zstd:22`** | **56/56 (46/46)** | **54/56 (45/46)** | **10/56 (8/46)** | 11/56 |
+| **`P6 v7:l10` vs `zstd:22`** | **56/56 (46/46)** | **54/56 (45/46)** | **11/56 (9/46)** | 11/56 |
+| `P6 v7:l8` / `l10` vs `zstd:19` | 49 / **56**/56 | 42 / **54**/56 | **12** / 10 /56 | 11/56 |
+
+### Suite Aggregates (`evidence/phase6/`, `fast=376/376`, `ultra=414/414` Roundtrips PASS)
+| Suite (Raw B) | `v7:auto` B (Enc/Dec MB/s) | `zstd:3` B (Enc/Dec MB/s) | `v7:ultra` (L9) B (Enc/Dec MB/s) | `v7:l10` B (Enc/Dec MB/s) | `br:11` B (Enc/Dec MB/s) | `zstd:22` B (Enc/Dec MB/s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `tables_ctrl` (3,938,825) | **40,148** (1,064.26 / 2,515.28) | 687,813 (643.65 / 1,665.12) | **40,148** (782.41 / 2,396.91) | **40,148** (777.95 / 2,468.13) | 349,277 (1.50 / 958.17) | 368,986 (5.91 / 2,200.36) |
+| `tables_prod` (59,230,826) | **568,053** (389.04 / 1,478.33) | 3,289,115 (1,657.88 / 4,345.35) | **551,216** (253.10 / 1,447.73) | **551,216** (251.82 / 1,425.24) | 2,003,307 (0.77 / 2,336.03) | 2,124,307 (2.60 / 4,623.01) |
+| `nontable` (6,381,581) | **2,906,104** (341.25 / 897.53) | 3,121,337 (485.60 / 1,803.56) | **2,533,595** (2.38 / 321.30) | **2,558,209** (5.05 / 187.98) | 2,674,227 (0.86 / 394.23) | 2,785,223 (7.53 / 1,419.04) |
+| `web_dev` (12,842,521) | 2,075,840 (600.87 / 2,841.66) | 2,035,610 (687.88 / 2,555.09) | **1,380,742** (23.31 / 177.19) | **1,335,130** (19.22 / 96.01) | 1,388,294 (1.25 / 1,286.94) | 1,437,175 (4.78 / 3,091.54) |
+| `web_hold` (4,063,262) | 642,531 (572.40 / 2,332.75) | 629,987 (737.93 / 2,341.88) | **412,574** (25.40 / 190.66) | **406,634** (21.03 / 91.18) | 445,167 (1.13 / 1,130.46) | 472,511 (4.98 / 2,702.24) |
+| `dev_extra` (37,174,995) | **11,603,409** (544.82 / 1,673.74) | 19,943,168 (633.47 / 1,964.11) | **11,112,798** (43.10 / 641.71) | **11,143,638** (59.37 / 649.15) | 15,985,098 (0.83 / 418.21) | 17,487,632 (5.16 / 1,665.35) |
+| `silesia.raw` ST (211,938,580) | **65,831,632** (394.32 / 1,940.32) | 66,123,601 (443.48 / 1,681.84) | — | — | — | — |
+| `silesia.raw` `-T4` MT-dec | **65,546,012** (1,375.09 / **3,842.03**) | 66,209,343 (1,593.76 / 1,756.89) | — | — | — | — |
+| `silesia.raw` `-T8` MT-dec | **65,546,012** (2,298.50 / **5,370.94**) | 66,209,343 (2,436.57 / 1,758.33) | — | — | — | — |
+
+*(Notable `dev_extra` fast wins: `quiet_24b.wav` `896,706 B @ 1,387.6/1,979.2` vs `z3` `1,892,807 @ 503.6/1,613.3` joint; `sensor_f64.bin` `423,426 B @ 857.36/1,852.57` vs `z3` `1,706,399 @ 291.44/1,197.58` joint; `tables_prod` `8518750-water_level` `10,308 B @ 1,158.36/2,212.13` & `9414290-water_level` `11,056 B @ 990.75/2,152.50` joint.)*
+
+### Verification
+- `cargo test --workspace --release --locked --offline` (`target/w-verifier`, `task-1130`): **44 suites, 287 passed, 0 failed, 5 ignored, 0 compiler warnings** (42 known macOS `rust-objcopy` strip warnings only).
+- Debug `audit_regressions_no_oom_or_refill_bugs`: **1 passed, 0 failed** (`task-1092`).
+- `samples/generate_showcase.py --verify-payloads`: **12/12 + golden SHA-256 match** (`task-1152`).
+- `node web/test_decoder.mjs`: **81 passed, 0 failed** (`task-1152`).
+- CLI 24-file parity (`nontable` + `more-stations` + `dev_extra`, `-T 1`): `--v7` **24/24 SHA-256 & byte parity (`14,549,661` B)**; `--ultra` **24/24 SHA-256 & byte parity (`13,686,541` B)**.
+- CLI `silesia.raw` `--v7 -T 4`: **`65,546,012` B, `1,046.3 / 2,713.8 MB/s` (`decompress_mt`), SHA-256 MT + `stdin` pipe OK, truncated 5 B header rejected, trailing 1 B rejected**.
+
+### Honest Counterexamples & Real Anomaly Caught
+1. **`v7:l10` `dev_extra/arm64_bin.macho` regression (`+30.8 KB`):** `v7:ultra` (L9) hits **`719,867 B`** (`-3.81%` vs `br:11` `748,368`), while `v7:l10` jumps to **`750,707 B`** (`+2,339 B` worse than `br:11`!). Investigate router/dense dispatch difference between L9 and L10 in Phase 7.
+2. **Misses vs `br:11`:** `v7:ultra` (6/56): `incomp_rand_4m.bin` (`+9 B`), `kodim01.png` (`+12 B`), `bootstrap.css` (`+63 B`), `bootstrap.min.css` (`+147 B`), `jquery.min.js` (`+571 B`), `vue.global.prod.js` (`+508 B`). `v7:l10` (5/56): `arm64_bin.macho` anomaly + `incomp`/`kodim`/`jquery`/`vue`.
+3. **`v7:auto` vs `zstd:3` (Goal 1 still missed — `16/57` joint):** `silesia` ST enc `-49 MB/s` (shared-host load ~11), `8771450-water_level` dec `1,653` vs `1,862`, `rain-376412`/`589359` dec `-46`/`-579 MB/s` (enc `+2.3 GB/s` faster), `harmonic_16b.wav` dec `-46 MB/s`, `telemetry_i32.bin` dec `-8.5 MB/s` (`1,499` vs `1,507`), `jsonl`/`logs` enc `273–516` vs `970–1,132`, `incompressible` dec `15.2` vs `66.3 GB/s`.
+4. **Generalization gaps carried forward from sealed `holdout-v1` (`#162`):** `web_css_js_min` (`+6.0%` vs `br:11`), `web_html` (`+7.3%`), `logs_jsonl` (`+5.3%`), `bin_wasm` (`+4.3%`), `source_code` (`+1.9%`), `v7:auto` speed vs `zstd:3` (`0/40`), plus `holdout-v2` category gaps (raw images, PCM WAV, scientific float/int arrays, CJK/Cyrillic/Arabic, incompressible).
+
+### User-Prioritized Phase 7 Objectives
+1. **Fix `v7:l10` `arm64_bin.macho` `+30.8 KB` anomaly** and close remaining `holdout-v1` generalization gaps (`web_css_js_min`, `web_html`, `logs_jsonl`, `bin_wasm`, `source_code`).
+2. **Push `v7:auto` past `zstd:3` on general data** (`silesia.raw` ST enc `>490 MB/s`, `jsonl`/`logs` enc, `harmonic_16b.wav` dec, `incompressible` dec, and unseen-file speed parity).
+3. **Close `v7:ultra` decode gap vs `br:11` / `zstd:22`** (`177–191 → 400+ MB/s` on `bwt_cm` v3 while preserving ratio wins and closing `jquery`/`vue`).
+4. **Run real `cargo +nightly fuzz` campaigns** against `fuzz/fuzz_targets/{v7_decode,lzx_decode}.rs` (v3–v7) plus harden `stream_cmd.rs` named-FIFO handling for `SEGMENTED` frames.
+5. **Pre-register & execute one-shot unseen `holdout-v2`** after Phase 7 freeze (adding missing categories: raw images, PCM WAV, scientific float/int arrays, CJK/Cyrillic/Arabic, and incompressible data).
 
 ## EXP-004: Phase 5 Clean Integrated `PZS\x07` Scorecard & Breakthroughs
 
@@ -175,6 +243,11 @@ Artifact: [`lab/realworld/v7_bench/evidence/phase4/equal_transform_control.md`](
 - File-mode CLI 24-file parity (`nontable` + `more-stations` + `dev-extra`, `-T 1`): `--v7` **24/24 SHA-256 PASS & exact `v7-p5` parity (`14,516,898` B, `-1.06 MB` vs P4)**; `--ultra` **24/24 SHA-256 PASS & exact `v7-p5` parity (`13,683,663` B, `-926 KB` vs P4)**. `stdin -> stdout` trailing-byte rejection: **4/4 PASS** (`9447130-predictions.csv` `207,816 → 5,973 B` `--v7`, `95,487 → 5,779 B` `--ultra`). `--v7 -T 4` on `silesia.raw`: **PASS (`67,574,615` B, `SEGMENTED`, deterministic)**.
 - CLI `bench_v7.py` `stdin -> stdout` (`target/w-bench-p5/` → `lab/realworld/v7_bench/evidence/phase5/cli_stream/`, 14 files × 13 codecs, 3r+1w): **182/182 SHA-256 PASS**, **182/182 streaming decode PASS**, **182/182 `size_spread_bytes == 0`**, all `PZS-v7`. Streaming totals (`10,320,406` B raw / `6,586,390` ex-`sqlite3.exe`): `prism-v7` **`2,979,319` B** (`1,446,292` ex-largest; **`+1.89%` vs file mode**, **`13/14` sizes & `10/14` strict joint vs `zstd-3`**); `prism-v7-ultra` **`2,640,446` B** (`1,376,161` ex-largest; **`+2.63%` vs file mode**, **`14/14` sizes & `5/14` strict joint vs `zstd-3`**, beats `brotli-11` `3,023,504` B by `-12.7%` and `zstd-22` `3,154,025` B by `-16.3%`). Peak RSS enc/dec KiB: `prism-v7` `3,024–10,224` (med `4,160`) / `3,104–12,560` (med `4,072`); `prism-v7-ultra` `3,360–130,144` (med `4,552`) / `3,056–13,792` (med `4,088`). TTFB medians: `prism-v7` **`6.20 ms`**, `prism-v7-ultra` **`6.16 ms`**, `zstd-3` `6.43 ms`, `brotli-11` `6.73 ms`, `lz4-1` `5.71 ms`, `gzip-6` `4.62 ms`.
 - `fuzz/` coverage added (`fuzz/fuzz_targets/{v7_decode,lzx_decode}.rs`, typechecked & smoke-ran with stub `libfuzzer_sys`).
+- **GitHub Actions `Verify` run [`50665962171`](https://github.com/robzilla1738/prism/actions/runs/50665962171) on `92ee1ec` (`phase5-checkpoint`):** **PASS** (`arm64-codec` ARM64 `2m1s`, `conformance` x86-64 `5m7s` — verifies `crc32c_update_x86_pclmul`, `ALP`, `bwt_cm` v2, `HuffFast2`, `VER_V2_FAST`/`VER_V2_LPC`, `MODE_RISCV`, `MODE_PNM16`, `SEGMENTED` MT, and streaming windows on both Linux architectures).
+- **One-shot sealed unseen `holdout-v1` (`#162`, frozen `phase5-checkpoint` `92ee1ec`, `lab/realworld/holdout-v1/manifest.tsv` — 40 files, 12 disjoint categories, 28 providers, `29,194,632 B`, 0 SHA-256 dev collisions, 640/640 roundtrips PASS; Phase 6 MUST NOT inspect/tune on `holdout-v1`):**
+  - Grand totals: `v7:auto` **`8,338,157 B` (`-9.03%` vs `zstd:3`, ex-largest `-9.24%`)** @ `192.7/775.1` vs `z3` `439.3/1,710.8`; `v7:ultra` **`6,978,999 B` (`-3.83%` vs `br:11`, ex-largest `-3.98%`, `-8.52%` vs `zstd:22`)** @ `6.97/104.63` (`7.9×` faster enc than `br:11`); `v7:l8` `7,275,528 B @ 5.39/496.41`. *(Timing caveat: host load 12.58–15.52 during Phase 6; byte counts exact.)*
+  - Win counts (40 unseen files): `v7:auto` vs `zstd:3` = `9/40` s, **`0/40` s+e, `0/40` j**; `v7:ultra` vs `br:11` = **`12/40` s, `12/40` s+e, `1/40` j**; `v7:ultra` vs `zstd:22`/`zstd:19` = **`30/40` s, `26/40` s+e, `0/40` j**; `0/40` `10×(s+e)`.
+  - Generalized: `prose` (3/3 `-10.4%`), `multilingual_utf8` FR/DE/ES (3/3 `-11.6%`), `bin_arm64` (1/1 `-3.0%` joint), non-NOAA `tables_csv_tsv` (3/5 `-7.5%` vs `br:11`, `-32.4%` `v7:auto` vs `z3`), `web_json` (`-3.0%`). Did NOT generalize: `web_css_js_min` (`1/9`, `+6.0%` vs `br:11`), `web_html` (`0/3`, `+7.3%`), `logs_jsonl` (`0/3`, `+5.3%`), `bin_wasm` (`0/2`, `+4.3%`), `source_code` (`0/5`, `+1.9%`), and `v7:auto` speed vs `zstd:3` (`0/40`).
 
 ### Honest Counterexamples & Remaining Phase 6 Roadmap
 1. **Only 5/56 files NOT smaller than `br:11` at `v7:ultra`:** `incomp_rand_4m.bin` (`+9 B`), `kodim01.png` (`+12 B`), `QCIF_00.bmp` (`3,035` vs `2,965`, `+70 B`), `jquery.min.js` (`28,159` vs `27,445`, `+2.60%`), `vue.global.prod.js` (`52,257` vs `51,424`, `+1.62%`).

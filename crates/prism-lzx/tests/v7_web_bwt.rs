@@ -132,14 +132,25 @@ fn bwt_cm_edges_and_multiblock() {
         assert_eq!(back, data);
     }
 
-    // Binary 2-symbol alphabet edge case (alpha == 2 path in cm_encode/decode).
+    // Binary 2-symbol alphabet edge case (alpha == 2 path in L9 rANS and L10 EMA).
     let mut bin2 = Vec::with_capacity(4096);
     let mut rng = Rng(0x2222_3333_4444_5555);
     for _ in 0..4096 {
         bin2.push(if rng.usize(8) == 0 { 1 } else { 0 });
     }
-    let packed2 = bwt_cm::compress(&bin2, 9).unwrap();
-    assert_eq!(bwt_cm::decompress(&packed2, bin2.len()).unwrap(), bin2);
+    for lvl in [9u8, 10u8] {
+        let packed2 = bwt_cm::compress(&bin2, lvl).unwrap();
+        assert_eq!(bwt_cm::decompress(&packed2, bin2.len()).unwrap(), bin2);
+    }
+
+    // Skewed 3-symbol alphabet forcing norm==1 and zero-bit tail edge cases.
+    let mut skewed = vec![b'a'; 5000];
+    skewed[123] = b'b';
+    skewed[4500] = b'c';
+    for lvl in [9u8, 10u8] {
+        let p = bwt_cm::compress(&skewed, lvl).unwrap();
+        assert_eq!(bwt_cm::decompress(&p, skewed.len()).unwrap(), skewed);
+    }
 
     // Repeating pattern triggering LZP matches >= 64 B + embedded escape bytes.
     let mut pat = Vec::new();
@@ -151,11 +162,13 @@ fn bwt_cm_edges_and_multiblock() {
         pat.push(0);
         pat.extend_from_slice(b"}\n");
     }
-    let packed = bwt_cm::compress(&pat, 9).unwrap();
-    assert!(packed.len() < pat.len() / 10);
-    assert_eq!(bwt_cm::decompress(&packed, pat.len()).unwrap(), pat);
+    for lvl in [9u8, 10u8] {
+        let packed = bwt_cm::compress(&pat, lvl).unwrap();
+        assert!(packed.len() < pat.len() / 10);
+        assert_eq!(bwt_cm::decompress(&packed, pat.len()).unwrap(), pat);
+    }
 
-    // Multi-block input crossing level-6 (1 MiB) block boundary.
+    // Multi-block input crossing level-6 (1 MiB - 1021) block boundary and checking exact rem_bits 0..=7.
     let mut big = Vec::with_capacity(1_250_000);
     let mut rng = Rng(0x1234_5678_9ABC_DEF0);
     while big.len() < 1_250_000 {
@@ -173,6 +186,23 @@ fn bwt_cm_edges_and_multiblock() {
     big.truncate(1_250_000);
     let packed = bwt_cm::compress(&big, 6).unwrap();
     assert_eq!(bwt_cm::decompress(&packed, big.len()).unwrap(), big);
+    let packed10 = bwt_cm::compress(&big, 10).unwrap();
+    assert_eq!(bwt_cm::decompress(&packed10, big.len()).unwrap(), big);
+
+    // High-entropy ~2 MiB block exercising u64 Viterbi DP (would overflow u32 on >4.29e9 Q8 cost).
+    let mut he = Vec::with_capacity(2 * 1024 * 1024 - 1021);
+    let mut r_he = Rng(0xA1B2_C3D4_E5F6_0718);
+    for _ in 0..(2 * 1024 * 1024 - 1021) {
+        let v = r_he.usize(1000);
+        he.push(if v < 300 {
+            b'a' + (v % 32) as u8
+        } else {
+            r_he.u8() % 200
+        });
+    }
+    if let Some(p_he) = bwt_cm::compress(&he, 9) {
+        assert_eq!(bwt_cm::decompress(&p_he, he.len()).unwrap(), he);
+    }
 
     // Incompressible random data (splitmix64) returns None cleanly and probe rejects it.
     let mut z = 0x9E37_79B9_7F4A_7C15u64;
@@ -208,15 +238,16 @@ fn bwt_cm_edges_and_multiblock() {
 fn bwt_cm_adversarial_and_fuzz_5000() {
     assert!(bwt_cm::decompress(&[], 10).is_err());
     assert!(bwt_cm::decompress(&[1, 1], 10).is_err()); // old v1 rejected
-    assert!(bwt_cm::decompress(&[3, 1], 10).is_err()); // bad version
-    assert!(bwt_cm::decompress(&[2, 0x81, 0x00], 10).is_err()); // non-canonical varint
-    assert!(bwt_cm::decompress(&[2, 0], 10).is_err()); // 0 blocks
-    assert!(bwt_cm::decompress(&[2, 1, 0x80], 10).is_err()); // unknown flag
-    assert!(bwt_cm::decompress(&[2, 1, 0, 0x80, 0x80, 0x80, 0x04], 100_000_000).is_err()); // OOM bomb
-    assert!(bwt_cm::decompress(&[2, 1, 0, 10, 1, 2, 3], 10).is_err()); // truncated raw
+    assert!(bwt_cm::decompress(&[2, 1], 10).is_err()); // old v2 rejected
+    assert!(bwt_cm::decompress(&[4, 1], 10).is_err()); // bad version
+    assert!(bwt_cm::decompress(&[3, 0x81, 0x00], 10).is_err()); // non-canonical varint
+    assert!(bwt_cm::decompress(&[3, 0], 10).is_err()); // 0 blocks
+    assert!(bwt_cm::decompress(&[3, 1, 0x80], 10).is_err()); // unknown flag
+    assert!(bwt_cm::decompress(&[3, 1, 0, 0x80, 0x80, 0x80, 0x04], 100_000_000).is_err()); // OOM bomb
+    assert!(bwt_cm::decompress(&[3, 1, 0, 10, 1, 2, 3], 10).is_err()); // truncated raw
 
     // Crafted 4 MiB BLK_BWT_EMA payload with 5-byte range stream must reject immediately (no 4 MiB spin/alloc).
-    let mut dos = vec![2u8, 1, 2, 0x80, 0x80, 0x80, 0x02]; // version=2, nblocks=1, BLK_BWT_EMA, raw_len=4MiB
+    let mut dos = vec![3u8, 1, 2, 0x80, 0x80, 0x80, 0x02]; // version=3, nblocks=1, BLK_BWT_EMA, raw_len=4MiB
     dos.push(1); // pid=1
     dos.extend_from_slice(&[0u8; 31]); // 31 checkpoints for >= 64 KiB
     let mut present = [0u8; 32];
@@ -232,8 +263,38 @@ fn bwt_cm_adversarial_and_fuzz_5000() {
         t_dos.elapsed()
     );
 
+    // Crafted 4 MiB BLK_BWT_RANS payloads: truncated stream, bad nt, empty mask, bad init_st (< 2^16 / >= 2^24), n_toks > raw_len.
+    let rans_wrap = |body: &[u8]| {
+        let mut p = vec![3u8, 1, 3, 0x80, 0x80, 0x80, 0x02, 1];
+        p.extend_from_slice(&[0u8; 31]);
+        let mut pres = [0u8; 32];
+        pres[0] = 0x03;
+        p.extend_from_slice(&pres);
+        p.push(body.len() as u8);
+        p.extend_from_slice(body);
+        p
+    };
+    let t_dos2 = Instant::now();
+    // nt=1, mask=0x0001 (norm[0]=1024), sel_len=0, init_st=[RANS_L; 4], stream_len=0, n_toks=100
+    assert!(bwt_cm::decompress(&rans_wrap(&[100, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]), bwt_cm::MAX_BLOCK_SIZE).is_err());
+    // nt=0, nt=17, empty mask, init_st=0 (< RANS_L), bad norm sum, n_toks > raw_len
+    assert!(bwt_cm::decompress(&rans_wrap(&[10, 0]), bwt_cm::MAX_BLOCK_SIZE).is_err());
+    assert!(bwt_cm::decompress(&rans_wrap(&[10, 17]), bwt_cm::MAX_BLOCK_SIZE).is_err());
+    assert!(bwt_cm::decompress(&rans_wrap(&[10, 1, 0, 0]), bwt_cm::MAX_BLOCK_SIZE).is_err());
+    assert!(bwt_cm::decompress(&rans_wrap(&[10, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), bwt_cm::MAX_BLOCK_SIZE).is_err());
+    assert!(bwt_cm::decompress(&rans_wrap(&[10, 1, 3, 0, 0x80, 0x08]), bwt_cm::MAX_BLOCK_SIZE).is_err());
+    assert!(bwt_cm::decompress(&rans_wrap(&[0x81, 0x80, 0x80, 0x02, 1]), bwt_cm::MAX_BLOCK_SIZE).is_err());
+    assert!(
+        t_dos2.elapsed().as_millis() < 50,
+        "crafted 4 MiB BWT_RANS DoS took {:?}",
+        t_dos2.elapsed()
+    );
+
     let sample = b"hello world! ".repeat(500);
     let valid = bwt_cm::compress(&sample, 9).unwrap();
+    let valid10 = bwt_cm::compress(&sample, 10).unwrap();
+    assert_eq!(bwt_cm::decompress(&valid, sample.len()).unwrap(), sample);
+    assert_eq!(bwt_cm::decompress(&valid10, sample.len()).unwrap(), sample);
     assert!(bwt_cm::decompress(&valid, sample.len() + 1).is_err());
     assert!(bwt_cm::decompress(&valid, sample.len() - 1).is_err());
 
@@ -245,13 +306,20 @@ fn bwt_cm_adversarial_and_fuzz_5000() {
         assert!(bwt_cm::decompress(&valid[..cut], sample.len()).is_err());
     }
 
-    // 5,500 mutation + random fuzz checks: zero panics, exact length invariant on Ok.
+    // 6,000 mutation + random fuzz checks across L9 (rANS) and L10 (EMA/rANS): zero panics, exact length invariant on Ok.
     let mut rng = Rng(0xF022_F022_DEAD_BEEF);
-    let mut buf = Vec::with_capacity(valid.len() + 16);
-    for i in 0..5500usize {
+    let mut buf = Vec::with_capacity(valid.len().max(valid10.len()) + 16);
+    for i in 0..6000usize {
         buf.clear();
-        if i < 4500 {
+        if i < 3000 {
             buf.extend_from_slice(&valid);
+            let nmut = 1 + rng.usize(3);
+            for _ in 0..nmut {
+                let idx = rng.usize(buf.len());
+                buf[idx] ^= 1u8 << rng.usize(8);
+            }
+        } else if i < 5000 {
+            buf.extend_from_slice(&valid10);
             let nmut = 1 + rng.usize(3);
             for _ in 0..nmut {
                 let idx = rng.usize(buf.len());
@@ -293,16 +361,16 @@ fn bench_web_bwt_vs_baselines() {
         ("executable", "target/nontable/sqlite3.exe", 1257975, 1318809, 1213608),
     ];
 
-    println!("suite,file,raw,probe,br11,zstd22,v7_p4,bwt_cm,bwt_vs_br11,bwt_enc_mbs,bwt_dec_mbs,tv2_bwt,tv2_vs_br11,tv2_enc_mbs,tv2_dec_mbs");
+    println!("suite,file,raw,probe,br11,zstd22,v7_p4,l9_rans,l9_vs_br11,l9_enc_mbs,l9_dec_mbs,l10_max,l10_vs_br11,l10_dec_mbs,tv2_bwt,tv2_vs_br11");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut dev_ex_bwt = 0usize;
-    let mut dev_ex_best = 0usize;
+    let mut dev_ex_l10 = 0usize;
     let mut dev_ex_br11 = 0usize;
     let mut hold_bwt = 0usize;
-    let mut hold_best = 0usize;
+    let mut hold_l10 = 0usize;
     let mut hold_br11 = 0usize;
-    let mut web_wins_raw = 0usize;
-    let mut web_wins_tv2 = 0usize;
+    let mut web_wins_l9 = 0usize;
+    let mut web_wins_l10 = 0usize;
 
     for &(suite, rel, br11, z22, v7p4) in files {
         let path = root.join(rel);
@@ -316,74 +384,77 @@ fn bench_web_bwt_vs_baselines() {
         let t1 = Instant::now();
         let back = bwt_cm::decompress(&packed, data.len()).unwrap();
         let dec_ms = t1.elapsed().as_secs_f64() * 1000.0;
-        assert_eq!(back, data, "roundtrip failed on {name}");
+        assert_eq!(back, data, "roundtrip L9 failed on {name}");
+
+        let packed10 = bwt_cm::compress(&data, 10).unwrap();
+        let t10 = Instant::now();
+        let back10 = bwt_cm::decompress(&packed10, data.len()).unwrap();
+        let dec10_ms = t10.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(back10, data, "roundtrip L10 failed on {name}");
 
         let raw_mb = data.len() as f64 / 1_000_000.0;
         let bwt_enc = raw_mb / (enc_ms / 1000.0);
         let bwt_dec = raw_mb / (dec_ms / 1000.0);
+        let l10_dec = raw_mb / (dec10_ms / 1000.0);
         let d_raw = (packed.len() as f64 - br11 as f64) * 100.0 / br11 as f64;
+        let d_l10 = (packed10.len() as f64 - br11 as f64) * 100.0 / br11 as f64;
 
-        let (tv2_bytes, tv2_enc, tv2_dec) = if probed {
+        let tv2_bytes = if probed {
             if let Some(m) = text_v2::probe(&data) {
-                let te0 = Instant::now();
                 if let Some((tr, meta)) = text_v2::forward(&data, m) {
                     if let Some(p2) = bwt_cm::compress(&tr, 9) {
-                        let e2 = te0.elapsed().as_secs_f64() * 1000.0;
-                        let td0 = Instant::now();
                         let tr_back = bwt_cm::decompress(&p2, tr.len()).unwrap();
                         let orig = text_v2::inverse(&tr_back, &meta, data.len()).unwrap();
-                        let d2 = td0.elapsed().as_secs_f64() * 1000.0;
                         assert_eq!(orig, data, "text_v2+bwt roundtrip failed on {name}");
-                        (p2.len() + meta.len() + 4, raw_mb / (e2 / 1000.0), raw_mb / (d2 / 1000.0))
+                        p2.len() + meta.len() + 4
                     } else {
-                        (packed.len(), bwt_enc, bwt_dec)
+                        packed.len()
                     }
                 } else {
-                    (packed.len(), bwt_enc, bwt_dec)
+                    packed.len()
                 }
             } else {
-                (packed.len(), bwt_enc, bwt_dec)
+                packed.len()
             }
         } else {
-            (packed.len(), bwt_enc, bwt_dec)
+            packed.len()
         };
         let d_tv2 = (tv2_bytes as f64 - br11 as f64) * 100.0 / br11 as f64;
 
         if suite == "web_dev" || suite == "web_hold" {
             if packed.len() < br11 {
-                web_wins_raw += 1;
+                web_wins_l9 += 1;
             }
-            if packed.len().min(tv2_bytes) < br11 {
-                web_wins_tv2 += 1;
+            if packed10.len() < br11 {
+                web_wins_l10 += 1;
             }
         }
         if suite == "web_dev" && name != "whatwg-html-spec.html" {
             dev_ex_bwt += packed.len();
-            dev_ex_best += packed.len().min(tv2_bytes);
+            dev_ex_l10 += packed10.len();
             dev_ex_br11 += br11;
         } else if suite == "web_hold" {
             hold_bwt += packed.len();
-            hold_best += packed.len().min(tv2_bytes);
+            hold_l10 += packed10.len();
             hold_br11 += br11;
         }
 
         println!(
-            "{suite},{name},{},{probed},{br11},{z22},{v7p4},{},{d_raw:+.2}%,{bwt_enc:.2},{bwt_dec:.2},{tv2_bytes},{d_tv2:+.2}%,{tv2_enc:.2},{tv2_dec:.2}",
+            "{suite},{name},{},{probed},{br11},{z22},{v7p4},{},{d_raw:+.2}%,{bwt_enc:.2},{bwt_dec:.2},{},{d_l10:+.2}%,{l10_dec:.2},{tv2_bytes},{d_tv2:+.2}%",
             data.len(),
-            packed.len()
+            packed.len(),
+            packed10.len()
         );
     }
+    println!("web_wins_vs_br11: l9_rans={web_wins_l9}/14 l10_max={web_wins_l10}/14");
     println!(
-        "web_wins_vs_br11: raw={web_wins_raw}/14 min(raw,tv2+bwt)={web_wins_tv2}/14"
-    );
-    println!(
-        "TOTAL web_dev ex-WHATWG: raw={dev_ex_bwt} ({:+.2}%) min(raw,tv2)={dev_ex_best} ({:+.2}%) br11={dev_ex_br11}",
+        "TOTAL web_dev ex-WHATWG: l9_rans={dev_ex_bwt} ({:+.2}%) l10_max={dev_ex_l10} ({:+.2}%) br11={dev_ex_br11}",
         (dev_ex_bwt as f64 - dev_ex_br11 as f64) * 100.0 / dev_ex_br11 as f64,
-        (dev_ex_best as f64 - dev_ex_br11 as f64) * 100.0 / dev_ex_br11 as f64
+        (dev_ex_l10 as f64 - dev_ex_br11 as f64) * 100.0 / dev_ex_br11 as f64
     );
     println!(
-        "TOTAL web_hold:          raw={hold_bwt} ({:+.2}%) min(raw,tv2)={hold_best} ({:+.2}%) br11={hold_br11}",
+        "TOTAL web_hold:          l9_rans={hold_bwt} ({:+.2}%) l10_max={hold_l10} ({:+.2}%) br11={hold_br11}",
         (hold_bwt as f64 - hold_br11 as f64) * 100.0 / hold_br11 as f64,
-        (hold_best as f64 - hold_br11 as f64) * 100.0 / hold_br11 as f64
+        (hold_l10 as f64 - hold_br11 as f64) * 100.0 / hold_br11 as f64
     );
 }

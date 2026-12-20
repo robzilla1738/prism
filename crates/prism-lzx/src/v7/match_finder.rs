@@ -227,7 +227,6 @@ impl DFast2Tables {
         } else if input_len <= 64 << 10 {
             (15, 14)
         } else if level <= 3 {
-            // L2-hot 768 KiB tables matching zstd:3 / lzx:3 fast sweet spot.
             (17, 16)
         } else {
             let hl = (window_log as u32).clamp(17, 19);
@@ -315,10 +314,11 @@ impl DFast2Tables {
         self.base
     }
 
-    /// Sliding-window double-fast parse writing raw literals and 8-byte `RawSeq` directly.
-    /// `base` is the stamp corresponding to `d[0]`.
+    /// Sliding-window double-fast parse writing raw literals directly and flushing 8-byte `RawSeq`
+    /// via a 64-entry L1D stack buffer (`on_batch`), eliminating the 116 MiB `Vec<RawSeq>` roundtrip
+    /// and avoiding register-spilling per-sequence callbacks.
     #[allow(clippy::too_many_arguments)]
-    pub fn parse_raw_with_base(
+    pub fn parse_raw_batched(
         &mut self,
         d: &[u8],
         bs: usize,
@@ -327,13 +327,8 @@ impl DFast2Tables {
         base: u32,
         reps_in: [u32; 3],
         lits: &mut [u8],
-        seqs: &mut Vec<RawSeq>,
-        ovf_ll: &mut Vec<u32>,
-        ovf_ml: &mut Vec<u32>,
+        mut on_batch: impl FnMut(&[RawSeq], &[u8], Option<(u32, u32, u32)>),
     ) -> (usize, usize, [u32; 3], usize) {
-        seqs.clear();
-        ovf_ll.clear();
-        ovf_ml.clear();
         let ilimit = be.saturating_sub(9).min(d.len().saturating_sub(16));
         if ilimit < bs + 8 {
             return (0, 0, reps_in, bs);
@@ -353,6 +348,8 @@ impl DFast2Tables {
         let rep2 = reps_in[2] as usize;
         let mut anchor = bs;
         let mut matched = 0usize;
+        let mut batch = [RawSeq::default(); 64];
+        let mut bn = 0usize;
 
         let ok = |st_ip: u32, stamped: u32| -> Option<usize> {
             let min_st = base.max(st_ip.saturating_sub(win_u32));
@@ -371,17 +368,21 @@ impl DFast2Tables {
             let mut h_l = hash8(w, hl_bits);
             // SAFETY: `hash8`/`hash5` mask to `hl_bits`/`hs_bits`, bounded by `self.long`/`self.short`.
             let mut il = unsafe { *hl.add(h_l) };
+            let mut h_s = hash5(w, hs_bits);
+            let mut is = unsafe { *hs.add(h_s) };
             let (mut ms, mut src, mut l);
             loop {
                 let w1 = r64(d, ip1);
                 let h_l1 = hash8(w1, hl_bits);
                 let il1 = unsafe { *hl.add(h_l1) };
+                let h_s1 = hash5(w1, hs_bits);
+                let is1 = unsafe { *hs.add(h_s1) };
                 let st = base.wrapping_add(ip as u32);
-                unsafe { *hl.add(h_l) = st };
-                let h_s = hash5(w, hs_bits);
-                let is = unsafe { *hs.add(h_s) };
-                unsafe { *hs.add(h_s) = st };
-                if rep0 > 0 && rep0 <= ip + 1 && r32(d, ip + 1 - rep0) == r32(d, ip + 1) {
+                unsafe {
+                    *hl.add(h_l) = st;
+                    *hs.add(h_s) = st;
+                }
+                if step == 1 && rep0 > 0 && rep0 <= ip + 1 && r32(d, ip + 1 - rep0) == w1 as u32 {
                     ms = ip + 1;
                     src = ms - rep0;
                     l = 4 + count_simd(d, src + 4, ms + 4, be);
@@ -400,20 +401,22 @@ impl DFast2Tables {
                         let cand_l = 4 + count_simd(d, c + 4, ip + 4, be);
                         let dist = ip - c;
                         if cand_l >= 5 || (cand_l == 4 && dist <= 131_072) {
-                            let (h3, m3) = if ip1 == ip + 1 {
-                                (h_l1, il1)
-                            } else {
-                                let hn = hash8(r64(d, ip + 1), hl_bits);
-                                (hn, unsafe { *hl.add(hn) })
-                            };
-                            let st1 = base.wrapping_add((ip + 1) as u32);
-                            unsafe { *hl.add(h3) = st1 };
-                            if let Some(c3) = ok(st1, m3) {
-                                if r64(d, c3) == r64(d, ip + 1) {
-                                    ms = ip + 1;
-                                    src = c3;
-                                    l = 8 + count_simd(d, c3 + 8, ip + 9, be);
-                                    break;
+                            if cand_l < 12 {
+                                let (h3, m3) = if ip1 == ip + 1 {
+                                    (h_l1, il1)
+                                } else {
+                                    let hn = hash8(r64(d, ip + 1), hl_bits);
+                                    (hn, unsafe { *hl.add(hn) })
+                                };
+                                let st1 = base.wrapping_add((ip + 1) as u32);
+                                unsafe { *hl.add(h3) = st1 };
+                                if let Some(c3) = ok(st1, m3) {
+                                    if r64(d, c3) == r64(d, ip + 1) {
+                                        ms = ip + 1;
+                                        src = c3;
+                                        l = 8 + count_simd(d, c3 + 8, ip + 9, be);
+                                        break;
+                                    }
                                 }
                             }
                             ms = ip;
@@ -429,6 +432,8 @@ impl DFast2Tables {
                 w = w1;
                 h_l = h_l1;
                 il = il1;
+                h_s = h_s1;
+                is = is1;
                 if ip1 >= ilimit {
                     break 'outer;
                 }
@@ -456,29 +461,42 @@ impl DFast2Tables {
                 rep0 = dist;
             }
             matched += l;
-            let ll16 = if ll < u16::MAX as usize { ll as u16 } else { ovf_ll.push(ll as u32); u16::MAX };
-            let ml16 = if l < u16::MAX as usize { l as u16 } else { ovf_ml.push(l as u32); u16::MAX };
-            seqs.push(RawSeq { dist: dist as u32, ll: ll16, ml: ml16 });
+            if ll < u16::MAX as usize && l < u16::MAX as usize {
+                batch[bn] = RawSeq { dist: dist as u32, ll: ll as u16, ml: l as u16 };
+                bn += 1;
+                if bn == 64 {
+                    on_batch(&batch, &lits[..nl], None);
+                    bn = 0;
+                }
+            } else {
+                if bn > 0 {
+                    on_batch(&batch[..bn], &lits[..nl], None);
+                    bn = 0;
+                }
+                on_batch(&[], &lits[..nl], Some((ll as u32, l as u32, dist as u32)));
+            }
 
             let mut next_ip = ms + l;
             anchor = next_ip;
             if next_ip < ilimit {
-                let p = ms + 2;
-                let wp = r64(d, p);
-                let pv = base.wrapping_add(p as u32);
-                unsafe {
-                    *hl.add(hash8(wp, hl_bits)) = pv;
-                    *hs.add(hash5(wp, hs_bits)) = pv;
-                }
-                let q = next_ip - 2;
-                let wq = r64(d, q);
-                let qv = base.wrapping_add(q as u32);
-                let q1 = next_ip - 1;
-                let wq1 = r64(d, q1);
-                let q1v = base.wrapping_add(q1 as u32);
-                unsafe {
-                    *hl.add(hash8(wq, hl_bits)) = qv;
-                    *hs.add(hash5(wq1, hs_bits)) = q1v;
+                if l < 32 {
+                    let p = ms + 2;
+                    let wp = r64(d, p);
+                    let pv = base.wrapping_add(p as u32);
+                    unsafe {
+                        *hl.add(hash8(wp, hl_bits)) = pv;
+                        *hs.add(hash5(wp, hs_bits)) = pv;
+                    }
+                    let q = next_ip - 2;
+                    let wq = r64(d, q);
+                    let qv = base.wrapping_add(q as u32);
+                    let q1 = next_ip - 1;
+                    let wq1 = r64(d, q1);
+                    let q1v = base.wrapping_add(q1 as u32);
+                    unsafe {
+                        *hl.add(hash8(wq, hl_bits)) = qv;
+                        *hs.add(hash5(wq1, hs_bits)) = q1v;
+                    }
                 }
                 while next_ip < ilimit && rep1 > 0 && rep1 <= next_ip && r32(d, next_ip) == r32(d, next_ip - rep1) {
                     let rl = 4 + count_simd(d, next_ip - rep1 + 4, next_ip + 4, be);
@@ -490,13 +508,28 @@ impl DFast2Tables {
                         *hs.add(hash5(wn, hs_bits)) = nv;
                     }
                     matched += rl;
-                    let rml16 = if rl < u16::MAX as usize { rl as u16 } else { ovf_ml.push(rl as u32); u16::MAX };
-                    seqs.push(RawSeq { dist: rep0 as u32, ll: 0, ml: rml16 });
+                    if rl < u16::MAX as usize {
+                        batch[bn] = RawSeq { dist: rep0 as u32, ll: 0, ml: rl as u16 };
+                        bn += 1;
+                        if bn == 64 {
+                            on_batch(&batch, &lits[..nl], None);
+                            bn = 0;
+                        }
+                    } else {
+                        if bn > 0 {
+                            on_batch(&batch[..bn], &lits[..nl], None);
+                            bn = 0;
+                        }
+                        on_batch(&[], &lits[..nl], Some((0, rl as u32, rep0 as u32)));
+                    }
                     next_ip += rl;
                     anchor = next_ip;
                 }
             }
             ip = next_ip;
+        }
+        if bn > 0 {
+            on_batch(&batch[..bn], &lits[..nl], None);
         }
         (matched, nl, [rep0 as u32, rep1 as u32, rep2 as u32], anchor)
     }

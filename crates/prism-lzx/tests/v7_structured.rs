@@ -435,6 +435,28 @@ fn numeric_vec_edge_cases_and_fuzz() {
     assert_eq!(table_v2::decompress(&tp, tb.len()).unwrap(), tb);
     let tp9 = table_v2::compress(tb, 9).expect("compress binary01 L9");
     assert_eq!(table_v2::decompress(&tp9, tb.len()).unwrap(), tb);
+
+    // Heterogeneous concatenated segment (XML text + 16-bit image + binary) must NOT trip numeric_vec::probe.
+    let mut mixed = Vec::new();
+    for _ in 0..800 {
+        mixed.extend_from_slice(b"<record id=\"123\" type=\"chemical\"><formula>C6H12O6</formula></record>\n");
+    }
+    for i in 0..32_768usize {
+        let px = ((i as u32 * 3) % 4096) as u16;
+        mixed.extend_from_slice(&px.to_le_bytes());
+    }
+    for _ in 0..800 {
+        mixed.extend_from_slice(b"PK\x03\x04xml text payload inside mixed archive segment 1234567890\n");
+    }
+    assert!(!numeric_vec::probe(&mixed), "mixed segment must not false-positive in numeric_vec::probe");
+
+    // JSONL must yield to `records`, not be hijacked by `table_v2::probe`.
+    let mut jsonl_sample = String::new();
+    for i in 0..32 {
+        jsonl_sample.push_str(&format!("{{\"ts\":{i},\"svc\":\"api\",\"ok\":true}}\n"));
+    }
+    assert!(!table_v2::probe(jsonl_sample.as_bytes()));
+    assert!(records::probe(jsonl_sample.as_bytes()));
 }
 
 fn bench_cli(cmd: &str, args_enc: &[&str], args_dec: &[&str], data: &[u8], rounds: usize) -> Option<(usize, f64, f64)> {

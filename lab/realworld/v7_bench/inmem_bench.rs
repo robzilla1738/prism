@@ -205,7 +205,7 @@ fn encode(spec: &str, data: &[u8], threads: usize) -> Vec<u8> {
     }
 }
 
-fn decode(spec: &str, frame: &[u8], expected_len: usize) -> Vec<u8> {
+fn decode(spec: &str, frame: &[u8], expected_len: usize, threads: usize, mt_dec: bool) -> Vec<u8> {
     let (codec, arg) = spec.split_once(':').unwrap_or((spec, ""));
     match codec {
         "lzx" => prism_lzx::decompress(frame).expect("lzx decompress"),
@@ -219,6 +219,12 @@ fn decode(spec: &str, frame: &[u8], expected_len: usize) -> Vec<u8> {
                 return prism_lzx::v7::bwt_cm::decompress(frame, expected_len).expect("v7:bwt decompress");
             }
             let _ = arg;
+            #[cfg(v7_mt)]
+            if mt_dec && threads > 1 {
+                return prism_lzx::v7::decompress_mt(frame, expected_len, threads)
+                    .expect("v7 decompress_mt");
+            }
+            let _ = (threads, mt_dec);
             prism_lzx::v7::decompress(frame, expected_len).expect("v7 decompress")
         }
         "zstd" => unsafe {
@@ -388,7 +394,7 @@ fn win_cell(stat: &Stat, base: Option<&Stat>) -> String {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (mut rounds, mut warmup, mut seed, mut threads) = (9usize, 1usize, 42u64, 1usize);
+    let (mut rounds, mut warmup, mut seed, mut threads, mut mt_dec) = (9usize, 1usize, 42u64, 1usize, false);
     let mut category = String::from("default");
     let mut manifest: Option<PathBuf> = None;
     let mut data_dir: Option<PathBuf> = None;
@@ -408,6 +414,7 @@ fn main() {
             "--warmup" => warmup = next(&mut i).parse().expect("warmup"),
             "--seed" => seed = next(&mut i).parse().expect("seed"),
             "--threads" => threads = next(&mut i).parse().expect("threads"),
+            "--mt-dec" => mt_dec = true,
             "--category" => category = next(&mut i),
             "--manifest" => manifest = Some(PathBuf::from(next(&mut i))),
             "--data-dir" => data_dir = Some(PathBuf::from(next(&mut i))),
@@ -416,7 +423,7 @@ fn main() {
             "--codecs" => codecs = Some(next(&mut i).split(',').map(String::from).collect()),
             "--help" | "-h" => {
                 eprintln!(
-                    "Usage: inmem_bench [--rounds N] [--warmup N] [--seed U64] [--threads N] \
+                    "Usage: inmem_bench [--rounds N] [--warmup N] [--seed U64] [--threads N] [--mt-dec] \
                      [--codecs a:1,b:2] [--category NAME] [--manifest TSV --data-dir DIR] \
                      [--csv PATH] [--summary PATH] [FILE...]"
                 );
@@ -442,7 +449,7 @@ fn main() {
 
     unsafe {
         eprintln!(
-            "versions: zstd={} brotli={:#x} lz4={} lzma={} v7={} v7_bwt={} v7_mt={} threads={} rounds={} warmup={} seed={}",
+            "versions: zstd={} brotli={:#x} lz4={} lzma={} v7={} v7_bwt={} v7_mt={} threads={} mt_dec={} rounds={} warmup={} seed={}",
             ZSTD_versionNumber(),
             BrotliEncoderVersion(),
             LZ4_versionNumber(),
@@ -451,6 +458,7 @@ fn main() {
             cfg!(v7_bwt),
             cfg!(v7_mt),
             threads,
+            mt_dec,
             rounds,
             warmup,
             seed
@@ -488,7 +496,7 @@ fn main() {
                 let frame = encode(spec, &data, threads);
                 let enc_ns = t0.elapsed().as_nanos();
                 let t1 = Instant::now();
-                let restored = decode(spec, &frame, raw);
+                let restored = decode(spec, &frame, raw, threads, mt_dec);
                 let dec_ns = t1.elapsed().as_nanos();
                 let ok = restored == data;
                 assert!(ok, "{} failed byte-exact roundtrip on {}", spec, entry.name);
