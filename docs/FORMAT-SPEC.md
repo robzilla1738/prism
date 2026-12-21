@@ -10,8 +10,9 @@ This document is the single entry point for all Prism binary formats. Compatibil
 | `.pzm` Archive v2 draft | [`docs/V2-SPEC.md`](V2-SPEC.md), [`docs/SPEC-APPENDIX.md`](SPEC-APPENDIX.md) | Separate subkeys + full header AAD | Draft proposal |
 | `PZS\x01` default stream | [`docs/STREAMS.md`](STREAMS.md) | CRC32 (IEEE) | Preview |
 | `PZS\x03–v6` legacy frames | [`crates/prism-lzx/src/`](../crates/prism-lzx/src) (`lib`, `text`, `table`, `raster`) | None (verify externally) | Experimental / legacy |
-| **`PZS\x07` unified stream** | This document + [`crates/prism-lzx/src/v7/frame.rs`](../crates/prism-lzx/src/v7/frame.rs) | Optional CRC32C footer (`HAS_CHECKSUM`, default ON) | Active development |
-| `PV7P\x01` / `PVSC\x01` / `PVM3` / `PVAE\x01` Vault | [`crates/prism-vault/src/v7_pack.rs`](../crates/prism-vault/src/v7_pack.rs), `metadata_v3.rs`, `crypto.rs` | CRC32C + optional RFC 8439 ChaCha20-Poly1305 (`PVAE\x01`, `PVKM\x01` `vault.keymeta`, per-object AAD) | Active development |
+| **`PZS\x07` unified stream** | This document + [`crates/prism-lzx/src/v7/frame.rs`](../crates/prism-lzx/src/v7/frame.rs) | Optional CRC32C footer (`HAS_CHECKSUM`, default ON) | Active development (separate from `.pzm`) |
+| `PV7P\x01` / `PV7P\x02` / `PV7I\x01` / `PVSC\x01–02` / `PVM3\x01` / `PV3Z\x01` / `PVCJ\x01` / `PVAE\x01` / `PVKM\x01` Vault | [`docs/VAULT.md`](VAULT.md), [`crates/prism-vault/src/v7_pack.rs`](../crates/prism-vault/src/v7_pack.rs), `metadata_v3.rs`, `crypto.rs` | CRC32C + optional RFC 8439 ChaCha20-Poly1305 on packs/manifests (`.prism/search/` sealed separately); auxiliary metadata unencrypted ([`SECURITY.md`](../SECURITY.md)) | Source preview |
+| `PSFM\x01` / `PSGS\x01` / `PSDC\x01` / `PSRI\x01` / `PVSI\x01` / `PVSL\x01` / `PVSE\x01` Search | [`docs/PRISM-SEARCH.md`](PRISM-SEARCH.md), [`crates/prism-search/src/`](../crates/prism-search/src) | CRC32C + SHA-256; Vault Search sealed with `PVAE\x01` when Vault is keyed | Source preview |
 
 ## `PZS\x07` Frame Layout
 

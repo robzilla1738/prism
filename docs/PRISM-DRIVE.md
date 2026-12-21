@@ -1,11 +1,11 @@
 # Prism Drive — Transparent Compressed Workspace Architecture
 
-> **Status (Phase 8A):** Userspace dual-tier VFS & working-tree transaction
-> engine implemented and verified on disposable fixtures in
+> **Status (Phase 12B.2 — prototype):** Userspace dual-tier VFS & working-tree transaction
+> engine introduced in Phase 8A and verified on disposable fixtures in
 > [`crates/prism-vault/src/drive.rs`](../crates/prism-vault/src/drive.rs)
-> (`#![forbid(unsafe_code)]`, zero external crates). Kernel/OS filesystem
-> mounting backends below are **architectural designs** — not yet shipped for
-> live user directories.
+> (`#![forbid(unsafe_code)]`, zero external crates; Phase 12B.2 zero-clone hot
+> read median **`-2.9%`**, see §9 below). Kernel/OS filesystem mounting backends
+> below are **architectural designs** — not yet shipped for live user directories.
 
 ## 1. Goal & Operating Model
 
@@ -15,10 +15,13 @@ Prism transparently deduplicates, compresses, and versions inactive files:
 - **Hot tier (`hot/`)**: ordinary uncompressed files for near-native read,
   write, seek, and `mmap` latency (`< 5%` target overhead).
 - **Cold tier (`vault/`)**: embedded content-addressed `Prism Vault`
-  (`PV7P\x01` / `PZS\x07`, FastCDC + `PVDL\x01` similarity delta + `PVM3`
+  (`PV7P\x01` / `PV7P\x02` / `PZS\x07`, FastCDC + `PVDL\x01` similarity delta + `PVM3`
   delta manifests) storing immutable snapshots and evicted inactive files.
 - **Transactional metadata (`meta/`)**: `state.bin` (`PDRV\x01\0\0\0`) +
   append-only `ops.wal` (`PDWL\x01\0\0\0`), both CRC32C-protected.
+- **Encryption note:** `hot/` working files and `meta/{state.bin,ops.wal}` are
+  stored **unencrypted** on disk. `prism vault drive` does not expose
+  `--key-file` (see [`SECURITY.md`](../SECURITY.md)).
 - **Zero external service dependency**: every workspace is self-contained and
   recoverable offline using only the `prism` binary.
 
@@ -32,7 +35,7 @@ Prism transparently deduplicates, compresses, and versions inactive files:
 
 ### Recommended rollout path
 
-1. **Stage 1 (Shipped in Phase 8A):** Pure-Rust userspace `PrismDrive` engine
+1. **Stage 1 (Prototype added in Phase 8A):** Pure-Rust userspace `PrismDrive` engine
    (`hot/` + `vault/` + `meta/` WAL) verified against crash injection, sparse
    extents, virtualized symlinks, concurrent threads, and historical restore on
    disposable fixtures.
@@ -43,7 +46,7 @@ Prism transparently deduplicates, compresses, and versions inactive files:
 
 ## 3. POSIX & Failure-Mode Design Matrix
 
-| Requirement | Userspace `PrismDrive` (Phase 8A) | Native VFS Backend Design |
+| Requirement | Userspace `PrismDrive` (current prototype) | Native VFS Backend Design |
 | --- | --- | --- |
 | **Atomic saves** (`tmp` → `fsync` → `rename`) | Implemented (`write_hot_blob` + `ops.wal`) | Forward temp creates to hot tier; commit journal on `rename` |
 | **Renames** (hot/cold/sparse/symlink) | Implemented (`WalOp::Rename`, preserves tier) | O(1) metadata rename; cold objects never re-hydrated or copied |
@@ -69,7 +72,7 @@ Prism transparently deduplicates, compresses, and versions inactive files:
 - Path validation (`safe_rel_path`) rejects `..`, absolute paths, NUL bytes,
   and backslashes; virtualized symlinks never touch host symlink creation.
 
-## 5. Phase 8B.2 Uncontended Hot-File Measurement
+## 5. Phase 8B.2 Uncontended Hot-File Measurement *(historical; see §9 for Phase 12B.2)*
 
 Measured via `vault_drive::hot_file_read_overhead_measurement` (warmed 256 KiB
 hot read, 200 iterations, uncontended macOS 27.2.1 arm64, `buffered` hot tier):

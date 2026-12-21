@@ -1,3 +1,6 @@
+> **SUPERSEDED HISTORICAL DIRECTIVE — preserved verbatim for provenance.**
+> This prompt guided earlier `PZS\x07` single-stream compression research. Prism has since refocused on **Prism Archive (`.pzm`)** on `main` (source preview), and **Living Weights** MLX/Metal research is suspended on separate branches. See [`docs/RESEARCH-INDEX.md`](RESEARCH-INDEX.md) and [`README.md`](../README.md). Original text follows unchanged:
+
 # Prism compression research prompt
 
 Copy the instructions below into a coding agent with access to [Prism](https://github.com/robzilla1738/prism). The targets are research ambitions. The repository's measurements establish the starting point.

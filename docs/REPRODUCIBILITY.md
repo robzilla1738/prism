@@ -1,5 +1,7 @@
 # Reproducibility Guide
 
+> **Scope:** Reproduction commands for the **`PZS\x07` single-stream codec** and offline workspace verification (separate from suspended Living Weights branches — see [`docs/RESEARCH-INDEX.md`](RESEARCH-INDEX.md)). `verify.yml` runs 100% offline with zero AI model-weight downloads; `bench_v7.yml` downloads only native apt codec libraries and public non-model datasets (`dev`, `holdout-v1`).
+
 Every public Prism claim must link to a frozen Git commit, raw committed CSVs, SHA-256-pinned manifests, and exact reproduction commands.
 
 ## Quick One-Command Cross-Arch Reproduction

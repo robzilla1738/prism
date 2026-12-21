@@ -23,4 +23,4 @@
    cargo check --release --offline -p prism-lzx --target wasm32-unknown-unknown
    ```
 2. On `wasm32-unknown-unknown`, `std::thread::scope` compiles against `std` but **panics at runtime if `spawn` is called**. Ensure WASM callers use single-threaded entry points (`compress`, `decompress_limited`) or gate `thread::scope` behind `#[cfg(not(target_arch = "wasm32"))]` (requested via `@core-arch` / `@v7-web-bwt` when ready).
-3. Existing `.pzm` archive WASM decoder lives in [`crates/prism-wasm/`](../../crates/prism-wasm/) (tested via `node web/test_decoder.mjs` for `.pzm` v1–v6). Extending `prism-wasm` to decode `PZS\x07` frames follows the same `SESSION` arena pattern using `prism_lzx::v7::decompress_limited`.
+3. Existing `.pzm` archive WASM decoder lives in [`crates/prism-wasm/`](../../crates/prism-wasm/) (tested via `MATRIX_WASM=1 node web/test_matrix.mjs` on unencrypted `.pzm` formats 1.0–1.2, formula tags `0..=7`; no `Spliced` or `PZS` stream support). Extending `prism-wasm` to decode `PZS\x07` frames follows the same `SESSION` arena pattern using `prism_lzx::v7::decompress_limited`.

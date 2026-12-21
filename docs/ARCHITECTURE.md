@@ -1,6 +1,6 @@
 # Prism Architecture
 
-Prism is organized around five complementary open-source (Apache-2.0) products sharing a pure-Rust, zero-external-crate core workspace:
+Prism is a pure-Rust, zero-external-crate (Apache-2.0) **public source preview**. Current primary focus is **Prism Archive (`.pzm`)**; the workspace also contains five complementary modules/research tracks (**Living Weights** MLX/Metal research is **suspended on separate branches** — see [`docs/RESEARCH-INDEX.md`](RESEARCH-INDEX.md)):
 
 | Product | Mission | Primary Crates / Paths |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ All 19 modules live behind explicit frame magic `b"PZS\x07"`, leaving legacy `PZ
 
 - **`prism compress --v7` / `--ultra`:** File inputs may emit `FrameFlags::SEGMENTED` for parallel `compress_mt` and `decompress_mt` (regular files only); `stdin -> stdout` streams through `V7Encoder` / `V7Decoder` with bounded memory and rolling history.
 - **`prism pack` (`.pzm`):** Full archive container with directory entries, metadata, optional Argon2id + ChaCha20-Poly1305 encryption, XOR parity stripes, and DAG recipes (`prism-isa`/`prism-vm`).
-- **`prism vault`:** Content-addressed chunk store with `PV7P\x01` solid packs, `PVM3+WAL`, `PVSC\x01` stat-cache, warm `VaultSession` (`O(changed)` snapshots), optional `DurabilityMode::DeferredFlush` + batched `flush()`, and optional RFC 8439 ChaCha20-Poly1305 `PVAE\x01` encryption (see `docs/VAULT.md`).
+- **`prism vault`:** Content-addressed chunk store with `PV7P\x01`/`PV7P\x02` solid packs, `PV7I\x01` chunk index, `PVM3+WAL`, `PVSC\x01`/`PVSC\x02` stat-cache, warm `VaultSession` (`O(changed)` snapshots), optional `DurabilityMode::DeferredFlush` + batched `flush()`, and optional RFC 8439 ChaCha20-Poly1305 `PVAE\x01` encryption for packs/manifests/search sidecars (requires `--v7`/`--ultra`; auxiliary metadata, `PrismDrive` hot tier, and `vault export` `.pzm` output remain unencrypted — see [`docs/VAULT.md`](VAULT.md) and [`SECURITY.md`](../SECURITY.md)).
 - **`prism search`:** CLI frontend (`search_cmd.rs`) for `prism-search` (`index`, `count`, `locate`, `vault`, `compute`, `doc`; `PSFM\x01` flat-cached SWAR FM-index, `PSGS\x01` Re-Pair grammar search, zero-materialization `hash_join_agg` + compressed-column compute, `PSDC\x01` document containers, `PSRI\x01` local retrieval, and `PVSI\x01`/`PVSL\x01`/`PVSE\x01` `PVAE`-encrypted deduplicated Vault search w/ `VaultSearchSession::sync_changed_at`; see `docs/PRISM-SEARCH.md`).
 
 ## Verification & Safety Isolation

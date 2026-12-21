@@ -1,5 +1,7 @@
 # Prism Benchmarks Index
 
+> **Scope:** Frozen raw CSV evidence for the **`PZS\x07` single-stream codec** (plus separate multi-commit `prism-vault` and `prism search` dev benchmarks) — **not** single-archive `.pzm` scores. See [`docs/RESEARCH-INDEX.md`](RESEARCH-INDEX.md) for immutable commit-pinned links across all tracks (including `archive/research` `b338510` / `32d3074f` and suspended Living Weights branches).
+
 Single index to all frozen, raw CSV evidence committed in this repository. Never quote numbers without linking to the underlying frozen commit and raw artifact. Detailed experiment logs live in [`docs/RESEARCH-JOURNAL.md`](RESEARCH-JOURNAL.md).
 
 ## Frozen Evidence Directory

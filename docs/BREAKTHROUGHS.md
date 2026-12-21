@@ -1,5 +1,7 @@
 # Prism Breakthrough Assessment
 
+> **Scope:** Rates the **`PZS\x07` single-stream codec** (plus separate Vault/Search dev benchmarks) — **not** `.pzm` folder-archive scores. [`docs/MOONSHOT.md`](MOONSHOT.md) is preserved as a superseded historical directive; see [`docs/RESEARCH-INDEX.md`](RESEARCH-INDEX.md).
+
 Breakthrough ratings strictly follow the evidence criteria in [`docs/MOONSHOT.md`](MOONSHOT.md) §14. **Never award Prism a level it has not earned.**
 
 ## Current Rating: **Level 1 — Competitive**

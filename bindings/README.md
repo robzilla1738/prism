@@ -16,4 +16,4 @@ Build the shared and static libraries first:
 cargo build --release --offline -p prism-ffi
 ```
 
-Set `PRISM_FFI_LIB` when running Python against a custom target directory (e.g. `target/w-research/release/libprism_ffi.dylib`).
+Set `PRISM_FFI_LIB` when running Python against a custom target directory (e.g. `target/release/libprism_ffi.dylib` or `<custom-target>/release/libprism_ffi.dylib`).

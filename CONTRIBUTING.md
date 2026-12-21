@@ -21,13 +21,13 @@ rustup target add wasm32-unknown-unknown
 bash lab/verify.sh
 ```
 
-This runs the Rust workspace tests, checks the synthetic golden archive
+This runs the Rust workspace tests (`--locked --offline`), checks the synthetic golden archive
 against regenerated payloads, and runs the pure JS decoder tests,
 Rust/JS/WASM differential matrix, and C/Python FFI smoke tests. It requires
-the WASM binary. The
+the WASM binary and performs **zero AI model-weight downloads**. The
 [GitHub Actions workflow](.github/workflows/verify.yml) runs the same command
 on Ubuntu 24.04 for pull requests and pushes to `main`. Its separate ARM64
-job runs the following subset on an ARM64 runner.
+job runs the following subset on an ARM64 runner (also `--locked --offline`):
 
 ```sh
 cargo test --release --locked --offline -p prism-lzx
@@ -36,9 +36,13 @@ cargo test --release --locked --offline -p prism-cli --test stream_cli
 
 ## Benchmark changes
 
-Conformance CI does not time codecs. The [rain gauge](.github/workflows/rain.yml)
-and [table speed](.github/workflows/speed.yml) workflows run on manual dispatch.
-The speed workflow needs Git history for the baseline encoder. Follow the
+Conformance CI does not time codecs. The [cross-arch PZS v7 benchmark](.github/workflows/bench_v7.yml),
+[rain gauge](.github/workflows/rain.yml), and [table speed](.github/workflows/speed.yml)
+workflows run on manual `workflow_dispatch` only. `bench_v7.yml` installs native
+codec libraries via `apt-get` and fetches SHA-256-pinned public non-model datasets
+(`dev` and `holdout-v1`); `rain.yml` and `speed.yml` fetch NOAA CSV datasets. None
+of the workflows download AI model weights. The speed workflow needs Git history
+for the baseline encoder. Follow the
 [public table protocol](lab/realworld/production/README.md) or
 [speed comparison](lab/realworld/speed/METHOD.md) to reproduce those runs.
 Keep tuning inputs separate from held-out evaluations. Record the corpus,

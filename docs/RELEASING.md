@@ -23,8 +23,9 @@ work. It is not a production backup or security certification. The source is pub
    Check both jobs on the release commit.
 5. **Verify performance claims separately.** Record the source revision,
    corpus hashes, codec versions and settings, raw measurements and byte-for-byte
-   round trips. Include any losses. The [rain](../.github/workflows/rain.yml)
-   and [speed](../.github/workflows/speed.yml) workflows require manual runs.
+   round trips. Include any losses. The [cross-arch benchmark](../.github/workflows/bench_v7.yml),
+   [rain](../.github/workflows/rain.yml), and [speed](../.github/workflows/speed.yml)
+   workflows require manual runs.
    Use a checkout with history for the speed comparison against a prior commit.
 
 ## Prepare a source snapshot
@@ -45,14 +46,25 @@ its history. It is not a substitute for checking the files in that tree.
 ## Release notes
 
 Record the commit and package versions separately from format versions.
-The CLI package is 1.1.0 and `prism-lzx` is 0.1.0. The [archive specification](../SPEC.md)
+The CLI package is 1.1.0, while `prism-lzx` and `prism-search` are 0.1.0. The [archive specification](../SPEC.md)
 includes frozen 1.2 additions. Call out features older readers reject,
 including Argon2id encrypted archives, `DctAdaptive` and `Spliced`.
 Describe [PZS streams](STREAMS.md) separately, including their version,
 resource requirements and checksum coverage. [Archive v2](V2-SPEC.md)
-remains a draft.
+remains a draft. **Living Weights** MLX/Metal research lives on separate
+suspended branches and is excluded from `main` releases (see
+[RESEARCH-INDEX.md](RESEARCH-INDEX.md)).
 
 Link the [security policy](../SECURITY.md) and [web reader limits](../web/MATRIX.md).
-Prism has no independent security audit. Vault snapshots lack encryption at rest.
+Prism is a source preview with no prebuilt signed binaries and no independent
+security audit. Optional Vault `PVAE\x01` encryption (`--key-file`, requiring
+`--v7` or `--ultra`) seals packs, manifests, and `.prism/search/` sidecars,
+while auxiliary metadata (`stat_cache`, `chunks.idx`/`chunks.wal`, `sim.idx`,
+`commit.wal` `index_entries` paths, `pins.manifest`, `HEAD`, `cdc.conf`,
+`vault.keymeta`), `PrismDrive` hot files, and `vault export` `.pzm` output
+remain unencrypted (see [SECURITY.md](../SECURITY.md)).
 Distinguish synthetic fixtures from public data, identify shared schemas and
 limit benchmark conclusions to the tested workloads and settings.
+Confirm `.github/workflows/verify.yml` runs offline with zero AI model-weight
+downloads; manual workflows (`bench_v7.yml`, `rain.yml`, `speed.yml`) fetch
+only public non-model datasets.
