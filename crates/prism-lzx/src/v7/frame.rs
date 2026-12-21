@@ -300,10 +300,24 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>, max_output: usize) -> Res
         if t > 64 * 1024 && (t as u64) > (data.len() as u64).saturating_mul(BLOCK_RAW_MAX as u64) {
             return Err("PZS v7 content_size exceeds physical expansion bound".to_string());
         }
-        let init_cap = t
-            .min(max_output)
-            .min(data.len().saturating_mul(16).max(64 * 1024));
-        out.reserve(init_cap);
+        // Skip pre-allocating `out` when the sole block is a standalone transform (`decode_transform_block`
+        // moves its own decoded `Vec` straight into `out`, avoiding a 2x peak RSS allocation on large tensors).
+        let single_standalone = (hdr.flags & FrameFlags::SEGMENTED == 0)
+            && hdr.body_offset < data.len()
+            && {
+                let mut pp = hdr.body_offset;
+                read_varint(data, &mut pp).ok().is_some_and(|bhdr| {
+                    let last = ((bhdr >> 4) & 1) != 0;
+                    let tid = (bhdr & 0x0F) as u8;
+                    last && (3..=10).contains(&tid)
+                })
+            };
+        if !single_standalone {
+            let init_cap = t
+                .min(max_output)
+                .min(data.len().saturating_mul(16).max(64 * 1024));
+            out.reserve(init_cap);
+        }
         Some(t)
     } else {
         None

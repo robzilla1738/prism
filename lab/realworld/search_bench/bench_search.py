@@ -8,7 +8,7 @@ HONESTLY audited local competitors:
 - Missing (logged honestly, NEVER faked): DuckDB, Java/Apache Lucene, Tantivy, Whoosh, Polars, Pandas
 
 Writes raw JSON, CSV, and Markdown scorecard under `lab/realworld/search_bench/evidence/`.
-Never touches `holdout-v4`, `holdout-v5`, or user directories.
+Never touches `holdout-v4`, `holdout-v5`, `holdout-v6`, or user directories.
 """
 
 from __future__ import annotations
@@ -498,6 +498,7 @@ def bench_tables_workload(manifest: dict, prism_bin: Path | None) -> dict:
         return (fc, grp, top[0][0], jn, st)
 
     sq_med, sq_min, _, sq_out = timed_median_ms(run_sq, warmup=1, repeats=5)
+    sq_join_rows = sum(c for _, c in sq_out[3])
     conn.close()
     engines["sqlite3_on_disk"] = {
         "build_ms": round(sq_build_ms, 2),
@@ -506,7 +507,8 @@ def bench_tables_workload(manifest: dict, prism_bin: Path | None) -> dict:
         "all_queries_ms_min": round(sq_min, 3),
         "bytes_read": None,
         "bytes_decompressed": 0,
-        "exact_match": sq_out[0] == ref_out["filtered_count"] and round(sq_out[4][1], 4) == ref_out["mean_price"],
+        "join_rows": sq_join_rows,
+        "exact_match": sq_out[0] == ref_out["filtered_count"] and sq_join_rows == ref_out["rows"] and round(sq_out[4][1], 4) == ref_out["mean_price"],
     }
 
     # PyArrow / Parquet (zstd) if installed
@@ -523,15 +525,21 @@ def bench_tables_workload(manifest: dict, prism_bin: Path | None) -> dict:
         pq_build_ms = (time.perf_counter() - t0) * 1000.0
         pq_sz = pq_path.stat().st_size
 
+        t_dim = pa.table({
+            "cut": ["Fair", "Good", "Very Good", "Premium", "Ideal"],
+            "tier": [1, 2, 3, 4, 5],
+        })
+
         def run_pq():
             t = pq.read_table(str(pq_path), columns=["carat", "cut", "price"])
             mask = pc.and_(pc.greater_equal(t["price"], 5000), pc.greater_equal(t["carat"], 1.0))
             fc = pc.sum(mask).as_py()
             grp = t.group_by("cut").aggregate([("price", "count"), ("price", "sum")])
-            top_idx = pc.sort_indices(t["price"], sort_keys=[("price", "descending")]) if False else pc.top_k_unstable(t["price"], k=10)
+            top_idx = pc.top_k_unstable(t["price"], k=10)
+            jn = t.join(t_dim, keys="cut", join_type="inner")
             st_mean = pc.mean(t["price"]).as_py()
             st_std = pc.stddev(t["price"]).as_py()
-            return (fc, grp.num_rows, top_idx.to_pylist(), round(st_mean, 4), round(st_std, 4))
+            return (fc, grp.num_rows, top_idx.to_pylist(), jn.num_rows, round(st_mean, 4), round(st_std, 4))
 
         pq_med, pq_min, _, pq_out = timed_median_ms(run_pq, warmup=1, repeats=5)
         engines["pyarrow_parquet_zstd"] = {
@@ -542,7 +550,8 @@ def bench_tables_workload(manifest: dict, prism_bin: Path | None) -> dict:
             "all_queries_ms_min": round(pq_min, 3),
             "bytes_read": pq_sz,
             "bytes_decompressed": None,
-            "exact_match": pq_out[0] == ref_out["filtered_count"] and pq_out[3] == ref_out["mean_price"],
+            "join_rows": pq_out[3],
+            "exact_match": pq_out[0] == ref_out["filtered_count"] and pq_out[3] == ref_out["rows"] and pq_out[4] == ref_out["mean_price"],
         }
     except Exception as e:
         engines["pyarrow_parquet_zstd"] = {"available": False, "error": str(e)}
@@ -846,15 +855,20 @@ def write_reports(report: dict, tag: str) -> None:
         "",
         "## Workload B — Tabular Computation (`seaborn_diamonds.csv`, 2.6 MB)",
         "",
-        "| Engine | Build ms | Storage Bytes | All Queries Med ms | Exact |",
-        "| --- | ---: | ---: | ---: | --- |",
+        "| Engine | Build ms | Storage Bytes | All Queries Med ms | Join Rows | Exact |",
+        "| --- | ---: | ---: | ---: | ---: | --- |",
     ]
     for eng, ed in tbl["engines"].items():
         if not ed.get("available", True):
             continue
+        jr = ed.get("join_rows", "—")
         md.append(
-            f"| `{eng}` | {ed.get('build_ms', '—')} | {ed.get('storage_bytes', '—'):,} | {ed.get('all_queries_ms_med', '—')} | {ed.get('exact_match', '—')} |"
+            f"| `{eng}` | {ed.get('build_ms', '—')} | {ed.get('storage_bytes', '—'):,} | {ed.get('all_queries_ms_med', '—')} | {jr} | {ed.get('exact_match', '—')} |"
         )
+    md += [
+        "",
+        "*(Join parity disclosure: `TableV2::hash_join` materializes all 53,940 joined `Vec<Vec<Vec<u8>>>` rows, PyArrow keeps columnar Arrow buffers, and SQLite3 aggregates `GROUP BY t.tier, count(*)`.)*",
+    ]
 
     md += [
         "",
@@ -922,9 +936,10 @@ def write_reports(report: dict, tag: str) -> None:
             "",
             "## 600-File Incremental 1-File Search Sync",
             "",
-            f"- `Buffered` (derived WAL): **`{inc600['buffered_ms_med']} ms` med** (`min {inc600['buffered_ms_min']} ms`)",
-            f"- `Buffered + changed_bytes hint`: **`{inc600['hinted_ms_med']} ms` med** (`min {inc600['hinted_ms_min']} ms`)",
-            f"- `FullFsync` (macOS `F_FULLFSYNC` barrier): `{inc600['fullfsync_ms_med']} ms` med (`min {inc600['fullfsync_ms_min']} ms`)",
+            f"- `VaultSearchSession::sync_changed` (`Buffered`, resident WAL): **`{inc600.get('session_buffered_ms_med', '—')} ms` med** (`min {inc600.get('session_buffered_ms_min', '—')} ms`, batch `flush()={inc600.get('session_flush_ms', '—')} ms`)",
+            f"- `VaultSearchIndex::sync` (`Buffered`, derived WAL + manifest reload): `{inc600['buffered_ms_med']} ms` med (`min {inc600['buffered_ms_min']} ms`)",
+            f"- `VaultSearchIndex::sync` (`Buffered + changed_bytes hint`): `{inc600['hinted_ms_med']} ms` med (`min {inc600['hinted_ms_min']} ms`)",
+            f"- `VaultSearchIndex::sync` (`FullFsync`, macOS `F_FULLFSYNC` barrier): `{inc600['fullfsync_ms_med']} ms` med (`min {inc600['fullfsync_ms_min']} ms`)",
         ]
 
     md_path.write_text("\n".join(md) + "\n", encoding="utf-8")

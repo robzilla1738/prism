@@ -1,14 +1,16 @@
 # Prism Vault & Prism Inspector
 
-> **Status (Phase 10B.2):** Pure Rust (`#![forbid(unsafe_code)]`, zero external
-> crates), backward-compatible with all prior `PRISM_VAULT_MANIFEST_V1`,
+> **Status (Phase 11B.2 uncontended):** Pure Rust (`#![forbid(unsafe_code)]`,
+> zero external crates), backward-compatible with all prior
+> `PRISM_VAULT_MANIFEST_V1`,
 > `PRISM_VAULT_MANIFEST_V2` (`PVZ\x01`), `PZM\x01`, `PV7P\x01`, `PVCI\x01`,
 > `PVDL\x01`, `PVSC\x01`, and `PVM3\x01` formats. Clean uncontended measurements
 > are archived in
 > [`lab/realworld/v7_bench/evidence/phase8/vault/`](../lab/realworld/v7_bench/evidence/phase8/vault/),
 > [`lab/realworld/v7_bench/evidence/phase9/vault/`](../lab/realworld/v7_bench/evidence/phase9/vault/),
+> [`lab/realworld/v7_bench/evidence/phase10/vault/`](../lab/realworld/v7_bench/evidence/phase10/vault/),
 > and
-> [`lab/realworld/v7_bench/evidence/phase10/vault/`](../lab/realworld/v7_bench/evidence/phase10/vault/).
+> [`lab/realworld/v7_bench/evidence/phase11/vault/`](../lab/realworld/v7_bench/evidence/phase11/vault/).
 
 ## 1. Architecture & On-Disk Layout
 
@@ -281,7 +283,61 @@ logic change required; usage text update optional):
       `--v7 (PVAE)` `3,651,255 B` (`+1,492 B` = **`+0.041%`** encryption
       overhead!). `--ultra --changed/FullFsync`: **`32.6 ms`** (`2.55×` vs Git
       `83.0 ms`). *Note: `restic` was detected at `/opt/homebrew/bin/restic`
-      (not yet wired into `vault_bench.py`); `borg`/`kopia` not installed.*
+      (wired into `vault_bench.py` in Phase 11A below); `borg`/`kopia` not installed.*
+
+## 2B. Phase 11B.2 Uncontended Benchmark (incl. `restic 0.20.0`)
+
+Phase 11A upgrades (pure Rust, `#![forbid(unsafe_code)]`, **82/82** `prism-vault`
+tests PASS, **0 compiler warnings**):
+
+- **Iterative in-place `PVM3` delta replay:**
+  `metadata_v3::apply_pvm3_deltas_in_place` + iterative
+  `Vault::load_manifest_any_depth` eliminate recursive full-table clones along
+  `PVM3` delta chains while preserving `PVAE` AEAD checks, `PV3Z` unwrap,
+  `compute_snapshot_id` verification, depth cap, and mixed V2→V3 parent checks.
+- **`restic 0.20.0` wired into `lab/realworld/v7_bench/vault_bench.py`:**
+  measures installed `/opt/homebrew/bin/restic` (`restic 0.20.0 compiled with
+  go1.27.4 on darwin/arm64`, default `auto` compression, always encrypted)
+  with isolated `RESTIC_CACHE_DIR` reported separately from `physical_bytes`,
+  full SHA-256 restore verification, `--include` selective restore, noop, and
+  1-file edit. `borg` and `kopia` are not installed (never faked).
+
+**Official uncontended 15-commit benchmark** (`3333554 .. bd352e5`,
+`134,371,664 B` / `128.15 MiB` logical, `17,777,137 B` latest, `24,009,101 B`
+changed, `target/w-verifier/release/prism`, `load 2.52 → 3.00`, zero competing
+builds; raw JSON & log in
+[`lab/realworld/v7_bench/evidence/phase11/vault/`](../lab/realworld/v7_bench/evidence/phase11/vault/)):
+
+| Mode | Total Physical (ALL meta) | Packs / Data | StAmp | WrAmp | Med Inc ms | 1-File ms (CLI full / `--changed`) | Noop ms | Restore ms | Sel. Restore ms | Peak RSS | Verified |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `prism vault` (legacy PZM, no-cache) | 4,239,207 B | 3,409,853 B | 0.24× | 0.13× | 383.7 | 226.3 / n/a | 226.8 | 564.4 | 52.3 | 62.0 MiB | 15/15 |
+| `prism vault --v7` (`PVM3+WAL`) | 4,315,754 B | 3,877,085 B | 0.24× | 0.13× | 267.7 | 49.8 / **34.2** | **34.1** | **474.0** | 52.6 | **35.8 MiB** | 15/15 |
+| `prism vault --v7` (`PVAE` encrypted) | 4,317,196 B | 3,877,745 B | 0.24× | 0.13× | **266.0** | 52.1 / 34.7 | 34.7 | 485.2 | **49.9** | 36.5 MiB | 15/15 |
+| **`prism vault --ultra` (`PVM3+WAL`)** | **3,369,127 B** | **2,931,533 B** | **0.19×** | **0.10×** | 545.0 | 93.3 / 36.4 | 34.7 | 570.4 | 96.0 | 107.0 MiB | 15/15 |
+| `git gc` (total `.git/`) | 4,427,503 B | 4,257,260 B | 0.25× | 0.18× | 318.9 | 79.0 / n/a | n/a | **279.6** | n/a | 11.0 MiB | 15/15 |
+| `restic` (`auto`, encrypted)* | 7,267,078 B | 7,182,999 B | 0.41× | 0.25× | 994.5 | 849.4 / n/a | 817.4 | 1,037.9 | 771.6 | 150.4 MiB | 15/15 |
+| `tar+zstd -3` | 29,607,240 B | 29,607,240 B | 1.67× | 1.20× | 801.9 | n/a | n/a | 4,656.2 | n/a | 30.3 MiB | 15/15 |
+| `tar+zstd -19` | 22,215,994 B | 22,215,994 B | 1.25× | 0.90× | 1,921.9 | n/a | n/a | 4,620.9 | n/a | 107.5 MiB | 15/15 |
+
+\*`restic 0.20.0` always encrypts (`AES-256-CTR + Poly1305-AES`). Repo breakdown:
+`data=7,182,999 B`, `snapshots=7,597 B`, `index=75,869 B` (`613 B`
+`config`/`keys`). External `RESTIC_CACHE_DIR` was **`407,749 B`** (reported
+separately from `physical_bytes`). `1-file` `data_added_packed=6,640 B`.
+Uncontended comparisons:
+- **vs `git gc` total `.git/`:** `--ultra` **`-23.9%` (`-1,058,376 B`, packs `-31.1%`)**,
+  `--v7` **`-2.52%`**, `--v7 (PVAE)` **`-2.49%`** (`+1,442 B` = **`+0.033%`**
+  encryption overhead). `--v7 --changed/FullFsync`: **`2.31×` faster** than Git (`34.2` vs `79.0 ms`).
+- **vs `restic 0.20.0` (encrypted vs encrypted):** `--v7 (PVAE)` is **`-40.6%`
+  smaller**, **`3.74×` faster** incremental, **`16.3×` faster** full-walk 1-file
+  (**`24.5×`** via `--changed/FullFsync`), **`15.5×` faster** selective restore,
+  **`24.0×` faster** noop (`--v7`), **`2.19×` faster** full restore (`--v7`),
+  at **`36.5 MiB`** RSS vs `150.4 MiB`. `--ultra` is **`-53.6%` smaller** than `restic`.
+- **600-file uncontended 3-tier latency matrix:**
+  - `--version`: **`4.77 ms`** (`min 4.34`) | cold `open_and_snapshot_paths` (rev 6): **`11.32 ms`** (`init+wal=3.76 ms`, `load_manifest=1.66 ms`).
+  - Cold CLI `--changed`: `FullFsync` **`16.84 ms`** (`min 15.83`), `SyncData` **`18.80 ms`**, `DeferredFlush` (non-durable) **`13.56 ms` (`min 13.04`, `< 15 ms`!)** + `flush 17.53 ms`.
+  - In-process `full_walk`: `FullFsync` **`13.02 ms`**, `SyncData` **`14.02 ms`**, `DeferredFlush` **`7.51 ms`**.
+  - Warm `VaultSession::snapshot_changed`: `FullFsync` **`8.07 ms`** (`min 6.77`), `SyncData` **`7.83 ms`** (`min 5.77`), `DeferredFlush` **`3.36 ms`** (`min 2.12`) + `flush 20.96 ms`.
+
 - `prism vault flush <vault> [--key-file <path>]`
 - `prism vault init <vault> [--chunk-kb <avg>] [--key-file <path>]`
 - `prism vault snapshot <vault> <src> [--v7 | --ultra] [--legacy-meta] [--no-stat-cache] [--sync-data | --deferred-flush] [--key-file <path>] [--changed <rel> | --changed-paths <file>] [--label <l>] [--json]`

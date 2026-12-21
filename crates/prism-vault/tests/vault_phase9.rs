@@ -274,4 +274,39 @@ fn warm_vault_session_changed_paths_and_latency_probe() {
     assert_eq!(v.read_file(&s_h1, &target_rel).unwrap(), b"pub fn f0() -> u32 { 42 }\n");
     let (s_fb, _) = v.snapshot_paths(&src, &["pkg00".to_string()], "dir-fallback").unwrap();
     v.verify_snapshot(&s_fb).unwrap();
+
+    // Measure cold open_and_snapshot_paths breakdown on a fresh 600-file vault (7 delta commits).
+    let vd_cold = vdir.join("cold-prof");
+    let cfg_cold = VaultConfig {
+        pack_codec: PackCodec::V7Auto,
+        metadata_format: Some(MetadataFormat::BinaryDeltaV3),
+        ..VaultConfig::default()
+    };
+    let vc = Vault::init_with_config(&vd_cold, cfg_cold.clone()).unwrap();
+    let _ = vc.create_snapshot(&src, "c0").unwrap();
+    for rev in 0..7u32 {
+        fs::write(&target_abs, format!("pub fn f0() -> u32 {{ {} }}\n", 5000 + rev)).unwrap();
+        let t_all = Instant::now();
+        let _ = Vault::open_and_snapshot_paths(
+            &vd_cold,
+            cfg_cold.clone(),
+            &src,
+            std::slice::from_ref(&target_rel),
+            &format!("c{rev}"),
+        )
+        .unwrap();
+        let ms_all = t_all.elapsed().as_secs_f64() * 1000.0;
+        if rev == 6 {
+            let t1 = Instant::now();
+            let v2 = Vault::init_with_config(&vd_cold, cfg_cold.clone()).unwrap();
+            let ms_init = t1.elapsed().as_secs_f64() * 1000.0;
+            let t2 = Instant::now();
+            let h = v2.head().unwrap().unwrap();
+            let _ = v2.load_manifest_v2(&h).unwrap();
+            let ms_man = t2.elapsed().as_secs_f64() * 1000.0;
+            eprintln!(
+                "Cold open_and_snapshot_paths (600 files, rev 6): total={ms_all:.2} ms (init+wal={ms_init:.2} ms, load_manifest={ms_man:.2} ms)"
+            );
+        }
+    }
 }

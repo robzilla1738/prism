@@ -390,6 +390,69 @@ impl DFast2Tables {
         self.base
     }
 
+    /// Phase-invariant cross-block repeat probe & sparse indexer for locally incompressible blocks.
+    ///
+    /// Checks 16 evenly spaced 128-byte contiguous windows (`2,048` exact 8-byte checks covering all
+    /// 128 alignment phases mod 128) against the live `window` history in `self.long`. If `>= 2`
+    /// exact matches are found, returns `true` so the caller runs full `DFast2` instead of bailing
+    /// out to `Raw`. Otherwise indexes every 128th byte of `[bs..be]` into `self.long` so future
+    /// blocks within the `2 MiB` window catch unaligned duplicates referencing this block.
+    pub fn probe_and_index_incompressible(
+        &mut self,
+        d: &[u8],
+        bs: usize,
+        be: usize,
+        window: usize,
+        base: u32,
+    ) -> bool {
+        let len = be.saturating_sub(bs);
+        if len < 256 || be > d.len() {
+            return false;
+        }
+        let win_eff = window.min(DF_MAX_WIN);
+        let hl_bits = self.hl_bits;
+        let hl = self.long.as_mut_ptr();
+        let end_p = be.saturating_sub(8);
+        let n_win = 16usize;
+        let span = 128usize;
+        let step_w = (end_p - bs).saturating_sub(span) / n_win.max(1);
+        let mut hits = 0usize;
+        if bs > 0 && step_w > 0 {
+            for k in 0..n_win {
+                let start = bs + k * step_w;
+                let w_end = (start + span).min(end_p);
+                for p in start..w_end {
+                    let w = r64(d, p);
+                    let (h, tag) = hash8_tag(w, hl_bits);
+                    // SAFETY: `hash8_tag` masks to `hl_bits`, bounded by `self.long`.
+                    let entry = unsafe { *hl.add(h) };
+                    let st_pos = base.wrapping_add(p as u32);
+                    let max_dist = p.min(win_eff) as u32;
+                    let diff = (tag | st_pos).wrapping_sub(entry);
+                    if diff.wrapping_sub(1) < max_dist {
+                        let c = p - diff as usize;
+                        if c < bs && r64(d, c) == w {
+                            hits += 1;
+                            if hits >= 2 {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut p = bs;
+        while p < end_p {
+            let w = r64(d, p);
+            let (h, tag) = hash8_tag(w, hl_bits);
+            let st_pos = base.wrapping_add(p as u32);
+            // SAFETY: `hash8_tag` masks to `hl_bits`, bounded by `self.long`.
+            unsafe { *hl.add(h) = st_pos | tag };
+            p += 127; // prime coprime to DFast2 step 1..=16 so step=16 cannot stay out of phase!
+        }
+        false
+    }
+
     /// Sliding-window double-fast parse writing raw literals directly and flushing 8-byte `RawSeq`
     /// via a 64-entry L1D stack buffer (`on_batch`), eliminating the 116 MiB `Vec<RawSeq>` roundtrip
     /// and avoiding register-spilling per-sequence callbacks.

@@ -689,10 +689,15 @@ impl PrismDrive {
         safe_rel_path(rel_path)?;
         let entry = {
             let st = self.state.read().unwrap();
-            st.entries
+            let e = st
+                .entries
                 .get(rel_path)
-                .cloned()
-                .ok_or_else(|| VaultError::InvalidPath(format!("drive file not found: {rel_path}")))?
+                .ok_or_else(|| VaultError::InvalidPath(format!("drive file not found: {rel_path}")))?;
+            if matches!(e.kind, EntryKind::Hot { .. }) {
+                drop(st);
+                return Ok(fs::read(self.hot_dir.join(rel_path))?);
+            }
+            e.clone()
         };
         match entry.kind {
             EntryKind::Hot { .. } => Ok(fs::read(hot_blob_path(&self.hot_dir, rel_path))?),

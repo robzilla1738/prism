@@ -1443,69 +1443,93 @@ impl Vault {
         id: &SnapshotId,
         depth: usize,
     ) -> Result<(ParsedManifest, u64, u16)> {
-        if depth > (metadata_v3::MAX_MANIFEST_DELTA_DEPTH as usize) + 8 {
-            return Err(VaultError::InvalidManifest(format!(
-                "manifest delta chain too deep at {id}"
-            )));
-        }
-        let p = self.manifest_path(id);
-        let raw_bytes = fs::read(&p).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                VaultError::MissingSnapshot(id.to_string())
-            } else {
-                VaultError::Io(e)
-            }
-        })?;
-        let len = raw_bytes.len() as u64;
-        let bytes = if crypto::is_encrypted(&raw_bytes) {
-            let key = self.config.encryption_key.as_ref().ok_or_else(|| {
-                VaultError::ChecksumMismatch(format!(
-                    "manifest {id} is encrypted (PVAE); supply encryption_key"
-                ))
-            })?;
-            crypto::open(key, &crypto::manifest_aad(id.as_str()), &raw_bytes)?
-        } else {
-            raw_bytes
-        };
-        if metadata_v3::is_pvm3(&bytes) {
-            let plain = metadata_v3::unwrap_pvm3(bytes)?;
-            let hdr_parent = metadata_v3::parse_pvm3_header_parent(&plain)?;
-            let recomputed = compute_snapshot_id(&hdr_parent, &plain);
-            if recomputed != *id {
+        let max_depth = (metadata_v3::MAX_MANIFEST_DELTA_DEPTH as usize) + 8;
+        let mut cur_id = id.clone();
+        let mut cur_depth = depth;
+        let mut tip_len = 0u64;
+        let mut tip_chain_depth = 0u16;
+        let mut deltas: Vec<metadata_v3::Pvm3Manifest> = Vec::new();
+        let base_entries: Vec<ManifestV2Entry> = loop {
+            if cur_depth > max_depth {
                 return Err(VaultError::InvalidManifest(format!(
-                    "snapshot id mismatch: file claims {id}, content recomputes to {recomputed}"
+                    "manifest delta chain too deep at {cur_id}"
                 )));
             }
-            let pvm = metadata_v3::decode_pvm3(&plain)?;
-            let m2 = if pvm.kind == metadata_v3::MANIFEST_KIND_BASE {
-                metadata_v3::materialize_pvm3_base(&pvm, pvm.entries.clone())?
+            let p = self.manifest_path(&cur_id);
+            let raw_bytes = fs::read(&p).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    VaultError::MissingSnapshot(cur_id.to_string())
+                } else {
+                    VaultError::Io(e)
+                }
+            })?;
+            let len = raw_bytes.len() as u64;
+            if deltas.is_empty() {
+                tip_len = len;
+            }
+            let bytes = if crypto::is_encrypted(&raw_bytes) {
+                let key = self.config.encryption_key.as_ref().ok_or_else(|| {
+                    VaultError::ChecksumMismatch(format!(
+                        "manifest {cur_id} is encrypted (PVAE); supply encryption_key"
+                    ))
+                })?;
+                crypto::open(key, &crypto::manifest_aad(cur_id.as_str()), &raw_bytes)?
             } else {
-                let parent_id = pvm.parent.as_ref().ok_or_else(|| {
+                raw_bytes
+            };
+            if metadata_v3::is_pvm3(&bytes) {
+                let plain = metadata_v3::unwrap_pvm3(bytes)?;
+                let hdr_parent = metadata_v3::parse_pvm3_header_parent(&plain)?;
+                let recomputed = compute_snapshot_id(&hdr_parent, &plain);
+                if recomputed != cur_id {
+                    return Err(VaultError::InvalidManifest(format!(
+                        "snapshot id mismatch: file claims {cur_id}, content recomputes to {recomputed}"
+                    )));
+                }
+                let pvm = metadata_v3::decode_pvm3(&plain)?;
+                if deltas.is_empty() {
+                    tip_chain_depth = pvm.chain_depth;
+                }
+                if pvm.kind == metadata_v3::MANIFEST_KIND_BASE {
+                    if deltas.is_empty() {
+                        let entries = pvm.entries.clone();
+                        let m2 = metadata_v3::materialize_pvm3_base(&pvm, entries)?;
+                        return Ok((ParsedManifest::V2(m2), tip_len, tip_chain_depth));
+                    }
+                    break pvm.entries;
+                }
+                let parent_id = pvm.parent.clone().ok_or_else(|| {
                     VaultError::InvalidManifest("PVM3 delta missing parent".to_string())
                 })?;
-                let (parent_pm, _, _) = self.load_manifest_any_depth(parent_id, depth + 1)?;
-                let parent_v2 = match parent_pm {
-                    ParsedManifest::V2(m) => m,
-                    ParsedManifest::V1(_) => {
-                        return Err(VaultError::InvalidManifest(
-                            "PVM3 delta parent must be v2/v3 manifest".to_string(),
-                        ))
-                    }
-                };
-                metadata_v3::apply_pvm3_delta(&pvm, &parent_v2)?
-            };
-            return Ok((ParsedManifest::V2(m2), len, pvm.chain_depth));
-        }
-        let bytes = stored::unwrap(bytes)
-            .map_err(|e| VaultError::InvalidManifest(format!("manifest {id}: {e}")))?;
-        let parsed = parse_manifest_any(&bytes)?;
-        let recomputed = compute_snapshot_id(parsed.parent(), &bytes);
-        if recomputed != *id {
-            return Err(VaultError::InvalidManifest(format!(
-                "snapshot id mismatch: file claims {id}, content recomputes to {recomputed}"
-            )));
-        }
-        Ok((parsed, len, 0))
+                deltas.push(pvm);
+                cur_id = parent_id;
+                cur_depth += 1;
+                continue;
+            }
+            let bytes = stored::unwrap(bytes)
+                .map_err(|e| VaultError::InvalidManifest(format!("manifest {cur_id}: {e}")))?;
+            let parsed = parse_manifest_any(&bytes)?;
+            let recomputed = compute_snapshot_id(parsed.parent(), &bytes);
+            if recomputed != cur_id {
+                return Err(VaultError::InvalidManifest(format!(
+                    "snapshot id mismatch: file claims {cur_id}, content recomputes to {recomputed}"
+                )));
+            }
+            if deltas.is_empty() {
+                return Ok((parsed, tip_len, 0));
+            }
+            match parsed {
+                ParsedManifest::V2(m) => break m.entries,
+                ParsedManifest::V1(_) => {
+                    return Err(VaultError::InvalidManifest(
+                        "PVM3 delta parent must be v2/v3 manifest".to_string(),
+                    ))
+                }
+            }
+        };
+        deltas.reverse();
+        let m2 = metadata_v3::apply_pvm3_deltas_in_place(base_entries, deltas)?;
+        Ok((ParsedManifest::V2(m2), tip_len, tip_chain_depth))
     }
 
     /// Load and cryptographically verify the manifest for `id` (supports both

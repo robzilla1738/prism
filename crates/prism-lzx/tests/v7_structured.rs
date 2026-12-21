@@ -1380,3 +1380,111 @@ fn tensor_zero_strip_prefix_and_streaming() {
         assert_eq!(&back, raw);
     }
 }
+
+#[test]
+fn records_nullable_split_i64min_and_adversarial() {
+    let mut rng = Rng(0x11A0_2038_BEEF_0001);
+
+    // 1) >50% nulls, late null, i64::MIN/MAX, 5-8 digit ints, variable decimal scale, sub-second timestamps, date.
+    let mut jsonl = String::new();
+    for i in 0..500usize {
+        let big = if i % 5 < 3 { "null".to_string() } else { format!("{}", i64::MIN.wrapping_add(i as i64 * 17)) };
+        let id = 10_000 + i * 137;
+        let dec = if i % 4 == 0 {
+            "null".to_string()
+        } else if i % 3 == 0 {
+            format!("{}.123", i as i64 - 200)
+        } else {
+            format!("{}.123{}", i as i64 - 200, (i % 9) + 1)
+        };
+        let frac = if i % 100 == 0 { "1".to_string() } else { format!("{}", 1000 + (i % 999)) };
+        let year = 2038 + (i / 100);
+        let late = if i == 499 { "null" } else { "true" };
+        jsonl.push_str(&format!(
+            "{{\"id\":{id},\"big\":{big},\"dec\":{dec},\"ts\":\"{year}-05-05 12:34:56.{frac}\",\"d\":\"{year}-12-25\",\"ok\":{late}}}\n"
+        ));
+    }
+    let jb = jsonl.as_bytes();
+    let jp = records::compress(jb, 3).expect("compress nullable+split jsonl");
+    assert!(jp.len() * 10 < jb.len(), "expected >10x shrink, got {} / {}", jp.len(), jb.len());
+    assert_eq!(records::decompress(&jp, jb.len()).unwrap(), jb);
+
+    // CRLF, no trailing newline, and trailing empty line (`\n\n`).
+    let crlf_str = jsonl.replace('\n', "\r\n");
+    let cb = crlf_str.as_bytes();
+    let cp = records::compress(cb, 3).expect("compress crlf jsonl");
+    assert_eq!(records::decompress(&cp, cb.len()).unwrap(), cb);
+
+    let no_nl = &jb[..jb.len() - 1];
+    let np = records::compress(no_nl, 3).expect("compress no_nl jsonl");
+    assert_eq!(records::decompress(&np, no_nl.len()).unwrap(), no_nl);
+
+    let mut dbl_nl = jb.to_vec();
+    dbl_nl.push(b'\n');
+    let dp = records::compress(&dbl_nl, 3).expect("compress trailing empty line");
+    assert_eq!(records::decompress(&dp, dbl_nl.len()).unwrap(), dbl_nl);
+
+    // 2) Crafted nested/invalid COL_NULLABLE (9) and COL_SPLIT (10) headers must fail cleanly.
+    // Header: mode=1, flags=2, total_lines=16, nschemas=1, schema_ids=block(len=2: CONST,1), verb_len=0, ncols=1, rows=16, tpl=[0,0].
+    let base = vec![1u8, 2, 16, 1, 2, 1, 1, 0, 1, 16, 2, 0, 0];
+    let mut nested_null = base.clone();
+    nested_null.extend_from_slice(&[9, 0, 2, 1, 1, 9, 0, 2, 1, 1, 1, 0]);
+    assert_eq!(records::decompress(&nested_null, 256).unwrap_err(), "nested nullable rejected");
+
+    let mut nested_split = base.clone();
+    nested_split.extend_from_slice(&[10, 2, 10, 2, 1, 0, 1, 0, 1, 0]);
+    assert_eq!(records::decompress(&nested_split, 256).unwrap_err(), "nested split rejected");
+
+    let mut bad_nparts = base.clone();
+    bad_nparts.extend_from_slice(&[10, 1, 1, 0]);
+    assert_eq!(records::decompress(&bad_nparts, 256).unwrap_err(), "invalid split nparts");
+
+    let mut bad_mask = base.clone();
+    bad_mask.extend_from_slice(&[9, 0, 2, 1, 2, 1, 0]);
+    assert_eq!(records::decompress(&bad_mask, 256).unwrap_err(), "invalid null mask byte");
+
+    let mut copy_in_null = base;
+    copy_in_null.extend_from_slice(&[9, 0, 2, 1, 1, 7, 0]);
+    assert_eq!(records::decompress(&copy_in_null, 256).unwrap_err(), "invalid copy src");
+
+    // 3) Truncation + 500-case mutation fuzz on compressed nullable+split frame.
+    for cut in 0..jp.len().min(120) {
+        assert!(records::decompress(&jp[..cut], jb.len()).is_err());
+    }
+    for _ in 0..500 {
+        let mut bad = jp.clone();
+        let idx = rng.usize(bad.len());
+        bad[idx] ^= (1 + rng.usize(255)) as u8;
+        let _ = records::decompress(&bad, jb.len());
+    }
+
+    let mut bad_sqlite = Vec::from(&b"SQLite format 3\0"[..]);
+    bad_sqlite.resize(4096, 0);
+    assert!(!numeric_vec::probe(&bad_sqlite));
+    assert!(numeric_vec::compress(&bad_sqlite, 3).is_none());
+
+    // 4) FP16 8-elem u24 pack/unpack tail edge cases (rem = 1..7 + multi-chunk boundary) + FP32 4-wide exactness.
+    for n in [1_025usize, 1_027, 1_031, 262_147] {
+        let mut fp16 = Vec::with_capacity(n * 2);
+        for i in 0..n {
+            let exp = ((14 + (i % 3)) as u16) << 10;
+            let sign = ((i & 1) as u16) << 15;
+            let mant = (rng.next_u64() as u16) & 0x03FF;
+            fp16.extend_from_slice(&(sign | exp | mant).to_le_bytes());
+        }
+        let mut npy = Vec::from(&b"\x93NUMPY\x01\x00"[..]);
+        let mut hdr = format!("{{'descr': '<f2', 'fortran_order': False, 'shape': ({n},), }}").into_bytes();
+        while (10 + hdr.len() + 1) % 64 != 0 {
+            hdr.push(b' ');
+        }
+        hdr.push(b'\n');
+        npy.extend_from_slice(&(hdr.len() as u16).to_le_bytes());
+        npy.extend_from_slice(&hdr);
+        npy.extend_from_slice(&fp16);
+        let packed = tensor::compress(&npy).expect("compress fp16 npy");
+        assert_eq!(tensor::decompress(&packed, npy.len()).unwrap(), npy);
+        let mut back = Vec::new();
+        tensor::decompress_stream(&packed, npy.len(), &mut back).unwrap();
+        assert_eq!(back, npy);
+    }
+}

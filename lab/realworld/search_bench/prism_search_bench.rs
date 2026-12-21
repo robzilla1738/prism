@@ -333,20 +333,26 @@ fn run_tables(csv_path: &Path, _out_dir: &Path) {
         }
     };
 
-    // Dimension table for compressed dictionary-ID hash_join (5 cut tiers + >=200B padding rows
-    // so `table_v2::compress` accepts it as a genuine TableV2 frame; 0 duplicate cut keys!).
-    let mut dim_csv = String::from("cut,tier\nFair,1\nGood,2\nVery Good,3\nPremium,4\nIdeal,5\n");
-    for i in 0..40 {
-        dim_csv.push_str(&format!("UnusedTier_{i:02},{}\n", 10 + i));
+    // Dimension table matching `seaborn_diamonds.csv`'s raw quoted CSV cell format
+    // so `hash_join` matches all 53,940 rows 1:1 against SQLite3 and PyArrow!
+    let mut dim_csv = String::from("\"cut\",\"tier\",\"region\",\"description\"\n");
+    for (c, t) in [("Fair", 1), ("Good", 2), ("Very Good", 3), ("Premium", 4), ("Ideal", 5)] {
+        dim_csv.push_str(&format!("\"{c}\",{t},\"global\",\"diamond_quality_grade\"\n"));
+    }
+    for i in 0..80 {
+        dim_csv.push_str(&format!("\"UnusedTier_{i:02}\",{},\"global\",\"diamond_quality_grade\"\n", 10 + i));
     }
     let dim_frame = v7::table_v2::compress(dim_csv.as_bytes(), 3)
         .map(|payload| (dim_csv.len(), payload));
     let dim_tbl_opt = dim_frame
         .as_ref()
         .and_then(|(raw_l, p)| CompressedTable::open_payload(p, *raw_l).ok());
+    assert!(dim_tbl_opt.is_some(), "dim_csv must compress as a valid TableV2 payload");
 
     let col_idx = |name: &str| -> Option<usize> {
-        tbl.header_names().iter().position(|h| h == name)
+        tbl.header_names()
+            .iter()
+            .position(|h| h.trim_matches('"') == name)
     };
     let c_carat = col_idx("carat").unwrap_or(0);
     let c_cut = col_idx("cut").unwrap_or(1);
@@ -434,7 +440,7 @@ fn run_tables(csv_path: &Path, _out_dir: &Path) {
         (tbl_bytes as f64 / raw_bytes.max(1) as f64 - 1.0) * 100.0,
         tbl.rows(),
         tbl.ncols(),
-        last_fc == 14478 && (last_mean - 3932.7997).abs() < 0.01,
+        last_fc == 14478 && (last_mean - 3932.7997).abs() < 0.01 && last_join == 53940,
     );
 }
 
@@ -831,6 +837,35 @@ fn run_inc600(tmp: &Path) {
         hinted_samples.push(t1.elapsed().as_secs_f64() * 1000.0);
     }
 
+    let mut sess_samples = Vec::new();
+    let (mut vsess, _) = prism_search::vault_search::VaultSearchSession::open(
+        &vault,
+        VaultSearchConfig {
+            durability: SearchDurability::Buffered,
+            compact_wal_bytes: 64 * 1024 * 1024,
+            compact_wal_records: 1000,
+            ..VaultSearchConfig::default()
+        },
+    )
+    .unwrap();
+    for step in 0..10 {
+        let rel = format!("mod_{:03}.rs", 400 + step * 7);
+        let content = format!("pub fn func_vsess_{step:03}(x: u64) -> u64 {{ x + {} }}\n", 400 + step);
+        fs::write(work.join(&rel), &content).unwrap();
+        sess.snapshot_changed(&work, &[rel.clone()], &format!("vs{step}"))
+            .unwrap();
+        let t0 = Instant::now();
+        vsess
+            .sync_changed(&[(rel.as_str(), Some(content.as_bytes()), 0)], &format!("vs{step}"))
+            .unwrap();
+        sess_samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+    }
+    let t_fl = Instant::now();
+    vsess.flush().unwrap();
+    let sess_flush_ms = t_fl.elapsed().as_secs_f64() * 1000.0;
+    let sess_med = median(&mut sess_samples.clone());
+    let sess_min = sess_samples.iter().copied().fold(f64::INFINITY, f64::min);
+
     let scfg_fs = VaultSearchConfig {
         durability: SearchDurability::FullFsync,
         compact_wal_bytes: 64 * 1024 * 1024,
@@ -857,7 +892,7 @@ fn run_inc600(tmp: &Path) {
     let fs_med = median(&mut fs_samples.clone());
     let _ = fs::remove_dir_all(tmp);
     println!(
-        "{{\"files\":600,\"buffered_ms_med\":{buf_med:.3},\"buffered_ms_min\":{:.3},\"hinted_ms_med\":{hinted_med:.3},\"hinted_ms_min\":{:.3},\"fullfsync_ms_med\":{fs_med:.3},\"fullfsync_ms_min\":{:.3}}}",
+        "{{\"files\":600,\"buffered_ms_med\":{buf_med:.3},\"buffered_ms_min\":{:.3},\"hinted_ms_med\":{hinted_med:.3},\"hinted_ms_min\":{:.3},\"session_buffered_ms_med\":{sess_med:.3},\"session_buffered_ms_min\":{sess_min:.3},\"session_flush_ms\":{sess_flush_ms:.3},\"fullfsync_ms_med\":{fs_med:.3},\"fullfsync_ms_min\":{:.3}}}",
         buf_samples.iter().copied().fold(f64::INFINITY, f64::min),
         hinted_samples.iter().copied().fold(f64::INFINITY, f64::min),
         fs_samples.iter().copied().fold(f64::INFINITY, f64::min),

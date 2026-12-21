@@ -523,8 +523,13 @@ fn audio_roundtrips_and_edges() {
             }
         }
         let wav = make_wav(ch, bps, 48000, &pcm, false, false, b"tr");
-        let c = audio::compress(&wav, 6).expect("multich wav should compress");
-        assert_eq!(audio::decompress(&c, wav.len()).unwrap(), wav);
+        if bps == 8 {
+            assert!(!audio::probe(&wav));
+            assert!(audio::compress(&wav, 6).is_none());
+        } else {
+            let c = audio::compress(&wav, 6).expect("multich wav should compress");
+            assert_eq!(audio::decompress(&c, wav.len()).unwrap(), wav);
+        }
     }
 
     // AIFF 16-bit & 24-bit with non-zero SSND offset + trailer.
@@ -1914,4 +1919,103 @@ fn phase10_bmp_idx_small_pnm16_and_bcj_in_place() {
     assert!(bcj::inverse_in_place(&mut [0u8; 8], &[]).is_err());
     assert!(bcj::inverse_in_place(&mut [0u8; 8], &[1, 2, 1, 0, 8]).is_err());
     assert!(bcj::inverse_in_place(&mut [0u8; 8], &[1, 0, 1, 4, 8]).is_err());
+}
+
+#[test]
+fn phase11_audio8_bail_bmp_idx_guard_and_pix_cache() {
+    let mut seed = 0x1111_2026_FACE_9999u64;
+    let mut next_u64 = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed
+    };
+
+    // 1. 8-bit unsigned PCM WAVs cleanly bail out so LZ/BWT handles SFX/chiptunes.
+    let pcm8: Vec<u8> = (0..4096usize).map(|i| if (i / 16) % 2 == 0 { 128 } else { 200 }).collect();
+    let wav8 = make_wav(1, 8, 22050, &pcm8, false, false, b"");
+    assert!(!audio::probe(&wav8));
+    assert!(audio::compress(&wav8, 3).is_none());
+    assert!(audio::compress(&wav8, 6).is_none());
+
+    // 2. MODE_BMP_IDX = 12 >=4x residual gain guard rejects textured/noisy 8-bit BMPs.
+    let mut bmp_noisy = Vec::with_capacity(1078 + 128 * 64);
+    bmp_noisy.extend_from_slice(b"BM");
+    bmp_noisy.extend_from_slice(&((1078u32 + 128 * 64)).to_le_bytes());
+    bmp_noisy.extend_from_slice(&[0; 4]);
+    bmp_noisy.extend_from_slice(&1078u32.to_le_bytes());
+    bmp_noisy.extend_from_slice(&40u32.to_le_bytes());
+    bmp_noisy.extend_from_slice(&128i32.to_le_bytes());
+    bmp_noisy.extend_from_slice(&64i32.to_le_bytes());
+    bmp_noisy.extend_from_slice(&1u16.to_le_bytes());
+    bmp_noisy.extend_from_slice(&8u16.to_le_bytes());
+    bmp_noisy.extend_from_slice(&[0; 24]);
+    for i in 0..256u32 {
+        let v = i as u8;
+        bmp_noisy.extend_from_slice(&[v, v, v, 0]);
+    }
+    for _ in 0..(128 * 64) {
+        bmp_noisy.push(((next_u64() >> 32) as u8) & 0x7F);
+    }
+    assert!(raster_v2::compress(&bmp_noisy, 3).is_none());
+    assert!(raster_v2::compress(&bmp_noisy, 6).is_none());
+
+    // 3. MODE_PIX_CACHE = 13: flat >256-color 24-bit TGA & 32-bit BMP atlas roundtrips + fuzz.
+    let mut tga24 = vec![0u8; 18];
+    tga24[2] = 2; // uncompressed true-color
+    tga24[12..14].copy_from_slice(&128u16.to_le_bytes());
+    tga24[14..16].copy_from_slice(&128u16.to_le_bytes());
+    tga24[16] = 24;
+    let pal300: Vec<[u8; 3]> = (0..300usize)
+        .map(|_| {
+            let v = next_u64() >> 16;
+            [v as u8, (v >> 8) as u8, (v >> 16) as u8]
+        })
+        .collect();
+    for y in 0..128usize {
+        for x in 0..128usize {
+            if y >= 52 && y < 76 && x >= 24 && x < 104 {
+                // >256 distinct pseudo-random colors repeated in small texel islands.
+                let idx = ((x / 2) * 7 + (y / 2) * 13 + x % 3) % pal300.len();
+                tga24.extend_from_slice(&pal300[idx]);
+            } else if (x / 64 + y / 64) % 2 == 0 {
+                tga24.extend_from_slice(&[0x00, 0xD8, 0xFF]);
+            } else {
+                tga24.extend_from_slice(&[0x12, 0x34, 0x56]);
+            }
+        }
+    }
+    assert!(raster_v2::probe(&tga24));
+    for lvl in [3u8, 6, 10] {
+        let c = raster_v2::compress(&tga24, lvl).expect("tga24 atlas should compress");
+        assert_eq!(c[0], 13, "expected MODE_PIX_CACHE on L{lvl}");
+        assert_eq!(raster_v2::decompress(&c, tga24.len()).unwrap(), tga24);
+        for _ in 0..300 {
+            let mut m = c.clone();
+            let idx = (next_u64() as usize) % m.len();
+            m[idx] ^= (next_u64() as u8).max(1);
+            let _ = raster_v2::decompress(&m, tga24.len());
+        }
+        for n in 0..c.len().min(64) {
+            assert!(raster_v2::decompress(&c[..n], tga24.len()).is_err());
+        }
+    }
+
+    // 32-bit RGBA atlas exercising ch == 4 path in MODE_PIX_CACHE.
+    let mut px32 = Vec::with_capacity(64 * 64 * 4);
+    for y in 0..64usize {
+        for x in 0..64usize {
+            if y >= 24 && y < 40 && x >= 16 && x < 48 {
+                px32.extend_from_slice(&[(x * 5) as u8, (y * 6) as u8, (x + y) as u8, 255]);
+            } else {
+                px32.extend_from_slice(&[0xAA, 0xBB, 0xCC, 0xFF]);
+            }
+        }
+    }
+    let bmp32 = make_bmp(64, 64, 32, &px32, 0, b"");
+    let c32 = raster_v2::compress(&bmp32, 3).expect("bmp32 atlas should compress");
+    assert_eq!(raster_v2::decompress(&c32, bmp32.len()).unwrap(), bmp32);
+
+    // Reject corrupt MODE_PIX_CACHE flags & invalid geometry.
+    assert!(raster_v2::decompress(&[13, 0, 4, 4, 1, 0, 4, 0, 0], 16).is_err()); // ch == 1 rejected
+    assert!(raster_v2::decompress(&[13, 0, 4, 4, 3, 0, 12, 0, 2], 48).is_err()); // flag == 2 rejected
+    assert!(raster_v2::decompress(&[13, 0xFF, 0xFF, 0xFF], 48).is_err());
 }

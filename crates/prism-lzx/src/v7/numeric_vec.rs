@@ -208,7 +208,15 @@ fn detect_width(input: &[u8]) -> Option<usize> {
 }
 
 /// Fast O(1) sample probe (<=8 KiB).
+#[inline]
+fn is_sqlite_container(input: &[u8]) -> bool {
+    input.starts_with(b"SQLite format 3\0")
+}
+
 pub fn probe(input: &[u8]) -> bool {
+    if is_sqlite_container(input) {
+        return false;
+    }
     detect_alp(input).is_some() || super::tensor::probe(input) || detect_width(input).is_some()
 }
 
@@ -1637,6 +1645,9 @@ fn score_planes(planes: &[u8], width: usize, fast: bool) -> f64 {
 }
 
 pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
+    if is_sqlite_container(input) {
+        return None;
+    }
     if let Some(alp) = try_compress_alp(input) {
         return Some(alp);
     }

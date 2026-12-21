@@ -19,6 +19,7 @@ dependencies = [
  "prism-archive",
  "prism-isa",
  "prism-lzx",
+ "prism-search",
  "prism-vault",
  "prism-vm",
 ]

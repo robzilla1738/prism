@@ -824,3 +824,238 @@ fn fm_index_multimb_real_source_metrics() {
         speedup,
     );
 }
+
+#[test]
+fn fm_index_v2_multi_anchor_swar_edges_and_real_corpus_perf() {
+    use prism_search::fm_index::Nfa;
+
+    // 1. Multi-anchor extraction + exactness across tricky regex & wildcard patterns.
+    let wc_nfa = Nfa::compile("SELECT .* FROM").unwrap();
+    assert!(wc_nfa.mandatory_literals().contains(&b"SELECT ".to_vec()));
+    assert!(wc_nfa.mandatory_literals().contains(&b" FROM".to_vec()));
+    let http_nfa = Nfa::compile(r"HTTP/[12]\.[01]").unwrap();
+    assert_eq!(http_nfa.mandatory_literals(), &[b"HTTP/".to_vec()]);
+    assert!(Nfa::compile(r"foo|bar").unwrap().mandatory_literals().is_empty());
+    assert!(Nfa::compile(r"^start.*end$").unwrap().mandatory_literals().contains(&b"start".to_vec()));
+    assert!(Nfa::compile(r"^start.*end$").unwrap().mandatory_literals().contains(&b"end".to_vec()));
+
+    let mut doc = Vec::new();
+    for i in 0..400 {
+        if i == 100 {
+            doc.extend_from_slice(b"SELECT alpha, beta FROM users WHERE id = 1\n");
+        } else if i == 250 {
+            doc.extend_from_slice(b"GET /index.html HTTP/1.1 200 OK HTTP/2.0\n");
+        } else {
+            doc.extend_from_slice(format!("SELECT col_{i} AS decoy_without_from_clause\n").as_bytes());
+        }
+    }
+    doc.extend_from_slice(b"ababcabcd\nstart middle end\n");
+    let (arc, _) = FmIndex::build(&doc, FmIndexOptions {
+        block_size: 4096,
+        chunk_size: 512,
+        sb_chunks: 4,
+        sa_stride: 32,
+    });
+    let idx = FmIndex::open(&arc).unwrap();
+    assert_eq!(idx.decompress_all().unwrap(), doc);
+
+    let (wc_hits, wc_st) = idx.search_wildcard(b"SELECT * FROM", None).unwrap();
+    assert_eq!(wc_hits.len(), 1);
+    assert_eq!(&doc[wc_hits[0].0..wc_hits[0].0 + wc_hits[0].1], b"SELECT alpha, beta FROM");
+    // Only the 1 matching block's line window + 4x1024B cross-block seams; decoy blocks contribute 0.
+    assert!(
+        wc_st.bytes_decompressed <= 4 * 1024 + 1024,
+        "multi-anchor should skip decoy SELECT-only blocks, got {}",
+        wc_st.bytes_decompressed
+    );
+
+    // Single-block decoy with only "SELECT " and zero " FROM" must decompress 0 bytes.
+    let decoy = b"SELECT col_a AS x\nSELECT col_b AS y\n".repeat(40);
+    let (darc, _) = FmIndex::build(&decoy, FmIndexOptions::default());
+    let didx = FmIndex::open(&darc).unwrap();
+    let (dhits, dst) = didx.search_wildcard(b"SELECT * FROM", None).unwrap();
+    assert!(dhits.is_empty());
+    assert_eq!(dst.bytes_decompressed, 0);
+
+    let (http_hits, _) = idx.search_regex(r"HTTP/[12]\.[01]", None).unwrap();
+    assert_eq!(http_hits.len(), 2);
+    assert_eq!(&doc[http_hits[0].0..http_hits[0].0 + http_hits[0].1], b"HTTP/1.1");
+    assert_eq!(&doc[http_hits[1].0..http_hits[1].0 + http_hits[1].1], b"HTTP/2.0");
+
+    for pat in [r"foo|bar", r"(ab)+c?d", r"^start.*end$", r"a*"] {
+        let nfa = Nfa::compile(pat).unwrap();
+        let mut want = Vec::new();
+        let mut ls = 0usize;
+        for (i, &b) in doc.iter().enumerate() {
+            if b == b'\n' {
+                for (ms, me) in nfa.find_all_line(&doc[ls..i]) {
+                    want.push((ls + ms, me - ms));
+                }
+                ls = i + 1;
+            }
+        }
+        if ls < doc.len() {
+            for (ms, me) in nfa.find_all_line(&doc[ls..]) {
+                want.push((ls + ms, me - ms));
+            }
+        }
+        let (got, _) = idx.search_regex(pat, None).unwrap();
+        assert_eq!(got, want, "regex mismatch for {pat}");
+    }
+
+    // 2. SWAR borrow-free edge bytes ([0, 1, 0, 1, 0x7f, 0x80, 0xff, 0]) across > MINI_RANK_STRIDE.
+    let pat8 = [0u8, 1, 0, 1, 0x7f, 0x80, 0xff, 0];
+    let mut tricky = Vec::with_capacity(pat8.len() * 1200);
+    for i in 0..1200usize {
+        tricky.extend_from_slice(&pat8);
+        if i % 37 == 0 {
+            tricky.push((i & 0xFF) as u8);
+        }
+    }
+    let (tarc, _) = FmIndex::build(&tricky, FmIndexOptions {
+        block_size: 65536,
+        chunk_size: 4096,
+        sb_chunks: 4,
+        sa_stride: 32,
+    });
+    let tidx = FmIndex::open(&tarc).unwrap();
+    assert_eq!(tidx.decompress_all().unwrap(), tricky);
+    for b in [0u8, 1, 0x7f, 0x80, 0xff] {
+        assert_eq!(tidx.count(&[b]).unwrap().0, naive_find_all(&tricky, &[b]).len());
+        assert_eq!(tidx.locate(&[b], None).unwrap().0, naive_find_all(&tricky, &[b]));
+    }
+    assert_eq!(tidx.locate(&pat8, None).unwrap().0, naive_find_all(&tricky, &pat8));
+
+    // 3. Real 18.71 MB 12-file corpus perf check (runs when local fixtures are present).
+    let text_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/w-search-bench/tmp/search_bench_fixtures/text");
+    if !text_dir.is_dir() {
+        return;
+    }
+    let mut files: Vec<_> = std::fs::read_dir(&text_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .collect();
+    files.sort();
+    let mut handles = Vec::new();
+    let mut total_bytes = 0usize;
+    let mut total_bwt = 0usize;
+    let mut total_ovh = 0usize;
+    let t_build = std::time::Instant::now();
+    for f in &files {
+        let raw = std::fs::read(f).unwrap();
+        let (blob, st) = FmIndex::build(&raw, FmIndexOptions::default());
+        total_bytes += blob.len();
+        total_bwt += st.bwt_payload_bytes;
+        total_ovh += st.index_overhead_bytes();
+        let h = FmIndex::open(&blob).unwrap();
+        assert_eq!(h.decompress_all().unwrap(), raw);
+        handles.push(h);
+    }
+    let build_ms = t_build.elapsed().as_secs_f64() * 1000.0;
+
+    let median = |vals: &mut [f64]| -> f64 {
+        vals.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        vals[vals.len() / 2]
+    };
+
+    let run_q = |label: &str, mode: &str, pat: &str, want: usize| {
+        let mut times = Vec::new();
+        let mut last_qs = prism_search::fm_index::QueryStats::default();
+        for _ in 0..7 {
+            let t0 = std::time::Instant::now();
+            let mut cnt = 0usize;
+            let mut qs = prism_search::fm_index::QueryStats::default();
+            for h in &handles {
+                match mode {
+                    "exact" => {
+                        let (c, s) = h.count(pat.as_bytes()).unwrap();
+                        cnt += c;
+                        qs.merge(s);
+                    }
+                    "wildcard" => {
+                        let (v, s) = h.search_wildcard(pat.as_bytes(), None).unwrap();
+                        cnt += v.len();
+                        qs.merge(s);
+                    }
+                    "regex" => {
+                        let (v, s) = h.search_regex(pat, None).unwrap();
+                        cnt += v.len();
+                        qs.merge(s);
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            times.push(t0.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(cnt, want, "count mismatch for {label}");
+            last_qs = qs;
+        }
+        eprintln!(
+            "[v2 {label:12}] med={:7.3} ms  read={}  dec={}  skip={}  chk={}  crc={}",
+            median(&mut times),
+            last_qs.bytes_read,
+            last_qs.bytes_decompressed,
+            last_qs.bwt_chunks_skipped,
+            last_qs.bwt_chunks_decoded,
+            last_qs.crc_checks,
+        );
+    };
+
+    run_q("exact_rare", "exact", "Queequeg", 253);
+    run_q("exact_med", "exact", "serde_json", 18);
+    run_q("exact_common", "exact", "return", 11308);
+    run_q("phrase", "exact", "white whale", 30);
+    run_q("wildcard", "wildcard", "SELECT * FROM", 4);
+    run_q("regex", "regex", r"HTTP/[12]\.[01]", 45);
+
+    let mut loc_only = Vec::new();
+    let mut snip_only = Vec::new();
+    let mut loc_total = Vec::new();
+    let mut loc_qs = prism_search::fm_index::QueryStats::default();
+    let mut snip_qs = prism_search::fm_index::QueryStats::default();
+    for _ in 0..5 {
+        let mut t_loc = 0.0;
+        let mut t_snip = 0.0;
+        let mut lq = prism_search::fm_index::QueryStats::default();
+        let mut sq = prism_search::fm_index::QueryStats::default();
+        let mut cnt = 0usize;
+        for h in &handles {
+            let t0 = std::time::Instant::now();
+            let (offs, s1) = h.locate(b"Queequeg", None).unwrap();
+            t_loc += t0.elapsed().as_secs_f64() * 1000.0;
+            lq.merge(s1);
+            cnt += offs.len();
+            if !offs.is_empty() {
+                let spans: Vec<(usize, usize)> = offs.iter().map(|&o| (o, 8)).collect();
+                let t1 = std::time::Instant::now();
+                let (snips, s2) = h.extract_snippets(&spans, 32).unwrap();
+                t_snip += t1.elapsed().as_secs_f64() * 1000.0;
+                assert_eq!(snips.len(), offs.len());
+                sq.merge(s2);
+            }
+        }
+        assert_eq!(cnt, 253);
+        loc_only.push(t_loc);
+        snip_only.push(t_snip);
+        loc_total.push(t_loc + t_snip);
+        loc_qs = lq;
+        snip_qs = sq;
+    }
+    eprintln!(
+        "[v2 loc+snip    ] total={:7.3} ms (locate={:6.3} ms, snip={:6.3} ms)  bytes={total_bytes}  bwt={total_bwt}  ovh={:.2}%  build={build_ms:.1} ms  loc(read={} dec={} skip={} chk={} lf={})  snip(read={} dec={} crc={})",
+        median(&mut loc_total),
+        median(&mut loc_only),
+        median(&mut snip_only),
+        total_ovh as f64 * 100.0 / total_bwt as f64,
+        loc_qs.bytes_read,
+        loc_qs.bytes_decompressed,
+        loc_qs.bwt_chunks_skipped,
+        loc_qs.bwt_chunks_decoded,
+        loc_qs.lf_steps,
+        snip_qs.bytes_read,
+        snip_qs.bytes_decompressed,
+        snip_qs.crc_checks,
+    );
+}

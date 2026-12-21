@@ -1,0 +1,74 @@
+=== Phase 11B.2 start ===
+2026-12-21T00:46:40Z
+18:46  up 3 days, 23:44, 2 users, load averages: 2.52 3.45 4.43
+bd352e5
+restic 0.20.0 compiled with go1.27.4 on darwin/arm64
+=== active rustc/cargo ===
+none
+=== vault_phase9 (uncontended) ===
+
+running 2 tests
+test encrypted_vault_roundtrip_wrong_key_aad_swap_and_tamper_rejected ... ok
+VaultSession 1-file edit (FullFsync, 600 files): open=6.55 ms, warm=8.072 ms (min 6.769, all ["6.77", "8.01", "8.07", "9.05", "9.91"]), flush=0.00 ms, full_walk=13.021 ms (all ["12.33", "13.02", "19.44"])
+VaultSession 1-file edit (SyncData, 600 files): open=5.65 ms, warm=7.831 ms (min 5.767, all ["5.77", "7.15", "7.83", "7.88", "10.42"]), flush=0.00 ms, full_walk=14.020 ms (all ["12.84", "14.02", "21.55"])
+VaultSession 1-file edit (DeferredFlush, 600 files): open=4.53 ms, warm=3.358 ms (min 2.121, all ["2.12", "3.14", "3.36", "3.62", "3.96"]), flush=20.96 ms, full_walk=7.508 ms (all ["7.44", "7.51", "11.67"])
+Cold open_and_snapshot_paths (600 files, rev 6): total=11.32 ms (init+wal=3.76 ms, load_manifest=1.66 ms)
+test warm_vault_session_changed_paths_and_latency_probe ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.28s
+
+=== vault_drive isolated 3x (uncontended) ===
+
+running 1 test
+PrismDrive hot 256KiB read: raw=25.5 us, drive=26.5 us, overhead=+3.7%
+test hot_file_read_overhead_measurement ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.02s
+
+
+running 1 test
+PrismDrive hot 256KiB read: raw=24.0 us, drive=26.2 us, overhead=+9.6%
+test hot_file_read_overhead_measurement ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.02s
+
+
+running 1 test
+PrismDrive hot 256KiB read: raw=23.5 us, drive=24.5 us, overhead=+4.4%
+test hot_file_read_overhead_measurement ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.02s
+
+=== cold CLI 600-file 3-tier matrix (uncontended) ===
+cli_version: med=4.77 ms, min=4.34 ms, flush=0.00 ms, all=[5.6, 5.54, 4.76, 4.77, 4.69, 4.34, 4.83]
+full_walk_FullFsync: med=22.76 ms, min=21.52 ms, flush=0.00 ms, all=[24.74, 21.89, 22.27, 22.76, 21.52, 22.84, 26.5]
+full_walk_SyncData: med=23.78 ms, min=20.83 ms, flush=0.00 ms, all=[20.83, 23.88, 24.53, 23.78, 23.12, 24.48, 22.4]
+full_walk_DeferredFlush: med=18.53 ms, min=14.24 ms, flush=16.82 ms, all=[17.73, 14.24, 15.78, 18.53, 19.03, 19.46, 19.06]
+changed_FullFsync: med=16.84 ms, min=15.83 ms, flush=0.00 ms, all=[16.57, 15.83, 16.84, 16.78, 17.52, 16.89, 19.48]
+changed_SyncData: med=18.80 ms, min=16.76 ms, flush=0.00 ms, all=[18.8, 19.01, 19.63, 17.55, 16.76, 18.58, 19.29]
+changed_DeferredFlush: med=13.56 ms, min=13.04 ms, flush=17.53 ms, all=[14.13, 14.43, 14.4, 13.53, 13.56, 13.56, 13.04]
+=== vault_bench.py 15 commits incl. restic 0.20.0 (uncontended) ===
+Benchmarking 15 commits: 3333554 .. bd352e5
+Platform: macOS-27.2.1-arm64-arm-64bit-Mach-O / arm64 | prism: /Users/rcourson/Documents/Vibe/Prism/pzm-review/target/w-verifier/release/prism
+Optional dedup tools: {'restic': '/opt/homebrew/bin/restic', 'borg': 'not installed', 'kopia': 'not installed'}
+Total logical: 134,371,664 B (128.15 MiB) | Incremental bytes changed: 24,009,101 B
+
+Mode                                   Total Phys      Packs  StAmp  WrAmp MedInc ms 1-File ms  Noop ms   Restore      RSS   Ver
+--------------------------------------------------------------------------------------------------------------------------------
+prism vault (legacy PZM, no-cache)    4,239,207 B 3,409,853 B  0.24x  0.13x     383.7     226.3    226.8    564.4m   62.0M 15/15
+prism vault --v7 (PVM3+WAL)           4,315,754 B 3,877,085 B  0.24x  0.13x     267.7      49.8     34.1    474.0m   35.8M 15/15
+prism vault --v7 (PVAE encrypted)     4,317,196 B 3,877,745 B  0.24x  0.13x     266.0      52.1     34.7    485.2m   36.5M 15/15
+prism vault --ultra (PVM3+WAL)        3,369,127 B 2,931,533 B  0.19x  0.10x     545.0      93.3     34.7    570.4m  107.0M 15/15
+tar+zstd -3                          29,607,240 B 29,607,240 B  1.67x  1.20x     801.9       n/a      n/a   4656.2m   30.3M 15/15
+tar+zstd -19                         22,215,994 B 22,215,994 B  1.25x  0.90x    1921.9       n/a      n/a   4620.9m  107.5M 15/15
+git gc (total .git/)                  4,427,503 B 4,257,260 B  0.25x  0.18x     318.9      79.0      n/a    279.6m   11.0M 15/15
+restic (auto, encrypted)              7,267,078 B 7,182,999 B  0.41x  0.25x     994.5     849.4    817.4   1037.9m  150.4M 15/15
+
+  prism vault (legacy PZM, no-cache): packs=3,409,853 B, manifests=664,274 B, index_dir=165,015 B, wal=0 B, keymeta=0 B, 1-file pack=298 B / man=72035 B, sel_restore=52.3 ms
+  prism vault --v7 (PVM3+WAL): packs=3,877,085 B, manifests=110,941 B, index_dir=327,663 B, wal=0 B, keymeta=0 B, 1-file pack=277 B / man=424 B, sel_restore=52.6 ms, 1-file full/SyncData=46.2 ms, --changed/FullFsync=34.2 ms, --changed/SyncData=35.7 ms, --changed/DeferredFlush(non-durable)=32.3 ms + flush=29.3 ms
+  prism vault --v7 (PVAE encrypted): packs=3,877,745 B, manifests=111,681 B, index_dir=327,641 B, wal=0 B, keymeta=64 B, 1-file pack=321 B / man=468 B, sel_restore=49.9 ms, 1-file full/SyncData=58.6 ms, --changed/FullFsync=34.7 ms, --changed/SyncData=37.5 ms, --changed/DeferredFlush(non-durable)=33.2 ms + flush=25.7 ms
+  prism vault --ultra (PVM3+WAL): packs=2,931,533 B, manifests=110,956 B, index_dir=326,573 B, wal=0 B, keymeta=0 B, 1-file pack=277 B / man=424 B, sel_restore=96.0 ms, 1-file full/SyncData=68.0 ms, --changed/FullFsync=36.4 ms, --changed/SyncData=38.5 ms, --changed/DeferredFlush(non-durable)=33.9 ms + flush=25.0 ms
+  restic (auto, encrypted): data=7,182,999 B, snapshots=7,597 B, index=75,869 B, cache(external)=407,749 B, 1-file data_added_packed=6640 B, sel_restore=771.6 ms
+=== Phase 11B.2 end ===
+2026-12-21T00:54:04Z
+18:54  up 3 days, 23:51, 2 users, load averages: 3.00 3.80 4.25

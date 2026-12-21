@@ -1,0 +1,1463 @@
+{
+  "generated_utc": "2026-12-21T00:13:25Z",
+  "elapsed_s": 33.08,
+  "frozen_codec": "cf63f4a (phase10-checkpoint)",
+  "corpus": "reclassified holdout-v5 dev/val (zero holdout-v6 access)",
+  "diagnostics": {
+    "raw_bailout_containers": [
+      {
+        "file": "foundry_v111_linux_amd64.tar.gz",
+        "bytes": 134706136,
+        "chunk_sz": 262144,
+        "chunks_total": 514,
+        "chunks_zlib_lt_0_95": 9,
+        "chunks_zlib_0_95_to_0_99": 22,
+        "chunks_zlib_ge_0_99": 483,
+        "zlib3_total_saved_bytes": 381051,
+        "h0_min": 7.6727,
+        "h0_med": 7.9982,
+        "h0_max": 7.9994,
+        "sample_compressible_chunks": [
+          {
+            "off_mb": 0.0,
+            "h0": 7.757,
+            "zlib3_ratio": 0.9233
+          },
+          {
+            "off_mb": 0.26,
+            "h0": 7.673,
+            "zlib3_ratio": 0.8487
+          },
+          {
+            "off_mb": 0.52,
+            "h0": 7.914,
+            "zlib3_ratio": 0.9411
+          },
+          {
+            "off_mb": 3.15,
+            "h0": 7.996,
+            "zlib3_ratio": 0.9541
+          },
+          {
+            "off_mb": 44.04,
+            "h0": 7.927,
+            "zlib3_ratio": 0.9668
+          },
+          {
+            "off_mb": 44.3,
+            "h0": 7.863,
+            "zlib3_ratio": 0.9806
+          },
+          {
+            "off_mb": 44.83,
+            "h0": 7.84,
+            "zlib3_ratio": 0.9848
+          },
+          {
+            "off_mb": 47.19,
+            "h0": 7.887,
+            "zlib3_ratio": 0.9407
+          }
+        ]
+      },
+      {
+        "file": "orc_test_seek.orc",
+        "bytes": 1898095,
+        "chunk_sz": 65536,
+        "chunks_total": 29,
+        "chunks_zlib_lt_0_95": 1,
+        "chunks_zlib_0_95_to_0_99": 5,
+        "chunks_zlib_ge_0_99": 23,
+        "zlib3_total_saved_bytes": 11828,
+        "h0_min": 7.986,
+        "h0_med": 7.9931,
+        "h0_max": 7.9974,
+        "sample_compressible_chunks": [
+          {
+            "off_mb": 0.52,
+            "h0": 7.988,
+            "zlib3_ratio": 0.9804
+          },
+          {
+            "off_mb": 1.84,
+            "h0": 7.993,
+            "zlib3_ratio": 0.8837
+          }
+        ]
+      }
+    ],
+    "csv_columns": [
+      {
+        "file": "oa_runways.csv",
+        "rows_sampled": 20000,
+        "n_cols": 20,
+        "top_cols_by_zlib6": [
+          {
+            "col": "id",
+            "raw_b": 139999,
+            "zlib6_b": 52697,
+            "empty_pct": 0.0,
+            "uniq": 20000
+          },
+          {
+            "col": "airport_ref",
+            "raw_b": 116466,
+            "zlib6_b": 44868,
+            "empty_pct": 0.0,
+            "uniq": 17679
+          },
+          {
+            "col": "airport_ident",
+            "raw_b": 110571,
+            "zlib6_b": 42835,
+            "empty_pct": 0.0,
+            "uniq": 17679
+          },
+          {
+            "col": "le_longitude_deg",
+            "raw_b": 91556,
+            "zlib6_b": 35663,
+            "empty_pct": 72.1,
+            "uniq": 5561
+          },
+          {
+            "col": "he_longitude_deg",
+            "raw_b": 91163,
+            "zlib6_b": 35420,
+            "empty_pct": 72.3,
+            "uniq": 5517
+          },
+          {
+            "col": "le_latitude_deg",
+            "raw_b": 89213,
+            "zlib6_b": 34409,
+            "empty_pct": 72.1,
+            "uniq": 5569
+          },
+          {
+            "col": "he_latitude_deg",
+            "raw_b": 88789,
+            "zlib6_b": 34310,
+            "empty_pct": 72.3,
+            "uniq": 5515
+          },
+          {
+            "col": "length_ft",
+            "raw_b": 90821,
+            "zlib6_b": 31212,
+            "empty_pct": 0.8,
+            "uniq": 3111
+          },
+          {
+            "col": "surface",
+            "raw_b": 106324,
+            "zlib6_b": 17567,
+            "empty_pct": 2.3,
+            "uniq": 434
+          },
+          {
+            "col": "width_ft",
+            "raw_b": 64552,
+            "zlib6_b": 17167,
+            "empty_pct": 3.6,
+            "uniq": 265
+          }
+        ]
+      }
+    ],
+    "sqlite_ascii_nul": [
+      {
+        "file": "pb_auxiliary.db",
+        "bytes": 49152,
+        "nul_pct": 95.4,
+        "ascii_pct": 4.14,
+        "ascii_plus_nul_pct": 99.53
+      },
+      {
+        "file": "sqlpage.db",
+        "bytes": 4096,
+        "nul_pct": 99.24,
+        "ascii_pct": 0.54,
+        "ascii_plus_nul_pct": 99.78
+      },
+      {
+        "file": "pb_data.db",
+        "bytes": 344064,
+        "nul_pct": 64.4,
+        "ascii_pct": 34.4,
+        "ascii_plus_nul_pct": 98.8
+      }
+    ],
+    "wav_u8_stats": [
+      {
+        "file": "raylib_coin.wav",
+        "bytes": 18114,
+        "ch": 1,
+        "sr": 22050,
+        "bps": 8,
+        "uniq_bytes": 139,
+        "adj_equal_pct": 27.44,
+        "entropy": {
+          "h0": 6.0469,
+          "h1": 3.1143,
+          "h2": 1.0245
+        }
+      },
+      {
+        "file": "raylib_weird.wav",
+        "bytes": 24388,
+        "ch": 1,
+        "sr": 22050,
+        "bps": 8,
+        "uniq_bytes": 75,
+        "adj_equal_pct": 57.49,
+        "entropy": {
+          "h0": 4.8742,
+          "h1": 2.1466,
+          "h2": 0.9402
+        }
+      },
+      {
+        "file": "raylib_boom.wav",
+        "bytes": 13663,
+        "ch": 1,
+        "sr": 22050,
+        "bps": 8,
+        "uniq_bytes": 246,
+        "adj_equal_pct": 91.94,
+        "entropy": {
+          "h0": 7.3009,
+          "h1": 0.5528,
+          "h2": 0.3521
+        }
+      },
+      {
+        "file": "raylib_buttonfx.wav",
+        "bytes": 88244,
+        "ch": 2,
+        "sr": 22050,
+        "bps": 16,
+        "uniq_bytes": 256,
+        "adj_equal_pct": 71.4,
+        "entropy": {
+          "h0": 3.7754,
+          "h1": 2.3296,
+          "h2": 0.2875
+        }
+      },
+      {
+        "file": "raylib_spring.wav",
+        "bytes": 31262,
+        "ch": 1,
+        "sr": 22050,
+        "bps": 16,
+        "uniq_bytes": 256,
+        "adj_equal_pct": 0.39,
+        "entropy": {
+          "h0": 7.3832,
+          "h1": 6.3751,
+          "h2": 0.8096
+        }
+      }
+    ],
+    "pdf_regions": [
+      {
+        "file": "pypdf_fontsampler.pdf",
+        "bytes": 3321024,
+        "n_streams": 28,
+        "n_flate_streams": 0,
+        "flate_bytes": 0,
+        "raw_stream_bytes": 3221619,
+        "non_stream_bytes": 99405,
+        "entropy_head": {
+          "h0": 6.7057,
+          "h1": 4.6214,
+          "h2": 1.7008
+        },
+        "entropy_mid": {
+          "h0": 6.3253,
+          "h1": 4.7692,
+          "h2": 1.8288
+        }
+      }
+    ],
+    "elf_sections": [
+      {
+        "file": "foundry_forge_x86_64",
+        "bytes": 118902928,
+        "slices": [
+          {
+            "off_mb": 0.0,
+            "h0": 3.253,
+            "e8e9_per_kb": 2.05,
+            "zlib3_ratio": 0.186
+          },
+          {
+            "off_mb": 17.8,
+            "h0": 5.038,
+            "e8e9_per_kb": 1.01,
+            "zlib3_ratio": 0.285
+          },
+          {
+            "off_mb": 41.6,
+            "h0": 6.236,
+            "e8e9_per_kb": 21.91,
+            "zlib3_ratio": 0.458
+          },
+          {
+            "off_mb": 65.4,
+            "h0": 6.117,
+            "e8e9_per_kb": 19.74,
+            "zlib3_ratio": 0.51
+          },
+          {
+            "off_mb": 89.2,
+            "h0": 6.444,
+            "e8e9_per_kb": 18.93,
+            "zlib3_ratio": 0.468
+          },
+          {
+            "off_mb": 107.0,
+            "h0": 5.34,
+            "e8e9_per_kb": 0.0,
+            "zlib3_ratio": 0.113
+          }
+        ]
+      }
+    ]
+  },
+  "experiments": [
+    {
+      "ts_utc": "2026-12-21T00:12:55Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "logs_jsonl",
+      "backend": "prism_v7_l3",
+      "name": "logs_jsonl:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 12484468,
+      "dev_out": 605262,
+      "dev_delta_pct": 0.0,
+      "val_raw": 8549546,
+      "val_out": 449721,
+      "val_delta_pct": 0.0,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 185983,
+      "ref_val_out": 384087,
+      "enc_mbs": 401.54,
+      "dec_mbs": 1039.57,
+      "per_file": {
+        "orc_date2038.jsonl": 605262,
+        "orc_nulls_snappy.jsonl": 449721
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:12:56Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "logs_jsonl",
+      "backend": "prism_v7_l3",
+      "name": "logs_jsonl:diag_bypass_router",
+      "status": "diagnostic_probe",
+      "byte_exact": true,
+      "dev_raw": 12484468,
+      "dev_out": 1342,
+      "dev_delta_pct": -99.78,
+      "val_raw": 8549546,
+      "val_out": 421583,
+      "val_delta_pct": -6.26,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 185983,
+      "ref_val_out": 384087,
+      "enc_mbs": 327.67,
+      "dec_mbs": 768.5,
+      "per_file": {
+        "orc_date2038.jsonl": 1342,
+        "orc_nulls_snappy.jsonl": 421583
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:12:56Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "logs_jsonl",
+      "backend": "prism_v7_l3",
+      "name": "logs_jsonl:jsonl_col_transpose",
+      "status": "kept",
+      "byte_exact": true,
+      "dev_raw": 12484468,
+      "dev_out": 233115,
+      "dev_delta_pct": -61.49,
+      "val_raw": 8549546,
+      "val_out": 141048,
+      "val_delta_pct": -68.64,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 185983,
+      "ref_val_out": 384087,
+      "enc_mbs": 42.13,
+      "dec_mbs": 288.69,
+      "per_file": {
+        "orc_date2038.jsonl": 233115,
+        "orc_nulls_snappy.jsonl": 141048
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:12:56Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "logs_jsonl",
+      "backend": "prism_v7_l9",
+      "name": "logs_jsonl:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 12484468,
+      "dev_out": 604533,
+      "dev_delta_pct": 0.0,
+      "val_raw": 8549546,
+      "val_out": 449721,
+      "val_delta_pct": 0.0,
+      "ref_codec": "br:11",
+      "ref_dev_out": 0,
+      "ref_val_out": 0,
+      "enc_mbs": 277.74,
+      "dec_mbs": 1078.64,
+      "per_file": {
+        "orc_date2038.jsonl": 604533,
+        "orc_nulls_snappy.jsonl": 449721
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:12:56Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "logs_jsonl",
+      "backend": "prism_v7_l9",
+      "name": "logs_jsonl:diag_bypass_router",
+      "status": "diagnostic_probe",
+      "byte_exact": true,
+      "dev_raw": 12484468,
+      "dev_out": 3668,
+      "dev_delta_pct": -99.39,
+      "val_raw": 8549546,
+      "val_out": 421583,
+      "val_delta_pct": -6.26,
+      "ref_codec": "br:11",
+      "ref_dev_out": 0,
+      "ref_val_out": 0,
+      "enc_mbs": 184.89,
+      "dec_mbs": 793.74,
+      "per_file": {
+        "orc_date2038.jsonl": 3668,
+        "orc_nulls_snappy.jsonl": 421583
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:07Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "logs_jsonl",
+      "backend": "prism_v7_l9",
+      "name": "logs_jsonl:jsonl_col_transpose",
+      "status": "kept",
+      "byte_exact": true,
+      "dev_raw": 12484468,
+      "dev_out": 179947,
+      "dev_delta_pct": -70.23,
+      "val_raw": 8549546,
+      "val_out": 92178,
+      "val_delta_pct": -79.5,
+      "ref_codec": "br:11",
+      "ref_dev_out": 0,
+      "ref_val_out": 0,
+      "enc_mbs": 2.05,
+      "dec_mbs": 283.85,
+      "per_file": {
+        "orc_date2038.jsonl": 179947,
+        "orc_nulls_snappy.jsonl": 92178
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:07Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "tables_csv_tsv",
+      "backend": "prism_v7_l3",
+      "name": "tables_csv_tsv:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 4844210,
+      "dev_out": 1409105,
+      "dev_delta_pct": 0.0,
+      "val_raw": 2010446,
+      "val_out": 575964,
+      "val_delta_pct": 0.0,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 1590066,
+      "ref_val_out": 620160,
+      "enc_mbs": 91.99,
+      "dec_mbs": 293.67,
+      "per_file": {
+        "oa_runways.csv": 1245901,
+        "oa_navaids.csv": 461314,
+        "oa_regions.csv": 114650,
+        "pd_drxfcd_g.csv": 163204
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:07Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "tables_csv_tsv",
+      "backend": "prism_v7_l3",
+      "name": "tables_csv_tsv:diag_bypass_router",
+      "status": "diagnostic_probe",
+      "byte_exact": true,
+      "dev_raw": 4844210,
+      "dev_out": 1409233,
+      "dev_delta_pct": 0.01,
+      "val_raw": 2010446,
+      "val_out": 576093,
+      "val_delta_pct": 0.02,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 1590066,
+      "ref_val_out": 620160,
+      "enc_mbs": 102.45,
+      "dec_mbs": 310.84,
+      "per_file": {
+        "oa_runways.csv": 1245965,
+        "oa_navaids.csv": 461378,
+        "oa_regions.csv": 114715,
+        "pd_drxfcd_g.csv": 163268
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:07Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "tables_csv_tsv",
+      "backend": "prism_v7_l3",
+      "name": "tables_csv_tsv:csv_col_transpose",
+      "status": "rejected_dominated",
+      "byte_exact": true,
+      "dev_raw": 4844210,
+      "dev_out": 1402390,
+      "dev_delta_pct": -0.48,
+      "val_raw": 2010446,
+      "val_out": 548791,
+      "val_delta_pct": -4.72,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 1590066,
+      "ref_val_out": 620160,
+      "enc_mbs": 23.77,
+      "dec_mbs": 96.86,
+      "per_file": {
+        "oa_runways.csv": 1264392,
+        "oa_navaids.csv": 442899,
+        "oa_regions.csv": 105892,
+        "pd_drxfcd_g.csv": 137998
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:07Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "tables_csv_tsv",
+      "backend": "prism_v7_l9",
+      "name": "tables_csv_tsv:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 4844210,
+      "dev_out": 1391668,
+      "dev_delta_pct": 0.0,
+      "val_raw": 2010446,
+      "val_out": 568989,
+      "val_delta_pct": 0.0,
+      "ref_codec": "br:11",
+      "ref_dev_out": 1131424,
+      "ref_val_out": 459233,
+      "enc_mbs": 63.46,
+      "dec_mbs": 297.7,
+      "per_file": {
+        "oa_runways.csv": 1228464,
+        "oa_navaids.csv": 454374,
+        "oa_regions.csv": 114615,
+        "pd_drxfcd_g.csv": 163204
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:08Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "tables_csv_tsv",
+      "backend": "prism_v7_l9",
+      "name": "tables_csv_tsv:diag_bypass_router",
+      "status": "diagnostic_probe",
+      "byte_exact": true,
+      "dev_raw": 4844210,
+      "dev_out": 1391796,
+      "dev_delta_pct": 0.01,
+      "val_raw": 2010446,
+      "val_out": 569118,
+      "val_delta_pct": 0.02,
+      "ref_codec": "br:11",
+      "ref_dev_out": 1131424,
+      "ref_val_out": 459233,
+      "enc_mbs": 64.29,
+      "dec_mbs": 291.77,
+      "per_file": {
+        "oa_runways.csv": 1228528,
+        "oa_navaids.csv": 454438,
+        "oa_regions.csv": 114680,
+        "pd_drxfcd_g.csv": 163268
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:11Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "tables_csv_tsv",
+      "backend": "prism_v7_l9",
+      "name": "tables_csv_tsv:csv_col_transpose",
+      "status": "kept",
+      "byte_exact": true,
+      "dev_raw": 4844210,
+      "dev_out": 1027727,
+      "dev_delta_pct": -26.15,
+      "val_raw": 2010446,
+      "val_out": 432489,
+      "val_delta_pct": -23.99,
+      "ref_codec": "br:11",
+      "ref_dev_out": 1131424,
+      "ref_val_out": 459233,
+      "enc_mbs": 2.06,
+      "dec_mbs": 93.3,
+      "per_file": {
+        "oa_runways.csv": 922994,
+        "oa_navaids.csv": 354982,
+        "oa_regions.csv": 77507,
+        "pd_drxfcd_g.csv": 104733
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:11Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "geojson_gis_shp",
+      "backend": "prism_v7_l3",
+      "name": "geojson_gis_shp:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 1523856,
+      "dev_out": 652663,
+      "dev_delta_pct": 0.0,
+      "val_raw": 2194956,
+      "val_out": 915870,
+      "val_delta_pct": 0.0,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 738299,
+      "ref_val_out": 1109717,
+      "enc_mbs": 160.56,
+      "dec_mbs": 819.85,
+      "per_file": {
+        "gpd_qgis_union.shp": 652663,
+        "gpd_qgis_diff.shp": 398643,
+        "gpd_qgis_symdiff.shp": 517227
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:11Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "geojson_gis_shp",
+      "backend": "prism_v7_l3",
+      "name": "geojson_gis_shp:diag_bypass_router",
+      "status": "diagnostic_probe",
+      "byte_exact": true,
+      "dev_raw": 1523856,
+      "dev_out": 652652,
+      "dev_delta_pct": -0.0,
+      "val_raw": 2194956,
+      "val_out": 915592,
+      "val_delta_pct": -0.03,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 738299,
+      "ref_val_out": 1109717,
+      "enc_mbs": 158.88,
+      "dec_mbs": 826.47,
+      "per_file": {
+        "gpd_qgis_union.shp": 652652,
+        "gpd_qgis_diff.shp": 398522,
+        "gpd_qgis_symdiff.shp": 517070
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:11Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "geojson_gis_shp",
+      "backend": "prism_v7_l3",
+      "name": "geojson_gis_shp:stride8_delta_plane",
+      "status": "rejected_dominated",
+      "byte_exact": true,
+      "dev_raw": 1523856,
+      "dev_out": 671089,
+      "dev_delta_pct": 2.82,
+      "val_raw": 2194956,
+      "val_out": 988651,
+      "val_delta_pct": 7.95,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 738299,
+      "ref_val_out": 1109717,
+      "enc_mbs": 20.35,
+      "dec_mbs": 17.22,
+      "per_file": {
+        "gpd_qgis_union.shp": 671089,
+        "gpd_qgis_diff.shp": 446861,
+        "gpd_qgis_symdiff.shp": 541790
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:12Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "geojson_gis_shp",
+      "backend": "prism_v7_l3",
+      "name": "geojson_gis_shp:shp_vertex_delta_plane",
+      "status": "kept",
+      "byte_exact": true,
+      "dev_raw": 1523856,
+      "dev_out": 638440,
+      "dev_delta_pct": -2.18,
+      "val_raw": 2194956,
+      "val_out": 915409,
+      "val_delta_pct": -0.05,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 738299,
+      "ref_val_out": 1109717,
+      "enc_mbs": 19.09,
+      "dec_mbs": 17.12,
+      "per_file": {
+        "gpd_qgis_union.shp": 638440,
+        "gpd_qgis_diff.shp": 400826,
+        "gpd_qgis_symdiff.shp": 514583
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:12Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "geojson_gis_shp",
+      "backend": "prism_v7_l9",
+      "name": "geojson_gis_shp:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 1523856,
+      "dev_out": 653765,
+      "dev_delta_pct": 0.0,
+      "val_raw": 2194956,
+      "val_out": 923977,
+      "val_delta_pct": 0.0,
+      "ref_codec": "br:11",
+      "ref_dev_out": 539524,
+      "ref_val_out": 884734,
+      "enc_mbs": 62.17,
+      "dec_mbs": 652.61,
+      "per_file": {
+        "gpd_qgis_union.shp": 653765,
+        "gpd_qgis_diff.shp": 402804,
+        "gpd_qgis_symdiff.shp": 521173
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:12Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "geojson_gis_shp",
+      "backend": "prism_v7_l9",
+      "name": "geojson_gis_shp:diag_bypass_router",
+      "status": "diagnostic_probe",
+      "byte_exact": true,
+      "dev_raw": 1523856,
+      "dev_out": 653797,
+      "dev_delta_pct": 0.0,
+      "val_raw": 2194956,
+      "val_out": 923996,
+      "val_delta_pct": 0.0,
+      "ref_codec": "br:11",
+      "ref_dev_out": 539524,
+      "ref_val_out": 884734,
+      "enc_mbs": 61.77,
+      "dec_mbs": 629.72,
+      "per_file": {
+        "gpd_qgis_union.shp": 653797,
+        "gpd_qgis_diff.shp": 402821,
+        "gpd_qgis_symdiff.shp": 521175
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:15Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "geojson_gis_shp",
+      "backend": "prism_v7_l9",
+      "name": "geojson_gis_shp:stride8_delta_plane",
+      "status": "kept",
+      "byte_exact": true,
+      "dev_raw": 1523856,
+      "dev_out": 634074,
+      "dev_delta_pct": -3.01,
+      "val_raw": 2194956,
+      "val_out": 909494,
+      "val_delta_pct": -1.57,
+      "ref_codec": "br:11",
+      "ref_dev_out": 539524,
+      "ref_val_out": 884734,
+      "enc_mbs": 1.58,
+      "dec_mbs": 16.69,
+      "per_file": {
+        "gpd_qgis_union.shp": 634074,
+        "gpd_qgis_diff.shp": 396060,
+        "gpd_qgis_symdiff.shp": 513434
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:18Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "geojson_gis_shp",
+      "backend": "prism_v7_l9",
+      "name": "geojson_gis_shp:shp_vertex_delta_plane",
+      "status": "kept",
+      "byte_exact": true,
+      "dev_raw": 1523856,
+      "dev_out": 574676,
+      "dev_delta_pct": -12.1,
+      "val_raw": 2194956,
+      "val_out": 841814,
+      "val_delta_pct": -8.89,
+      "ref_codec": "br:11",
+      "ref_dev_out": 539524,
+      "ref_val_out": 884734,
+      "enc_mbs": 1.09,
+      "dec_mbs": 16.97,
+      "per_file": {
+        "gpd_qgis_union.shp": 574676,
+        "gpd_qgis_diff.shp": 369602,
+        "gpd_qgis_symdiff.shp": 472212
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:18Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "databases_sqlite",
+      "backend": "prism_v7_l3",
+      "name": "databases_sqlite:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 49152,
+      "dev_out": 3592,
+      "dev_delta_pct": 0.0,
+      "val_raw": 348160,
+      "val_out": 22725,
+      "val_delta_pct": 0.0,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 1285,
+      "ref_val_out": 22951,
+      "enc_mbs": 847.45,
+      "dec_mbs": 2184.53,
+      "per_file": {
+        "pb_auxiliary.db": 3592,
+        "sqlpage.db": 114,
+        "pb_data.db": 22611
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:18Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "databases_sqlite",
+      "backend": "prism_v7_l3",
+      "name": "databases_sqlite:diag_bypass_router",
+      "status": "diagnostic_probe",
+      "byte_exact": true,
+      "dev_raw": 49152,
+      "dev_out": 3158,
+      "dev_delta_pct": -12.08,
+      "val_raw": 348160,
+      "val_out": 22842,
+      "val_delta_pct": 0.51,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 1285,
+      "ref_val_out": 22951,
+      "enc_mbs": 832.36,
+      "dec_mbs": 2404.92,
+      "per_file": {
+        "pb_auxiliary.db": 3158,
+        "sqlpage.db": 195,
+        "pb_data.db": 22647
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:18Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "databases_sqlite",
+      "backend": "prism_v7_l3",
+      "name": "databases_sqlite:sqlite_page_group",
+      "status": "rejected_dominated",
+      "byte_exact": true,
+      "dev_raw": 49152,
+      "dev_out": 3671,
+      "dev_delta_pct": 2.2,
+      "val_raw": 348160,
+      "val_out": 22934,
+      "val_delta_pct": 0.92,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 1285,
+      "ref_val_out": 22951,
+      "enc_mbs": 639.84,
+      "dec_mbs": 1148.16,
+      "per_file": {
+        "pb_auxiliary.db": 3671,
+        "sqlpage.db": 115,
+        "pb_data.db": 22819
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:18Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "databases_sqlite",
+      "backend": "prism_v7_l9",
+      "name": "databases_sqlite:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 49152,
+      "dev_out": 3592,
+      "dev_delta_pct": 0.0,
+      "val_raw": 348160,
+      "val_out": 20318,
+      "val_delta_pct": 0.0,
+      "ref_codec": "br:11",
+      "ref_dev_out": 1088,
+      "ref_val_out": 18301,
+      "enc_mbs": 4.1,
+      "dec_mbs": 1241.6,
+      "per_file": {
+        "pb_auxiliary.db": 3592,
+        "sqlpage.db": 114,
+        "pb_data.db": 20204
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:18Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "databases_sqlite",
+      "backend": "prism_v7_l9",
+      "name": "databases_sqlite:diag_bypass_router",
+      "status": "diagnostic_probe",
+      "byte_exact": true,
+      "dev_raw": 49152,
+      "dev_out": 3158,
+      "dev_delta_pct": -12.08,
+      "val_raw": 348160,
+      "val_out": 20433,
+      "val_delta_pct": 0.57,
+      "ref_codec": "br:11",
+      "ref_dev_out": 1088,
+      "ref_val_out": 18301,
+      "enc_mbs": 4.09,
+      "dec_mbs": 1519.85,
+      "per_file": {
+        "pb_auxiliary.db": 3158,
+        "sqlpage.db": 195,
+        "pb_data.db": 20238
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:18Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "databases_sqlite",
+      "backend": "prism_v7_l9",
+      "name": "databases_sqlite:sqlite_page_group",
+      "status": "rejected_dominated",
+      "byte_exact": true,
+      "dev_raw": 49152,
+      "dev_out": 3671,
+      "dev_delta_pct": 2.2,
+      "val_raw": 348160,
+      "val_out": 20940,
+      "val_delta_pct": 3.06,
+      "ref_codec": "br:11",
+      "ref_dev_out": 1088,
+      "ref_val_out": 18301,
+      "enc_mbs": 4.03,
+      "dec_mbs": 1319.43,
+      "per_file": {
+        "pb_auxiliary.db": 3671,
+        "sqlpage.db": 115,
+        "pb_data.db": 20825
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:19Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "docs_pdf",
+      "backend": "prism_v7_l3",
+      "name": "docs_pdf:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 3321024,
+      "dev_out": 1583127,
+      "dev_delta_pct": 0.0,
+      "val_raw": 0,
+      "val_out": 0,
+      "val_delta_pct": 0.0,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 1550244,
+      "ref_val_out": 0,
+      "enc_mbs": 395.14,
+      "dec_mbs": 1307.53,
+      "per_file": {
+        "pypdf_fontsampler.pdf": 1583127
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:19Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "docs_pdf",
+      "backend": "prism_v7_l3",
+      "name": "docs_pdf:pdf_stream_split",
+      "status": "rejected_dominated",
+      "byte_exact": true,
+      "dev_raw": 3321024,
+      "dev_out": 1576925,
+      "dev_delta_pct": -0.39,
+      "val_raw": 0,
+      "val_out": 0,
+      "val_delta_pct": 0.0,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 1550244,
+      "ref_val_out": 0,
+      "enc_mbs": 319.26,
+      "dec_mbs": 1064.4,
+      "per_file": {
+        "pypdf_fontsampler.pdf": 1576925
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:20Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "docs_pdf",
+      "backend": "prism_v7_l9",
+      "name": "docs_pdf:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 3321024,
+      "dev_out": 1372312,
+      "dev_delta_pct": 0.0,
+      "val_raw": 0,
+      "val_out": 0,
+      "val_delta_pct": 0.0,
+      "ref_codec": "br:11",
+      "ref_dev_out": 1260339,
+      "ref_val_out": 0,
+      "enc_mbs": 2.69,
+      "dec_mbs": 442.92,
+      "per_file": {
+        "pypdf_fontsampler.pdf": 1372312
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "docs_pdf",
+      "backend": "prism_v7_l9",
+      "name": "docs_pdf:pdf_stream_split",
+      "status": "rejected_dominated",
+      "byte_exact": true,
+      "dev_raw": 3321024,
+      "dev_out": 1367764,
+      "dev_delta_pct": -0.33,
+      "val_raw": 0,
+      "val_out": 0,
+      "val_delta_pct": 0.0,
+      "ref_codec": "br:11",
+      "ref_dev_out": 1260339,
+      "ref_val_out": 0,
+      "enc_mbs": 2.63,
+      "dec_mbs": 388.05,
+      "per_file": {
+        "pypdf_fontsampler.pdf": 1367764
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "audio_wav_u8",
+      "backend": "prism_v7_l3",
+      "name": "audio_wav_u8:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 18114,
+      "dev_out": 11057,
+      "dev_delta_pct": 0.0,
+      "val_raw": 38051,
+      "val_out": 20671,
+      "val_delta_pct": 0.0,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 2803,
+      "ref_val_out": 7475,
+      "enc_mbs": 98.53,
+      "dec_mbs": 111.89,
+      "per_file": {
+        "raylib_coin.wav": 11057,
+        "raylib_weird.wav": 15142,
+        "raylib_boom.wav": 5529
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "audio_wav_u8",
+      "backend": "prism_v7_l3",
+      "name": "audio_wav_u8:diag_bypass_router",
+      "status": "diagnostic_probe",
+      "byte_exact": true,
+      "dev_raw": 18114,
+      "dev_out": 2095,
+      "dev_delta_pct": -81.05,
+      "val_raw": 38051,
+      "val_out": 7346,
+      "val_delta_pct": -64.46,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 2803,
+      "ref_val_out": 7475,
+      "enc_mbs": 115.25,
+      "dec_mbs": 369.81,
+      "per_file": {
+        "raylib_coin.wav": 2095,
+        "raylib_weird.wav": 5262,
+        "raylib_boom.wav": 2084
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "audio_wav_u8",
+      "backend": "prism_v7_l3",
+      "name": "audio_wav_u8:wav_u8_delta",
+      "status": "kept",
+      "byte_exact": true,
+      "dev_raw": 18114,
+      "dev_out": 2191,
+      "dev_delta_pct": -80.18,
+      "val_raw": 38051,
+      "val_out": 7822,
+      "val_delta_pct": -62.16,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 2803,
+      "ref_val_out": 7475,
+      "enc_mbs": 30.86,
+      "dec_mbs": 33.69,
+      "per_file": {
+        "raylib_coin.wav": 2191,
+        "raylib_weird.wav": 5349,
+        "raylib_boom.wav": 2473
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "audio_wav_u8",
+      "backend": "prism_v7_l9",
+      "name": "audio_wav_u8:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 18114,
+      "dev_out": 7514,
+      "dev_delta_pct": 0.0,
+      "val_raw": 38051,
+      "val_out": 20498,
+      "val_delta_pct": 0.0,
+      "ref_codec": "br:11",
+      "ref_dev_out": 2183,
+      "ref_val_out": 6229,
+      "enc_mbs": 45.12,
+      "dec_mbs": 145.1,
+      "per_file": {
+        "raylib_coin.wav": 7514,
+        "raylib_weird.wav": 15098,
+        "raylib_boom.wav": 5400
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "audio_wav_u8",
+      "backend": "prism_v7_l9",
+      "name": "audio_wav_u8:diag_bypass_router",
+      "status": "diagnostic_probe",
+      "byte_exact": true,
+      "dev_raw": 18114,
+      "dev_out": 2903,
+      "dev_delta_pct": -61.37,
+      "val_raw": 38051,
+      "val_out": 6905,
+      "val_delta_pct": -66.31,
+      "ref_codec": "br:11",
+      "ref_dev_out": 2183,
+      "ref_val_out": 6229,
+      "enc_mbs": 1.62,
+      "dec_mbs": 235.08,
+      "per_file": {
+        "raylib_coin.wav": 2903,
+        "raylib_weird.wav": 4916,
+        "raylib_boom.wav": 1989
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "audio_wav_u8",
+      "backend": "prism_v7_l9",
+      "name": "audio_wav_u8:wav_u8_delta",
+      "status": "kept",
+      "byte_exact": true,
+      "dev_raw": 18114,
+      "dev_out": 2751,
+      "dev_delta_pct": -63.39,
+      "val_raw": 38051,
+      "val_out": 7153,
+      "val_delta_pct": -65.1,
+      "ref_codec": "br:11",
+      "ref_dev_out": 2183,
+      "ref_val_out": 6229,
+      "enc_mbs": 1.36,
+      "dec_mbs": 30.92,
+      "per_file": {
+        "raylib_coin.wav": 2751,
+        "raylib_weird.wav": 4976,
+        "raylib_boom.wav": 2177
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "raster_bmp_idx",
+      "backend": "prism_v7_l3",
+      "name": "raster_bmp_idx:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 52574,
+      "dev_out": 34762,
+      "dev_delta_pct": 0.0,
+      "val_raw": 9742,
+      "val_out": 5958,
+      "val_delta_pct": 0.0,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 17060,
+      "ref_val_out": 4894,
+      "enc_mbs": 103.82,
+      "dec_mbs": 253.23,
+      "per_file": {
+        "sfml_sidebar.bmp": 34762,
+        "sfml_header.bmp": 5958
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "raster_bmp_idx",
+      "backend": "prism_v7_l3",
+      "name": "raster_bmp_idx:diag_bypass_router",
+      "status": "diagnostic_probe",
+      "byte_exact": true,
+      "dev_raw": 52574,
+      "dev_out": 16425,
+      "dev_delta_pct": -52.75,
+      "val_raw": 9742,
+      "val_out": 4591,
+      "val_delta_pct": -22.94,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 17060,
+      "ref_val_out": 4894,
+      "enc_mbs": 149.71,
+      "dec_mbs": 473.74,
+      "per_file": {
+        "sfml_sidebar.bmp": 16425,
+        "sfml_header.bmp": 4591
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "raster_bmp_idx",
+      "backend": "prism_v7_l9",
+      "name": "raster_bmp_idx:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 52574,
+      "dev_out": 22554,
+      "dev_delta_pct": 0.0,
+      "val_raw": 9742,
+      "val_out": 5958,
+      "val_delta_pct": 0.0,
+      "ref_codec": "br:11",
+      "ref_dev_out": 12452,
+      "ref_val_out": 3839,
+      "enc_mbs": 80.12,
+      "dec_mbs": 270.35,
+      "per_file": {
+        "sfml_sidebar.bmp": 22554,
+        "sfml_header.bmp": 5958
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "raster_bmp_idx",
+      "backend": "prism_v7_l9",
+      "name": "raster_bmp_idx:diag_bypass_router",
+      "status": "diagnostic_probe",
+      "byte_exact": true,
+      "dev_raw": 52574,
+      "dev_out": 13272,
+      "dev_delta_pct": -41.15,
+      "val_raw": 9742,
+      "val_out": 4208,
+      "val_delta_pct": -29.37,
+      "ref_codec": "br:11",
+      "ref_dev_out": 12452,
+      "ref_val_out": 3839,
+      "enc_mbs": 1.46,
+      "dec_mbs": 257.77,
+      "per_file": {
+        "sfml_sidebar.bmp": 13272,
+        "sfml_header.bmp": 4208
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "raster_tga",
+      "backend": "prism_v7_l3",
+      "name": "raster_tga:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 786476,
+      "dev_out": 56970,
+      "dev_delta_pct": 0.0,
+      "val_raw": 524838,
+      "val_out": 146558,
+      "val_delta_pct": 0.0,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 39502,
+      "ref_val_out": 164232,
+      "enc_mbs": 335.86,
+      "dec_mbs": 1673.48,
+      "per_file": {
+        "assimp_duckCM.tga": 56970,
+        "assimp_concrete.tga": 146558
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "raster_tga",
+      "backend": "prism_v7_l3",
+      "name": "raster_tga:diag_bypass_router",
+      "status": "diagnostic_probe",
+      "byte_exact": true,
+      "dev_raw": 786476,
+      "dev_out": 33852,
+      "dev_delta_pct": -40.58,
+      "val_raw": 524838,
+      "val_out": 146611,
+      "val_delta_pct": 0.04,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 39502,
+      "ref_val_out": 164232,
+      "enc_mbs": 417.51,
+      "dec_mbs": 513.66,
+      "per_file": {
+        "assimp_duckCM.tga": 33852,
+        "assimp_concrete.tga": 146611
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "raster_tga",
+      "backend": "prism_v7_l3",
+      "name": "raster_tga:tga_bgr_sub_plane",
+      "status": "rejected_overfit",
+      "byte_exact": true,
+      "dev_raw": 786476,
+      "dev_out": 29694,
+      "dev_delta_pct": -47.88,
+      "val_raw": 524838,
+      "val_out": 209193,
+      "val_delta_pct": 42.74,
+      "ref_codec": "zstd:3",
+      "ref_dev_out": 39502,
+      "ref_val_out": 164232,
+      "enc_mbs": 22.98,
+      "dec_mbs": 26.58,
+      "per_file": {
+        "assimp_duckCM.tga": 29694,
+        "assimp_concrete.tga": 209193
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:21Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "raster_tga",
+      "backend": "prism_v7_l9",
+      "name": "raster_tga:identity",
+      "status": "baseline",
+      "byte_exact": true,
+      "dev_raw": 786476,
+      "dev_out": 38440,
+      "dev_delta_pct": 0.0,
+      "val_raw": 524838,
+      "val_out": 110499,
+      "val_delta_pct": 0.0,
+      "ref_codec": "br:11",
+      "ref_dev_out": 23257,
+      "ref_val_out": 108348,
+      "enc_mbs": 7.42,
+      "dec_mbs": 540.11,
+      "per_file": {
+        "assimp_duckCM.tga": 38440,
+        "assimp_concrete.tga": 110499
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:23Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "raster_tga",
+      "backend": "prism_v7_l9",
+      "name": "raster_tga:diag_bypass_router",
+      "status": "diagnostic_probe",
+      "byte_exact": true,
+      "dev_raw": 786476,
+      "dev_out": 23412,
+      "dev_delta_pct": -39.09,
+      "val_raw": 524838,
+      "val_out": 110545,
+      "val_delta_pct": 0.04,
+      "ref_codec": "br:11",
+      "ref_dev_out": 23257,
+      "ref_val_out": 108348,
+      "enc_mbs": 1.17,
+      "dec_mbs": 931.52,
+      "per_file": {
+        "assimp_duckCM.tga": 23412,
+        "assimp_concrete.tga": 110545
+      }
+    },
+    {
+      "ts_utc": "2026-12-21T00:13:25Z",
+      "campaign": "phase11_targeted_cf63f4a",
+      "category": "raster_tga",
+      "backend": "prism_v7_l9",
+      "name": "raster_tga:tga_bgr_sub_plane",
+      "status": "rejected_overfit",
+      "byte_exact": true,
+      "dev_raw": 786476,
+      "dev_out": 23060,
+      "dev_delta_pct": -40.01,
+      "val_raw": 524838,
+      "val_out": 191747,
+      "val_delta_pct": 73.53,
+      "ref_codec": "br:11",
+      "ref_dev_out": 23257,
+      "ref_val_out": 108348,
+      "enc_mbs": 0.56,
+      "dec_mbs": 25.3,
+      "per_file": {
+        "assimp_duckCM.tga": 23060,
+        "assimp_concrete.tga": 191747
+      }
+    }
+  ]
+}

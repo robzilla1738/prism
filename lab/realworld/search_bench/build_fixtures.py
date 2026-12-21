@@ -2,7 +2,7 @@
 """Deterministic fixture builder for the Prism Search scientific benchmark suite.
 
 Uses ONLY:
-- Existing dev / reclassified corpora (holdout-v1..v3-data; NEVER holdout-v4 or holdout-v5!)
+- Existing dev / reclassified corpora (holdout-v1..v3-data; NEVER holdout-v4, holdout-v5, or holdout-v6!)
 - Real git commits from this repo (read-only export via `git archive` into temp dir)
 - Valid OOXML (.docx/.xlsx/.pptx), nested .zip, and RFC 5322 .mbox fixtures synthesized
   deterministically via Python stdlib (explicitly tagged synthetic_valid_*).
@@ -25,8 +25,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 TARGET_ROOT = REPO_ROOT / "target"
 FIXTURE_ROOT = TARGET_ROOT / "w-search-bench" / "tmp" / "search_bench_fixtures"
 
-# Guard: never touch holdout-v4 or holdout-v5.
-FORBIDDEN_MARKERS = ("holdout-v4", "holdout-v5")
+# Guard: never touch holdout-v4, holdout-v5, or holdout-v6.
+FORBIDDEN_MARKERS = ("holdout-v4", "holdout-v5", "holdout-v6")
 
 
 def check_safe_path(p: Path) -> None:

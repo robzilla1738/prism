@@ -1446,10 +1446,18 @@ impl FastEncoder {
                         if estimate_o0_bytes(&h, se.len()) * 100 >= se.len() * 99
                             && super::match_finder::quick_match_permille(&raw[raw.len() - 16 * 1024..]) < 10
                         {
-                            self.reset_prev_tables();
-                            write_raw_block(out, raw, last);
-                            bs = be;
-                            continue;
+                            let base = self.tables.as_mut().unwrap().prepare_block(bs, be, window);
+                            if !self
+                                .tables
+                                .as_mut()
+                                .unwrap()
+                                .probe_and_index_incompressible(data, bs, be, window, base)
+                            {
+                                self.reset_prev_tables();
+                                write_raw_block(out, raw, last);
+                                bs = be;
+                                continue;
+                            }
                         }
                     }
                 }

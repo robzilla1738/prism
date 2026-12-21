@@ -15,6 +15,7 @@ const MODE_FAST_UP: u8 = 9;
 const MODE_PNM16_FAST: u8 = 10;
 const MODE_PFM: u8 = 11;
 const MODE_BMP_IDX: u8 = 12;
+const MODE_PIX_CACHE: u8 = 13;
 
 const CT_NONE: u8 = 0;
 const CT_SUB_GREEN: u8 = 1;
@@ -5808,6 +5809,10 @@ fn encode_bmp_idx(data: &[u8], l: &Layout, level: u8) -> Option<Vec<u8>> {
             best_body_bytes = z;
         }
     }
+    // Require >=4x residual compression so textured UI BMPs (e.g. sprites) fall back to LZ/BWT.
+    if best_body_bytes.len().saturating_mul(4) >= body.len() {
+        return None;
+    }
     let trailer = &data[l.end..];
     let mut out = Vec::with_capacity(hdr_end + best_pal_enc.len() + best_body_bytes.len() + trailer.len() + 32);
     out.push(MODE_BMP_IDX);
@@ -5912,6 +5917,236 @@ fn decode_bmp_idx(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
     Ok(out)
 }
 
+fn probe_pix_cache_worthwhile(data: &[u8], l: &Layout) -> bool {
+    if !matches!(l.channels, 3 | 4) || l.width < 8 || l.height < 8 {
+        return false;
+    }
+    let ch = l.channels;
+    let step_y = (l.height / 16).max(1);
+    let step_x = (l.width / 32).max(1);
+    let mut hits = 0usize;
+    let mut tot = 0usize;
+    let mut y = 1usize;
+    while y < l.height {
+        let ro = l.start + y * l.stride;
+        let po = ro - l.stride;
+        let mut x = 1usize;
+        while x < l.width {
+            let i = ro + x * ch;
+            let u = po + x * ch;
+            let lt = i - ch;
+            let eq = if ch == 3 {
+                (data[i] == data[u] && data[i + 1] == data[u + 1] && data[i + 2] == data[u + 2])
+                    || (data[i] == data[lt] && data[i + 1] == data[lt + 1] && data[i + 2] == data[lt + 2])
+            } else {
+                data[i..i + 4] == data[u..u + 4] || data[i..i + 4] == data[lt..lt + 4]
+            };
+            tot += 1;
+            hits += eq as usize;
+            x += step_x;
+        }
+        y += step_y;
+    }
+    tot >= 32 && hits * 5 >= tot * 4
+}
+
+#[inline]
+fn read_pix_u32(slice: &[u8], off: usize, ch: usize) -> u32 {
+    if ch == 3 {
+        slice[off] as u32 | ((slice[off + 1] as u32) << 8) | ((slice[off + 2] as u32) << 16)
+    } else {
+        u32::from_le_bytes(slice[off..off + 4].try_into().unwrap())
+    }
+}
+
+fn encode_pix_cache(data: &[u8], l: &Layout, level: u8) -> Option<Vec<u8>> {
+    let ch = l.channels;
+    if !matches!(ch, 3 | 4) {
+        return None;
+    }
+    let w = l.width;
+    let h = l.height;
+    let npix = w.checked_mul(h)?;
+    let use_rans = level >= 6;
+    let mut ops = Vec::with_capacity(npix / 2 + 64);
+    let mut lits: [Vec<u8>; 4] = Default::default();
+    let mut htab = [0u32; 64];
+    let mut hval = [false; 64];
+    let mut row_cur = vec![0u32; w];
+    let mut row_prev = vec![0u32; w];
+
+    for y in 0..h {
+        let ro = l.start + y * l.stride;
+        for x in 0..w {
+            row_cur[x] = read_pix_u32(data, ro + x * ch, ch);
+        }
+        let mut x = 0usize;
+        while x < w {
+            let v = row_cur[x];
+            let up = if y > 0 { row_prev[x] } else { 0 };
+            if v == up {
+                let mut r = 1usize;
+                if y > 0 {
+                    while x + r < w && r < 127 && row_cur[x + r] == row_prev[x + r] {
+                        r += 1;
+                    }
+                } else {
+                    while x + r < w && r < 127 && row_cur[x + r] == 0 {
+                        r += 1;
+                    }
+                }
+                ops.push((128 + r) as u8);
+                x += r;
+                continue;
+            }
+            let lt = if x > 0 { row_cur[x - 1] } else { 0 };
+            if v == lt {
+                let mut r = 1usize;
+                while x + r < w && r < 64 && row_cur[x + r] == v {
+                    r += 1;
+                }
+                ops.push((63 + r) as u8);
+                x += r;
+                continue;
+            }
+            let slot = ((v.wrapping_mul(0x9E37_79B1)) >> 26) as usize;
+            if hval[slot] && htab[slot] == v {
+                ops.push(slot as u8);
+            } else {
+                ops.push(128);
+                let bs = v.to_le_bytes();
+                for k in 0..ch {
+                    lits[k].push(bs[k]);
+                }
+                htab[slot] = v;
+                hval[slot] = true;
+            }
+            x += 1;
+        }
+        std::mem::swap(&mut row_prev, &mut row_cur);
+    }
+
+    let n_lits = lits[0].len();
+    let mut out = Vec::with_capacity(ops.len() + n_lits * ch + 128);
+    out.push(MODE_PIX_CACHE);
+    write_frame_meta(&mut out, data, l);
+    out.push(use_rans as u8);
+    write_varint(&mut out, ops.len() as u64);
+    pfm_ent_encode(&mut out, &ops, use_rans);
+    write_varint(&mut out, n_lits as u64);
+    for k in 0..ch {
+        pfm_ent_encode(&mut out, &lits[k], use_rans);
+    }
+    (out.len() < data.len()).then_some(out)
+}
+
+fn decode_pix_cache(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let (mut out, l, mut pos, _trailer) = read_frame_meta(payload, expected_len)?;
+    let ch = l.channels;
+    if !matches!(ch, 3 | 4) {
+        return Err("invalid pix_cache channels".to_string());
+    }
+    let w = l.width;
+    let h = l.height;
+    let npix = w.checked_mul(h).ok_or_else(|| "pix_cache npix ovf".to_string())?;
+    let flag = *payload.get(pos).ok_or_else(|| "trunc pix_cache flag".to_string())?;
+    pos += 1;
+    if flag > 1 {
+        return Err("invalid pix_cache flag".to_string());
+    }
+    let use_rans = flag != 0;
+    let ops_len = read_len(payload, &mut pos)?;
+    if ops_len > npix {
+        return Err("pix_cache ops_len OOB".to_string());
+    }
+    let ops = pfm_ent_decode(payload, &mut pos, ops_len, use_rans)?;
+    let n_lits = read_len(payload, &mut pos)?;
+    if n_lits > npix {
+        return Err("pix_cache n_lits OOB".to_string());
+    }
+    let mut lits = Vec::with_capacity(ch);
+    for _ in 0..ch {
+        lits.push(pfm_ent_decode(payload, &mut pos, n_lits, use_rans)?);
+    }
+    if pos != payload.len() {
+        return Err("trailing pix_cache bytes".to_string());
+    }
+
+    let mut row_prev = vec![0u32; w];
+    let mut row_cur = vec![0u32; w];
+    let mut htab = [0u32; 64];
+    let mut hval = [false; 64];
+    let mut op_i = 0usize;
+    let mut lit_i = 0usize;
+    for y in 0..h {
+        let ro = l.start + y * l.stride;
+        let mut x = 0usize;
+        while x < w {
+            let op = *ops.get(op_i).ok_or_else(|| "pix_cache ops underrun".to_string())?;
+            op_i += 1;
+            if op >= 129 {
+                let r = (op - 128) as usize;
+                if x + r > w {
+                    return Err("pix_cache up run crosses row".to_string());
+                }
+                for dx in 0..r {
+                    let v = if y > 0 { row_prev[x + dx] } else { 0 };
+                    row_cur[x + dx] = v;
+                    let bs = v.to_le_bytes();
+                    out[ro + (x + dx) * ch..ro + (x + dx) * ch + ch].copy_from_slice(&bs[..ch]);
+                }
+                x += r;
+            } else if op == 128 {
+                if lit_i >= n_lits {
+                    return Err("pix_cache lit underflow".to_string());
+                }
+                let mut bs = [0u8; 4];
+                for k in 0..ch {
+                    bs[k] = lits[k][lit_i];
+                }
+                lit_i += 1;
+                let v = u32::from_le_bytes(bs);
+                let slot = ((v.wrapping_mul(0x9E37_79B1)) >> 26) as usize;
+                htab[slot] = v;
+                hval[slot] = true;
+                row_cur[x] = v;
+                out[ro + x * ch..ro + x * ch + ch].copy_from_slice(&bs[..ch]);
+                x += 1;
+            } else if op >= 64 {
+                let r = (op - 63) as usize;
+                if x + r > w {
+                    return Err("pix_cache left run crosses row".to_string());
+                }
+                let v = if x > 0 { row_cur[x - 1] } else { 0 };
+                let bs = v.to_le_bytes();
+                for dx in 0..r {
+                    row_cur[x + dx] = v;
+                    out[ro + (x + dx) * ch..ro + (x + dx) * ch + ch].copy_from_slice(&bs[..ch]);
+                }
+                x += r;
+            } else {
+                let v = if op < 64 {
+                    if !hval[op as usize] {
+                        return Err("pix_cache uninit hash slot".to_string());
+                    }
+                    htab[op as usize]
+                } else {
+                    unreachable!()
+                };
+                row_cur[x] = v;
+                let bs = v.to_le_bytes();
+                out[ro + x * ch..ro + x * ch + ch].copy_from_slice(&bs[..ch]);
+                x += 1;
+            }
+        }
+        std::mem::swap(&mut row_prev, &mut row_cur);
+    }
+    if op_i != ops.len() || lit_i != n_lits {
+        return Err("pix_cache cursor mismatch".to_string());
+    }
+    Ok(out)
+}
+
 // ---------- public API ----------
 
 pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
@@ -5971,6 +6206,16 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
                     }
                     best
                 }
+            } else if probe_pix_cache_worthwhile(input, &l) {
+                let alt = if use_archival {
+                    encode_cont_rans(input, &l).unwrap_or_else(|| encode_continuous(input, &l, level))
+                } else {
+                    encode_fast_rans(input, &l)
+                };
+                match encode_pix_cache(input, &l, level) {
+                    Some(pc) if pc.len() < alt.len() => pc,
+                    _ => alt,
+                }
             } else if use_archival {
                 encode_cont_rans(input, &l).unwrap_or_else(|| encode_continuous(input, &l, level))
             } else {
@@ -5978,6 +6223,12 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
             }
         } else if let Some(p) = try_encode_palette(input, &l) {
             p
+        } else if probe_pix_cache_worthwhile(input, &l) {
+            let alt = encode_fast_up(input, &l);
+            match encode_pix_cache(input, &l, level) {
+                Some(pc) if pc.len() < alt.len() => pc,
+                _ => alt,
+            }
         } else {
             encode_fast_up(input, &l)
         }
@@ -6015,6 +6266,20 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
         } else {
             encode_fast_up(input, &l)
         }
+    } else if l.channels >= 3 && probe_pix_cache_worthwhile(input, &l) {
+        let alt = if use_fast {
+            encode_fast_up(input, &l)
+        } else if !use_archival {
+            encode_fast_rans(input, &l)
+        } else if let Some(cr) = encode_cont_rans(input, &l) {
+            cr
+        } else {
+            encode_continuous(input, &l, level)
+        };
+        match encode_pix_cache(input, &l, level) {
+            Some(pc) if pc.len() < alt.len() => pc,
+            _ => alt,
+        }
     } else if use_fast {
         encode_fast_up(input, &l)
     } else if !use_archival {
@@ -6041,6 +6306,7 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
         Some(MODE_PNM16_FAST) => decode_pnm16_fast(payload, expected_len),
         Some(MODE_PFM) => decode_pfm(payload, expected_len),
         Some(MODE_BMP_IDX) => decode_bmp_idx(payload, expected_len),
+        Some(MODE_PIX_CACHE) => decode_pix_cache(payload, expected_len),
         _ => Err("unknown raster_v2 mode".to_string()),
     }
 }

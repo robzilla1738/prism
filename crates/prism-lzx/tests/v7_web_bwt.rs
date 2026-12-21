@@ -262,6 +262,75 @@ fn bwt_cm_edges_and_multiblock() {
         m.extend(std::iter::repeat(b'a').take(4096));
         assert!(!bwt_cm::probe(&m));
     }
+
+    // Phase 11 probe: NUL-padded ASCII structured records accepted; high-byte binary rejected.
+    let mut nul_rec = Vec::with_capacity(8192);
+    for i in 0..64u32 {
+        let mut rec = [0u8; 128];
+        let s = format!("table_row_{i:04}|alpha|beta|gamma");
+        rec[..s.len()].copy_from_slice(s.as_bytes());
+        nul_rec.extend_from_slice(&rec);
+    }
+    assert!(bwt_cm::probe(&nul_rec));
+    let mut hi_bin = vec![0u8; 8192];
+    for (i, b) in hi_bin.iter_mut().enumerate() {
+        *b = if i % 4 == 0 { 0 } else if i % 3 == 0 { 0xC0 | (i as u8 & 0x3F) } else { b'a' + (i as u8 % 26) };
+    }
+    assert!(!bwt_cm::probe(&hi_bin));
+
+    // Phase 11 v6 single-block BLK_LZRC (> 4 MiB, <= 8 MiB) + strict v5/v6 cap enforcement.
+    // Build a 4.5 MiB stream with >= 25% 12-byte exact repeats (passes has_mid_lz_density)
+    // and long-range copies across the 4 MiB boundary so v6 single-block BLK_LZRC wins over BWT.
+    let mut big_lz = Vec::with_capacity(4_500_000);
+    let mut rng = Rng(0x5A17_C0DE_11A1_BEEF);
+    while big_lz.len() < 4_500_000 {
+        let pick = rng.next_u64() & 3;
+        if big_lz.len() >= 1024 && pick == 0 {
+            let max_off = big_lz.len() - 64;
+            let back = if big_lz.len() > 2_500_000 {
+                2_100_000 + ((rng.next_u64() as usize) % (big_lz.len() - 2_200_000))
+            } else {
+                64 + ((rng.next_u64() as usize) % (max_off.min(24_000)))
+            };
+            let off = big_lz.len() - back;
+            let len = 24 + ((rng.next_u64() as usize) % 24);
+            let slice = big_lz[off..off + len].to_vec();
+            big_lz.extend_from_slice(&slice);
+        } else {
+            let v = rng.next_u64();
+            let s = format!("k{:x}={:x};", v & 0xFFFFF, (v >> 20) & 0xFFFFFF);
+            big_lz.extend_from_slice(s.as_bytes());
+        }
+    }
+    big_lz.truncate(4_500_000);
+    let p_v6 = bwt_cm::compress(&big_lz, 9).expect("4.5 MiB LZ-dense should compress");
+    assert_eq!(p_v6[0], bwt_cm::VERSION);
+    assert_eq!(bwt_cm::decompress(&p_v6, big_lz.len()).unwrap(), big_lz);
+    assert_eq!(bwt_cm::decompress_mt(&p_v6, big_lz.len(), 2).unwrap(), big_lz);
+
+    // Downgrading v6 > 4 MiB BLK_LZRC header to v5 must be rejected.
+    let mut bad_v5 = p_v6.clone();
+    bad_v5[0] = bwt_cm::VERSION_V5;
+    assert!(bwt_cm::decompress(&bad_v5, big_lz.len()).is_err());
+
+    // v6 must still reject non-LZRC blocks > 4 MiB and LZRC blocks > 8 MiB.
+    let enc_vi = |v: &mut Vec<u8>, mut x: u64| {
+        while x >= 0x80 {
+            v.push((x as u8) | 0x80);
+            x >>= 7;
+        }
+        v.push(x as u8);
+    };
+    let mut bad_rle = vec![bwt_cm::VERSION, 0, 1, 1];
+    enc_vi(&mut bad_rle, (bwt_cm::MAX_BLOCK_SIZE + 1) as u64);
+    bad_rle.push(b'A');
+    assert!(bwt_cm::decompress(&bad_rle, bwt_cm::MAX_BLOCK_SIZE + 1).is_err());
+
+    let mut bad_lz8 = vec![bwt_cm::VERSION, 0, 1, 4];
+    enc_vi(&mut bad_lz8, (bwt_cm::MAX_LZRC_BLOCK_SIZE + 1) as u64);
+    enc_vi(&mut bad_lz8, 5);
+    bad_lz8.extend_from_slice(&[0; 5]);
+    assert!(bwt_cm::decompress(&bad_lz8, bwt_cm::MAX_LZRC_BLOCK_SIZE + 1).is_err());
 }
 
 #[test]

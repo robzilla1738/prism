@@ -37,12 +37,35 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::fm_index::{FmIndex, FmIndexOptions};
 use prism_lzx::v7::crc32c;
+use prism_vault::cdc::fastcdc_ranges;
+use prism_vault::crypto::{self, VaultKey};
 use prism_vault::{FileRepr, ManifestV2, ManifestV2Entry, SnapshotId, Vault};
 
 pub const PVSI_MAGIC: &[u8; 8] = b"PVSI\x01\0\0\0";
 pub const PVSL_MAGIC: &[u8; 8] = b"PVSL\x01\0\0\0";
+/// Encrypted `PVAE`-wrapped WAL record framing (`[PVSE_MAGIC][len:u32 LE][PVAE...]`).
+pub const PVSE_MAGIC: &[u8; 8] = b"PVSE\x01\0\0\0";
+const PVAE_MAGIC: &[u8; 8] = b"PVAE\x01\0\0\0";
 const PVSI_FLAG_COMPRESSED_BODY: u16 = 1 << 0;
 const MAX_PVSI_BODY_BYTES: usize = 256 * 1024 * 1024;
+
+fn is_pvae(bytes: &[u8]) -> bool {
+    bytes.len() >= 8 && &bytes[..8] == PVAE_MAGIC
+}
+
+fn pvsl_aad(seq: u64) -> [u8; 18] {
+    let mut aad = [0u8; 18];
+    aad[..10].copy_from_slice(b"PS-VSL-V1\0");
+    aad[10..18].copy_from_slice(&seq.to_le_bytes());
+    aad
+}
+
+fn psfm_aad(chunk_sha: &[u8; 32]) -> [u8; 41] {
+    let mut aad = [0u8; 41];
+    aad[..9].copy_from_slice(b"PS-FM-V1\0");
+    aad[9..41].copy_from_slice(chunk_sha);
+    aad
+}
 
 pub const SEARCH_REL_DIR: &str = ".prism/search";
 pub const INDEX_FILE_NAME: &str = "index.pvsi";
@@ -77,6 +100,7 @@ pub enum VaultSearchError {
     Vault(String),
     CorruptIndex(String),
     Integrity(String),
+    KeyError(String),
     InvalidQuery(String),
 }
 
@@ -87,6 +111,7 @@ impl std::fmt::Display for VaultSearchError {
             VaultSearchError::Vault(s) => write!(f, "vault error: {s}"),
             VaultSearchError::CorruptIndex(s) => write!(f, "corrupt vault search index: {s}"),
             VaultSearchError::Integrity(s) => write!(f, "integrity failure: {s}"),
+            VaultSearchError::KeyError(s) => write!(f, "encryption key error: {s}"),
             VaultSearchError::InvalidQuery(s) => write!(f, "invalid query: {s}"),
         }
     }
@@ -394,6 +419,9 @@ struct WalDeltaRecord {
 pub struct VaultSearchIndex {
     root: PathBuf,
     config: VaultSearchConfig,
+    /// Optional ChaCha20-Poly1305 key inherited from `vault.config().encryption_key`.
+    /// When `Some`, `index.pvsi`, `index.wal`, and `fm_chunks.psfs` are 100% AEAD sealed.
+    encryption_key: Option<VaultKey>,
     indexed_head: Option<[u8; 32]>,
     chunks: Vec<ChunkRecord>,
     chunk_id_by_sha: HashMap<[u8; 32], u32>,
@@ -436,10 +464,11 @@ impl VaultSearchIndex {
         self.root.join(WAL_FILE_NAME)
     }
 
-    fn empty(root: PathBuf, config: VaultSearchConfig) -> Self {
+    fn empty(root: PathBuf, config: VaultSearchConfig, encryption_key: Option<VaultKey>) -> Self {
         Self {
             root,
             config,
+            encryption_key,
             indexed_head: None,
             chunks: Vec::new(),
             chunk_id_by_sha: HashMap::new(),
@@ -469,6 +498,7 @@ impl VaultSearchIndex {
     /// derived write-ahead log anchored to verified Vault snapshots).
     pub fn open_strict(vault: &Vault, config: VaultSearchConfig) -> Result<Self> {
         let dir = Self::search_dir(vault);
+        let key = vault.config().encryption_key;
         let idx_path = dir.join(INDEX_FILE_NAME);
         let mut bytes_read = 0u64;
         let mut crc_checks = 0usize;
@@ -476,17 +506,32 @@ impl VaultSearchIndex {
         let mut idx = if idx_path.exists() {
             let raw = fs::read(&idx_path)?;
             bytes_read += raw.len() as u64;
-            let decoded = decode_pvsi(&raw, dir.clone(), config.clone())?;
+            let plain = match (is_pvae(&raw), &key) {
+                (true, Some(k)) => crypto::open(k, b"PS-VSI-V1\0", &raw)
+                    .map_err(|e| VaultSearchError::KeyError(format!("PVSI decrypt failed: {e}")))?,
+                (true, None) => {
+                    return Err(VaultSearchError::KeyError(
+                        "search index is PVAE-encrypted; supply vault encryption_key".into(),
+                    ))
+                }
+                (false, Some(_)) => {
+                    return Err(VaultSearchError::KeyError(
+                        "plaintext search index found for encrypted vault; rebuild with encryption_key".into(),
+                    ))
+                }
+                (false, None) => raw,
+            };
+            let decoded = decode_pvsi(&plain, dir.clone(), config.clone(), key.clone())?;
             crc_checks += 1;
             decoded
         } else {
-            Self::empty(dir.clone(), config)
+            Self::empty(dir.clone(), config, key.clone())
         };
 
         let wal_path = dir.join(WAL_FILE_NAME);
         let mut truncated = 0usize;
         if wal_path.exists() {
-            let (read_b, checks, trunc_count, recs) = replay_wal(&wal_path, &mut idx)?;
+            let (read_b, checks, trunc_count, recs) = replay_wal(&wal_path, &mut idx, key.as_ref())?;
             bytes_read += read_b;
             crc_checks += checks;
             truncated = trunc_count;
@@ -501,12 +546,14 @@ impl VaultSearchIndex {
 
     /// Open an existing index (recovering torn WAL tails and rebuilding if
     /// missing or corrupt) and synchronize incrementally with Vault `HEAD`.
+    /// Never silently wipes/rebuilds on `KeyError` or `Integrity`.
     pub fn open_or_sync(vault: &Vault, config: VaultSearchConfig) -> Result<(Self, SyncStats)> {
         let dir = Self::search_dir(vault);
         fs::create_dir_all(&dir)?;
+        let key = vault.config().encryption_key;
         let mut idx = match Self::open_strict(vault, config.clone()) {
             Ok(i) => i,
-            Err(VaultSearchError::CorruptIndex(_)) => Self::empty(dir, config),
+            Err(VaultSearchError::CorruptIndex(_)) => Self::empty(dir, config, key),
             Err(e) => return Err(e),
         };
         let stats = idx.sync(vault)?;
@@ -518,7 +565,8 @@ impl VaultSearchIndex {
     pub fn rebuild(vault: &Vault, config: VaultSearchConfig) -> Result<(Self, SyncStats)> {
         let dir = Self::search_dir(vault);
         fs::create_dir_all(&dir)?;
-        let mut idx = Self::empty(dir, config);
+        let key = vault.config().encryption_key;
+        let mut idx = Self::empty(dir, config, key);
         let stats = idx.full_rebuild_inner(vault)?;
         Ok((idx, stats))
     }
@@ -557,7 +605,11 @@ impl VaultSearchIndex {
         let Some(head_id) = head_opt else {
             // Empty vault.
             if self.indexed_head.is_some() {
-                *self = Self::empty(self.root.clone(), self.config.clone());
+                *self = Self::empty(
+                    self.root.clone(),
+                    self.config.clone(),
+                    self.encryption_key.clone(),
+                );
                 self.compact()?;
             }
             return Ok(SyncStats {
@@ -640,7 +692,16 @@ impl VaultSearchIndex {
     }
 
     fn full_rebuild_inner(&mut self, vault: &Vault) -> Result<SyncStats> {
-        let mut fresh = Self::empty(self.root.clone(), self.config.clone());
+        let mut fresh = Self::empty(
+            self.root.clone(),
+            self.config.clone(),
+            vault.config().encryption_key,
+        );
+        // Reset fm_chunks.psfs on full rebuild so stale plaintext/old-key blobs cannot linger.
+        let fm_path = fresh.fm_store_path();
+        if fm_path.exists() {
+            let _ = fs::remove_file(&fm_path);
+        }
         let mut stats = SyncStats {
             full_rebuild: true,
             wal_records_truncated: self.last_wal_truncated,
@@ -782,8 +843,12 @@ impl VaultSearchIndex {
                             && !bytes.is_empty()
                         {
                             let (psfm, _) = FmIndex::build(&bytes, FmIndexOptions::default());
-                            let crc = crc32c(&psfm);
-                            let (off, len) = self.append_fm_blob(&psfm)?;
+                            let stored = match &self.encryption_key {
+                                Some(k) => crypto::seal(k, &psfm_aad(&cref.sha256), &psfm)?,
+                                None => psfm,
+                            };
+                            let crc = crc32c(&stored);
+                            let (off, len) = self.append_fm_blob(&stored)?;
                             flags |= CHUNK_FLAG_HAS_FM;
                             (off, len, crc)
                         } else {
@@ -1030,13 +1095,17 @@ impl VaultSearchIndex {
     // Persistence: atomic PVSI\x01 compaction + append-only PVSL\x01 WAL
     // -----------------------------------------------------------------------
 
-    /// Atomically persist the full index to `index.pvsi` (CRC32C + SHA-256) and
-    /// truncate `index.wal`.
+    /// Atomically persist the full index to `index.pvsi` (CRC32C + SHA-256,
+    /// AEAD-sealed with `PVAE` when vault encryption is enabled) and truncate `index.wal`.
     pub fn compact(&mut self) -> Result<()> {
         fs::create_dir_all(&self.root)?;
         let encoded = encode_pvsi(self)?;
+        let stored = match &self.encryption_key {
+            Some(k) => crypto::seal(k, b"PS-VSI-V1\0", &encoded)?,
+            None => encoded,
+        };
         let dest = self.index_path();
-        write_atomic_durability(&dest, &encoded, self.config.durability)?;
+        write_atomic_durability(&dest, &stored, self.config.durability)?;
         let wal = self.wal_path();
         if wal.exists() {
             let f = OpenOptions::new().write(true).truncate(true).open(&wal)?;
@@ -1077,25 +1146,60 @@ impl VaultSearchIndex {
             )));
         }
         stats.crc_checks_passed += 1;
-        FmIndex::open(&buf).map_err(|e| VaultSearchError::Integrity(format!("PSFM open failed: {e}")))
+        let plain = match (is_pvae(&buf), &self.encryption_key) {
+            (true, Some(k)) => crypto::open(k, &psfm_aad(&crec.sha256), &buf)
+                .map_err(|e| VaultSearchError::KeyError(format!("PSFM decrypt failed: {e}")))?,
+            (true, None) => {
+                return Err(VaultSearchError::KeyError(
+                    "PSFM blob is PVAE-encrypted; supply vault encryption_key".into(),
+                ))
+            }
+            (false, Some(_)) => {
+                return Err(VaultSearchError::KeyError(
+                    "plaintext PSFM blob found for encrypted vault".into(),
+                ))
+            }
+            (false, None) => buf,
+        };
+        FmIndex::open(&plain)
+            .map_err(|e| VaultSearchError::Integrity(format!("PSFM open failed: {e}")))
+    }
+
+    fn append_wal_to(&self, f: &mut File, delta: &WalDeltaRecord) -> Result<u64> {
+        let payload = encode_wal_delta(delta);
+        let written: u64 = match &self.encryption_key {
+            Some(k) => {
+                let aad = pvsl_aad(self.wal_records_since_compact as u64);
+                let sealed = crypto::seal(k, &aad, &payload)?;
+                let len = u32::try_from(sealed.len())
+                    .map_err(|_| VaultSearchError::CorruptIndex("encrypted WAL delta exceeds u32".into()))?;
+                f.write_all(PVSE_MAGIC)?;
+                f.write_all(&len.to_le_bytes())?;
+                f.write_all(&sealed)?;
+                (12 + sealed.len()) as u64
+            }
+            None => {
+                let len = u32::try_from(payload.len())
+                    .map_err(|_| VaultSearchError::CorruptIndex("WAL delta exceeds u32".into()))?;
+                let crc = crc32c(&payload);
+                f.write_all(PVSL_MAGIC)?;
+                f.write_all(&len.to_le_bytes())?;
+                f.write_all(&payload)?;
+                f.write_all(&crc.to_le_bytes())?;
+                (16 + payload.len()) as u64
+            }
+        };
+        sync_file_by_mode(f, self.config.durability)?;
+        Ok(written)
     }
 
     fn append_wal(&self, delta: &WalDeltaRecord) -> Result<()> {
-        let payload = encode_wal_delta(delta);
-        let len = u32::try_from(payload.len())
-            .map_err(|_| VaultSearchError::CorruptIndex("WAL delta exceeds u32".into()))?;
-        let crc = crc32c(&payload);
-
         let wal_path = self.wal_path();
         let mut f = OpenOptions::new()
             .create(true)
             .append(true)
             .open(&wal_path)?;
-        f.write_all(PVSL_MAGIC)?;
-        f.write_all(&len.to_le_bytes())?;
-        f.write_all(&payload)?;
-        f.write_all(&crc.to_le_bytes())?;
-        sync_file_by_mode(&f, self.config.durability)?;
+        let _ = self.append_wal_to(&mut f, delta)?;
         Ok(())
     }
 
@@ -1929,6 +2033,452 @@ impl VaultSearchIndex {
         cache.insert(cid, bytes.clone());
         Ok(bytes)
     }
+}
+
+// ---------------------------------------------------------------------------
+// Resident VaultSearchSession (< 2 ms warm incremental index updates)
+// ---------------------------------------------------------------------------
+
+/// Warm resident handle holding the live [`VaultSearchIndex`] plus open
+/// append-only `index.wal` (and optional `fm_chunks.psfs`) file descriptors so
+/// co-located `VaultSession` / `PrismDrive` save hooks can update the search
+/// index in **`< 2 ms`** without reloading manifests or reopening WAL files.
+///
+/// Mirrors [`prism_vault::VaultSession`]: assumes exclusive writer ownership
+/// while open, inherits `vault.config().encryption_key` (`PVAE` AEAD sealing
+/// on `index.pvsi`, `index.wal`, and `fm_chunks.psfs`), and supports batched
+/// durability via [`VaultSearchSession::flush`].
+pub struct VaultSearchSession<'a> {
+    vault: &'a Vault,
+    pub index: VaultSearchIndex,
+    wal_file: Option<File>,
+    fm_file: Option<File>,
+    wal_bytes_approx: u64,
+}
+
+impl<'a> VaultSearchSession<'a> {
+    /// Open (or rebuild if missing/corrupt) a search index anchored at `vault`'s
+    /// current `HEAD` and keep its WAL handle open for fast incremental updates.
+    /// Fails loudly on `KeyError` / `Integrity`.
+    pub fn open(vault: &'a Vault, config: VaultSearchConfig) -> Result<(Self, SyncStats)> {
+        let (index, stats) = VaultSearchIndex::open_or_sync(vault, config)?;
+        let wal_file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(index.wal_path())?;
+        let fm_file = if index.config.mode == VaultSearchMode::UnifiedFmIndex {
+            Some(
+                OpenOptions::new()
+                    .create(true)
+                    .read(true)
+                    .append(true)
+                    .open(index.fm_store_path())?,
+            )
+        } else {
+            None
+        };
+        let wal_bytes_approx = file_len(&index.wal_path());
+        Ok((
+            Self {
+                vault,
+                index,
+                wal_file: Some(wal_file),
+                fm_file,
+                wal_bytes_approx,
+            },
+            stats,
+        ))
+    }
+
+    /// Authoritative incremental sync reading committed manifests from `vault`.
+    pub fn sync(&mut self) -> Result<SyncStats> {
+        let stats = self.index.sync(self.vault)?;
+        if stats.compacted {
+            self.reopen_wal()?;
+            self.wal_bytes_approx = 0;
+        } else {
+            self.wal_bytes_approx = stats.wal_bytes_on_disk;
+        }
+        Ok(stats)
+    }
+
+    /// Low-latency incremental update for a just-committed snapshot whose changed
+    /// files are already in memory (`(rel_path, Some(bytes) | None if deleted, mtime)`).
+    ///
+    /// Reads ONLY the 65-byte `HEAD` file, skips `load_manifest_v2`, chunks with
+    /// the exact same [`fastcdc_ranges`] config as `vault`, reuses 100% of
+    /// unchanged chunks/file versions, updates active maps in place (`O(changed)`),
+    /// and writes one CRC32C/PVAE-protected record to the resident open `wal_file`.
+    ///
+    /// Falls back cleanly to [`VaultSearchSession::sync`] if `HEAD` has not
+    /// moved, no base snapshot exists, or `vault` has container peeling enabled
+    /// for a changed path with a peelable extension.
+    ///
+    /// *Trust boundary:* trusts caller-supplied post-commit bytes after checking
+    /// `HEAD` advanced; callers needing independent pack-to-index verification
+    /// should call [`VaultSearchSession::sync`] or [`VaultSearchIndex::sync_with_changed_bytes`].
+    pub fn sync_changed(
+        &mut self,
+        changed_files: &[(&str, Option<&[u8]>, u64)],
+        label: &str,
+    ) -> Result<SyncStats> {
+        let Some(head_id) = self.vault.head()? else {
+            return self.sync();
+        };
+        let head_bytes = decode_hex64(head_id.as_str())?;
+        if self.index.indexed_head == Some(head_bytes) {
+            return Ok(SyncStats::default());
+        }
+        let Some(parent_bytes) = self.index.indexed_head else {
+            return self.sync();
+        };
+        let Some(&parent_idx_usize) = self.index.snap_idx_by_id.get(&parent_bytes) else {
+            return self.sync();
+        };
+        let vcfg = self.vault.config();
+        if vcfg.enable_peeling
+            && changed_files
+                .iter()
+                .any(|(rel, bytes_opt, _)| bytes_opt.is_some() && looks_peelable_ext(rel))
+        {
+            return self.sync();
+        }
+
+        let parent_idx = parent_idx_usize as u32;
+        let seq = self.index.snapshots[parent_idx_usize].seq + 1;
+        let mut stats = SyncStats::default();
+        let mut new_chunks: Vec<(u32, ChunkRecord)> = Vec::new();
+        let mut new_file_versions: Vec<(u32, FileVersion)> = Vec::new();
+        let mut new_seams: Vec<(u32, SeamRecord)> = Vec::new();
+        let mut chunk_trigrams_map: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        let mut seam_trigrams_map: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        let mut chunk_bytes_cache: HashMap<u32, Vec<u8>> = HashMap::new();
+        let mut added_ver_ids: Vec<u32> = Vec::new();
+        let mut removed_ver_ids: Vec<u32> = Vec::new();
+        let mut max_mtime = self.index.snapshots[parent_idx_usize].max_mtime;
+
+        for &(rel, bytes_opt, mtime) in changed_files {
+            max_mtime = max_mtime.max(mtime);
+            let prev_entry = self.index.head_active_by_path.remove_entry(rel);
+            let Some(bytes) = bytes_opt else {
+                if let Some((_, prev_vid)) = prev_entry {
+                    removed_ver_ids.push(prev_vid);
+                }
+                continue;
+            };
+            let fsha = sha256(bytes);
+            let ver_key = (rel.to_string(), fsha, bytes.len() as u64, false);
+            if let Some(&existing_vid) = self.index.ver_id_by_key.get(&ver_key) {
+                if let Some((owned_path, prev_vid)) = prev_entry {
+                    if prev_vid == existing_vid {
+                        self.index.head_active_by_path.insert(owned_path, existing_vid);
+                        continue;
+                    }
+                    removed_ver_ids.push(prev_vid);
+                    added_ver_ids.push(existing_vid);
+                    self.index.head_active_by_path.insert(owned_path, existing_vid);
+                } else {
+                    added_ver_ids.push(existing_vid);
+                    self.index
+                        .head_active_by_path
+                        .insert(rel.to_string(), existing_vid);
+                }
+                stats.chunks_reused += self.index.file_versions[existing_vid as usize].refs.len();
+                continue;
+            }
+            if let Some((_, prev_vid)) = prev_entry {
+                removed_ver_ids.push(prev_vid);
+            }
+
+            let vid = self.index.file_versions.len() as u32;
+            let ranges = if bytes.is_empty() {
+                Vec::new()
+            } else {
+                fastcdc_ranges(bytes, vcfg.cdc)
+            };
+            let mut refs: Vec<ChunkRefPos> = Vec::with_capacity(ranges.len());
+            let mut cur_line = 0u32;
+            let mut prev_cid: Option<u32> = None;
+
+            for (ci, (s, e)) in ranges.into_iter().enumerate() {
+                let slice = &bytes[s..e];
+                let csha = sha256(slice);
+                let clen = slice.len() as u64;
+                let cid = if let Some(&existing_cid) = self.index.chunk_id_by_sha.get(&csha) {
+                    stats.chunks_reused += 1;
+                    existing_cid
+                } else {
+                    let cid = self.index.chunks.len() as u32;
+                    let line_count = count_newlines(slice) as u32;
+                    let is_binary = is_probably_binary(slice);
+                    let (grams, unindexed) = extract_folded_trigrams(slice);
+                    let mut flags = 0u8;
+                    if is_binary {
+                        flags |= CHUNK_FLAG_BINARY;
+                    }
+                    if unindexed {
+                        flags |= CHUNK_FLAG_UNINDEXED;
+                    }
+                    let (fm_offset, fm_len, fm_crc32c) = if self.index.config.mode
+                        == VaultSearchMode::UnifiedFmIndex
+                        && !slice.is_empty()
+                    {
+                        let (psfm, _) = FmIndex::build(slice, FmIndexOptions::default());
+                        let stored = match &self.index.encryption_key {
+                            Some(k) => crypto::seal(k, &psfm_aad(&csha), &psfm)?,
+                            None => psfm,
+                        };
+                        let crc = crc32c(&stored);
+                        let (off, len) = self.append_fm_resident(&stored)?;
+                        flags |= CHUNK_FLAG_HAS_FM;
+                        (off, len, crc)
+                    } else {
+                        (0, 0, 0)
+                    };
+                    let rec = ChunkRecord {
+                        sha256: csha,
+                        pack_id: [0u8; 32],
+                        raw_len: clen,
+                        line_count,
+                        flags,
+                        rep_ver_id: vid,
+                        rep_chunk_idx: ci as u32,
+                        fm_offset,
+                        fm_len,
+                        fm_crc32c,
+                    };
+                    self.index.chunks.push(rec.clone());
+                    self.index.chunk_id_by_sha.insert(csha, cid);
+                    self.index.chunk_to_vers.push(Vec::new());
+                    new_chunks.push((cid, rec));
+                    if !unindexed {
+                        for &g in &grams {
+                            push_unique_sorted(
+                                self.index.chunk_postings.entry(g).or_default(),
+                                cid,
+                            );
+                        }
+                        chunk_trigrams_map.insert(cid, grams);
+                    }
+                    chunk_bytes_cache.insert(cid, slice.to_vec());
+                    stats.chunks_newly_indexed += 1;
+                    cid
+                };
+
+                self.index.chunk_to_vers[cid as usize].push((vid, ci as u32));
+                if let Some(pcid) = prev_cid {
+                    let pair = (pcid, cid);
+                    let seam_id = if let Some(&sid_existing) = self.index.seam_id_by_pair.get(&pair)
+                    {
+                        sid_existing
+                    } else {
+                        let ptail = if let Some(b) = chunk_bytes_cache.get(&pcid) {
+                            b[b.len().saturating_sub(2)..].to_vec()
+                        } else {
+                            let prec = &self.index.chunks[pcid as usize];
+                            let st = (s as u64).saturating_sub(prec.raw_len);
+                            let b = self.vault.read_file_range(&head_id, rel, st, prec.raw_len)?;
+                            verify_chunk_bytes(&b, &prec.sha256, prec.raw_len, rel)?;
+                            let t = b[b.len().saturating_sub(2)..].to_vec();
+                            chunk_bytes_cache.insert(pcid, b);
+                            t
+                        };
+                        let chead = slice[..slice.len().min(2)].to_vec();
+                        let grams = straddle_trigrams(&ptail, &chead);
+                        let seam_id = self.index.seams.len() as u32;
+                        let srec = SeamRecord {
+                            prev_chunk_id: pcid,
+                            next_chunk_id: cid,
+                            grams,
+                            rep_ver_id: vid,
+                            rep_prev_idx: (ci - 1) as u32,
+                        };
+                        self.index.seams.push(srec.clone());
+                        self.index.seam_id_by_pair.insert(pair, seam_id);
+                        self.index.seam_to_vers.push(Vec::new());
+                        new_seams.push((seam_id, srec));
+                        let mut sg = Vec::with_capacity(2);
+                        for g in grams.into_iter().flatten() {
+                            push_unique_sorted(
+                                self.index.seam_postings.entry(g).or_default(),
+                                seam_id,
+                            );
+                            sg.push(g);
+                        }
+                        sg.sort_unstable();
+                        sg.dedup();
+                        if !sg.is_empty() {
+                            seam_trigrams_map.insert(seam_id, sg);
+                        }
+                        stats.seams_newly_indexed += 1;
+                        seam_id
+                    };
+                    self.index.seam_to_vers[seam_id as usize].push((vid, (ci - 1) as u32));
+                }
+
+                prev_cid = Some(cid);
+                refs.push(ChunkRefPos {
+                    chunk_id: cid,
+                    start_offset: s as u64,
+                    start_line: cur_line,
+                });
+                cur_line = cur_line.saturating_add(self.index.chunks[cid as usize].line_count);
+            }
+
+            let fv = FileVersion {
+                path: rel.to_string(),
+                file_sha256: fsha,
+                size: bytes.len() as u64,
+                mtime,
+                is_peeled: false,
+                refs,
+            };
+            self.index.file_versions.push(fv.clone());
+            self.index.ver_id_by_key.insert(ver_key, vid);
+            new_file_versions.push((vid, fv));
+            added_ver_ids.push(vid);
+            self.index.head_active_by_path.insert(rel.to_string(), vid);
+            stats.file_versions_added += 1;
+        }
+
+        removed_ver_ids.sort_unstable();
+        removed_ver_ids.dedup();
+        added_ver_ids.sort_unstable();
+        added_ver_ids.dedup();
+
+        let snap = SnapshotRecord {
+            id: head_bytes,
+            parent_idx: Some(parent_idx),
+            seq,
+            max_mtime,
+            label: label.to_string(),
+            removed_ver_ids,
+            added_ver_ids,
+        };
+        let mut active_set: BTreeSet<u32> = self.index.snap_active_cache[parent_idx_usize]
+            .iter()
+            .copied()
+            .collect();
+        for &rv in &snap.removed_ver_ids {
+            active_set.remove(&rv);
+        }
+        for &av in &snap.added_ver_ids {
+            active_set.insert(av);
+        }
+        let sidx = self.index.snapshots.len();
+        self.index.snap_idx_by_id.insert(head_bytes, sidx);
+        self.index
+            .snap_active_cache
+            .push(active_set.into_iter().collect());
+        self.index.indexed_head = Some(head_bytes);
+        self.index.snapshots.push(snap.clone());
+
+        let delta = WalDeltaRecord {
+            snapshot: snap,
+            new_chunks,
+            new_file_versions,
+            new_seams,
+            chunk_trigrams: chunk_trigrams_map.into_iter().collect(),
+            seam_trigrams: seam_trigrams_map.into_iter().collect(),
+        };
+        if self.wal_file.is_none() {
+            self.reopen_wal()?;
+        }
+        let wf = self.wal_file.as_mut().unwrap();
+        let written_bytes = self.index.append_wal_to(wf, &delta)?;
+        self.wal_bytes_approx = self.wal_bytes_approx.saturating_add(written_bytes);
+        self.index.wal_records_since_compact += 1;
+        stats.snapshots_added = 1;
+
+        let wal_sz = self.wal_bytes_approx;
+        if wal_sz >= self.index.config.compact_wal_bytes
+            || self.index.wal_records_since_compact >= self.index.config.compact_wal_records
+        {
+            self.index.compact()?;
+            self.reopen_wal()?;
+            self.wal_bytes_approx = 0;
+            stats.compacted = true;
+            stats.index_bytes_on_disk = file_len(&self.index.index_path());
+            stats.wal_bytes_on_disk = 0;
+        } else {
+            stats.wal_bytes_on_disk = wal_sz;
+        }
+        Ok(stats)
+    }
+
+    /// Explicitly sync the resident WAL (and optional `fm_chunks.psfs`) handles
+    /// to durable storage with a single `sync_all()` (`F_FULLFSYNC` on macOS).
+    pub fn flush(&mut self) -> Result<()> {
+        if let Some(ref f) = self.wal_file {
+            f.sync_all()?;
+        }
+        if let Some(ref f) = self.fm_file {
+            f.sync_all()?;
+        }
+        Ok(())
+    }
+
+    pub fn search(
+        &self,
+        query: &VaultQuery,
+        filter: &SearchFilter,
+    ) -> Result<VaultSearchResult> {
+        self.index.search(self.vault, query, filter)
+    }
+
+    pub fn count_exact(
+        &self,
+        pattern: &str,
+        filter: &SearchFilter,
+    ) -> Result<(usize, VaultSearchStats)> {
+        self.index.count_exact(self.vault, pattern, filter)
+    }
+
+    pub fn symbol_history(
+        &self,
+        query: &VaultQuery,
+        filter: &SearchFilter,
+    ) -> Result<SymbolHistoryResult> {
+        self.index.symbol_history(self.vault, query, filter)
+    }
+
+    fn append_fm_resident(&mut self, blob: &[u8]) -> Result<(u64, u32)> {
+        let len = u32::try_from(blob.len())
+            .map_err(|_| VaultSearchError::CorruptIndex("PSFM blob exceeds u32".into()))?;
+        if self.fm_file.is_none() {
+            self.fm_file = Some(
+                OpenOptions::new()
+                    .create(true)
+                    .read(true)
+                    .append(true)
+                    .open(self.index.fm_store_path())?,
+            );
+        }
+        let f = self.fm_file.as_mut().unwrap();
+        let off = f.seek(SeekFrom::End(0))?;
+        f.write_all(blob)?;
+        sync_file_by_mode(f, self.index.config.durability)?;
+        Ok((off, len))
+    }
+
+    fn reopen_wal(&mut self) -> Result<()> {
+        self.wal_file = Some(
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.index.wal_path())?,
+        );
+        Ok(())
+    }
+}
+
+fn looks_peelable_ext(rel: &str) -> bool {
+    let lower = rel.to_ascii_lowercase();
+    [
+        ".zip", ".docx", ".xlsx", ".pptx", ".pdf", ".tar", ".gz", ".tgz", ".png", ".jpg", ".jpeg",
+    ]
+    .iter()
+    .any(|ext| lower.ends_with(ext))
 }
 
 // ---------------------------------------------------------------------------
@@ -3157,7 +3707,12 @@ fn encode_pvsi(idx: &VaultSearchIndex) -> Result<Vec<u8>> {
     Ok(body)
 }
 
-fn decode_pvsi(bytes: &[u8], root: PathBuf, config: VaultSearchConfig) -> Result<VaultSearchIndex> {
+fn decode_pvsi(
+    bytes: &[u8],
+    root: PathBuf,
+    config: VaultSearchConfig,
+    encryption_key: Option<VaultKey>,
+) -> Result<VaultSearchIndex> {
     if bytes.len() < 72 + 36 {
         return Err(VaultSearchError::CorruptIndex("PVSI file truncated".into()));
     }
@@ -3224,7 +3779,7 @@ fn decode_pvsi(bytes: &[u8], root: PathBuf, config: VaultSearchConfig) -> Result
 
     let mut cfg = config;
     cfg.mode = on_disk_mode;
-    let mut idx = VaultSearchIndex::empty(root, cfg);
+    let mut idx = VaultSearchIndex::empty(root, cfg, encryption_key);
     idx.indexed_head = if has_head { Some(head) } else { None };
     idx.chunks.reserve(chunk_count);
     for _ in 0..chunk_count {
@@ -3366,8 +3921,13 @@ fn decode_and_apply_wal_delta(payload: &[u8], idx: &mut VaultSearchIndex) -> Res
     Ok(())
 }
 
-/// Replay valid CRC32C-verified records from `index.wal`; truncate any torn tail.
-fn replay_wal(wal_path: &Path, idx: &mut VaultSearchIndex) -> Result<(u64, usize, usize, usize)> {
+/// Replay valid CRC32C-verified (`PVSL`) or AEAD-authenticated (`PVSE`) records
+/// from `index.wal`; truncate any torn tail while failing loudly on key mismatches.
+fn replay_wal(
+    wal_path: &Path,
+    idx: &mut VaultSearchIndex,
+    key: Option<&VaultKey>,
+) -> Result<(u64, usize, usize, usize)> {
     let raw = fs::read(wal_path)?;
     let bytes_read = raw.len() as u64;
     let mut pos = 0usize;
@@ -3376,33 +3936,80 @@ fn replay_wal(wal_path: &Path, idx: &mut VaultSearchIndex) -> Result<(u64, usize
     let mut truncated = 0usize;
 
     while pos < raw.len() {
-        if pos + 12 > raw.len() || &raw[pos..pos + 8] != PVSL_MAGIC {
+        if pos + 12 > raw.len() {
             truncated = 1;
             break;
         }
-        let len = u32::from_le_bytes(raw[pos + 8..pos + 12].try_into().unwrap());
-        if len > MAX_WAL_RECORD_BYTES {
+        let magic = &raw[pos..pos + 8];
+        if magic == PVSE_MAGIC {
+            let Some(k) = key else {
+                return Err(VaultSearchError::KeyError(
+                    "search WAL is PVAE-encrypted; supply vault encryption_key".into(),
+                ));
+            };
+            let len = u32::from_le_bytes(raw[pos + 8..pos + 12].try_into().unwrap());
+            if len > MAX_WAL_RECORD_BYTES {
+                truncated = 1;
+                break;
+            }
+            let end = pos + 12 + len as usize;
+            if end > raw.len() {
+                truncated = 1;
+                break;
+            }
+            let sealed = &raw[pos + 12..end];
+            let Ok(payload) = crypto::open(k, &pvsl_aad(recs as u64), sealed) else {
+                // Distinguish a torn/flipped tail record from wrong key: if no
+                // record has decrypted yet, surface `KeyError` loudly; otherwise
+                // treat corrupted trailing bytes as a torn tail!
+                if recs == 0 {
+                    return Err(VaultSearchError::KeyError(
+                        "PVSE WAL authentication failed (wrong key or tampered first record)".into(),
+                    ));
+                }
+                truncated = 1;
+                break;
+            };
+            crc_checks += 1;
+            if decode_and_apply_wal_delta(&payload, idx).is_err() {
+                truncated = 1;
+                break;
+            }
+            recs += 1;
+            pos = end;
+        } else if magic == PVSL_MAGIC {
+            if key.is_some() {
+                return Err(VaultSearchError::KeyError(
+                    "plaintext PVSL WAL record found for encrypted vault".into(),
+                ));
+            }
+            let len = u32::from_le_bytes(raw[pos + 8..pos + 12].try_into().unwrap());
+            if len > MAX_WAL_RECORD_BYTES {
+                truncated = 1;
+                break;
+            }
+            let end = pos + 12 + len as usize + 4;
+            if end > raw.len() {
+                truncated = 1;
+                break;
+            }
+            let payload = &raw[pos + 12..pos + 12 + len as usize];
+            let want_crc = u32::from_le_bytes(raw[end - 4..end].try_into().unwrap());
+            if crc32c(payload) != want_crc {
+                truncated = 1;
+                break;
+            }
+            crc_checks += 1;
+            if decode_and_apply_wal_delta(payload, idx).is_err() {
+                truncated = 1;
+                break;
+            }
+            recs += 1;
+            pos = end;
+        } else {
             truncated = 1;
             break;
         }
-        let end = pos + 12 + len as usize + 4;
-        if end > raw.len() {
-            truncated = 1;
-            break;
-        }
-        let payload = &raw[pos + 12..pos + 12 + len as usize];
-        let want_crc = u32::from_le_bytes(raw[end - 4..end].try_into().unwrap());
-        if crc32c(payload) != want_crc {
-            truncated = 1;
-            break;
-        }
-        crc_checks += 1;
-        if decode_and_apply_wal_delta(payload, idx).is_err() {
-            truncated = 1;
-            break;
-        }
-        recs += 1;
-        pos = end;
     }
 
     if truncated > 0 {

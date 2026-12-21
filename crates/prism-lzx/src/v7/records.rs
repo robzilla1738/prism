@@ -28,6 +28,8 @@ const COL_DICT_BYTE: u8 = 5;
 const COL_DICT_RLE: u8 = 6;
 const COL_COPY_PREV: u8 = 7;
 const COL_CLF_SERIES: u8 = 8; // Common Log Format timestamp `DD/Mon/YYYY:HH:MM:SS`
+const COL_NULLABLE: u8 = 9;   // Non-nested sentinel mask wrapping a typed/split inner column
+const COL_SPLIT: u8 = 10;     // Non-nested alternating ASCII-digit / non-digit sub-columns (<= 16)
 
 const MONTHS: [&[u8; 3]; 12] = [
     b"Jan", b"Feb", b"Mar", b"Apr", b"May", b"Jun",
@@ -247,6 +249,9 @@ fn parse_log_line<'a>(
         lits.push(&line[lit_start..i]);
         let vstart = i;
         while i < line.len() && !matches!(line[i], b' ' | b'\t' | b'[' | b']' | b'"' | b'=' | b',') {
+            if line[i] == 0 {
+                return false;
+            }
             i += 1;
         }
         if i == vstart {
@@ -271,7 +276,7 @@ struct SchemaData {
 
 #[inline]
 fn parse_int_canonical(s: &[u8]) -> Option<i64> {
-    if s.is_empty() || s.len() > 15 {
+    if s.is_empty() || s.len() > 20 {
         return None;
     }
     let neg = s[0] == b'-';
@@ -279,18 +284,24 @@ fn parse_int_canonical(s: &[u8]) -> Option<i64> {
     if d.is_empty() || (d.len() > 1 && d[0] == b'0') {
         return None;
     }
-    let mut n = 0i64;
+    let mut n = 0u64;
     for &b in d {
         let digit = b.wrapping_sub(b'0');
         if digit > 9 {
             return None;
         }
-        n = n * 10 + digit as i64;
+        n = n.checked_mul(10)?.checked_add(digit as u64)?;
     }
-    if neg && n == 0 {
-        return None;
+    if neg {
+        if n == 0 || n > (1u64 << 63) {
+            return None;
+        }
+        Some(if n == (1u64 << 63) { i64::MIN } else { -(n as i64) })
+    } else if n <= i64::MAX as u64 {
+        Some(n as i64)
+    } else {
+        None
     }
-    Some(if neg { -n } else { n })
 }
 
 #[inline]
@@ -566,6 +577,42 @@ fn write_dec_slice_cached(dst: &mut [u8], x: i64, low: u8, high: u8, ms_cache: &
             dst[rp + 3] = b[1];
             return rp + 4;
         }
+        // Fast 5..8-digit integer formatting via DIGIT_PAIRS (eliminates reverse scratch loop on IDs/counters).
+        if n < 100_000_000 {
+            let n32 = n as u32;
+            let hi = n32 / 10_000;
+            let lo = n32 - hi * 10_000;
+            let c = DIGIT_PAIRS[(lo / 100) as usize];
+            let d = DIGIT_PAIRS[(lo % 100) as usize];
+            if hi < 10 {
+                dst[rp] = b'0' + hi as u8;
+                rp += 1;
+            } else if hi < 100 {
+                let p = DIGIT_PAIRS[hi as usize];
+                dst[rp] = p[0];
+                dst[rp + 1] = p[1];
+                rp += 2;
+            } else if hi < 1000 {
+                let p = DIGIT_PAIRS[(hi % 100) as usize];
+                dst[rp] = b'0' + (hi / 100) as u8;
+                dst[rp + 1] = p[0];
+                dst[rp + 2] = p[1];
+                rp += 3;
+            } else {
+                let a = DIGIT_PAIRS[(hi / 100) as usize];
+                let b = DIGIT_PAIRS[(hi % 100) as usize];
+                dst[rp] = a[0];
+                dst[rp + 1] = a[1];
+                dst[rp + 2] = b[0];
+                dst[rp + 3] = b[1];
+                rp += 4;
+            }
+            dst[rp] = c[0];
+            dst[rp + 1] = c[1];
+            dst[rp + 2] = d[0];
+            dst[rp + 3] = d[1];
+            return rp + 4;
+        }
         // Cached 13-digit epoch-ms formatter: 2 compares + 1 u32 sub on consecutive rows (zero u64 divs!).
         if n >= 1_000_000_000_000 && n < 10_000_000_000_000 {
             let lo = if ms_cache.0 != 0 && n >= ms_cache.0 && n - ms_cache.0 < 1_000_000 {
@@ -665,89 +712,221 @@ fn write_dec(out: &mut Vec<u8>, x: i64, low: u8, high: u8) {
     out.extend_from_slice(&buf[..len]);
 }
 
-/// Fast-path schema template matcher: extracts value byte ranges directly without full tokenization.
+/// Single-pass template matcher starting directly at `body[pos..]` (avoids separate `\n` pre-scan).
+/// Returns `Some((next_pos, line_end))` on match (`next_pos` sits after `\n`, or `body.len()` at EOF).
 #[inline]
-fn try_match_schema<'a>(
-    line: &'a [u8],
+fn try_match_schema_at(
+    body: &[u8],
+    pos: usize,
+    crlf: bool,
     lits: &[Vec<u8>],
     mode: u8,
-    base_ptr: usize,
+    base_off: u32,
     out_ranges: &mut [(u32, u32)],
-) -> bool {
+) -> Option<usize> {
     let ncols = lits.len() - 1;
+    let rest = &body[pos..];
     let l0 = lits[0].as_slice();
-    if !line.starts_with(l0) {
-        return false;
+    if !rest.starts_with(l0) {
+        return None;
     }
-    let mut p = l0.len();
-    let line_off = (line.as_ptr() as usize - base_ptr) as u32;
+    let mut p = pos + l0.len();
+    let blen = body.len();
     for ci in 0..ncols {
         let next_lit = lits[ci + 1].as_slice();
         let is_last = ci + 1 == ncols;
-        if is_last {
-            if !line[p..].ends_with(next_lit) || line.len() - next_lit.len() < p {
-                return false;
-            }
-            let vend = line.len() - next_lit.len();
-            if vend == p && mode == MODE_LOG {
-                return false;
-            }
-            if mode == MODE_JSONL {
-                let prev_quoted = lits[ci].ends_with(b"\"");
-                let sl = &line[p..vend];
-                if prev_quoted {
-                    if sl.iter().any(|&b| matches!(b, b'"' | b'\\' | 0)) {
-                        return false;
-                    }
-                } else if sl.is_empty() || sl.iter().any(|&b| matches!(b, b',' | b' ' | b'\t' | b'{' | b'[' | b'"' | 0)) {
-                    return false;
-                }
-            } else if line[p..vend].iter().any(|&b| matches!(b, b' ' | b'\t' | b'[' | b']' | b'"' | b'=' | b',')) {
-                return false;
-            }
-            out_ranges[ci] = (line_off + p as u32, line_off + vend as u32);
-            return true;
-        }
-        let Some(&term) = next_lit.first() else {
-            return false;
+        let term = if is_last && next_lit.is_empty() {
+            if crlf { b'\r' } else { b'\n' }
+        } else if let Some(&t) = next_lit.first() {
+            t
+        } else {
+            return None;
         };
         let vstart = p;
         if mode == MODE_JSONL {
             let prev_quoted = lits[ci].ends_with(b"\"");
             if prev_quoted {
-                while p < line.len() && line[p] != b'"' {
-                    if matches!(line[p], b'\\' | 0) {
-                        return false;
+                while p < blen && body[p] != b'"' {
+                    if matches!(body[p], b'\\' | b'\n' | 0) {
+                        return None;
                     }
                     p += 1;
                 }
             } else {
-                while p < line.len() && line[p] != term {
-                    if matches!(line[p], b',' | b' ' | b'\t' | b'{' | b'[' | b'"' | 0) {
-                        return false;
+                while p < blen && body[p] != term {
+                    if matches!(body[p], b',' | b' ' | b'\t' | b'{' | b'[' | b'"' | b'\n' | 0) {
+                        return None;
                     }
                     p += 1;
                 }
                 if p == vstart {
-                    return false;
+                    return None;
                 }
             }
         } else {
-            while p < line.len() && line[p] != term {
-                if matches!(line[p], b' ' | b'\t' | b'[' | b']' | b'"' | b'=' | b',') {
-                    return false;
+            while p < blen && body[p] != term {
+                if matches!(body[p], b' ' | b'\t' | b'[' | b']' | b'"' | b'=' | b',' | b'\n' | 0) {
+                    return None;
                 }
                 p += 1;
             }
             if p == vstart {
-                return false;
+                return None;
             }
         }
-        if !line[p..].starts_with(next_lit) {
+        if !body[p..].starts_with(next_lit) {
+            return None;
+        }
+        out_ranges[ci] = (base_off + vstart as u32, base_off + p as u32);
+        p += next_lit.len();
+        if is_last {
+            if crlf {
+                if p == blen {
+                    return None; // Caller validates trailing CR on final line cleanly.
+                }
+                if body.get(p) != Some(&b'\r') {
+                    return None;
+                }
+                p += 1;
+            }
+            if p == blen {
+                return Some(blen);
+            }
+            if body[p] == b'\n' {
+                return Some(p + 1);
+            }
+            return None;
+        }
+    }
+    None
+}
+
+fn split_digit_runs<'a>(s: &'a [u8], out: &mut Vec<&'a [u8]>) -> bool {
+    out.clear();
+    if s.is_empty() {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < s.len() {
+        if out.len() >= 16 {
             return false;
         }
-        out_ranges[ci] = (line_off + vstart as u32, line_off + p as u32);
-        p += next_lit.len();
+        let is_dig = s[i].is_ascii_digit();
+        let st = i;
+        i += 1;
+        while i < s.len() && s[i].is_ascii_digit() == is_dig {
+            i += 1;
+        }
+        out.push(&s[st..i]);
+    }
+    !out.is_empty()
+}
+
+fn try_encode_split(
+    input: &[u8],
+    col: &[(u32, u32)],
+    level: u8,
+    sc: &mut Scratch,
+    out: &mut Vec<u8>,
+) -> bool {
+    let cell = |r: &(u32, u32)| -> &[u8] { &input[r.0 as usize..r.1 as usize] };
+    if col.len() < 16 {
+        return false;
+    }
+    let first = cell(&col[0]);
+    let mut segs: Vec<&[u8]> = Vec::with_capacity(16);
+    if !split_digit_runs(first, &mut segs) || segs.len() < 2 {
+        return false;
+    }
+    let nparts = segs.len();
+    let first_dig = first[0].is_ascii_digit();
+    // Fast sample validation (avoids allocating part buffers on irregular prose columns).
+    for r in col.iter().take(64) {
+        let s = cell(r);
+        if s.is_empty() || s[0].is_ascii_digit() != first_dig || !split_digit_runs(s, &mut segs) || segs.len() != nparts {
+            return false;
+        }
+    }
+    let mut part_bufs: Vec<Vec<u8>> = vec![Vec::new(); nparts];
+    let mut part_cols: Vec<Vec<(u32, u32)>> = vec![Vec::with_capacity(col.len()); nparts];
+    for r in col {
+        let s = cell(r);
+        if s.is_empty() || s[0].is_ascii_digit() != first_dig || !split_digit_runs(s, &mut segs) || segs.len() != nparts {
+            return false;
+        }
+        for (pi, &seg) in segs.iter().enumerate() {
+            let buf = &mut part_bufs[pi];
+            let Ok(st) = u32::try_from(buf.len()) else { return false; };
+            let Ok(en) = u32::try_from(buf.len() + seg.len()) else { return false; };
+            buf.extend_from_slice(seg);
+            part_cols[pi].push((st, en));
+        }
+    }
+    let mut body = Vec::with_capacity(256);
+    body.push(nparts as u8);
+    for pi in 0..nparts {
+        encode_col_inner(&part_bufs[pi], &part_cols[pi], &[], level, false, sc, &mut body);
+    }
+    let raw_total: usize = part_bufs.iter().map(|b| b.len()).sum();
+    if body.len() + 1 >= raw_total {
+        return false;
+    }
+    out.push(COL_SPLIT);
+    out.extend_from_slice(&body);
+    true
+}
+
+fn try_encode_nullable(
+    input: &[u8],
+    col: &[(u32, u32)],
+    level: u8,
+    require_sample_hit: bool,
+    sc: &mut Scratch,
+    out: &mut Vec<u8>,
+) -> bool {
+    if col.len() < 16 {
+        return false;
+    }
+    let cell = |r: &(u32, u32)| -> &[u8] { &input[r.0 as usize..r.1 as usize] };
+    let mid = col[col.len() / 2];
+    let q3 = col[(col.len() * 3) / 4];
+    let last = col[col.len() - 1];
+    for sent in [b"null".as_slice(), b"".as_slice()] {
+        if require_sample_hit {
+            let hit = col.iter().take(256).any(|r| cell(r) == sent)
+                || cell(&mid) == sent
+                || cell(&q3) == sent
+                || cell(&last) == sent;
+            if !hit {
+                continue;
+            }
+        }
+        let mut mask = Vec::with_capacity(col.len());
+        let mut inner = Vec::with_capacity(col.len());
+        let mut nulls = 0usize;
+        for &r in col {
+            if cell(&r) == sent {
+                mask.push(0);
+                nulls += 1;
+            } else {
+                mask.push(1);
+                inner.push(r);
+            }
+        }
+        if nulls == 0 || inner.is_empty() {
+            continue;
+        }
+        let mut inner_enc = Vec::new();
+        encode_col_inner(input, &inner, &[], level, false, sc, &mut inner_enc);
+        if matches!(inner_enc.first(), Some(&COL_RAW) | None) {
+            continue;
+        }
+        out.push(COL_NULLABLE);
+        write_varint(out, sent.len() as u64);
+        out.extend_from_slice(sent);
+        col_entropy::write_block_scratch(out, &mask, false, false, sc);
+        out.extend_from_slice(&inner_enc);
+        return true;
     }
     false
 }
@@ -757,6 +936,18 @@ fn encode_col(
     col: &[(u32, u32)],
     prev_cols: &[Vec<(u32, u32)>],
     level: u8,
+    sc: &mut Scratch,
+    out: &mut Vec<u8>,
+) {
+    encode_col_inner(input, col, prev_cols, level, true, sc, out);
+}
+
+fn encode_col_inner(
+    input: &[u8],
+    col: &[(u32, u32)],
+    prev_cols: &[Vec<(u32, u32)>],
+    level: u8,
+    allow_wrap: bool,
     sc: &mut Scratch,
     out: &mut Vec<u8>,
 ) {
@@ -886,6 +1077,9 @@ fn encode_col(
             }
         }
     }
+    if allow_wrap && try_encode_nullable(input, col, level, true, sc, out) {
+        return;
+    }
     if col.len() >= 8 {
         // Fast FNV-1a open-addressed cache avoids SipHash on every cell; falls back to HashMap above 256 entries.
         let mut entries: Vec<&[u8]> = Vec::new();
@@ -1009,6 +1203,12 @@ fn encode_col(
             return;
         }
     }
+    if allow_wrap && try_encode_nullable(input, col, level, false, sc, out) {
+        return;
+    }
+    if allow_wrap && try_encode_split(input, col, level, sc, out) {
+        return;
+    }
     let mut raw_buf = Vec::new();
     for r in col {
         let sl = cell(r);
@@ -1024,10 +1224,13 @@ fn encode_col(
 }
 
 pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
-    if input.len() < 256 || input.len() > u32::MAX as usize || input.contains(&0) {
+    if input.len() < 256 || input.len() > u32::MAX as usize {
         return None;
     }
     let sample = &input[..input.len().min(4096)];
+    if sample.contains(&0) {
+        return None;
+    }
     let mode = detect_mode(sample, sample.len() < input.len())?;
 
     let has_trailing_nl = input.ends_with(b"\n");
@@ -1050,11 +1253,65 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     let mut matched = 0usize;
     let mut total = 0usize;
     let base_ptr = input.as_ptr() as usize;
+    let mut pos = 0usize;
 
-    for raw_line in body.split(|&b| b == b'\n') {
+    loop {
         if total >= MAX_LINES {
             return None;
         }
+        // Single-pass template match directly on `body[pos..]` (zero `\n` pre-scan!).
+        let mut fast_hit = None;
+        let mut next_pos = pos;
+        if let Some(sd) = schemas.get(last_sid) {
+            let ncols = sd.cols.len();
+            if let Some(np) = try_match_schema_at(body, pos, crlf, &sd.literals, mode, 0, &mut fast_ranges[..ncols]) {
+                fast_hit = Some(last_sid);
+                next_pos = np;
+            }
+        }
+        if fast_hit.is_none() {
+            for (si, sd) in schemas.iter().enumerate() {
+                if si != last_sid {
+                    let ncols = sd.cols.len();
+                    if let Some(np) = try_match_schema_at(body, pos, crlf, &sd.literals, mode, 0, &mut fast_ranges[..ncols]) {
+                        fast_hit = Some(si);
+                        next_pos = np;
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(si) = fast_hit {
+            total += 1;
+            last_sid = si;
+            let sd = &mut schemas[si];
+            let ncols = sd.cols.len();
+            for (c, &r) in sd.cols.iter_mut().zip(fast_ranges[..ncols].iter()) {
+                c.push(r);
+            }
+            sd.rows += 1;
+            if si == 0 && sd.rows == 65_536 && next_pos < body.len() / 2 {
+                let avg = (next_pos / sd.rows).max(1);
+                let more = (body.len() / avg).min(MAX_LINES).saturating_sub(sd.rows) + 1024;
+                for c in &mut sd.cols {
+                    c.reserve(more);
+                }
+            }
+            schema_ids.push((si + 1) as u8);
+            matched += 1;
+            if next_pos >= body.len() {
+                if !body.ends_with(b"\n") {
+                    break;
+                }
+            }
+            pos = next_pos;
+            continue;
+        }
+
+        let rel_nl = body[pos..].iter().position(|&b| b == b'\n');
+        let line_end_raw = rel_nl.map_or(body.len(), |r| pos + r);
+        let raw_line = &body[pos..line_end_raw];
+        let at_eof = rel_nl.is_none();
         let line = if crlf {
             match raw_line.strip_suffix(b"\r") {
                 Some(l) => l,
@@ -1064,38 +1321,6 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
             raw_line
         };
         total += 1;
-
-        // Fast template match against `last_sid`, then other schemas (skips full tokenization on 99%+ of lines).
-        let mut fast_hit = None;
-        if let Some(sd) = schemas.get(last_sid) {
-            let ncols = sd.cols.len();
-            if try_match_schema(line, &sd.literals, mode, base_ptr, &mut fast_ranges[..ncols]) {
-                fast_hit = Some(last_sid);
-            }
-        }
-        if fast_hit.is_none() {
-            for (si, sd) in schemas.iter().enumerate() {
-                if si != last_sid {
-                    let ncols = sd.cols.len();
-                    if try_match_schema(line, &sd.literals, mode, base_ptr, &mut fast_ranges[..ncols]) {
-                        fast_hit = Some(si);
-                        break;
-                    }
-                }
-            }
-        }
-        if let Some(si) = fast_hit {
-            last_sid = si;
-            let sd = &mut schemas[si];
-            let ncols = sd.cols.len();
-            for (c, &r) in sd.cols.iter_mut().zip(fast_ranges[..ncols].iter()) {
-                c.push(r);
-            }
-            sd.rows += 1;
-            schema_ids.push((si + 1) as u8);
-            matched += 1;
-            continue;
-        }
 
         let ok = if mode == MODE_JSONL {
             parse_flat_jsonl(line, &mut lits_buf, &mut vals_buf)
@@ -1129,9 +1354,10 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
                 Some((si + 1) as u8)
             } else if schemas.len() < MAX_SCHEMAS {
                 let si = schemas.len();
+                let pre = if si == 0 { est_lines.min(65536) } else { 0 };
                 schemas.push(SchemaData {
                     literals: lits_buf.iter().map(|s| s.to_vec()).collect(),
-                    cols: vec![Vec::new(); vals_buf.len()],
+                    cols: vec![Vec::with_capacity(pre); vals_buf.len()],
                     rows: 0,
                 });
                 // Early bail-out on heterogeneous free-form logs / schema explosion.
@@ -1157,6 +1383,10 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
                 sd.rows += 1;
                 schema_ids.push(id);
                 matched += 1;
+                if at_eof {
+                    break;
+                }
+                pos = line_end_raw + 1;
                 continue;
             }
         }
@@ -1172,6 +1402,10 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
         {
             return None;
         }
+        if at_eof {
+            break;
+        }
+        pos = line_end_raw + 1;
     }
 
     if total < MIN_LINES || schemas.is_empty() || matched * 10 < total * 7 {
@@ -1227,6 +1461,8 @@ enum DecCol {
     ClfSeries(Vec<i64>),
     Dict { bytes: Vec<u8>, offsets: Vec<(u32, u32)>, ids: Vec<u32> },
     Raw { bytes: Vec<u8>, pos: usize },
+    Nullable { sentinel: Vec<u8>, mask: Vec<u8>, inner: Box<DecCol>, inner_row: usize },
+    Split { parts: Vec<DecCol> },
 }
 
 fn decode_col(
@@ -1235,6 +1471,17 @@ fn decode_col(
     rows: usize,
     col_idx: usize,
     expected_len: usize,
+) -> Result<DecCol, String> {
+    decode_col_inner(data, pos, rows, col_idx, expected_len, true)
+}
+
+fn decode_col_inner(
+    data: &[u8],
+    pos: &mut usize,
+    rows: usize,
+    col_idx: usize,
+    expected_len: usize,
+    allow_wrap: bool,
 ) -> Result<DecCol, String> {
     let tag = *data.get(*pos).ok_or_else(|| "truncated record col tag".to_string())?;
     *pos += 1;
@@ -1353,6 +1600,37 @@ fn decode_col(
             let bytes = decode_blob(packed, raw_len)?;
             Ok(DecCol::Raw { bytes, pos: 0 })
         }
+        COL_NULLABLE => {
+            if !allow_wrap {
+                return Err("nested nullable rejected".to_string());
+            }
+            let slen = usize::try_from(read_varint(data, pos)?).map_err(|_| "null sent overflow".to_string())?;
+            let send = pos.checked_add(slen).ok_or_else(|| "null sent overflow".to_string())?;
+            let sentinel = data.get(*pos..send).ok_or_else(|| "truncated null sentinel".to_string())?.to_vec();
+            *pos = send;
+            let mask = col_entropy::read_block(data, pos, rows)?;
+            if mask.iter().any(|&b| b > 1) {
+                return Err("invalid null mask byte".to_string());
+            }
+            let non_null = mask.iter().filter(|&&b| b == 1).count();
+            let inner = decode_col_inner(data, pos, non_null, 0, expected_len, false)?;
+            Ok(DecCol::Nullable { sentinel, mask, inner: Box::new(inner), inner_row: 0 })
+        }
+        COL_SPLIT => {
+            if !allow_wrap {
+                return Err("nested split rejected".to_string());
+            }
+            let nparts = *data.get(*pos).ok_or_else(|| "truncated split nparts".to_string())? as usize;
+            *pos += 1;
+            if !(2..=16).contains(&nparts) {
+                return Err("invalid split nparts".to_string());
+            }
+            let mut parts = Vec::with_capacity(nparts);
+            for _ in 0..nparts {
+                parts.push(decode_col_inner(data, pos, rows, 0, expected_len, false)?);
+            }
+            Ok(DecCol::Split { parts })
+        }
         _ => Err("unknown record col tag".to_string()),
     }
 }
@@ -1429,17 +1707,38 @@ fn emit_dec_col(
             out.extend_from_slice(sl);
             return Ok(());
         }
-        DecCol::Raw { .. } => {}
+        DecCol::Raw { .. } | DecCol::Nullable { .. } | DecCol::Split { .. } => {}
     }
-    if let DecCol::Raw { bytes, pos } = &mut cols[ci] {
-        let len = usize::try_from(read_varint(bytes, pos)?).map_err(|_| "raw cell len overflow".to_string())?;
-        let end = pos.checked_add(len).ok_or_else(|| "raw cell overflow".to_string())?;
-        let sl = bytes.get(*pos..end).ok_or_else(|| "truncated raw cell".to_string())?;
-        if sl.len() > expected_len.saturating_sub(start) {
-            return Err("record raw overrun".to_string());
+    match &mut cols[ci] {
+        DecCol::Raw { bytes, pos } => {
+            let len = usize::try_from(read_varint(bytes, pos)?).map_err(|_| "raw cell len overflow".to_string())?;
+            let end = pos.checked_add(len).ok_or_else(|| "raw cell overflow".to_string())?;
+            let sl = bytes.get(*pos..end).ok_or_else(|| "truncated raw cell".to_string())?;
+            if sl.len() > expected_len.saturating_sub(start) {
+                return Err("record raw overrun".to_string());
+            }
+            out.extend_from_slice(sl);
+            *pos = end;
         }
-        out.extend_from_slice(sl);
-        *pos = end;
+        DecCol::Nullable { sentinel, mask, inner, inner_row } => {
+            let flag = *mask.get(row).ok_or_else(|| "null mask OOB".to_string())?;
+            if flag == 0 {
+                if sentinel.len() > expected_len.saturating_sub(start) {
+                    return Err("record null overrun".to_string());
+                }
+                out.extend_from_slice(sentinel);
+            } else {
+                let ir = *inner_row;
+                *inner_row += 1;
+                emit_dec_col(std::slice::from_mut(inner.as_mut()), 0, ir, out, expected_len, day_cache)?;
+            }
+        }
+        DecCol::Split { parts } => {
+            for pi in 0..parts.len() {
+                emit_dec_col(parts, pi, row, out, expected_len, day_cache)?;
+            }
+        }
+        _ => unreachable!(),
     }
     Ok(())
 }
@@ -1557,7 +1856,7 @@ pub fn decompress(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String
                             DecCol::IntSeries(_) | DecCol::DecSeries { .. } => 24,
                             DecCol::IsoSeries { .. } | DecCol::ClfSeries(_) => 20,
                             DecCol::Dict { offsets, .. } => offsets.iter().map(|&(a, b)| (b - a) as usize).max().unwrap_or(0),
-                            DecCol::CopyPrev(_) | DecCol::Raw { .. } => {
+                            DecCol::CopyPrev(_) | DecCol::Raw { .. } | DecCol::Nullable { .. } | DecCol::Split { .. } => {
                                 has_raw = true;
                                 0
                             }

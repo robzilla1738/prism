@@ -107,3 +107,16 @@ hot read, 200 iterations, uncontended macOS 27.2.1 arm64, `buffered` hot tier):
 - Phase 10B.2 `vault_drive::hot_file_read_overhead_measurement` (3× isolated,
   `target/w-verifier`): `raw=21.8/22.2/21.4 us`, `drive=23.1/22.1/22.6 us`,
   median **`+5.6%`** (mean **`+3.7%`**, `-0.1` to `+1.3 us` delta).
+
+## 8. Phase 11B.2 Uncontended Zero-Clone Hot Read
+
+- Eliminated the `DriveEntry` heap clone on `PrismDrive::read_file`'s hot tier
+  fast-path (`crates/prism-vault/src/drive.rs:696-699`), dropping the `RwLock`
+  guard before `std::fs::read` without cloning metadata.
+- Phase 11B.2 3× isolated `vault_drive::hot_file_read_overhead_measurement`
+  (`target/w-verifier`, uncontended `load 2.52 3.45 4.43 → 3.00 3.80 4.25`):
+  - Run 1: `raw=25.5 us`, `drive=26.5 us` (`+3.7%`)
+  - Run 2: `raw=24.0 us`, `drive=26.2 us` (`+9.6%`)
+  - Run 3: `raw=23.5 us`, `drive=24.5 us` (`+4.4%`)
+  - Median: **`+4.4%`** (`< 5%` target; mean `+5.9%`; absolute delta `+1.0` to
+    `+2.2 us` on a `24 us` buffered read).

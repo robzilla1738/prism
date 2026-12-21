@@ -13,7 +13,7 @@
 //!   allowing small incremental snapshots to commit pack + manifest + index
 //!   delta + HEAD with a single `sync_all()` (`F_FULLFSYNC` on macOS).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -588,33 +588,79 @@ pub(crate) fn build_pvm3_manifest(
     }
 }
 
-/// Apply a `Delta` `Pvm3Manifest` on top of its resolved parent `ManifestV2`.
-pub(crate) fn apply_pvm3_delta(delta: &Pvm3Manifest, parent: &ManifestV2) -> Result<ManifestV2> {
-    let removed: HashSet<&str> = delta.removed_paths.iter().map(|s| s.as_str()).collect();
-    let upserts: BTreeMap<&str, &ManifestV2Entry> = delta
-        .entries
-        .iter()
-        .map(|e| (e.path.as_str(), e))
-        .collect();
-    let mut entries = Vec::with_capacity(parent.entries.len() + delta.entries.len());
-    for pe in &parent.entries {
-        if removed.contains(pe.path.as_str()) {
-            continue;
+/// Apply one or more `Delta` `Pvm3Manifest`s (oldest-first) in place on top of
+/// `base_entries`, eliminating per-step full-table clones and re-sorts while
+/// preserving every intermediate `peeled_files`/`raw_files` invariant check.
+pub(crate) fn apply_pvm3_deltas_in_place(
+    mut entries: Vec<ManifestV2Entry>,
+    deltas_oldest_first: Vec<Pvm3Manifest>,
+) -> Result<ManifestV2> {
+    let mut by_path: HashMap<String, usize> = HashMap::with_capacity(entries.len());
+    let mut cur_peeled = 0usize;
+    for (i, e) in entries.iter().enumerate() {
+        if e.is_peeled() {
+            cur_peeled += 1;
         }
-        if let Some(new_e) = upserts.get(pe.path.as_str()) {
-            entries.push((*new_e).clone());
-        } else {
-            entries.push(pe.clone());
-        }
+        by_path.insert(e.path.clone(), i);
     }
-    let parent_paths: HashSet<&str> = parent.entries.iter().map(|e| e.path.as_str()).collect();
-    for ne in &delta.entries {
-        if !parent_paths.contains(ne.path.as_str()) {
-            entries.push(ne.clone());
+    let mut last_hdr: Option<Pvm3Manifest> = None;
+    for delta in deltas_oldest_first {
+        for rpath in &delta.removed_paths {
+            if let Some(idx) = by_path.remove(rpath) {
+                let last_idx = entries.len() - 1;
+                if entries[idx].is_peeled() {
+                    cur_peeled = cur_peeled.saturating_sub(1);
+                }
+                entries.swap_remove(idx);
+                if idx < last_idx {
+                    let moved_path = entries[idx].path.clone();
+                    by_path.insert(moved_path, idx);
+                }
+            }
         }
+        for ne in delta.entries.iter() {
+            if let Some(&idx) = by_path.get(&ne.path) {
+                if entries[idx].is_peeled() {
+                    cur_peeled = cur_peeled.saturating_sub(1);
+                }
+                if ne.is_peeled() {
+                    cur_peeled += 1;
+                }
+                entries[idx] = ne.clone();
+            } else {
+                if ne.is_peeled() {
+                    cur_peeled += 1;
+                }
+                let idx = entries.len();
+                by_path.insert(ne.path.clone(), idx);
+                entries.push(ne.clone());
+            }
+        }
+        let cur_raw = entries.len() - cur_peeled;
+        if cur_peeled != delta.peeled_files || cur_raw != delta.raw_files {
+            return Err(VaultError::InvalidManifest(
+                "PVM3 peeled_files/raw_files mismatch after materialization".to_string(),
+            ));
+        }
+        last_hdr = Some(delta);
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
-    materialize_pvm3_base(delta, entries)
+    let hdr = last_hdr.ok_or_else(|| {
+        VaultError::InvalidManifest("empty PVM3 delta chain".to_string())
+    })?;
+    Ok(ManifestV2 {
+        parent: hdr.parent,
+        label: hdr.label,
+        pack_id: hdr.pack_id,
+        cdc_config: hdr.cdc_config,
+        peeling_enabled: hdr.peeling_enabled,
+        packed_chunks: hdr.packed_chunks,
+        unique_chunks: hdr.unique_chunks,
+        reused_chunks: hdr.reused_chunks,
+        peeled_files: hdr.peeled_files,
+        raw_files: hdr.raw_files,
+        entries,
+    })
 }
 
 pub(crate) fn materialize_pvm3_base(
@@ -1396,7 +1442,7 @@ mod tests {
         assert_eq!(pvm_delta.entries.len(), 2);
         let enc_d = encode_pvm3(&pvm_delta).unwrap();
         let dec_d = decode_pvm3(&enc_d).unwrap();
-        let applied = apply_pvm3_delta(&dec_d, &base_m).unwrap();
+        let applied = apply_pvm3_deltas_in_place(base_m.entries.clone(), vec![dec_d]).unwrap();
         assert_eq!(applied, next_m);
     }
 

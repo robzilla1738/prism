@@ -10,7 +10,7 @@ use super::entropy::{byte_hist, estimate_o0_bytes};
 use super::fast::{FastDecoder, FastEncoder};
 use super::frame::{
     decompress_inner_lz, decompress_limited, decompress_segment, is_uniform, parse_header,
-    parse_segment_table, read_varint, write_block, write_footer, write_header, write_raw_block,
+    parse_segment_table, read_varint, write_footer, write_header, write_raw_block,
     write_rle_block, write_varint, FrameFlags, TransformId, V7Options, DEFAULT_MAX_OUTPUT,
     MAX_SEGMENTS, RAW_BLOCK_MAX,
 };
@@ -147,6 +147,68 @@ pub fn route(input: &[u8], opts: V7Options) -> RouteDecision {
     route_for_level(input, opts, ul)
 }
 
+fn has_sparse_cross_repeat(input: &[u8]) -> bool {
+    if input.len() < 4096 {
+        return false;
+    }
+    // Phase-invariant sparse check across up to the first 16 MiB (covers all 128 phases mod 128
+    // for any unaligned >= 128 KiB repeat within a 2 MiB window; catches smaller repeats too).
+    let scan_len = input.len().min(16 * 1024 * 1024);
+    let end_p = scan_len.saturating_sub(8);
+    let max_dist = 2 * 1024 * 1024usize;
+    const STRIDE: usize = 127; // prime coprime to DFast2 step 1..=16
+    const SPAN: usize = 128;
+    const TAB_BITS: u32 = 14;
+    const TAB_LEN: usize = 1 << TAB_BITS;
+    let mut tab = vec![0u32; TAB_LEN];
+    let mut hits = 0usize;
+    // Pass 1: index every `STRIDE`th byte (with opportunistic hit check on aligned repeats).
+    let mut p = 0usize;
+    while p < end_p {
+        let w = u64::from_le_bytes(input[p..p + 8].try_into().unwrap());
+        let h = (w.wrapping_mul(0xCF1B_BCDC_BBA5_AA63) >> (64 - TAB_BITS)) as usize;
+        let prev = tab[h];
+        if prev != 0 {
+            let pp = (prev - 1) as usize;
+            if p - pp <= max_dist && u64::from_le_bytes(input[pp..pp + 8].try_into().unwrap()) == w {
+                hits += 1;
+                if hits >= 2 {
+                    return true;
+                }
+            }
+        }
+        tab[h] = (p + 1) as u32;
+        p += STRIDE;
+    }
+    // Pass 2: probe 16 evenly spaced contiguous `SPAN`-byte windows (all phases mod `STRIDE`).
+    let n_win = (scan_len / (128 * 1024)).clamp(4, 32);
+    let step_w = end_p.saturating_sub(SPAN) / n_win.max(1);
+    if step_w > 0 {
+        for k in 0..n_win {
+            let start = k * step_w;
+            let w_end = (start + SPAN).min(end_p);
+            for q in start..w_end {
+                let w = u64::from_le_bytes(input[q..q + 8].try_into().unwrap());
+                let h = (w.wrapping_mul(0xCF1B_BCDC_BBA5_AA63) >> (64 - TAB_BITS)) as usize;
+                let prev = tab[h];
+                if prev != 0 {
+                    let pp = (prev - 1) as usize;
+                    if pp != q
+                        && q.abs_diff(pp) <= max_dist
+                        && u64::from_le_bytes(input[pp..pp + 8].try_into().unwrap()) == w
+                    {
+                        hits += 1;
+                        if hits >= 2 {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 fn route_for_level(input: &[u8], opts: V7Options, user_level: u8) -> RouteDecision {
     if input.len() < 32 {
         return RouteDecision::Raw;
@@ -169,7 +231,7 @@ fn route_for_level(input: &[u8], opts: V7Options, user_level: u8) -> RouteDecisi
                 let end = (mid + 16 * 1024).min(input.len());
                 quick_match_permille(&input[mid..end]) < 10
             };
-            if bail {
+            if bail && !has_sparse_cross_repeat(input) {
                 return RouteDecision::Raw;
             }
         }
@@ -211,7 +273,9 @@ fn route_for_level(input: &[u8], opts: V7Options, user_level: u8) -> RouteDecisi
         byte_hist(&input[mid..end], &mut h);
         let est = estimate_o0_bytes(&h, end - mid);
         if est * 100 >= (end - mid) * 98 && quick_match_permille(&input[mid..end]) < 25 {
-            return RouteDecision::Raw;
+            if !has_sparse_cross_repeat(input) {
+                return RouteDecision::Raw;
+            }
         }
     }
     if opts.dense {
@@ -601,7 +665,16 @@ fn compress_inner(input: &[u8], user_level: u8, checksum: bool) -> Vec<u8> {
         return raw_out;
     }
 
-    let out_cap = if decision == RouteDecision::BcjLz {
+    let out_cap = if matches!(
+        decision,
+        RouteDecision::BcjLz
+            | RouteDecision::NumericVec
+            | RouteDecision::Audio
+            | RouteDecision::RasterV2
+            | RouteDecision::TableV2
+            | RouteDecision::Records
+            | RouteDecision::BwtCm
+    ) {
         64
     } else {
         input.len().div_ceil(4).min(64 * 1024 * 1024) + 64
@@ -630,7 +703,20 @@ fn compress_inner(input: &[u8], user_level: u8, checksum: bool) -> Vec<u8> {
         }
         RouteDecision::TableV2 => {
             if let Some(p) = table_v2::compress(input, user_level) {
-                handled = emit_standalone(TransformId::TableV2, input.len(), &p, &mut out);
+                if user_level >= 9
+                    && input.len() <= 8 * 1024 * 1024
+                    && p.len() * 5 >= input.len()
+                    && bwt_cm::probe(input)
+                {
+                    if let Some(bp) = bwt_cm::compress(input, user_level) {
+                        if bp.len() < p.len() {
+                            handled = emit_standalone(TransformId::BwtCm, input.len(), &bp, &mut out);
+                        }
+                    }
+                }
+                if !handled {
+                    handled = emit_standalone(TransformId::TableV2, input.len(), &p, &mut out);
+                }
             }
         }
         RouteDecision::Records => {
@@ -715,11 +801,23 @@ fn compress_inner(input: &[u8], user_level: u8, checksum: bool) -> Vec<u8> {
 }
 
 fn emit_standalone(tid: TransformId, raw_len: usize, payload: &[u8], out: &mut Vec<u8>) -> bool {
-    let mut body = Vec::with_capacity(payload.len() + 10);
-    write_varint(&mut body, raw_len as u64);
-    body.extend_from_slice(payload);
-    if body.len() < raw_len {
-        write_block(out, tid, true, &body);
+    let mut len_buf = [0u8; 10];
+    let mut lp = 0usize;
+    let mut v = raw_len as u64;
+    while v >= 0x80 {
+        len_buf[lp] = (v as u8) | 0x80;
+        v >>= 7;
+        lp += 1;
+    }
+    len_buf[lp] = v as u8;
+    lp += 1;
+    let body_len = lp + payload.len();
+    if body_len < raw_len {
+        let hdr = ((body_len as u64) << 5) | (1u64 << 4) | (tid as u64);
+        out.reserve(body_len + 16);
+        write_varint(out, hdr);
+        out.extend_from_slice(&len_buf[..lp]);
+        out.extend_from_slice(payload);
         true
     } else {
         false

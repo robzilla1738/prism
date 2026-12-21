@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use prism_lzx::v7::bwt_cm::bwt_forward;
 use prism_lzx::v7::checksum::crc32c;
-use prism_lzx::v7::col_entropy::{read_block, write_block_scratch, Scratch};
+use prism_lzx::v7::col_entropy::{read_block_into, write_block_scratch, Scratch};
 use prism_lzx::v7::frame::{read_varint, write_varint};
 
 pub const PSFM_MAGIC: &[u8; 5] = b"PSFM\x01";
@@ -34,6 +34,40 @@ const TAG_RAW: u8 = 3;
 const MAX_REGEX_STATES: usize = 4096;
 const MAX_REGEX_PATTERN: usize = 2048;
 const NL_STRIDE: usize = 16384;
+const MINI_RANK_STRIDE: usize = 128;
+const DENSE_REGEX_FALLBACK_HITS: usize = 64;
+const ILP_LANES: usize = 8;
+
+#[inline]
+fn count_byte_swar(slice: &[u8], byte: u8) -> usize {
+    let needle = u64::from_ne_bytes([byte; 8]);
+    let chunks = slice.chunks_exact(8);
+    let rem = chunks.remainder();
+    let mut acc = 0u64;
+    let mut n_acc = 0u32;
+    let mut count = 0usize;
+    for c in chunks {
+        let x = u64::from_ne_bytes(c.try_into().unwrap()) ^ needle;
+        let z = !((x & 0x7f7f_7f7f_7f7f_7f7f).wrapping_add(0x7f7f_7f7f_7f7f_7f7f)
+            | x
+            | 0x7f7f_7f7f_7f7f_7f7f);
+        acc += z >> 7;
+        n_acc += 1;
+        // Flush at 31 words so max byte-sum 31*8=248 < 256 (zero overflow across lanes).
+        if n_acc == 31 {
+            count += (acc.wrapping_mul(0x0101_0101_0101_0101) >> 56) as usize;
+            acc = 0;
+            n_acc = 0;
+        }
+    }
+    if n_acc > 0 {
+        count += (acc.wrapping_mul(0x0101_0101_0101_0101) >> 56) as usize;
+    }
+    for &b in rem {
+        count += (b == byte) as usize;
+    }
+    count
+}
 
 /// Construction parameters for [`FmIndex`].
 #[derive(Debug, Clone, Copy)]
@@ -317,8 +351,8 @@ fn encode_chunk(syms: &[u8], sc: &mut Scratch, out: &mut Vec<u8>) -> (usize, usi
     }
     let mut cand_rle = Vec::with_capacity(clen / 2);
     write_varint(&mut cand_rle, r_syms.len() as u64);
-    write_block_scratch(&mut cand_rle, &r_syms, false, true, sc);
-    write_block_scratch(&mut cand_rle, &r_lens, false, true, sc);
+    write_block_scratch(&mut cand_rle, &r_syms, false, false, sc);
+    write_block_scratch(&mut cand_rle, &r_lens, false, false, sc);
 
     // Candidate 2: MTF-0 + RLE0 (bzip2-style bijective base-2 RUNA/RUNB over local palette).
     let mut mtf: Vec<u8> = (0..k).map(|x| x as u8).collect();
@@ -360,7 +394,7 @@ fn encode_chunk(syms: &[u8], sc: &mut Scratch, out: &mut Vec<u8>) -> (usize, usi
     if mtf_ok {
         flush_zeros(&mut zero_run, &mut tokens);
         write_varint(&mut cand_mtf, tokens.len() as u64);
-        write_block_scratch(&mut cand_mtf, &tokens, false, true, sc);
+        write_block_scratch(&mut cand_mtf, &tokens, false, false, sc);
     }
 
     let mut best_tag = TAG_RAW;
@@ -369,7 +403,13 @@ fn encode_chunk(syms: &[u8], sc: &mut Scratch, out: &mut Vec<u8>) -> (usize, usi
         best_tag = TAG_RLE;
         best_body = &cand_rle;
     }
-    if mtf_ok && cand_mtf.len() < best_body.len() {
+    // Prefer fast MTF-free TAG_RLE unless MTF+RLE0 is strictly >15% smaller.
+    let mtf_wins = if best_tag == TAG_RLE {
+        cand_mtf.len().saturating_mul(100) < best_body.len().saturating_mul(85)
+    } else {
+        cand_mtf.len() < best_body.len()
+    };
+    if mtf_ok && mtf_wins {
         best_tag = TAG_MTF_RLE;
         best_body = &cand_mtf;
     }
@@ -407,7 +447,13 @@ fn read_chunk_palette_full(chunk: &[u8]) -> Result<(usize, Vec<u8>), String> {
     Ok((pos, pal))
 }
 
-fn decode_chunk_full(chunk: &[u8], clen: usize, out: &mut Vec<u8>) -> Result<(), String> {
+fn decode_chunk_full(
+    chunk: &[u8],
+    clen: usize,
+    tok_buf: &mut Vec<u8>,
+    len_buf: &mut Vec<u8>,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
     let tag = *chunk.first().ok_or_else(|| "empty PSFM chunk".to_string())?;
     if tag == TAG_RUN {
         let mut pos = 1usize;
@@ -432,23 +478,39 @@ fn decode_chunk_full(chunk: &[u8], clen: usize, out: &mut Vec<u8>) -> Result<(),
         TAG_RLE => {
             let nruns = usize::try_from(read_varint(chunk, &mut pos)?)
                 .map_err(|_| "PSFM rle runs overflow".to_string())?;
-            let r_syms = read_block(chunk, &mut pos, nruns)?;
-            let r_lens = read_block(chunk, &mut pos, nruns)?;
+            tok_buf.clear();
+            tok_buf.reserve(nruns);
+            read_block_into(chunk, &mut pos, nruns, tok_buf)?;
+            len_buf.clear();
+            len_buf.reserve(nruns);
+            read_block_into(chunk, &mut pos, nruns, len_buf)?;
             if pos != chunk.len() {
                 return Err("trailing bytes in PSFM TAG_RLE chunk".to_string());
             }
             let start = out.len();
-            for (&ls, &lm1) in r_syms.iter().zip(r_lens.iter()) {
+            out.resize(start + clen, 0);
+            let dst = &mut out[start..start + clen];
+            let mut wp = 0usize;
+            for (&ls, &lm1) in tok_buf.iter().zip(len_buf.iter()) {
                 if (ls as usize) >= k {
                     return Err("PSFM rle sym OOB".to_string());
                 }
                 let run = lm1 as usize + 1;
-                if out.len() - start + run > clen {
+                if wp + run > clen {
                     return Err("PSFM rle overrun".to_string());
                 }
-                out.resize(out.len() + run, pal[ls as usize]);
+                let b = pal[ls as usize];
+                if run == 1 {
+                    dst[wp] = b;
+                } else if run == 2 {
+                    dst[wp] = b;
+                    dst[wp + 1] = b;
+                } else {
+                    dst[wp..wp + run].fill(b);
+                }
+                wp += run;
             }
-            if out.len() - start != clen {
+            if wp != clen {
                 return Err("PSFM rle length mismatch".to_string());
             }
             Ok(())
@@ -456,22 +518,29 @@ fn decode_chunk_full(chunk: &[u8], clen: usize, out: &mut Vec<u8>) -> Result<(),
         TAG_MTF_RLE => {
             let ntok = usize::try_from(read_varint(chunk, &mut pos)?)
                 .map_err(|_| "PSFM mtf ntok overflow".to_string())?;
-            let tokens = read_block(chunk, &mut pos, ntok)?;
+            tok_buf.clear();
+            tok_buf.reserve(ntok);
+            read_block_into(chunk, &mut pos, ntok, tok_buf)?;
             if pos != chunk.len() {
                 return Err("trailing bytes in PSFM TAG_MTF_RLE chunk".to_string());
             }
+            // Store resolved bytes directly in `mtf` and keep `mtf[0..8]` packed in one u64
+            // register so rank 1..7 updates execute in 3 ALU ops with zero memmove/indirection.
             let mut mtf = [0u8; 256];
-            for i in 0..k {
-                mtf[i] = i as u8;
-            }
+            mtf[..k].copy_from_slice(&pal);
+            let mut front = u64::from_le_bytes(mtf[..8].try_into().unwrap());
             let start = out.len();
-            out.reserve(clen);
+            out.resize(start + clen, 0);
+            let dst = &mut out[start..start + clen];
+            let mut wp = 0usize;
+            let tokens = tok_buf.as_slice();
             let mut ti = 0usize;
             while ti < tokens.len() {
                 let t = tokens[ti];
                 if t <= 1 {
-                    let mut run = 0usize;
-                    let mut mult = 1usize;
+                    let mut run = (t as usize) + 1;
+                    ti += 1;
+                    let mut mult = 2usize;
                     while ti < tokens.len() && tokens[ti] <= 1 {
                         run = run
                             .checked_add((tokens[ti] as usize + 1) * mult)
@@ -479,30 +548,48 @@ fn decode_chunk_full(chunk: &[u8], clen: usize, out: &mut Vec<u8>) -> Result<(),
                         mult = mult.saturating_mul(2);
                         ti += 1;
                     }
-                    if out.len() - start + run > clen {
+                    if wp + run > clen {
                         return Err("PSFM mtf rle0 overrun".to_string());
                     }
-                    out.resize(out.len() + run, pal[mtf[0] as usize]);
+                    let b0 = front as u8;
+                    if run == 1 {
+                        dst[wp] = b0;
+                    } else if run == 2 {
+                        dst[wp] = b0;
+                        dst[wp + 1] = b0;
+                    } else {
+                        dst[wp..wp + run].fill(b0);
+                    }
+                    wp += run;
                 } else {
                     let rank = (t - 1) as usize;
                     if rank >= k {
                         return Err("PSFM mtf rank OOB".to_string());
                     }
-                    let ls = mtf[rank];
-                    if rank == 1 {
-                        mtf[1] = mtf[0];
-                    } else {
-                        mtf.copy_within(0..rank, 1);
-                    }
-                    mtf[0] = ls;
-                    if out.len() - start >= clen {
+                    if wp >= clen {
                         return Err("PSFM mtf overrun".to_string());
                     }
-                    out.push(pal[ls as usize]);
+                    let sym = if rank < 8 {
+                        let sh = rank * 8;
+                        let s = (front >> sh) as u8;
+                        let lo_mask = (1u64 << sh) - 1;
+                        let hi_mask = !((lo_mask << 8) | 0xFF);
+                        front = (front & hi_mask) | ((front & lo_mask) << 8) | (s as u64);
+                        s
+                    } else {
+                        mtf[..8].copy_from_slice(&front.to_le_bytes());
+                        let s = mtf[rank];
+                        mtf.copy_within(0..rank, 1);
+                        mtf[0] = s;
+                        front = u64::from_le_bytes(mtf[..8].try_into().unwrap());
+                        s
+                    };
+                    dst[wp] = sym;
+                    wp += 1;
                     ti += 1;
                 }
             }
-            if out.len() - start != clen {
+            if wp != clen {
                 return Err("PSFM mtf length mismatch".to_string());
             }
             Ok(())
@@ -511,18 +598,123 @@ fn decode_chunk_full(chunk: &[u8], clen: usize, out: &mut Vec<u8>) -> Result<(),
     }
 }
 
+struct CachedChunk {
+    bytes: Vec<u8>,
+    hits: u32,
+    /// Built lazily on the 2nd rank lookup into this chunk (`count` pays 0 build cost).
+    /// Flat layout `[checkpoint * sigma + sym]` at offsets `0, 256, 512, ..., bytes.len()`.
+    mini_ranks: Option<Vec<u16>>,
+    n_pts: usize,
+}
+
+impl CachedChunk {
+    fn new(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            hits: 0,
+            mini_ranks: None,
+            n_pts: 0,
+        }
+    }
+
+    fn build_mini_ranks(&mut self, sigma: usize) {
+        let len = self.bytes.len();
+        if sigma == 0 || len > u16::MAX as usize || len <= MINI_RANK_STRIDE {
+            return;
+        }
+        let n_pts = len.div_ceil(MINI_RANK_STRIDE) + 1;
+        let mut ranks = vec![0u16; n_pts * sigma];
+        let mut cur = vec![0u16; sigma];
+        let mut pt = 0usize;
+        let mut off = 0usize;
+        while off < len {
+            ranks[pt * sigma..(pt + 1) * sigma].copy_from_slice(&cur);
+            let end = (off + MINI_RANK_STRIDE).min(len);
+            for &s in &self.bytes[off..end] {
+                cur[s as usize] += 1;
+            }
+            off = end;
+            pt += 1;
+        }
+        ranks[pt * sigma..(pt + 1) * sigma].copy_from_slice(&cur);
+        self.mini_ranks = Some(ranks);
+        self.n_pts = n_pts;
+    }
+
+    #[inline]
+    fn rank_before(&mut self, sym: u8, local_pos: usize, sigma: usize) -> usize {
+        self.hits = self.hits.saturating_add(1);
+        if self.hits == 2 && self.mini_ranks.is_none() {
+            self.build_mini_ranks(sigma);
+        }
+        if let Some(ranks) = &self.mini_ranks {
+            let len = self.bytes.len();
+            let s = sym as usize;
+            let lo_pt = local_pos / MINI_RANK_STRIDE;
+            let lo_off = lo_pt * MINI_RANK_STRIDE;
+            let hi_pt = (lo_pt + 1).min(self.n_pts - 1);
+            let hi_off = (hi_pt * MINI_RANK_STRIDE).min(len);
+            if hi_off - local_pos < local_pos - lo_off {
+                let base = ranks[hi_pt * sigma + s] as usize;
+                base - count_byte_swar(&self.bytes[local_pos..hi_off], sym)
+            } else {
+                let base = ranks[lo_pt * sigma + s] as usize;
+                base + count_byte_swar(&self.bytes[lo_off..local_pos], sym)
+            }
+        } else {
+            count_byte_swar(&self.bytes[..local_pos], sym)
+        }
+    }
+}
+
 struct ChunkCache {
     /// Decoded full chunks cached only for the duration of a single query (CRC32C verified on insert!).
-    decoded: HashMap<usize, Vec<u8>>,
+    decoded: Vec<Option<CachedChunk>>,
     /// Verified chunk palette/count summaries cached only for the duration of a single query.
     headers: HashMap<usize, Vec<(u8, u32)>>,
+    /// Memoized cumulative `Occ` strictly before chunk `ci`, lazily allocated per symbol (`u32::MAX` = unset).
+    occ_before: Vec<Vec<u32>>,
+    /// Optional O(1) bitset over `sa_rows` built lazily only for multi-hit `locate`.
+    sa_row_bits: Option<Vec<u64>>,
+    tok_buf: Vec<u8>,
+    len_buf: Vec<u8>,
+    sigma: usize,
+    n_chunks: usize,
 }
 
 impl ChunkCache {
-    fn new() -> Self {
+    fn for_block(blk: &FmBlock) -> Self {
+        let n_chunks = blk.chunk_offs.len() - 1;
         Self {
-            decoded: HashMap::new(),
+            decoded: (0..n_chunks).map(|_| None).collect(),
             headers: HashMap::new(),
+            occ_before: (0..blk.sigma).map(|_| Vec::new()).collect(),
+            sa_row_bits: None,
+            tok_buf: Vec::new(),
+            len_buf: Vec::new(),
+            sigma: blk.sigma,
+            n_chunks,
+        }
+    }
+
+    fn ensure_sa_bits(&mut self, blk: &FmBlock) {
+        if self.sa_row_bits.is_some() {
+            return;
+        }
+        let words = (blk.raw_len + 1).div_ceil(64);
+        let mut bits = vec![0u64; words];
+        for &(r, _) in &blk.sa_rows {
+            let ru = r as usize;
+            bits[ru >> 6] |= 1u64 << (ru & 63);
+        }
+        self.sa_row_bits = Some(bits);
+    }
+
+    #[inline]
+    fn has_sa_row(&self, row: usize) -> bool {
+        match &self.sa_row_bits {
+            Some(bits) => ((bits[row >> 6] >> (row & 63)) & 1) != 0,
+            None => true,
         }
     }
 }
@@ -614,7 +806,6 @@ impl FmBlock {
         stats: &mut QueryStats,
     ) -> Result<u32, String> {
         if let Some(hdr) = cache.headers.get(&ci) {
-            stats.bwt_chunks_skipped += 1;
             return Ok(hdr
                 .binary_search_by_key(&sym, |&(s, _)| s)
                 .map(|i| hdr[i].1)
@@ -631,21 +822,21 @@ impl FmBlock {
         Ok(cnt)
     }
 
-    fn chunk_decoded_cached<'a>(
+    fn ensure_chunk_decoded(
         &self,
         ci: usize,
-        cache: &'a mut ChunkCache,
+        cache: &mut ChunkCache,
         stats: &mut QueryStats,
-    ) -> Result<&'a [u8], String> {
-        if !cache.decoded.contains_key(&ci) {
+    ) -> Result<(), String> {
+        if cache.decoded[ci].is_none() {
             let chunk = self.verified_chunk(ci, stats)?;
             let clen = self.chunk_len(ci);
             let mut buf = Vec::with_capacity(clen);
-            decode_chunk_full(chunk, clen, &mut buf)?;
+            decode_chunk_full(chunk, clen, &mut cache.tok_buf, &mut cache.len_buf, &mut buf)?;
             stats.bwt_chunks_decoded += 1;
-            cache.decoded.insert(ci, buf);
+            cache.decoded[ci] = Some(CachedChunk::new(buf));
         }
-        Ok(cache.decoded.get(&ci).unwrap().as_slice())
+        Ok(())
     }
 
     fn occ_only_cached(
@@ -668,44 +859,7 @@ impl FmBlock {
             bwt_idx / self.chunk_size
         };
         let local_pos = bwt_idx - target_ci * self.chunk_size;
-        let s = sym as usize;
-
-        let sb_lo = target_ci / self.sb_chunks;
-        let sb_lo_ci = sb_lo * self.sb_chunks;
-        let fwd_dist = target_ci - sb_lo_ci;
-        let sb_hi = sb_lo + 1;
-        let sb_hi_ci = sb_hi * self.sb_chunks;
-        let num_stored_sb = self.sb_occ.len() / self.sigma;
-        let has_hi = sb_hi <= num_stored_sb && sb_hi_ci < n_chunks;
-        let bwd_dist = if has_hi {
-            sb_hi_ci.saturating_sub(target_ci + 1)
-        } else {
-            usize::MAX
-        };
-
-        let mut base_occ: usize = if bwd_dist < fwd_dist {
-            let mut acc = self.sb_occ[(sb_hi - 1) * self.sigma + s] as usize;
-            for ci in (target_ci + 1)..sb_hi_ci {
-                let c = self.chunk_count_cached(ci, sym, cache, stats)?;
-                acc = acc
-                    .checked_sub(c as usize)
-                    .ok_or_else(|| "PSFM occ underflow".to_string())?;
-            }
-            let c = self.chunk_count_cached(target_ci, sym, cache, stats)?;
-            acc.checked_sub(c as usize)
-                .ok_or_else(|| "PSFM occ underflow".to_string())?
-        } else {
-            let mut acc = if sb_lo == 0 {
-                0usize
-            } else {
-                self.sb_occ[(sb_lo - 1) * self.sigma + s] as usize
-            };
-            for ci in sb_lo_ci..target_ci {
-                let c = self.chunk_count_cached(ci, sym, cache, stats)?;
-                acc += c as usize;
-            }
-            acc
-        };
+        let base_occ = self.occ_before_chunk_cached(sym, target_ci, cache, stats)?;
 
         if local_pos == 0 {
             return Ok(base_occ);
@@ -715,13 +869,13 @@ impl FmBlock {
             let c = self.chunk_count_cached(target_ci, sym, cache, stats)?;
             return Ok(base_occ + c as usize);
         }
-        if let Some(buf) = cache.decoded.get(&target_ci) {
-            base_occ += buf[..local_pos].iter().filter(|&&b| b == sym).count();
-            return Ok(base_occ);
-        }
-        let buf = self.chunk_decoded_cached(target_ci, cache, stats)?;
-        base_occ += buf[..local_pos].iter().filter(|&&b| b == sym).count();
-        Ok(base_occ)
+        self.ensure_chunk_decoded(target_ci, cache, stats)?;
+        let sigma = cache.sigma;
+        let local_occ = cache.decoded[target_ci]
+            .as_mut()
+            .unwrap()
+            .rank_before(sym, local_pos, sigma);
+        Ok(base_occ + local_occ)
     }
 
     fn lf_step_cached(
@@ -734,11 +888,12 @@ impl FmBlock {
         let bwt_idx = if row < self.pid { row } else { row - 1 };
         let target_ci = bwt_idx / self.chunk_size;
         let local_pos = bwt_idx - target_ci * self.chunk_size;
-        // Single CRC + decode per hot chunk, fused `sym` + `local_occ` scan!
+        self.ensure_chunk_decoded(target_ci, cache, stats)?;
+        let sigma = cache.sigma;
         let (sym, local_occ) = {
-            let buf = self.chunk_decoded_cached(target_ci, cache, stats)?;
-            let sym = buf[local_pos];
-            let local_occ = buf[..local_pos].iter().filter(|&&b| b == sym).count();
+            let ch = cache.decoded[target_ci].as_mut().unwrap();
+            let sym = ch.bytes[local_pos];
+            let local_occ = ch.rank_before(sym, local_pos, sigma);
             (sym, local_occ)
         };
         let base_occ = self.occ_before_chunk_cached(sym, target_ci, cache, stats)?;
@@ -754,7 +909,12 @@ impl FmBlock {
         stats: &mut QueryStats,
     ) -> Result<usize, String> {
         let s = sym as usize;
-        let n_chunks = self.chunk_offs.len() - 1;
+        if let Some(&v) = cache.occ_before[s].get(target_ci) {
+            if v != u32::MAX {
+                return Ok(v as usize);
+            }
+        }
+        let n_chunks = cache.n_chunks;
         let sb_lo = target_ci / self.sb_chunks;
         let sb_lo_ci = sb_lo * self.sb_chunks;
         let fwd_dist = target_ci - sb_lo_ci;
@@ -767,27 +927,35 @@ impl FmBlock {
         } else {
             usize::MAX
         };
-        if bwd_dist < fwd_dist {
+        if cache.occ_before[s].is_empty() {
+            cache.occ_before[s].resize(n_chunks, u32::MAX);
+        }
+        let val = if bwd_dist < fwd_dist {
             let mut acc = self.sb_occ[(sb_hi - 1) * self.sigma + s] as usize;
-            for ci in target_ci..sb_hi_ci {
+            for ci in (target_ci..sb_hi_ci).rev() {
                 let c = self.chunk_count_cached(ci, sym, cache, stats)?;
                 acc = acc
                     .checked_sub(c as usize)
                     .ok_or_else(|| "PSFM occ underflow".to_string())?;
+                cache.occ_before[s][ci] = acc as u32;
             }
-            Ok(acc)
+            acc
         } else {
             let mut acc = if sb_lo == 0 {
                 0usize
             } else {
                 self.sb_occ[(sb_lo - 1) * self.sigma + s] as usize
             };
+            cache.occ_before[s][sb_lo_ci] = acc as u32;
             for ci in sb_lo_ci..target_ci {
                 let c = self.chunk_count_cached(ci, sym, cache, stats)?;
                 acc += c as usize;
+                cache.occ_before[s][ci + 1] = acc as u32;
             }
-            Ok(acc)
-        }
+            acc
+        };
+        cache.occ_before[s][target_ci] = val as u32;
+        Ok(val)
     }
 
     fn backward_search(
@@ -834,8 +1002,10 @@ impl FmBlock {
             if row == 0 {
                 return Ok(self.raw_len + steps);
             }
-            if let Ok(idx) = self.sa_rows.binary_search_by_key(&(row as u32), |&(r, _)| r) {
-                return Ok(self.sa_rows[idx].1 as usize + steps);
+            if cache.has_sa_row(row) {
+                if let Ok(idx) = self.sa_rows.binary_search_by_key(&(row as u32), |&(r, _)| r) {
+                    return Ok(self.sa_rows[idx].1 as usize + steps);
+                }
             }
             let (next_r, _) = self.lf_step_cached(row, cache, stats)?;
             row = next_r;
@@ -881,7 +1051,7 @@ impl FmBlock {
     }
 
     fn extract_range(&self, start: usize, end: usize, stats: &mut QueryStats) -> Result<Vec<u8>, String> {
-        let mut cache = ChunkCache::new();
+        let mut cache = ChunkCache::for_block(self);
         self.extract_range_cached(start, end, &mut cache, stats)
     }
 
@@ -928,9 +1098,11 @@ impl FmBlock {
         let n_chunks = self.chunk_offs.len() - 1;
         let mut stats = QueryStats::default();
         let mut bwt_sym = Vec::with_capacity(self.raw_len);
+        let mut tok_buf = Vec::new();
+        let mut len_buf = Vec::new();
         for ci in 0..n_chunks {
             let chunk = self.verified_chunk(ci, &mut stats)?;
-            decode_chunk_full(chunk, self.chunk_len(ci), &mut bwt_sym)?;
+            decode_chunk_full(chunk, self.chunk_len(ci), &mut tok_buf, &mut len_buf, &mut bwt_sym)?;
         }
         if bwt_sym.len() != self.raw_len {
             return Err("PSFM block BWT length mismatch".to_string());
@@ -948,14 +1120,73 @@ impl FmBlock {
             lf[self.pid + 1 + i] = ((nx as u32) << 8) | self.sym_to_byte[s as usize] as u32;
         }
         let mut out = vec![0u8; self.raw_len];
-        let mut r = 0usize;
-        for p in (0..self.raw_len).rev() {
-            let e = lf[r];
-            out[p] = e as u8;
-            r = (e >> 8) as usize;
-        }
-        if r != self.pid {
-            return Err("PSFM primary index integrity check failed".to_string());
+        let n_samples = self.sa_inv.len();
+        if n_samples >= ILP_LANES * 4 {
+            // Reconstruct ILP_LANES segments in lockstep so L3/DRAM lf[] loads overlap.
+            let mut pos = [0usize; ILP_LANES];
+            let mut start_pos = [0usize; ILP_LANES];
+            let mut row = [0usize; ILP_LANES];
+            let mut want_row = [0usize; ILP_LANES];
+            for lane in 0..ILP_LANES {
+                let sk = lane * n_samples / ILP_LANES;
+                let ek = (lane + 1) * n_samples / ILP_LANES;
+                start_pos[lane] = sk * self.sa_stride;
+                pos[lane] = if lane + 1 == ILP_LANES {
+                    self.raw_len
+                } else {
+                    ek * self.sa_stride
+                };
+                row[lane] = if lane + 1 == ILP_LANES {
+                    0
+                } else {
+                    self.sa_inv[ek] as usize
+                };
+                want_row[lane] = if lane == 0 {
+                    self.pid
+                } else {
+                    self.sa_inv[sk] as usize
+                };
+            }
+            let min_rem = (0..ILP_LANES).map(|l| pos[l] - start_pos[l]).min().unwrap_or(0);
+            for _ in 0..min_rem {
+                let e0 = lf[row[0]];
+                let e1 = lf[row[1]];
+                let e2 = lf[row[2]];
+                let e3 = lf[row[3]];
+                let e4 = lf[row[4]];
+                let e5 = lf[row[5]];
+                let e6 = lf[row[6]];
+                let e7 = lf[row[7]];
+                pos[0] -= 1; out[pos[0]] = e0 as u8; row[0] = (e0 >> 8) as usize;
+                pos[1] -= 1; out[pos[1]] = e1 as u8; row[1] = (e1 >> 8) as usize;
+                pos[2] -= 1; out[pos[2]] = e2 as u8; row[2] = (e2 >> 8) as usize;
+                pos[3] -= 1; out[pos[3]] = e3 as u8; row[3] = (e3 >> 8) as usize;
+                pos[4] -= 1; out[pos[4]] = e4 as u8; row[4] = (e4 >> 8) as usize;
+                pos[5] -= 1; out[pos[5]] = e5 as u8; row[5] = (e5 >> 8) as usize;
+                pos[6] -= 1; out[pos[6]] = e6 as u8; row[6] = (e6 >> 8) as usize;
+                pos[7] -= 1; out[pos[7]] = e7 as u8; row[7] = (e7 >> 8) as usize;
+            }
+            for lane in 0..ILP_LANES {
+                while pos[lane] > start_pos[lane] {
+                    let e = lf[row[lane]];
+                    pos[lane] -= 1;
+                    out[pos[lane]] = e as u8;
+                    row[lane] = (e >> 8) as usize;
+                }
+                if row[lane] != want_row[lane] {
+                    return Err("PSFM primary index integrity check failed".to_string());
+                }
+            }
+        } else {
+            let mut r = 0usize;
+            for p in (0..self.raw_len).rev() {
+                let e = lf[r];
+                out[p] = e as u8;
+                r = (e >> 8) as usize;
+            }
+            if r != self.pid {
+                return Err("PSFM primary index integrity check failed".to_string());
+            }
         }
         Ok(out)
     }
@@ -1556,7 +1787,7 @@ impl FmIndex {
         }
         let mut total = 0usize;
         for blk in &self.blocks {
-            let mut cache = ChunkCache::new();
+            let mut cache = ChunkCache::for_block(blk);
             let (lo, hi) = blk.backward_search(pattern, &mut cache, &mut stats)?;
             total += hi - lo;
         }
@@ -1586,8 +1817,11 @@ impl FmIndex {
         }
         let mut hits = Vec::new();
         for blk in &self.blocks {
-            let mut cache = ChunkCache::new();
+            let mut cache = ChunkCache::for_block(blk);
             let (lo, hi) = blk.backward_search(pattern, &mut cache, &mut stats)?;
+            if hi - lo >= 16 {
+                cache.ensure_sa_bits(blk);
+            }
             for row in lo..hi {
                 if limit.is_some_and(|l| hits.len() >= l) && self.blocks.len() == 1 {
                     break;
@@ -1679,7 +1913,7 @@ impl FmIndex {
     ) -> Result<(Vec<Snippet>, QueryStats), String> {
         let mut stats = QueryStats::default();
         let mut out = Vec::with_capacity(matches.len());
-        let mut block_caches: Vec<ChunkCache> = (0..self.blocks.len()).map(|_| ChunkCache::new()).collect();
+        let mut block_caches: Vec<ChunkCache> = self.blocks.iter().map(ChunkCache::for_block).collect();
         let mut full_blocks: Vec<Option<(Vec<u8>, Vec<usize>, usize)>> = vec![None; self.blocks.len()];
         let mut hits_per_block = vec![0usize; self.blocks.len()];
         for &(m_off, _) in matches {
@@ -1753,7 +1987,7 @@ impl FmIndex {
                 break;
             }
             let le = (end - blk.raw_start).min(blk.raw_len);
-            let mut cache = ChunkCache::new();
+            let mut cache = ChunkCache::for_block(blk);
             n += blk.count_nl_before_cached(le, &mut cache, stats)?;
         }
         Ok(n)
@@ -1840,111 +2074,138 @@ impl FmIndex {
             return Ok((Vec::new(), stats));
         }
         let nfa = Nfa::compile(pattern)?;
-        if let Some(anchor) = nfa.mandatory_literal() {
-            if !anchor.is_empty() {
-                let mut hits = Vec::new();
-                for blk in &self.blocks {
-                    let mut cache = ChunkCache::new();
-                    let (lo, hi) = blk.backward_search(&anchor, &mut cache, &mut stats)?;
+        let mut nfa_sc = NfaScratch::new(nfa.states.len());
+        let mut line_hits = Vec::new();
+        if !nfa.anchors.is_empty() {
+            let mut hits = Vec::new();
+            for blk in &self.blocks {
+                let mut cache = ChunkCache::for_block(blk);
+                let mut best: Option<(&[u8], usize, usize)> = None;
+                let mut block_possible = true;
+                for lit in &nfa.anchors {
+                    let (lo, hi) = blk.backward_search(lit, &mut cache, &mut stats)?;
                     if lo >= hi {
-                        continue;
+                        block_possible = false;
+                        break;
                     }
-                    // When an anchor is dense inside one block (> 64 hits), one linear BWT inverse
-                    // is much faster than hundreds of separate LF walks (bytes_decompressed counted honestly!).
-                    if hi - lo > 64 {
-                        let raw = blk.decompress_all()?;
-                        stats.bytes_decompressed += raw.len() as u64;
-                        stats.bytes_read += blk.chunks_blob.len() as u64;
-                        stats.crc_checks += (blk.chunk_offs.len() - 1) as u64;
-                        let mut ls = 0usize;
-                        for (i, &b) in raw.iter().enumerate() {
-                            if b == b'\n' {
-                                for (ms, me) in nfa.find_all_line(&raw[ls..i]) {
-                                    hits.push((blk.raw_start + ls + ms, me - ms));
-                                    if limit.is_some_and(|l| hits.len() >= l) {
-                                        return Ok((hits, stats));
-                                    }
-                                }
-                                ls = i + 1;
-                            }
+                    let count = hi - lo;
+                    let replace = match best {
+                        None => true,
+                        Some((bl, blo, bhi)) => {
+                            let bcnt = bhi - blo;
+                            count < bcnt || (count == bcnt && lit.len() > bl.len())
                         }
-                        if ls < raw.len() {
-                            for (ms, me) in nfa.find_all_line(&raw[ls..]) {
+                    };
+                    if replace {
+                        best = Some((lit.as_slice(), lo, hi));
+                    }
+                }
+                if !block_possible {
+                    continue;
+                }
+                let (anchor, lo, hi) = best.unwrap();
+                // When even the rarest mandatory literal is dense inside one block, one ILP
+                // BWT inverse + anchor-prefiltered NFA scan beats hundreds of LF walks.
+                if hi - lo > DENSE_REGEX_FALLBACK_HITS {
+                    let raw = blk.decompress_all()?;
+                    stats.bytes_decompressed += raw.len() as u64;
+                    stats.bytes_read += blk.chunks_blob.len() as u64;
+                    stats.crc_checks += (blk.chunk_offs.len() - 1) as u64;
+                    let mut ls = 0usize;
+                    for (i, &b) in raw.iter().enumerate() {
+                        if b == b'\n' {
+                            nfa.find_all_line_scratch(&raw[ls..i], &mut nfa_sc, &mut line_hits);
+                            for &(ms, me) in &line_hits {
                                 hits.push((blk.raw_start + ls + ms, me - ms));
                                 if limit.is_some_and(|l| hits.len() >= l) {
                                     return Ok((hits, stats));
                                 }
                             }
+                            ls = i + 1;
                         }
-                        continue;
                     }
-                    let mut cands = Vec::with_capacity(hi - lo);
-                    for row in lo..hi {
-                        cands.push(blk.locate_row(row, &mut cache, &mut stats)?);
-                    }
-                    cands.sort_unstable();
-                    let mut seen_end = 0usize;
-                    let mut has_seen = false;
-                    for pos in cands {
-                        if has_seen && pos < seen_end {
-                            continue;
-                        }
-                        // Single bounded window extract around candidate using shared ChunkCache!
-                        let win_s = pos.saturating_sub(256);
-                        let win_e = (pos + anchor.len() + 256).min(blk.raw_len);
-                        let win = blk.extract_range_cached(win_s, win_e, &mut cache, &mut stats)?;
-                        let rel = pos - win_s;
-                        let ls = match win[..rel].iter().rposition(|&b| b == b'\n') {
-                            Some(p) => win_s + p + 1,
-                            None if win_s == 0 => 0,
-                            None => self.expand_line_left_cached(blk, win_s, &mut cache, &mut stats)?,
-                        };
-                        let le = match win[rel + anchor.len()..].iter().position(|&b| b == b'\n') {
-                            Some(p) => pos + anchor.len() + p,
-                            None if win_e == blk.raw_len => blk.raw_len,
-                            None => self.expand_line_right_cached(blk, win_e, &mut cache, &mut stats)?,
-                        };
-                        if has_seen && ls < seen_end {
-                            continue;
-                        }
-                        let line = if ls >= win_s && le <= win_e {
-                            win[ls - win_s..le - win_s].to_vec()
-                        } else {
-                            blk.extract_range_cached(ls, le, &mut cache, &mut stats)?
-                        };
-                        has_seen = true;
-                        seen_end = le;
-                        for (ms, me) in nfa.find_all_line(&line) {
+                    if ls < raw.len() {
+                        nfa.find_all_line_scratch(&raw[ls..], &mut nfa_sc, &mut line_hits);
+                        for &(ms, me) in &line_hits {
                             hits.push((blk.raw_start + ls + ms, me - ms));
                             if limit.is_some_and(|l| hits.len() >= l) {
                                 return Ok((hits, stats));
                             }
                         }
                     }
+                    continue;
                 }
-                // Cross-block seams when anchor spans multiple blocks.
-                if self.blocks.len() > 1 {
-                    for bi in 0..(self.blocks.len() - 1) {
-                        let boundary = self.blocks[bi].raw_start + self.blocks[bi].raw_len;
-                        let seam_s = boundary.saturating_sub(512);
-                        let seam_e = (boundary + 512).min(self.raw_len);
-                        let seam = self.extract_range_into(seam_s, seam_e, &mut stats)?;
-                        for (ms, me) in nfa.find_all_line(&seam) {
-                            let gs = seam_s + ms;
-                            let ge = seam_s + me;
-                            if gs < boundary && ge > boundary {
-                                hits.push((gs, ge - gs));
-                            }
+                if hi - lo >= 16 {
+                    cache.ensure_sa_bits(blk);
+                }
+                let mut cands = Vec::with_capacity(hi - lo);
+                for row in lo..hi {
+                    cands.push(blk.locate_row(row, &mut cache, &mut stats)?);
+                }
+                cands.sort_unstable();
+                let mut seen_end = 0usize;
+                let mut has_seen = false;
+                for pos in cands {
+                    if has_seen && pos < seen_end {
+                        continue;
+                    }
+                    let win_s = pos.saturating_sub(128);
+                    let win_e = (pos + anchor.len() + 128).min(blk.raw_len);
+                    let win = blk.extract_range_cached(win_s, win_e, &mut cache, &mut stats)?;
+                    let rel = pos - win_s;
+                    let ls = match win[..rel].iter().rposition(|&b| b == b'\n') {
+                        Some(p) => win_s + p + 1,
+                        None if win_s == 0 => 0,
+                        None => self.expand_line_left_cached(blk, win_s, &mut cache, &mut stats)?,
+                    };
+                    let le = match win[rel + anchor.len()..].iter().position(|&b| b == b'\n') {
+                        Some(p) => pos + anchor.len() + p,
+                        None if win_e == blk.raw_len => blk.raw_len,
+                        None => self.expand_line_right_cached(blk, win_e, &mut cache, &mut stats)?,
+                    };
+                    if has_seen && ls < seen_end {
+                        continue;
+                    }
+                    let owned;
+                    let line: &[u8] = if ls >= win_s && le <= win_e {
+                        &win[ls - win_s..le - win_s]
+                    } else {
+                        owned = blk.extract_range_cached(ls, le, &mut cache, &mut stats)?;
+                        &owned
+                    };
+                    has_seen = true;
+                    seen_end = le;
+                    nfa.find_all_line_scratch(line, &mut nfa_sc, &mut line_hits);
+                    for &(ms, me) in &line_hits {
+                        hits.push((blk.raw_start + ls + ms, me - ms));
+                        if limit.is_some_and(|l| hits.len() >= l) {
+                            return Ok((hits, stats));
                         }
                     }
-                    hits.sort_unstable();
-                    hits.dedup();
-                    if let Some(l) = limit {
-                        hits.truncate(l);
+                }
+            }
+            if self.blocks.len() > 1 {
+                for bi in 0..(self.blocks.len() - 1) {
+                    let boundary = self.blocks[bi].raw_start + self.blocks[bi].raw_len;
+                    let seam_s = boundary.saturating_sub(512);
+                    let seam_e = (boundary + 512).min(self.raw_len);
+                    let seam = self.extract_range_into(seam_s, seam_e, &mut stats)?;
+                    nfa.find_all_line_scratch(&seam, &mut nfa_sc, &mut line_hits);
+                    for &(ms, me) in &line_hits {
+                        let gs = seam_s + ms;
+                        let ge = seam_s + me;
+                        if gs < boundary && ge > boundary {
+                            hits.push((gs, ge - gs));
+                        }
                     }
                 }
-                return Ok((hits, stats));
+                hits.sort_unstable();
+                hits.dedup();
+                if let Some(l) = limit {
+                    hits.truncate(l);
+                }
             }
+            return Ok((hits, stats));
         }
 
         let mut hits = Vec::new();
@@ -1959,7 +2220,8 @@ impl FmIndex {
                 if b == b'\n' {
                     if !carry.is_empty() {
                         carry.extend_from_slice(&chunk[pos..i]);
-                        for (ms, me) in nfa.find_all_line(&carry) {
+                        nfa.find_all_line_scratch(&carry, &mut nfa_sc, &mut line_hits);
+                        for &(ms, me) in &line_hits {
                             hits.push((carry_start + ms, me - ms));
                             if limit.is_some_and(|l| hits.len() >= l) {
                                 return Ok((hits, stats));
@@ -1967,7 +2229,8 @@ impl FmIndex {
                         }
                         carry.clear();
                     } else {
-                        for (ms, me) in nfa.find_all_line(&chunk[pos..i]) {
+                        nfa.find_all_line_scratch(&chunk[pos..i], &mut nfa_sc, &mut line_hits);
+                        for &(ms, me) in &line_hits {
                             hits.push((off + pos + ms, me - ms));
                             if limit.is_some_and(|l| hits.len() >= l) {
                                 return Ok((hits, stats));
@@ -1987,7 +2250,8 @@ impl FmIndex {
             off = end;
         }
         if !carry.is_empty() {
-            for (ms, me) in nfa.find_all_line(&carry) {
+            nfa.find_all_line_scratch(&carry, &mut nfa_sc, &mut line_hits);
+            for &(ms, me) in &line_hits {
                 hits.push((carry_start + ms, me - ms));
                 if limit.is_some_and(|l| hits.len() >= l) {
                     break;
@@ -2295,36 +2559,119 @@ impl<'a> RegexParser<'a> {
     }
 }
 
-fn longest_mandatory_literal(ast: &Ast) -> Option<Vec<u8>> {
+fn collect_mandatory_literals(ast: &Ast, out: &mut Vec<Vec<u8>>) {
     match ast {
-        Ast::Byte(b) => Some(vec![*b]),
+        Ast::Byte(b) => out.push(vec![*b]),
         Ast::Seq(items) => {
-            let mut best = Vec::new();
             let mut cur = Vec::new();
             for item in items {
                 match item {
                     Ast::Byte(b) => cur.push(*b),
                     other => {
-                        if cur.len() > best.len() {
-                            best = core::mem::take(&mut cur);
-                        } else {
-                            cur.clear();
+                        if !cur.is_empty() {
+                            out.push(core::mem::take(&mut cur));
                         }
-                        if let Some(sub) = longest_mandatory_literal(other) {
-                            if sub.len() > best.len() {
-                                best = sub;
-                            }
-                        }
+                        collect_mandatory_literals(other, out);
                     }
                 }
             }
-            if cur.len() > best.len() {
-                best = cur;
+            if !cur.is_empty() {
+                out.push(cur);
             }
-            (!best.is_empty()).then_some(best)
         }
-        Ast::Repeat { inner, min: 1.., .. } => longest_mandatory_literal(inner),
-        _ => None,
+        Ast::Repeat { inner, min: 1.., .. } => collect_mandatory_literals(inner, out),
+        _ => {}
+    }
+}
+
+fn contains_bytes(hay: &[u8], needle: &[u8]) -> bool {
+    let nlen = needle.len();
+    if nlen == 0 {
+        return true;
+    }
+    if nlen > hay.len() {
+        return false;
+    }
+    let first = needle[0];
+    let limit = hay.len() - nlen;
+    let mut i = 0usize;
+    while i <= limit {
+        if hay[i] == first && &hay[i..i + nlen] == needle {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn compute_start_mask(states: &[State], start: usize) -> ([bool; 256], bool) {
+    let mut mask = [false; 256];
+    let mut can_match_empty = false;
+    let mut seen = vec![false; states.len()];
+    let mut stack = vec![start];
+    while let Some(st) = stack.pop() {
+        if seen[st] {
+            continue;
+        }
+        seen[st] = true;
+        match &states[st] {
+            State::Split(a, b) => {
+                stack.push(*a);
+                stack.push(*b);
+            }
+            State::AnchorStart(n) | State::AnchorEnd(n) => stack.push(*n),
+            State::Byte(c, _) => mask[*c as usize] = true,
+            State::Dot(_) => {
+                for b in 0..=255u8 {
+                    if b != b'\n' {
+                        mask[b as usize] = true;
+                    }
+                }
+            }
+            State::Class { ranges, negated, .. } => {
+                for b in 0..=255u8 {
+                    let hit = ranges.iter().any(|&(lo, hi)| b >= lo && b <= hi);
+                    if hit != *negated {
+                        mask[b as usize] = true;
+                    }
+                }
+            }
+            State::Match => can_match_empty = true,
+        }
+    }
+    (mask, can_match_empty)
+}
+
+struct NfaScratch {
+    cur: Vec<usize>,
+    next: Vec<usize>,
+    seeds: Vec<usize>,
+    stack: Vec<usize>,
+    seen: Vec<u32>,
+    stamp: u32,
+}
+
+impl NfaScratch {
+    fn new(n_states: usize) -> Self {
+        Self {
+            cur: Vec::with_capacity(16),
+            next: Vec::with_capacity(16),
+            seeds: Vec::with_capacity(16),
+            stack: Vec::with_capacity(16),
+            seen: vec![0u32; n_states],
+            stamp: 1,
+        }
+    }
+
+    #[inline]
+    fn next_stamp(&mut self) -> u32 {
+        if self.stamp >= u32::MAX - 2 {
+            self.seen.fill(0);
+            self.stamp = 1;
+        } else {
+            self.stamp += 1;
+        }
+        self.stamp
     }
 }
 
@@ -2344,13 +2691,29 @@ enum State {
 pub struct Nfa {
     states: Vec<State>,
     start: usize,
-    anchor: Option<Vec<u8>>,
+    anchors: Vec<Vec<u8>>,
+    start_byte_ok: [bool; 256],
+    can_match_empty: bool,
 }
 
 impl Nfa {
     pub fn compile(pattern: &str) -> Result<Self, String> {
         let ast = RegexParser::parse(pattern)?;
-        let anchor = longest_mandatory_literal(&ast);
+        let mut raw_anchors = Vec::new();
+        collect_mandatory_literals(&ast, &mut raw_anchors);
+        raw_anchors.retain(|a| !a.is_empty());
+        if raw_anchors.iter().any(|a| a.len() >= 2) {
+            raw_anchors.retain(|a| a.len() >= 2);
+        }
+        raw_anchors.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        raw_anchors.dedup();
+        // Drop literals already subsumed as substrings of a longer mandatory literal.
+        let mut anchors: Vec<Vec<u8>> = Vec::with_capacity(raw_anchors.len());
+        for cand in raw_anchors {
+            if !anchors.iter().any(|kept| contains_bytes(kept, &cand)) {
+                anchors.push(cand);
+            }
+        }
         let mut states = Vec::new();
         let (start, ends) = compile_ast(&ast, &mut states)?;
         if states.len() > MAX_REGEX_STATES {
@@ -2359,115 +2722,155 @@ impl Nfa {
         let match_id = states.len();
         states.push(State::Match);
         patch(&mut states, &ends, match_id);
+        let (start_byte_ok, can_match_empty) = compute_start_mask(&states, start);
         Ok(Self {
             states,
             start,
-            anchor,
+            anchors,
+            start_byte_ok,
+            can_match_empty,
         })
     }
 
     pub fn mandatory_literal(&self) -> Option<Vec<u8>> {
-        self.anchor.clone()
+        self.anchors.first().cloned()
+    }
+
+    /// All mandatory literal fragments that must appear in every matching line.
+    pub fn mandatory_literals(&self) -> &[Vec<u8>] {
+        &self.anchors
     }
 
     /// Find all non-overlapping `(start, end)` matches within a single line (no `\n`).
     pub fn find_all_line(&self, line: &[u8]) -> Vec<(usize, usize)> {
+        let mut sc = NfaScratch::new(self.states.len());
         let mut hits = Vec::new();
+        self.find_all_line_scratch(line, &mut sc, &mut hits);
+        hits
+    }
+
+    fn find_all_line_scratch(
+        &self,
+        line: &[u8],
+        sc: &mut NfaScratch,
+        hits: &mut Vec<(usize, usize)>,
+    ) {
+        hits.clear();
+        for lit in &self.anchors {
+            if !contains_bytes(line, lit) {
+                return;
+            }
+        }
+        let len = line.len();
         let mut from = 0usize;
-        while from <= line.len() {
+        while from <= len {
             let mut found = None;
-            for s in from..=line.len() {
-                if let Some(e) = self.match_from(line, s) {
-                    found = Some((s, e));
-                    break;
+            let mut s = from;
+            while s < len {
+                if self.start_byte_ok[line[s] as usize] {
+                    if let Some(e) = self.match_from_scratch(line, s, sc) {
+                        found = Some((s, e));
+                        break;
+                    }
+                }
+                s += 1;
+            }
+            if found.is_none() && self.can_match_empty {
+                if let Some(e) = self.match_from_scratch(line, len, sc) {
+                    found = Some((len, e));
                 }
             }
             match found {
-                Some((s, e)) => {
-                    hits.push((s, e));
-                    from = if e > s { e } else { s + 1 };
+                Some((ms, me)) => {
+                    hits.push((ms, me));
+                    from = if me > ms { me } else { ms + 1 };
                 }
                 None => break,
             }
         }
-        hits
     }
 
-    fn epsilon_closure(
+    fn epsilon_closure_scratch(
         &self,
-        seeds: &[usize],
         line: &[u8],
         pos: usize,
-        out: &mut Vec<usize>,
-        seen: &mut [u32],
+        into_cur: bool,
+        sc: &mut NfaScratch,
         stamp: u32,
     ) {
-        let mut stack: Vec<usize> = seeds.to_vec();
-        while let Some(st) = stack.pop() {
-            if seen[st] == stamp {
+        while let Some(st) = sc.stack.pop() {
+            if sc.seen[st] == stamp {
                 continue;
             }
-            seen[st] = stamp;
+            sc.seen[st] = stamp;
             match self.states[st] {
                 State::Split(a, b) => {
-                    stack.push(a);
-                    stack.push(b);
+                    sc.stack.push(a);
+                    sc.stack.push(b);
                 }
                 State::AnchorStart(n) => {
                     if pos == 0 {
-                        stack.push(n);
+                        sc.stack.push(n);
                     }
                 }
                 State::AnchorEnd(n) => {
                     if pos == line.len() {
-                        stack.push(n);
+                        sc.stack.push(n);
                     }
                 }
-                _ => out.push(st),
+                _ => {
+                    if into_cur {
+                        sc.cur.push(st);
+                    } else {
+                        sc.next.push(st);
+                    }
+                }
             }
         }
     }
 
-    fn match_from(&self, line: &[u8], start: usize) -> Option<usize> {
-        let n = self.states.len();
-        let mut cur = Vec::with_capacity(16);
-        let mut next = Vec::with_capacity(16);
-        let mut seen = vec![0u32; n];
-        let mut stamp = 1u32;
-        self.epsilon_closure(&[self.start], line, start, &mut cur, &mut seen, stamp);
-        let mut best_end: Option<usize> = if cur.iter().any(|&s| matches!(self.states[s], State::Match)) {
-            Some(start)
-        } else {
-            None
-        };
+    fn match_from_scratch(&self, line: &[u8], start: usize, sc: &mut NfaScratch) -> Option<usize> {
+        sc.cur.clear();
+        sc.stack.clear();
+        sc.stack.push(self.start);
+        let stamp = sc.next_stamp();
+        self.epsilon_closure_scratch(line, start, true, sc, stamp);
+        let mut best_end: Option<usize> =
+            if sc.cur.iter().any(|&s| matches!(self.states[s], State::Match)) {
+                Some(start)
+            } else {
+                None
+            };
         let mut pos = start;
-        while !cur.is_empty() && pos < line.len() {
+        while !sc.cur.is_empty() && pos < line.len() {
             let b = line[pos];
-            let mut seeds = Vec::new();
-            for &st in &cur {
+            sc.seeds.clear();
+            for &st in &sc.cur {
                 match &self.states[st] {
-                    State::Byte(c, nx) if *c == b => seeds.push(*nx),
-                    State::Dot(nx) if b != b'\n' => seeds.push(*nx),
+                    State::Byte(c, nx) if *c == b => sc.seeds.push(*nx),
+                    State::Dot(nx) if b != b'\n' => sc.seeds.push(*nx),
                     State::Class { ranges, negated, next: nx } => {
                         let hit = ranges.iter().any(|&(lo, hi)| b >= lo && b <= hi);
                         if hit != *negated {
-                            seeds.push(*nx);
+                            sc.seeds.push(*nx);
                         }
                     }
                     _ => {}
                 }
             }
-            if seeds.is_empty() {
+            if sc.seeds.is_empty() {
                 break;
             }
             pos += 1;
-            stamp += 1;
-            next.clear();
-            self.epsilon_closure(&seeds, line, pos, &mut next, &mut seen, stamp);
-            if next.iter().any(|&s| matches!(self.states[s], State::Match)) {
+            let nstamp = sc.next_stamp();
+            sc.next.clear();
+            sc.stack.clear();
+            sc.stack.extend_from_slice(&sc.seeds);
+            self.epsilon_closure_scratch(line, pos, false, sc, nstamp);
+            if sc.next.iter().any(|&s| matches!(self.states[s], State::Match)) {
                 best_end = Some(pos);
             }
-            core::mem::swap(&mut cur, &mut next);
+            core::mem::swap(&mut sc.cur, &mut sc.next);
         }
         best_end
     }

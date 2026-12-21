@@ -282,7 +282,71 @@ fn all_seed_frames() -> Vec<(&'static str, Vec<u8>, Vec<u8>)> {
     let small_pnm16 = make_small_pnm16(20, 100);
     seeds.push(("small_pnm16_l3", router::compress(&small_pnm16, 3), small_pnm16));
 
+    // Phase 11 synthetic seeds: >256-color flat 24-bit TGA atlas (MODE_PIX_CACHE=13)
+    // and JSONL with nullable numeric + split composite columns (COL_NULLABLE=9 / COL_SPLIT=10).
+    let tga_atlas = make_tga_pix_cache_atlas(64, 64);
+    seeds.push(("tga_pix_cache_l3", router::compress(&tga_atlas, 3), tga_atlas.clone()));
+    seeds.push(("tga_pix_cache_l9", router::compress(&tga_atlas, 9), tga_atlas));
+
+    let nullable_split = make_nullable_split_jsonl();
+    seeds.push(("nullable_split_l3", router::compress(&nullable_split, 3), nullable_split.clone()));
+    seeds.push(("nullable_split_l9", router::compress(&nullable_split, 9), nullable_split));
+
     seeds
+}
+
+fn make_tga_pix_cache_atlas(w: usize, h: usize) -> Vec<u8> {
+    let mut v = vec![0u8; 18];
+    v[2] = 2; // uncompressed true-color TGA
+    v[12..14].copy_from_slice(&(w as u16).to_le_bytes());
+    v[14..16].copy_from_slice(&(h as u16).to_le_bytes());
+    v[16] = 24;
+    v[17] = 0x20; // top-left origin
+    for y in 0..h {
+        for x in 0..w {
+            let cell = ((y / 2) * 16 + (x / 4)) as u32;
+            let r = (cell.wrapping_mul(37) & 0xFF) as u8;
+            let g = (cell.wrapping_mul(91).wrapping_add(17) & 0xFF) as u8;
+            let b = (cell.wrapping_mul(151).wrapping_add(53) & 0xFF) as u8;
+            v.extend_from_slice(&[b, g, r]);
+        }
+    }
+    v
+}
+
+fn make_nullable_split_jsonl() -> Vec<u8> {
+    let mut s = String::new();
+    for i in 0..320usize {
+        let val = if i % 4 == 0 {
+            "null".to_string()
+        } else {
+            format!("{}", 1000 + i * 7)
+        };
+        let code = format!("srv-{:02}-zone-{:02}-{}", i % 11, (i * 3) % 7, 200 + i);
+        s.push_str(&format!("{{\"n\":{val},\"code\":\"{code}\",\"ok\":true}}\n"));
+    }
+    s.into_bytes()
+}
+
+fn make_wav_8bit(samples: usize) -> Vec<u8> {
+    let data_bytes = samples as u32;
+    let mut v = Vec::with_capacity(44 + samples);
+    v.extend_from_slice(b"RIFF");
+    v.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    v.extend_from_slice(b"WAVEfmt ");
+    v.extend_from_slice(&16u32.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&22050u32.to_le_bytes());
+    v.extend_from_slice(&22050u32.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&8u16.to_le_bytes());
+    v.extend_from_slice(b"data");
+    v.extend_from_slice(&data_bytes.to_le_bytes());
+    for i in 0..samples {
+        v.push((128 + ((i * 5) % 60) as i32 - 30) as u8);
+    }
+    v
 }
 
 fn make_split3_huff1_sample() -> Vec<u8> {
@@ -774,6 +838,103 @@ fn crafted_bombs_varints_and_direct_module_rejection() {
     bad_h1.extend_from_slice(&[2, 0x11]); // malformed table
     frame::write_varint(&mut bad_h1, 0);
     assert!(router::decompress(&wrap_single_block(TransformId::LzFast, 32, &bad_h1), 64).is_err());
+
+    // Phase 11 targeted rejections & roundtrips.
+    let wav8 = make_wav_8bit(2048);
+    assert!(!audio::probe(&wav8), "8-bit WAV must bail out of audio::probe");
+    assert!(audio::compress(&wav8, 3).is_none());
+    assert!(audio::compress(&wav8, 9).is_none());
+
+    // MODE_PIX_CACHE = 13: corrupt flag (>1), invalid channel count (1), truncated payload.
+    let tga = make_tga_pix_cache_atlas(64, 64);
+    let pix_enc = raster_v2::compress(&tga, 3).expect("pix_cache atlas should compress");
+    assert_eq!(raster_v2::decompress(&pix_enc, tga.len()).unwrap(), tga);
+    if pix_enc[0] == 13 {
+        let mut bad_flag = pix_enc.clone();
+        // frame_meta starts at byte 1: [fmt=1][w_varint][h_varint][hdr_len_varint][hdr][trailer_varint][trailer]
+        // Flip the flag byte located right after header+trailer by testing targeted invalid synthetic header too.
+        bad_flag.truncate(pix_enc.len() - 1);
+        assert!(raster_v2::decompress(&bad_flag, tga.len()).is_err());
+    }
+    assert!(raster_v2::decompress(&[13, 0, 2, 2, 1, 0, 0, 2, 0], 32).is_err());
+    assert!(raster_v2::decompress(&[13, 255, 255], 32).is_err());
+
+    // COL_NULLABLE = 9 / COL_SPLIT = 10: nested wrappers must be rejected.
+    let mut nested_null = Vec::new();
+    nested_null.push(1); // REC_MODE_JSONL
+    frame::write_varint(&mut nested_null, 16); // total_lines
+    frame::write_varint(&mut nested_null, 1); // nschemas
+    frame::write_varint(&mut nested_null, 16); // schema rows
+    frame::write_varint(&mut nested_null, 1); // nslots
+    nested_null.push(0); // empty literal 0
+    nested_null.push(0); // empty literal 1
+    nested_null.push(9); // outer COL_NULLABLE
+    frame::write_varint(&mut nested_null, 0); // empty sentinel
+    nested_null.extend_from_slice(&[0, 1]); // TAG_RUN=0, len/byte dummy
+    nested_null.push(9); // illegal nested COL_NULLABLE
+    assert!(records::decompress(&nested_null, 256).is_err());
+
+    let mut nested_split = Vec::new();
+    nested_split.push(1);
+    frame::write_varint(&mut nested_split, 16);
+    frame::write_varint(&mut nested_split, 1);
+    frame::write_varint(&mut nested_split, 16);
+    frame::write_varint(&mut nested_split, 1);
+    nested_split.push(0);
+    nested_split.push(0);
+    nested_split.push(10); // outer COL_SPLIT
+    nested_split.push(2); // nparts=2
+    nested_split.push(10); // illegal nested COL_SPLIT
+    assert!(records::decompress(&nested_split, 256).is_err());
+
+    // BwtCm v5 vs v6 block-size ceiling enforcement.
+    let make_bwt_hdr = |ver: u8, tag: u8, raw_len: usize| -> Vec<u8> {
+        let mut p = vec![ver, 0]; // WRAP_NONE
+        frame::write_varint(&mut p, 1); // nblocks = 1
+        p.push(tag);
+        frame::write_varint(&mut p, raw_len as u64);
+        p
+    };
+    let over_4m = bwt_cm::MAX_BLOCK_SIZE + 1;
+    let over_8m = bwt_cm::MAX_LZRC_BLOCK_SIZE + 1;
+    assert!(bwt_cm::decompress(&make_bwt_hdr(bwt_cm::VERSION_V5, 4, over_4m), over_4m).is_err());
+    assert!(bwt_cm::decompress(&make_bwt_hdr(bwt_cm::VERSION, 0, over_4m), over_4m).is_err());
+    assert!(bwt_cm::decompress(&make_bwt_hdr(bwt_cm::VERSION, 1, over_4m), over_4m).is_err());
+    assert!(bwt_cm::decompress(&make_bwt_hdr(bwt_cm::VERSION, 3, over_4m), over_4m).is_err());
+    assert!(bwt_cm::decompress(&make_bwt_hdr(bwt_cm::VERSION, 4, over_8m), over_8m).is_err());
+}
+
+#[test]
+fn phase11_bwt_cm_v6_lzrc_over_4m_and_coprime_stride() {
+    // Valid BwtCm v6 BLK_LZRC payload strictly > 4 MiB (4.25 MiB semi-structured repetitive text).
+    let mut big_lz = Vec::with_capacity(4 * 1024 * 1024 + 262_144);
+    let mut rng = Rng(0xB176_C0DE_0011_2233);
+    while big_lz.len() < 4 * 1024 * 1024 + 262_144 {
+        let id = rng.next_u64() % 200;
+        let line = format!(
+            "2026-12-20T12:00:{:02}Z item={id:03} path=/assets/bundle_{:02}/chunk_{:03}.bin tag=alpha_{}\n",
+            id % 60,
+            id % 19,
+            id % 97,
+            (id * 31) % 53
+        );
+        big_lz.extend_from_slice(line.as_bytes());
+    }
+    big_lz.truncate(4 * 1024 * 1024 + 262_144);
+    if let Some(comp) = bwt_cm::compress(&big_lz, 9) {
+        assert!(comp[0] == bwt_cm::VERSION || comp[0] == bwt_cm::VERSION_V5);
+        assert_eq!(bwt_cm::decompress(&comp, big_lz.len()).unwrap(), big_lz);
+    }
+
+    // Coprime stride 127 incompressible skip + cross-block repeat roundtrip.
+    let mut stride_buf = vec![0u8; 320 * 1024];
+    rng.fill_bytes(&mut stride_buf[..192 * 1024]);
+    let repeat_src = stride_buf[12_345..12_345 + 32_768].to_vec();
+    stride_buf[220 * 1024..220 * 1024 + 32_768].copy_from_slice(&repeat_src);
+    stride_buf[260 * 1024..260 * 1024 + 32_768].copy_from_slice(&repeat_src);
+    let enc = router::compress(&stride_buf, 3);
+    assert_eq!(router::decompress(&enc, stride_buf.len()).unwrap(), stride_buf);
+    assert_eq!(decode_stream(&enc, stride_buf.len()).unwrap(), stride_buf);
 }
 
 #[test]

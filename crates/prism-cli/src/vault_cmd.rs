@@ -137,7 +137,7 @@ fn read_cdc_config(vault_dir: &Path) -> Result<Option<CdcConfig>, String> {
     ))
 }
 
-fn load_key_file(path: Option<&Path>) -> Option<VaultKey> {
+pub(crate) fn load_key_file(path: Option<&Path>) -> Option<VaultKey> {
     path.map(|kp| {
         VaultKey::from_key_file(kp)
             .unwrap_or_else(|e| data_error(&format!("failed to load key file: {}", e)))
@@ -164,7 +164,7 @@ fn extract_key_file(args: &[String]) -> (Option<PathBuf>, Vec<String>) {
     (key_file, out)
 }
 
-fn open_existing_vault_keyed(vault_dir: &Path, key: Option<VaultKey>) -> Vault {
+pub(crate) fn open_existing_vault_keyed(vault_dir: &Path, key: Option<VaultKey>) -> Vault {
     open_existing_vault_opts(
         vault_dir,
         PackCodec::LegacyPzm,
@@ -212,7 +212,7 @@ fn open_existing_vault_opts(
     }
 }
 
-fn resolve_snapshot_id(vault: &Vault, target: &str) -> SnapshotId {
+pub(crate) fn resolve_snapshot_id(vault: &Vault, target: &str) -> SnapshotId {
     if target.eq_ignore_ascii_case("HEAD") {
         match vault.head() {
             Ok(Some(id)) => id,

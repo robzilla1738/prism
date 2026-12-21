@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod compare;
+mod search_cmd;
 mod serve;
 mod stream_cmd;
 mod vault_cmd;
@@ -66,7 +67,14 @@ fn print_usage() {
          \x20 prism vault rebuild-index <vault_dir> [--json]\n\
          \x20 prism vault inspect <dir> [--json]\n\
          \x20 prism vault drive <mount_dir> <subcmd> [...]\n\
-         Passwords: prefer --password-env VAR or the PRISM_PASSPHRASE environment variable;\n\
+         \x20 prism search index <input> <output.psfm> [--block-kb N] [--json]\n\
+         \x20 prism search count <file.psfm> <pattern> [--phrase|--wildcard|--regex] [--json]\n\
+         \x20 prism search locate <file.psfm> <pattern> [--context N] [--limit N] [--json]\n\
+         \x20 prism search vault <vault_dir> <query> [--mode trigram|fm] [--rev HEAD|all|ID] [--history] [--key-file <path>] [--json]\n\
+         \x20 prism search compute <file.pzs> (--count | --group-by <col> --agg op:col | --top-k N:<col> [--num] | --stats <col>) [--where col=val] [--json]\n\
+         \x20 prism search doc pack <input> <output.psdc> [--level 3|9] [--json]\n\
+         \x20 prism search doc info|spans|restore <file.psdc> [-o <out>] [--json]\n\
+         Passwords: prefer --password-env VAR or the PRISM_PASSPHRASE environment variable;\n\\
          --password is discouraged because it is visible in process listings.",
         env!("CARGO_PKG_VERSION")
     );
@@ -1006,6 +1014,9 @@ fn main() {
         }
         "vault" => {
             vault_cmd::run_vault(&args[1..]);
+        }
+        "search" => {
+            search_cmd::run_search(&args[1..]);
         }
         _ => {
             usage_error(&format!("unknown command: {}", args[0]));

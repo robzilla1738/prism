@@ -2816,12 +2816,13 @@ pub fn probe(input: &[u8]) -> bool {
     let Some(l) = AudioLayout::parse(input) else {
         return false;
     };
-    l.frames >= 16
+    // 8-bit unsigned PCM (often SFX/chiptunes) compresses tighter & ~7x faster in LZ/BWT.
+    l.frames >= 16 && l.bytes_per_sample >= 2
 }
 
 pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     let l = AudioLayout::parse(input)?;
-    if l.frames < 16 {
+    if l.frames < 16 || l.bytes_per_sample < 2 {
         return None;
     }
     if level <= 5 && matches!(l.fmt, PCM_I16_LE | PCM_I24_LE) && matches!(l.channels, 1 | 2) {

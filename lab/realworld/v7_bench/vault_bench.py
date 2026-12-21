@@ -624,6 +624,160 @@ def bench_git_gc(
     }
 
 
+def bench_restic(
+    restic_bin: str,
+    repo: Path,
+    commits: List[str],
+    expected: List[Tuple[str, int, int]],
+    total_changed_bytes: int,
+    base_dir: Path,
+) -> dict:
+    """Fair apples-to-apples benchmark of installed restic (default auto compression, always encrypted)."""
+    work_dir = base_dir / "restic_work"
+    repo_dir = base_dir / "restic_repo"
+    cache_dir = base_dir / "restic_cache"
+    restore_dir = base_dir / "restic_restore"
+    for p in (work_dir, repo_dir, cache_dir, restore_dir):
+        if p.exists():
+            shutil.rmtree(p)
+    repo_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    env = dict(os.environ)
+    env.update(
+        {
+            "RESTIC_REPOSITORY": str(repo_dir),
+            "RESTIC_PASSWORD": "prism-bench-password",
+            "RESTIC_CACHE_DIR": str(cache_dir),
+        }
+    )
+    run_checked([restic_bin, "init", "--json"], env=env)
+
+    snap_ms: List[float] = []
+    snap_ids: List[str] = []
+    peak_rss = 0
+    inc_packed_sum = 0
+    for idx, sha in enumerate(commits):
+        if idx == 0:
+            extract_initial_commit(repo, sha, work_dir)
+        else:
+            apply_commit_diff(repo, commits[idx - 1], sha, work_dir)
+        ms, rss, out = run_timed_rss(
+            [restic_bin, "backup", "--json", "--tag", f"c{idx:02d}", "."],
+            cwd=work_dir,
+            env=env,
+        )
+        snap_ms.append(ms)
+        peak_rss = max(peak_rss, rss)
+        summary = None
+        for line in out.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            obj = json.loads(line)
+            if obj.get("message_type") == "summary":
+                summary = obj
+        if not summary or not summary.get("snapshot_id"):
+            raise RuntimeError(f"restic backup missing summary JSON: {out}")
+        snap_ids.append(summary["snapshot_id"])
+        if idx > 0:
+            inc_packed_sum += int(summary.get("data_added_packed", 0))
+
+    # Measure total repo footprint (data + index + snapshots + keys + config + locks).
+    repo_bytes = dir_size_bytes(repo_dir)
+    cache_bytes = dir_size_bytes(cache_dir)
+    packs_bytes = dir_size_bytes(repo_dir / "data")
+    index_bytes = dir_size_bytes(repo_dir / "index")
+    snapshots_bytes = dir_size_bytes(repo_dir / "snapshots")
+
+    verified = 0
+    latest_restore_ms = 0.0
+    for idx, sid in enumerate(snap_ids):
+        if restore_dir.exists():
+            shutil.rmtree(restore_dir)
+        restore_dir.mkdir(parents=True, exist_ok=True)
+        ms, rss, _ = run_timed_rss(
+            [restic_bin, "restore", sid, "--target", str(restore_dir)],
+            env=env,
+        )
+        peak_rss = max(peak_rss, rss)
+        if idx == len(snap_ids) - 1:
+            latest_restore_ms = ms
+        if tree_digest(restore_dir) != expected[idx]:
+            raise RuntimeError(f"restic: revision {idx} digest mismatch")
+        verified += 1
+
+    sample_rel, sample_size = pick_sample_file(work_dir)
+    sel_dir = base_dir / "restic_sel"
+    if sel_dir.exists():
+        shutil.rmtree(sel_dir)
+    sel_dir.mkdir(parents=True, exist_ok=True)
+    sel_ms, _, _ = run_timed_rss(
+        [restic_bin, "restore", snap_ids[-1], "--target", str(sel_dir), "--include", f"/{sample_rel}"],
+        env=env,
+    )
+    assert (sel_dir / sample_rel).read_bytes() == (work_dir / sample_rel).read_bytes()
+    shutil.rmtree(sel_dir)
+
+    noop_runs: List[float] = []
+    for i in range(3):
+        ms, _, _ = run_timed_rss(
+            [restic_bin, "backup", "--json", "--tag", f"noop-{i}", "."],
+            cwd=work_dir,
+            env=env,
+        )
+        noop_runs.append(ms)
+    fp = work_dir / sample_rel
+    orig = fp.read_bytes()
+    one_edit_runs: List[float] = []
+    one_edit_packed = 0
+    for i in range(3):
+        fp.write_bytes(orig + f"\n# edit-{i}\n".encode("utf-8"))
+        ms, _, out = run_timed_rss(
+            [restic_bin, "backup", "--json", "--tag", f"one-{i}", "."],
+            cwd=work_dir,
+            env=env,
+        )
+        one_edit_runs.append(ms)
+        for line in out.splitlines():
+            if line.strip():
+                obj = json.loads(line)
+                if obj.get("message_type") == "summary":
+                    one_edit_packed = int(obj.get("data_added_packed", 0))
+    fp.write_bytes(orig)
+
+    total_logical = sum(e[2] for e in expected)
+    latest_logical = expected[-1][2]
+    shutil.rmtree(work_dir)
+    shutil.rmtree(restore_dir)
+    return {
+        "mode": "restic (auto, encrypted)",
+        "physical_bytes": repo_bytes,
+        "restic_cache_bytes": cache_bytes,
+        "packs_bytes": packs_bytes,
+        "manifests_bytes": snapshots_bytes,
+        "index_dir_bytes": index_bytes,
+        "wal_bytes": 0,
+        "total_logical_bytes": total_logical,
+        "latest_logical_bytes": latest_logical,
+        "dedup_ratio": total_logical / repo_bytes if repo_bytes else 0.0,
+        "storage_amp_vs_latest": repo_bytes / max(1, latest_logical),
+        "write_amp_inc": inc_packed_sum / max(1, total_changed_bytes),
+        "init_ms": snap_ms[0],
+        "median_inc_ms": statistics.median(snap_ms[1:]),
+        "total_snap_ms": sum(snap_ms),
+        "noop_med_ms": statistics.median(noop_runs),
+        "one_file_edit_med_ms": statistics.median(one_edit_runs),
+        "one_file_edit_pack_bytes": one_edit_packed,
+        "latest_restore_ms": latest_restore_ms,
+        "selective_restore_ms": sel_ms,
+        "selective_file_bytes": sample_size,
+        "selective_logical_fraction": sample_size / max(1, latest_logical),
+        "peak_rss_bytes": peak_rss,
+        "verified": f"{verified}/{len(commits)}",
+    }
+
+
 def detect_optional_tools() -> Dict[str, Optional[str]]:
     return {name: shutil.which(name) for name in ("restic", "borg", "kopia")}
 
@@ -701,6 +855,10 @@ def main() -> int:
         bench_tar_zstd(zstd_bin, 19, repo, commits, expected, total_changed_bytes, work_dir),
         bench_git_gc(repo, commits, expected, total_changed_bytes, work_dir),
     ]
+    if optional_tools.get("restic"):
+        results.append(
+            bench_restic(optional_tools["restic"], repo, commits, expected, total_changed_bytes, work_dir)
+        )
 
     print()
     hdr = (
@@ -737,6 +895,14 @@ def main() -> int:
                 f"keymeta={r['keymeta_bytes']} B, "
                 f"1-file pack={r['one_file_edit_pack_bytes']} B / man={r['one_file_edit_manifest_bytes']} B, "
                 f"sel_restore={r['selective_restore_ms']:.1f} ms{extra_ms}"
+            )
+
+        elif r["mode"].startswith("restic"):
+            print(
+                f"  {r['mode']}: data={r['packs_bytes']:,} B, snapshots={r['manifests_bytes']:,} B, "
+                f"index={r['index_dir_bytes']:,} B, cache(external)={r['restic_cache_bytes']:,} B, "
+                f"1-file data_added_packed={r['one_file_edit_pack_bytes']} B, "
+                f"sel_restore={r['selective_restore_ms']:.1f} ms"
             )
 
     if args.json_out:

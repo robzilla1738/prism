@@ -1750,24 +1750,27 @@ fn encode_plane(
     }
 }
 
-fn decode_plane(src: &[u8], pos: &mut usize, expected_len: usize, dst: &mut Vec<u8>) -> Result<(), String> {
+fn decode_plane_view<'a>(
+    src: &'a [u8],
+    pos: &mut usize,
+    expected_len: usize,
+    dst: &'a mut Vec<u8>,
+) -> Result<&'a [u8], String> {
     let tag = *src.get(*pos).ok_or_else(|| "truncated tensor plane tag".to_string())?;
     *pos += 1;
     match tag {
         PLANE_RAW => {
-            dst.clear();
             let end = pos.checked_add(expected_len).ok_or_else(|| "tensor plane overflow".to_string())?;
             let sl = src.get(*pos..end).ok_or_else(|| "truncated raw tensor plane".to_string())?;
             *pos = end;
-            dst.extend_from_slice(sl);
-            Ok(())
+            Ok(sl)
         }
         PLANE_CONST => {
             let b = *src.get(*pos).ok_or_else(|| "truncated const tensor plane".to_string())?;
             *pos += 1;
             dst.clear();
             dst.resize(expected_len, b);
-            Ok(())
+            Ok(dst.as_slice())
         }
         PLANE_TANS => {
             dst.clear();
@@ -1775,31 +1778,49 @@ fn decode_plane(src: &[u8], pos: &mut usize, expected_len: usize, dst: &mut Vec<
             let end = pos.checked_add(clen).ok_or_else(|| "tensor clen overflow".to_string())?;
             let sl = src.get(*pos..end).ok_or_else(|| "truncated compressed tensor plane".to_string())?;
             *pos = end;
-            col_entropy::decode_bytes_into(sl, expected_len, dst)
+            col_entropy::decode_bytes_into(sl, expected_len, dst)?;
+            Ok(dst.as_slice())
         }
         PLANE_TANS4F => {
             let clen = usize::try_from(read_varint(src, pos)?).map_err(|_| "tensor clen overflow".to_string())?;
             let end = pos.checked_add(clen).ok_or_else(|| "tensor clen overflow".to_string())?;
             let sl = src.get(*pos..end).ok_or_else(|| "truncated tans4f tensor plane".to_string())?;
             *pos = end;
-            decode_tans4f_into(sl, expected_len, dst)
+            decode_tans4f_into(sl, expected_len, dst)?;
+            Ok(dst.as_slice())
         }
         PLANE_HUFF8 => {
             let clen = usize::try_from(read_varint(src, pos)?).map_err(|_| "tensor clen overflow".to_string())?;
             let end = pos.checked_add(clen).ok_or_else(|| "tensor clen overflow".to_string())?;
             let sl = src.get(*pos..end).ok_or_else(|| "truncated huff8 tensor plane".to_string())?;
             *pos = end;
-            decode_huff8_into(sl, expected_len, dst)
+            decode_huff8_into(sl, expected_len, dst)?;
+            Ok(dst.as_slice())
         }
         PLANE_PACK_PAL => {
             let clen = usize::try_from(read_varint(src, pos)?).map_err(|_| "tensor clen overflow".to_string())?;
             let end = pos.checked_add(clen).ok_or_else(|| "tensor clen overflow".to_string())?;
             let sl = src.get(*pos..end).ok_or_else(|| "truncated pack_pal tensor plane".to_string())?;
             *pos = end;
-            decode_pack_pal_into(sl, expected_len, dst)
+            decode_pack_pal_into(sl, expected_len, dst)?;
+            Ok(dst.as_slice())
         }
         _ => Err("unknown tensor plane tag".to_string()),
     }
+}
+
+fn decode_plane(src: &[u8], pos: &mut usize, expected_len: usize, dst: &mut Vec<u8>) -> Result<(), String> {
+    if src.get(*pos) == Some(&PLANE_RAW) {
+        *pos += 1;
+        let end = pos.checked_add(expected_len).ok_or_else(|| "tensor plane overflow".to_string())?;
+        let sl = src.get(*pos..end).ok_or_else(|| "truncated raw tensor plane".to_string())?;
+        *pos = end;
+        dst.clear();
+        dst.extend_from_slice(sl);
+        return Ok(());
+    }
+    let _ = decode_plane_view(src, pos, expected_len, dst)?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1852,27 +1873,50 @@ fn encode_typed_payload(
                 encode_plane(&p1, sc, rsc, enc, out);
             }
             DType::Fp16 => {
+                let p2_len = (n * 3).div_ceil(8);
                 p0.resize(n, 0);
                 p1.resize(n, 0);
-                p2.clear();
-                p2.reserve((n * 3).div_ceil(8));
-                let mut acc = 0u32;
-                let mut abits = 0u32;
-                for (i, c) in chunk.chunks_exact(2).enumerate() {
-                    let u = u16::from_le_bytes([c[0], c[1]]);
-                    p0[i] = ((u >> 10) & 0x1F) as u8;
-                    p1[i] = u as u8;
-                    let sm2 = (((u >> 15) & 1) << 2) | ((u >> 8) & 0x03);
-                    acc |= (sm2 as u32) << abits;
-                    abits += 3;
-                    while abits >= 8 {
-                        p2.push(acc as u8);
-                        acc >>= 8;
-                        abits -= 8;
+                p2.resize(p2_len, 0);
+                let (p0s, p1s, p2s) = (&mut p0[..n], &mut p1[..n], &mut p2[..p2_len]);
+                let groups = n / 8;
+                let mut i = 0usize;
+                for g in 0..groups {
+                    let c16 = &chunk[g * 16..g * 16 + 16];
+                    let mut w = 0u32;
+                    for k in 0..8 {
+                        let u = u16::from_le_bytes([c16[k * 2], c16[k * 2 + 1]]);
+                        p0s[i + k] = ((u >> 10) & 0x1F) as u8;
+                        p1s[i + k] = u as u8;
+                        let sm2 = (((u >> 15) & 1) << 2) | ((u >> 8) & 0x03);
+                        w |= (sm2 as u32) << (k * 3);
                     }
+                    let b = g * 3;
+                    p2s[b] = w as u8;
+                    p2s[b + 1] = (w >> 8) as u8;
+                    p2s[b + 2] = (w >> 16) as u8;
+                    i += 8;
                 }
-                if abits > 0 {
-                    p2.push(acc as u8);
+                if i < n {
+                    let mut acc = 0u32;
+                    let mut abits = 0u32;
+                    let mut bi = groups * 3;
+                    for (j, c) in chunk[i * 2..].chunks_exact(2).enumerate() {
+                        let u = u16::from_le_bytes([c[0], c[1]]);
+                        p0s[i + j] = ((u >> 10) & 0x1F) as u8;
+                        p1s[i + j] = u as u8;
+                        let sm2 = (((u >> 15) & 1) << 2) | ((u >> 8) & 0x03);
+                        acc |= (sm2 as u32) << abits;
+                        abits += 3;
+                        while abits >= 8 {
+                            p2s[bi] = acc as u8;
+                            bi += 1;
+                            acc >>= 8;
+                            abits -= 8;
+                        }
+                    }
+                    if abits > 0 {
+                        p2s[bi] = acc as u8;
+                    }
                 }
                 encode_plane(&p0, sc, rsc, enc, out);
                 encode_plane(&p1, sc, rsc, enc, out);
@@ -2024,11 +2068,12 @@ fn decode_zero_mask_count(mask: &[u8], n: usize) -> Result<usize, String> {
     Ok(nz)
 }
 
-fn decode_typed_payload_sink<F>(
+fn decode_typed_payload_core<F>(
     src: &[u8],
     pos: &mut usize,
     raw_len: usize,
     dtype: DType,
+    direct_out: Option<&mut Vec<u8>>,
     mut on_chunk: F,
 ) -> Result<(), String>
 where
@@ -2045,71 +2090,110 @@ where
         DType::Fp64 => CHUNK_ELEMS_64,
     };
 
-    let mut p0 = Vec::with_capacity(chunk_elems.min(total_elems));
-    let mut p1 = Vec::with_capacity(chunk_elems.min(total_elems));
-    let mut p2 = Vec::new();
-    let mut p3 = Vec::new();
-    let mut p4 = Vec::new();
-    let mut p5 = Vec::new();
-    let mut p6 = Vec::new();
-    let mut p7 = Vec::new();
-    let mut zmask = Vec::new();
-    let mut chunk_out = Vec::with_capacity(chunk_elems.min(total_elems) * es);
+    let mut p0_buf = Vec::new();
+    let mut p1_buf = Vec::new();
+    let mut p2_buf = Vec::new();
+    let mut p3_buf = Vec::new();
+    let mut p4_buf = Vec::new();
+    let mut p5_buf = Vec::new();
+    let mut p6_buf = Vec::new();
+    let mut p7_buf = Vec::new();
+    let mut zmask_buf = Vec::new();
+    let mut chunk_scratch = Vec::new();
+    let mut target_out = direct_out;
 
     let mut off = 0usize;
     while off < total_elems {
         let n = (total_elems - off).min(chunk_elems);
-        chunk_out.clear();
-        chunk_out.resize(n * es, 0);
+        let nbytes = n * es;
+        let dst_chunk: &mut [u8] = if let Some(out_vec) = target_out.as_deref_mut() {
+            let base = out_vec.len();
+            out_vec.resize(base + nbytes, 0);
+            &mut out_vec[base..base + nbytes]
+        } else {
+            chunk_scratch.clear();
+            chunk_scratch.resize(nbytes, 0);
+            &mut chunk_scratch[..nbytes]
+        };
         match dtype {
             DType::Bf16 => {
-                decode_plane(src, pos, n, &mut p0)?;
-                decode_plane(src, pos, n, &mut p1)?;
-                for (i, dst) in chunk_out.chunks_exact_mut(2).enumerate() {
-                    let exp = p0[i] as u16;
-                    let sm = p1[i] as u16;
-                    let u = ((sm & 0x80) << 8) | (exp << 7) | (sm & 0x7F);
-                    dst.copy_from_slice(&u.to_le_bytes());
+                let p0 = decode_plane_view(src, pos, n, &mut p0_buf)?;
+                let p1 = decode_plane_view(src, pos, n, &mut p1_buf)?;
+                let (p0, p1) = (&p0[..n], &p1[..n]);
+                let mut i = 0usize;
+                for dst16 in dst_chunk.chunks_exact_mut(8) {
+                    let (e0, e1, e2, e3) = (p0[i] as u16, p0[i + 1] as u16, p0[i + 2] as u16, p0[i + 3] as u16);
+                    let (s0, s1, s2, s3) = (p1[i] as u16, p1[i + 1] as u16, p1[i + 2] as u16, p1[i + 3] as u16);
+                    dst16[0..2].copy_from_slice(&(((s0 & 0x80) << 8) | (e0 << 7) | (s0 & 0x7F)).to_le_bytes());
+                    dst16[2..4].copy_from_slice(&(((s1 & 0x80) << 8) | (e1 << 7) | (s1 & 0x7F)).to_le_bytes());
+                    dst16[4..6].copy_from_slice(&(((s2 & 0x80) << 8) | (e2 << 7) | (s2 & 0x7F)).to_le_bytes());
+                    dst16[6..8].copy_from_slice(&(((s3 & 0x80) << 8) | (e3 << 7) | (s3 & 0x7F)).to_le_bytes());
+                    i += 4;
+                }
+                for (j, dst) in dst_chunk[i * 2..].chunks_exact_mut(2).enumerate() {
+                    let exp = p0[i + j] as u16;
+                    let sm = p1[i + j] as u16;
+                    dst.copy_from_slice(&(((sm & 0x80) << 8) | (exp << 7) | (sm & 0x7F)).to_le_bytes());
                 }
             }
             DType::Fp16 => {
                 let p2_len = (n * 3).div_ceil(8);
-                decode_plane(src, pos, n, &mut p0)?;
-                decode_plane(src, pos, n, &mut p1)?;
-                decode_plane(src, pos, p2_len, &mut p2)?;
-                let mut acc = 0u32;
-                let mut abits = 0u32;
-                let mut bi = 0usize;
-                for (i, dst) in chunk_out.chunks_exact_mut(2).enumerate() {
-                    while abits < 3 {
-                        acc |= (*p2.get(bi).ok_or_else(|| "truncated fp16 sm2 lane".to_string())? as u32) << abits;
-                        bi += 1;
-                        abits += 8;
+                let p0 = decode_plane_view(src, pos, n, &mut p0_buf)?;
+                let p1 = decode_plane_view(src, pos, n, &mut p1_buf)?;
+                let p2 = decode_plane_view(src, pos, p2_len, &mut p2_buf)?;
+                let (p0, p1, p2) = (&p0[..n], &p1[..n], &p2[..p2_len]);
+                let groups = n / 8;
+                let mut i = 0usize;
+                for g in 0..groups {
+                    let b = g * 3;
+                    let w = (p2[b] as u32) | ((p2[b + 1] as u32) << 8) | ((p2[b + 2] as u32) << 16);
+                    let dst16 = &mut dst_chunk[g * 16..g * 16 + 16];
+                    for k in 0..8 {
+                        let sm2 = ((w >> (k * 3)) & 0x07) as u16;
+                        let exp = (p0[i + k] & 0x1F) as u16;
+                        let lo = p1[i + k] as u16;
+                        let u = ((sm2 & 0x04) << 13) | (exp << 10) | ((sm2 & 0x03) << 8) | lo;
+                        dst16[k * 2..k * 2 + 2].copy_from_slice(&u.to_le_bytes());
                     }
-                    let sm2 = (acc & 0x07) as u16;
-                    acc >>= 3;
-                    abits -= 3;
-                    let exp = (p0[i] & 0x1F) as u16;
-                    let lo = p1[i] as u16;
-                    let u = ((sm2 & 0x04) << 13) | (exp << 10) | ((sm2 & 0x03) << 8) | lo;
-                    dst.copy_from_slice(&u.to_le_bytes());
+                    i += 8;
                 }
-                if bi != p2.len() || acc != 0 {
-                    return Err("corrupt fp16 sm2 padding".to_string());
+                let rem = n - i;
+                if rem > 0 {
+                    let mut acc = 0u32;
+                    let mut abits = 0u32;
+                    let mut bi = groups * 3;
+                    for (j, dst) in dst_chunk[i * 2..].chunks_exact_mut(2).enumerate() {
+                        while abits < 3 {
+                            acc |= (*p2.get(bi).ok_or_else(|| "truncated fp16 sm2 lane".to_string())? as u32) << abits;
+                            bi += 1;
+                            abits += 8;
+                        }
+                        let sm2 = (acc & 0x07) as u16;
+                        acc >>= 3;
+                        abits -= 3;
+                        let exp = (p0[i + j] & 0x1F) as u16;
+                        let lo = p1[i + j] as u16;
+                        let u = ((sm2 & 0x04) << 13) | (exp << 10) | ((sm2 & 0x03) << 8) | lo;
+                        dst.copy_from_slice(&u.to_le_bytes());
+                    }
+                    if bi != p2.len() || acc != 0 {
+                        return Err("corrupt fp16 sm2 padding".to_string());
+                    }
                 }
             }
             DType::Fp32 => {
                 if src.get(*pos) == Some(&CHUNK_ZERO_STRIP) {
                     *pos += 1;
                     let mlen = n.div_ceil(8);
-                    decode_plane(src, pos, mlen, &mut zmask)?;
-                    let nz = decode_zero_mask_count(&zmask, n)?;
-                    decode_plane(src, pos, nz, &mut p3)?;
-                    decode_plane(src, pos, nz, &mut p2)?;
-                    decode_plane(src, pos, nz, &mut p1)?;
-                    decode_plane(src, pos, nz, &mut p0)?;
+                    let zmask = decode_plane_view(src, pos, mlen, &mut zmask_buf)?;
+                    let nz = decode_zero_mask_count(zmask, n)?;
+                    let p3 = decode_plane_view(src, pos, nz, &mut p3_buf)?;
+                    let p2 = decode_plane_view(src, pos, nz, &mut p2_buf)?;
+                    let p1 = decode_plane_view(src, pos, nz, &mut p1_buf)?;
+                    let p0 = decode_plane_view(src, pos, nz, &mut p0_buf)?;
+                    let (p0, p1, p2, p3) = (&p0[..nz], &p1[..nz], &p2[..nz], &p3[..nz]);
                     let mut ri = 0usize;
-                    for (i, dst) in chunk_out.chunks_exact_mut(4).enumerate() {
+                    for (i, dst) in dst_chunk.chunks_exact_mut(4).enumerate() {
                         if (zmask[i >> 3] & (1u8 << (i & 7))) != 0 {
                             let r = u32::from_le_bytes([p0[ri], p1[ri], p2[ri], p3[ri]]);
                             dst.copy_from_slice(&r.rotate_right(1).to_le_bytes());
@@ -2117,12 +2201,26 @@ where
                         }
                     }
                 } else {
-                    decode_plane(src, pos, n, &mut p3)?;
-                    decode_plane(src, pos, n, &mut p2)?;
-                    decode_plane(src, pos, n, &mut p1)?;
-                    decode_plane(src, pos, n, &mut p0)?;
-                    for (i, dst) in chunk_out.chunks_exact_mut(4).enumerate() {
-                        let r = u32::from_le_bytes([p0[i], p1[i], p2[i], p3[i]]);
+                    let p3 = decode_plane_view(src, pos, n, &mut p3_buf)?;
+                    let p2 = decode_plane_view(src, pos, n, &mut p2_buf)?;
+                    let p1 = decode_plane_view(src, pos, n, &mut p1_buf)?;
+                    let p0 = decode_plane_view(src, pos, n, &mut p0_buf)?;
+                    let (p0, p1, p2, p3) = (&p0[..n], &p1[..n], &p2[..n], &p3[..n]);
+                    let mut i = 0usize;
+                    for dst16 in dst_chunk.chunks_exact_mut(16) {
+                        let r0 = u32::from_le_bytes([p0[i], p1[i], p2[i], p3[i]]).rotate_right(1);
+                        let r1 = u32::from_le_bytes([p0[i + 1], p1[i + 1], p2[i + 1], p3[i + 1]]).rotate_right(1);
+                        let r2 = u32::from_le_bytes([p0[i + 2], p1[i + 2], p2[i + 2], p3[i + 2]]).rotate_right(1);
+                        let r3 = u32::from_le_bytes([p0[i + 3], p1[i + 3], p2[i + 3], p3[i + 3]]).rotate_right(1);
+                        dst16[0..4].copy_from_slice(&r0.to_le_bytes());
+                        dst16[4..8].copy_from_slice(&r1.to_le_bytes());
+                        dst16[8..12].copy_from_slice(&r2.to_le_bytes());
+                        dst16[12..16].copy_from_slice(&r3.to_le_bytes());
+                        i += 4;
+                    }
+                    for (j, dst) in dst_chunk[i * 4..].chunks_exact_mut(4).enumerate() {
+                        let k = i + j;
+                        let r = u32::from_le_bytes([p0[k], p1[k], p2[k], p3[k]]);
                         dst.copy_from_slice(&r.rotate_right(1).to_le_bytes());
                     }
                 }
@@ -2131,18 +2229,20 @@ where
                 if src.get(*pos) == Some(&CHUNK_ZERO_STRIP) {
                     *pos += 1;
                     let mlen = n.div_ceil(8);
-                    decode_plane(src, pos, mlen, &mut zmask)?;
-                    let nz = decode_zero_mask_count(&zmask, n)?;
-                    decode_plane(src, pos, nz, &mut p7)?;
-                    decode_plane(src, pos, nz, &mut p6)?;
-                    decode_plane(src, pos, nz, &mut p5)?;
-                    decode_plane(src, pos, nz, &mut p4)?;
-                    decode_plane(src, pos, nz, &mut p3)?;
-                    decode_plane(src, pos, nz, &mut p2)?;
-                    decode_plane(src, pos, nz, &mut p1)?;
-                    decode_plane(src, pos, nz, &mut p0)?;
+                    let zmask = decode_plane_view(src, pos, mlen, &mut zmask_buf)?;
+                    let nz = decode_zero_mask_count(zmask, n)?;
+                    let p7 = decode_plane_view(src, pos, nz, &mut p7_buf)?;
+                    let p6 = decode_plane_view(src, pos, nz, &mut p6_buf)?;
+                    let p5 = decode_plane_view(src, pos, nz, &mut p5_buf)?;
+                    let p4 = decode_plane_view(src, pos, nz, &mut p4_buf)?;
+                    let p3 = decode_plane_view(src, pos, nz, &mut p3_buf)?;
+                    let p2 = decode_plane_view(src, pos, nz, &mut p2_buf)?;
+                    let p1 = decode_plane_view(src, pos, nz, &mut p1_buf)?;
+                    let p0 = decode_plane_view(src, pos, nz, &mut p0_buf)?;
+                    let (p0, p1, p2, p3) = (&p0[..nz], &p1[..nz], &p2[..nz], &p3[..nz]);
+                    let (p4, p5, p6, p7) = (&p4[..nz], &p5[..nz], &p6[..nz], &p7[..nz]);
                     let mut ri = 0usize;
-                    for (i, dst) in chunk_out.chunks_exact_mut(8).enumerate() {
+                    for (i, dst) in dst_chunk.chunks_exact_mut(8).enumerate() {
                         if (zmask[i >> 3] & (1u8 << (i & 7))) != 0 {
                             let r = u64::from_le_bytes([
                                 p0[ri], p1[ri], p2[ri], p3[ri], p4[ri], p5[ri], p6[ri], p7[ri],
@@ -2152,25 +2252,42 @@ where
                         }
                     }
                 } else {
-                    decode_plane(src, pos, n, &mut p7)?;
-                    decode_plane(src, pos, n, &mut p6)?;
-                    decode_plane(src, pos, n, &mut p5)?;
-                    decode_plane(src, pos, n, &mut p4)?;
-                    decode_plane(src, pos, n, &mut p3)?;
-                    decode_plane(src, pos, n, &mut p2)?;
-                    decode_plane(src, pos, n, &mut p1)?;
-                    decode_plane(src, pos, n, &mut p0)?;
-                    for (i, dst) in chunk_out.chunks_exact_mut(8).enumerate() {
+                    let p7 = decode_plane_view(src, pos, n, &mut p7_buf)?;
+                    let p6 = decode_plane_view(src, pos, n, &mut p6_buf)?;
+                    let p5 = decode_plane_view(src, pos, n, &mut p5_buf)?;
+                    let p4 = decode_plane_view(src, pos, n, &mut p4_buf)?;
+                    let p3 = decode_plane_view(src, pos, n, &mut p3_buf)?;
+                    let p2 = decode_plane_view(src, pos, n, &mut p2_buf)?;
+                    let p1 = decode_plane_view(src, pos, n, &mut p1_buf)?;
+                    let p0 = decode_plane_view(src, pos, n, &mut p0_buf)?;
+                    let (p0, p1, p2, p3) = (&p0[..n], &p1[..n], &p2[..n], &p3[..n]);
+                    let (p4, p5, p6, p7) = (&p4[..n], &p5[..n], &p6[..n], &p7[..n]);
+                    for (i, dst) in dst_chunk.chunks_exact_mut(8).enumerate() {
                         let r = u64::from_le_bytes([p0[i], p1[i], p2[i], p3[i], p4[i], p5[i], p6[i], p7[i]]);
                         dst.copy_from_slice(&r.rotate_right(1).to_le_bytes());
                     }
                 }
             }
         }
-        on_chunk(&chunk_out)?;
+        if target_out.is_none() {
+            on_chunk(&chunk_scratch[..nbytes])?;
+        }
         off += n;
     }
     Ok(())
+}
+
+fn decode_typed_payload_sink<F>(
+    src: &[u8],
+    pos: &mut usize,
+    raw_len: usize,
+    dtype: DType,
+    on_chunk: F,
+) -> Result<(), String>
+where
+    F: FnMut(&[u8]) -> Result<(), String>,
+{
+    decode_typed_payload_core(src, pos, raw_len, dtype, None, on_chunk)
 }
 
 fn decode_typed_payload(
@@ -2180,10 +2297,7 @@ fn decode_typed_payload(
     dtype: DType,
     out: &mut Vec<u8>,
 ) -> Result<(), String> {
-    decode_typed_payload_sink(src, pos, raw_len, dtype, |chunk| {
-        out.extend_from_slice(chunk);
-        Ok(())
-    })
+    decode_typed_payload_core(src, pos, raw_len, dtype, Some(out), |_| Ok(()))
 }
 
 // ---------------------------------------------------------------------------

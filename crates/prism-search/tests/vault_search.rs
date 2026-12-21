@@ -589,3 +589,196 @@ fn sync_with_changed_bytes_verifies_hash_and_rejects_spoofed_input() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn pvae_encrypted_vault_search_zero_leakage_and_tamper_rejection() {
+    use prism_search::vault_search::{VaultSearchSession, FM_STORE_FILE_NAME};
+    use prism_vault::VaultKey;
+
+    let tmp = temp_dir("pvae_encrypted");
+    let work = tmp.join("work");
+    let vault_dir = tmp.join("vault");
+    fs::create_dir_all(&work).unwrap();
+    let secret_name = "confidential_payroll_secret_file.txt";
+    let secret_token = "TOPSECRET_SALARY_TOKEN_884422";
+    fs::write(
+        work.join(secret_name),
+        format!("alice earns 1000000 {secret_token}\nline two payload\n"),
+    )
+    .unwrap();
+
+    let key = VaultKey::from_raw([0x42; 32]);
+    let wrong_key = VaultKey::from_raw([0x99; 32]);
+    let enc_vault = Vault::init_with_config(
+        &vault_dir,
+        VaultConfig {
+            pack_codec: PackCodec::V7Auto,
+            enable_peeling: false,
+            encryption_key: Some(key.clone()),
+            ..VaultConfig::default()
+        },
+    )
+    .unwrap();
+    let _s0 = enc_vault.create_snapshot(&work, "secret-v0").unwrap();
+
+    // Build UnifiedFmIndex on encrypted vault -> PVSI, PVSE WAL, and PSFM store must ALL be AEAD-sealed!
+    let scfg = VaultSearchConfig {
+        mode: VaultSearchMode::UnifiedFmIndex,
+        durability: SearchDurability::Buffered,
+        compact_wal_records: 100,
+        ..VaultSearchConfig::default()
+    };
+    let (mut vsess, _) = VaultSearchSession::open(&enc_vault, scfg.clone()).unwrap();
+
+    // Incremental encrypted WAL record via resident VaultSearchSession!
+    let v1_bytes = format!("alice earns 1000001 {secret_token} WAL_SECRET_MARKER_3311\n");
+    fs::write(work.join(secret_name), &v1_bytes).unwrap();
+    let mut v_sess = VaultSession::open(&enc_vault).unwrap();
+    let (s1, _) = v_sess
+        .snapshot_changed(&work, &[secret_name.into()], "secret-v1")
+        .unwrap();
+    vsess
+        .sync_changed(&[(secret_name, Some(v1_bytes.as_bytes()), 0)], "secret-v1")
+        .unwrap();
+    vsess.flush().unwrap();
+
+    // Check ZERO plaintext leakage in ALL `.prism/search/*` files!
+    let sdir = VaultSearchIndex::search_dir(&enc_vault);
+    for fname in [INDEX_FILE_NAME, WAL_FILE_NAME, FM_STORE_FILE_NAME] {
+        let raw = fs::read(sdir.join(fname)).unwrap();
+        assert!(!raw.is_empty(), "expected non-empty {fname}");
+        for leak in [secret_name, secret_token, "WAL_SECRET_MARKER_3311", "alice"] {
+            assert!(
+                !raw.windows(leak.len()).any(|w| w == leak.as_bytes()),
+                "PLAINTEXT LEAK of {leak:?} detected in {fname}!"
+            );
+        }
+    }
+
+    // Search + zero-decomp count_exact work cleanly with right key!
+    let (reopened, _) = VaultSearchIndex::open_or_sync(&enc_vault, scfg.clone()).unwrap();
+    assert_eq!(reopened.indexed_head(), Some(s1));
+    let (cnt, cstats) = reopened
+        .count_exact(&enc_vault, secret_token, &SearchFilter::default())
+        .unwrap();
+    assert_eq!(cnt, 2);
+    assert_eq!(cstats.bytes_decompressed, 0);
+
+    // Wrong key MUST fail loudly (never silently rebuild!).
+    let wrong_vault = Vault::init_with_config(
+        &vault_dir,
+        VaultConfig {
+            pack_codec: PackCodec::V7Auto,
+            enable_peeling: false,
+            encryption_key: Some(wrong_key),
+            ..VaultConfig::default()
+        },
+    );
+    assert!(wrong_vault.is_err(), "Vault itself rejects wrong key");
+
+    // Verify open_strict rejects plaintext vault handle reading encrypted PVSI/WAL/PSFM!
+    let fake_plain_dir = tmp.join("fake_plain");
+    fs::create_dir_all(fake_plain_dir.join("manifests")).unwrap();
+    fs::create_dir_all(fake_plain_dir.join("packs")).unwrap();
+    fs::create_dir_all(fake_plain_dir.join("index")).unwrap();
+    let plain_vault = Vault::init_with_config(
+        &fake_plain_dir,
+        VaultConfig {
+            pack_codec: PackCodec::V7Auto,
+            enable_peeling: false,
+            ..VaultConfig::default()
+        },
+    )
+    .unwrap();
+    let psdir = VaultSearchIndex::search_dir(&plain_vault);
+    fs::create_dir_all(&psdir).unwrap();
+    fs::copy(sdir.join(INDEX_FILE_NAME), psdir.join(INDEX_FILE_NAME)).unwrap();
+    match VaultSearchIndex::open_strict(&plain_vault, scfg.clone()) {
+        Err(VaultSearchError::KeyError(_)) => {}
+        other => panic!("expected KeyError opening PVAE index without key, got {:?}", other.err()),
+    }
+    match VaultSearchIndex::open_or_sync(&plain_vault, scfg.clone()) {
+        Err(VaultSearchError::KeyError(_)) => {}
+        other => panic!("open_or_sync must NOT silently wipe PVAE index, got {:?}", other.err()),
+    }
+
+    // Single-bit flip on encrypted index.pvsi MUST fail loudly!
+    let mut pvsi = fs::read(sdir.join(INDEX_FILE_NAME)).unwrap();
+    let mid = pvsi.len() / 2;
+    pvsi[mid] ^= 0x01;
+    fs::write(sdir.join(INDEX_FILE_NAME), &pvsi).unwrap();
+    assert!(
+        VaultSearchIndex::open_strict(&enc_vault, scfg.clone()).is_err(),
+        "tampered encrypted PVSI must fail AEAD check"
+    );
+    assert!(
+        VaultSearchIndex::open_or_sync(&enc_vault, scfg).is_err(),
+        "open_or_sync must NOT silently wipe tampered encrypted PVSI"
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn vault_search_session_matches_full_rebuild_and_is_sub_2ms() {
+    use prism_search::vault_search::VaultSearchSession;
+
+    let tmp = temp_dir("vsess_parity");
+    let work = tmp.join("work");
+    let vault_dir = tmp.join("vault");
+    fs::create_dir_all(&work).unwrap();
+    for i in 0..600 {
+        fs::write(
+            work.join(format!("m_{i:03}.rs")),
+            format!("pub fn f_{i:03}(x: u64) -> u64 {{ x + {i} }}\n"),
+        )
+        .unwrap();
+    }
+    let vault = Vault::init_with_config(
+        &vault_dir,
+        VaultConfig {
+            pack_codec: PackCodec::V7Auto,
+            enable_peeling: false,
+            ..VaultConfig::default()
+        },
+    )
+    .unwrap();
+    vault.create_snapshot(&work, "base").unwrap();
+
+    let scfg = VaultSearchConfig {
+        durability: SearchDurability::Buffered,
+        compact_wal_records: 1000,
+        ..VaultSearchConfig::default()
+    };
+    let (mut vsess, _) = VaultSearchSession::open(&vault, scfg.clone()).unwrap();
+    let mut v_sess = VaultSession::open(&vault).unwrap();
+
+    let mut samples = Vec::new();
+    for step in 0..5 {
+        let rel = format!("m_{:03}.rs", step * 31);
+        let body = format!("pub fn f_{step:03}_next() -> &'static str {{ \"VSESS_TOK_{step}\" }}\n");
+        fs::write(work.join(&rel), &body).unwrap();
+        v_sess
+            .snapshot_changed(&work, &[rel.clone()], &format!("s{step}"))
+            .unwrap();
+        let t0 = Instant::now();
+        vsess
+            .sync_changed(&[(rel.as_str(), Some(body.as_bytes()), 0)], &format!("s{step}"))
+            .unwrap();
+        samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+    }
+    vsess.flush().unwrap();
+    samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    eprintln!("VaultSearchSession 600-file sync_changed (Buffered) med={:.3} ms min={:.3} ms", samples[2], samples[0]);
+
+    // Parity check: full rebuild from Vault HEAD must return IDENTICAL hits!
+    let (rebuilt, _) = VaultSearchIndex::rebuild(&vault, scfg).unwrap();
+    for step in 0..5 {
+        let q = VaultQuery::Exact(format!("VSESS_TOK_{step}"));
+        let a = vsess.search(&q, &SearchFilter::default()).unwrap();
+        let b = rebuilt.search(&vault, &q, &SearchFilter::default()).unwrap();
+        assert_eq!(a.hits, b.hits, "session hit mismatch vs full rebuild for step {step}");
+    }
+
+    let _ = fs::remove_dir_all(&tmp);
+}

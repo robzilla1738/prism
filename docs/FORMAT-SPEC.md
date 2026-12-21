@@ -50,13 +50,13 @@ Segmented payload (flags & SEGMENTED != 0):
 | `1` | `LzFast` | `raw_len:varint` + fast LZ + FSE/Huffman payload (`HUFF_FLAG_SEP_AL`, `lmode=6` byte-delta, `lmode=7` 1-stream canonical Huffman `huff1`, `SEQ_CMD_SPLIT=4` 16 B nibble / `SEQ_CMD_SPLIT3=5` 12 B 3-bit factored `ll_class × ml_class` tables with `6` = sole 0-bit sentinel) | Yes |
 | `2` | `LzDense` | `raw_len:varint` + optimal-parse LZ + context-tANS payload | Yes |
 | `3` | `TableV2` | `raw_len:varint` + standalone typed columnar CSV/TSV payload (`MAX_COLUMNS=255`) | No |
-| `4` | `Records` | `raw_len:varint` + standalone schema-grouped JSONL/log payload | No |
-| `5` | `NumericVec` | `raw_len:varint` + standalone IEEE float/int array / ALP / `FMT_TENSOR = 0x90` (`PTN\x01`: `PLANE_TANS4F=3`, `PLANE_HUFF8=4`, `PLANE_PACK_PAL=5`, `CHUNK_ZERO_STRIP=0x80` FP32/FP64 exact-zero bitmask prefix) payload | No |
-| `6` | `RasterV2` | `raw_len:varint` + standalone PGM/PPM/BMP (incl. OS/2 `dib=12`, `BI_BITFIELDS` 32-bit)/PFM (`MODE_FAST_UP=9`, `MODE_PNM16_FAST=10`, `MODE_PFM=11` `submode=0|1`, `MODE_BMP_IDX=12` 8-bit palette + PackBits zero-RLE) | No |
-| `7` | `Audio` | `raw_len:varint` + standalone `RIFF`/`RIFX` PCM WAV (`VER_V4_PFOR=0x40` L3 + LPC dense; `CH_HDR_RLE_FLAG=0x80` header/trailer zero-RLE) | No |
+| `4` | `Records` | `raw_len:varint` + standalone schema-grouped JSONL/log payload (incl. non-nested `COL_NULLABLE=9` sentinel mask + inner column and `COL_SPLIT=10` alternating digit/non-digit sub-columns `2..=16`) | No |
+| `5` | `NumericVec` | `raw_len:varint` + standalone IEEE float/int array / ALP / `FMT_TENSOR = 0x90` (`PTN\x01`: `PLANE_TANS4F=3`, `PLANE_HUFF8=4`, `PLANE_PACK_PAL=5`, `CHUNK_ZERO_STRIP=0x80` FP32/FP64 exact-zero bitmask prefix) payload (excludes `SQLite format 3\0`) | No |
+| `6` | `RasterV2` | `raw_len:varint` + standalone PGM/PPM/BMP (incl. OS/2 `dib=12`, `BI_BITFIELDS` 32-bit)/PFM/TGA (`MODE_FAST_UP=9`, `MODE_PNM16_FAST=10`, `MODE_PFM=11` `submode=0|1`, `MODE_BMP_IDX=12` 8-bit palette + PackBits zero-RLE + 4× residual guard, `MODE_PIX_CACHE=13` 3/4-ch 64-slot pixel cache + row/left runs) | No |
+| `7` | `Audio` | `raw_len:varint` + standalone `RIFF`/`RIFX` PCM WAV (`bytes_per_sample >= 2`; 8-bit PCM bails out; `VER_V4_PFOR=0x40` L3 + LPC dense; `CH_HDR_RLE_FLAG=0x80` header/trailer zero-RLE) | No |
 | `8` | `BcjLz` | `mode:u8` (`MODE_WASM_V2=5` at `L6+`; `INNER_BWT_FLAG=0x80` enables non-recursive `bwt_cm` inner stream on `mode==5` at `L9+`) + `meta_len:varint` + `meta` + inner payload | Inner only |
 | `9` | `TextV2Lz` | `mode:u8` + `meta_len:varint` + `meta` + inner LZ block (`INNER_BWT_FLAG` rejected) | Inner only |
-| `10` | `BwtCm` | `raw_len:varint` + `bwt_cm` **v5** payload (`WRAP_UTF8_CP`/`WRAP_REPAIR`, `BLK_LZRC=4` via BT4 + `LzrcPriceCache`, 4-way alias `rANS`/`EMA16`; rejects v1–v4) | No |
+| `10` | `BwtCm` | `raw_len:varint` + `bwt_cm` **v5 \| v6** payload (`WRAP_UTF8_CP`/`WRAP_REPAIR`, `BLK_LZRC=4` via BT4 + `LzrcPriceCache`, 4-way alias `rANS`/`EMA16`; v6 raises `BLK_LZRC` block cap strictly to `MAX_LZRC_BLOCK_SIZE = 8 MiB` while keeping all v5 blocks and v6 non-LZRC blocks capped at `4 MiB`; rejects v1–v4) | No |
 | `15` | `Rle` | `raw_len:varint` + `byte:u8` | No |
 | `11..=14` | — | Unknown; decoders reject | — |
 
@@ -69,11 +69,12 @@ Segmented payload (flags & SEGMENTED != 0):
 - `MAX_SEGMENTS`: `65,536` maximum segments per `SEGMENTED` frame.
 - Trailing bytes after the end of a frame (or after CRC32C) are rejected by both slice (`decompress`) and streaming (`V7Decoder::ensure_eof`) decoders.
 - Wrapper tags (`BcjLz`, `TextV2Lz`) accept only non-recursive inner LZ block types via `decompress_inner_lz`, plus non-recursive `bwt_cm::decompress` strictly when `tid == BcjLz && mode == (0x80 | 5)` with `t_len <= inner_cap`.
-- `table_v2` rejects chained `EqMask`/`Map` references (`"chained eq_mask/map reference rejected"`); `records` copies `CopyPrev` from `row_ranges` with monotonic bounds checks (rejecting direct re-dispatch with `"copy_prev dispatch"`).
+- `table_v2` rejects chained `EqMask`/`Map` references (`"chained eq_mask/map reference rejected"`); `records` copies `CopyPrev` from `row_ranges` with monotonic bounds checks (rejecting direct re-dispatch with `"copy_prev dispatch"`) and rejects nested `COL_NULLABLE`/`COL_SPLIT` wrappers (`allow_wrap = false`).
+- `bwt_cm` v5 caps every block at `4 MiB`; v6 permits up to `8 MiB` strictly when `kind == BLK_LZRC` (`4 MiB` for `BLK_RAW`/`BLK_RLE`/`BLK_BWT_EMA`/`BLK_BWT_RANS`).
 
 ### Compatibility & Determinism Rules
 
 1. Every `PZS\x07` frame is self-contained with zero external dictionaries or side channels.
-2. Compressed output bytes are deterministic across CPU architectures (verified bit-exact on **310/310** `v7:*` file×codec pairs across Intel Xeon Platinum 8573C, Intel Xeon 6975P-C, and ARM Neoverse-N2 in `bench_v7.yml` run [`50691468399`](https://github.com/robzilla1738/prism/actions/runs/50691468399) at `phase9-checkpoint`).
+2. Compressed output bytes are deterministic across CPU architectures (verified bit-exact on **310/310** `v7:*` file×codec pairs across AMD EPYC 7763, AMD EPYC 9V74, and ARM Neoverse-V3 in `bench_v7.yml` run [`50697467895`](https://github.com/robzilla1738/prism/actions/runs/50697467895) at `phase10-checkpoint`, and previously Intel Xeon Platinum 8573C, Intel Xeon 6975P-C, and ARM Neoverse-N2 in [`50691468399`](https://github.com/robzilla1738/prism/actions/runs/50691468399) at `phase9-checkpoint`).
 3. New incompatible wire versions must bump the magic byte or submodule version tag while preserving decode support for previously frozen formats.
 4. `PZS\x07` frames provide integrity checking (CRC32C) only — **no encryption or sender authentication**.

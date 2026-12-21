@@ -1745,3 +1745,68 @@ fn phase10_split3_huff1_magic_and_bcj_in_place() {
     bbody_bad.extend_from_slice(&inner_x);
     assert!(decode_transform_block(TransformId::BcjLz, &bbody_bad, &mut bout, 1 << 16, x86.len() + 16, &mut fd, &mut dd).is_err());
 }
+
+#[test]
+fn phase11_cross_block_probe_and_standalone_zero_copy() {
+    // 1. High-entropy blocks with an unaligned 300 KiB duplicate 1 MiB later must NOT stay Raw
+    //    (models `foundry_v111_linux_amd64.tar.gz`: `DFast2Tables::probe_and_index_incompressible`).
+    let mut rng = 0x517C_C1B7_2722_0A95u64;
+    let mut data = Vec::with_capacity(2 * 1024 * 1024);
+    for _ in 0..(2 * 1024 * 1024) {
+        data.push(xorshift64(&mut rng) as u8);
+    }
+    // Copy an unaligned 320 KiB slice from offset 0x05_0037 (inside block 1) to 0x15_0099 (1 MiB later).
+    let src_off = 0x05_0037usize;
+    let dst_off = 0x15_0099usize;
+    let dup_len = 320 * 1024usize;
+    let dup = data[src_off..src_off + dup_len].to_vec();
+    data[dst_off..dst_off + dup_len].copy_from_slice(&dup);
+
+    let comp = v7::compress(&data, 3);
+    assert_eq!(v7::decompress(&comp, data.len() + 64).unwrap(), data);
+    assert!(
+        comp.len() + 200_000 < data.len(),
+        "cross-block unaligned duplicate missed by raw bailout: {} vs {}",
+        comp.len(),
+        data.len()
+    );
+
+    // 2. Same cross-block unaligned duplicate with gzip magic prefix must also compress.
+    let mut gz = data.clone();
+    gz[..10].copy_from_slice(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03");
+    let gz_c = v7::compress(&gz, 3);
+    assert_eq!(v7::decompress(&gz_c, gz.len() + 64).unwrap(), gz);
+    assert!(
+        gz_c.len() + 200_000 < gz.len(),
+        "gzip-prefixed cross-block duplicate missed: {} vs {}",
+        gz_c.len(),
+        gz.len()
+    );
+
+    // 3. Pure random 1.5 MiB input must still hit Raw with <= 64 B overhead (zero false positives).
+    let mut rng2 = 0xD1B5_4A32_D192_ED03u64;
+    let rand_buf: Vec<u8> = (0..(1536 * 1024)).map(|_| xorshift64(&mut rng2) as u8).collect();
+    let rc = v7::compress(&rand_buf, 3);
+    assert_eq!(v7::decompress(&rc, rand_buf.len() + 64).unwrap(), rand_buf);
+    assert!(rc.len() <= rand_buf.len() + 64, "random input expanded: {} vs {}", rc.len(), rand_buf.len());
+
+    // 4. `single_standalone` skip-reserve path in `frame.rs::decompress_into` roundtrips exact
+    //    `NumericVec` (and rejects truncated/corrupt frames).
+    let mut f32_buf = Vec::with_capacity(64 * 1024 * 4);
+    for i in 0..65536u32 {
+        let v = (i as f32 * 0.001).sin();
+        f32_buf.extend_from_slice(&v.to_le_bytes());
+    }
+    let nf = v7::compress(&f32_buf, 3);
+    assert_eq!(v7::decompress(&nf, f32_buf.len() + 64).unwrap(), f32_buf);
+    assert!(v7::decompress(&nf[..nf.len() - 1], f32_buf.len() + 64).is_err());
+
+    // 5. `probe_and_index_incompressible` direct unit check: first block indexes, second block hits.
+    let mut mf = v7::match_finder::DFast2Tables::for_level_size(3, data.len(), 21);
+    let base0 = mf.prepare_block(0x04_0000, 0x08_0000, 1 << 21);
+    assert!(!mf.probe_and_index_incompressible(&data, 0x04_0000, 0x08_0000, 1 << 21, base0));
+    let base1 = mf.prepare_block(0x08_0000, 0x0C_0000, 1 << 21);
+    assert!(!mf.probe_and_index_incompressible(&data, 0x08_0000, 0x0C_0000, 1 << 21, base1));
+    let base_hit = mf.prepare_block(dst_off, dst_off + 256 * 1024, 1 << 21);
+    assert!(mf.probe_and_index_incompressible(&data, dst_off, dst_off + 256 * 1024, 1 << 21, base_hit));
+}
