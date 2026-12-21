@@ -1488,3 +1488,93 @@ fn records_nullable_split_i64min_and_adversarial() {
         assert_eq!(back, npy);
     }
 }
+
+#[test]
+fn fits_be_and_container_exclusions() {
+    let mut rng = Rng(0xF175_BE00_2026_0012);
+
+    // 1) Container magics must be excluded from numeric_vec probe & compress.
+    for magic in [
+        &b"SQLite format 3\0"[..],
+        &b"II*\0"[..],
+        &b"MM\0*"[..],
+        &b"\x89HDF\r\n\x1a\n"[..],
+    ] {
+        let mut buf = magic.to_vec();
+        buf.resize(4096, 0);
+        assert!(!numeric_vec::probe(&buf));
+        assert!(numeric_vec::compress(&buf, 3).is_none());
+    }
+    let mut parq = Vec::from(&b"PAR1"[..]);
+    parq.resize(4092, 0);
+    parq.extend_from_slice(b"PAR1");
+    assert!(!numeric_vec::probe(&parq));
+    assert!(numeric_vec::compress(&parq, 3).is_none());
+
+    // 2) Build synthetic FITS: NAXIS=0 primary + BINTABLE (E=4, D=8, J=4) big-endian spans.
+    let push_card = |hdr: &mut Vec<u8>, s: &str| {
+        let mut card = [b' '; 80];
+        let b = s.as_bytes();
+        card[..b.len()].copy_from_slice(b);
+        hdr.extend_from_slice(&card);
+    };
+    let mut fits = Vec::new();
+    let mut h0 = Vec::new();
+    push_card(&mut h0, "SIMPLE  =                    T");
+    push_card(&mut h0, "BITPIX  =                    8");
+    push_card(&mut h0, "NAXIS   =                    0");
+    push_card(&mut h0, "EXTEND  =                    T");
+    push_card(&mut h0, "END");
+    h0.resize(2880, b' ');
+    fits.extend_from_slice(&h0);
+
+    let mut h1 = Vec::new();
+    push_card(&mut h1, "XTENSION= 'BINTABLE'");
+    push_card(&mut h1, "BITPIX  =                    8");
+    push_card(&mut h1, "NAXIS   =                    2");
+    push_card(&mut h1, "NAXIS1  =                 4096");
+    push_card(&mut h1, "NAXIS2  =                    1");
+    push_card(&mut h1, "PCOUNT  =                    0");
+    push_card(&mut h1, "GCOUNT  =                    1");
+    push_card(&mut h1, "TFIELDS =                    3");
+    push_card(&mut h1, "TFORM1  = '256E'");
+    push_card(&mut h1, "TFORM2  = '256D'");
+    push_card(&mut h1, "TFORM3  = '256J'");
+    push_card(&mut h1, "END");
+    h1.resize(2880, b' ');
+    fits.extend_from_slice(&h1);
+
+    let mut body = Vec::with_capacity(4096);
+    for i in 0..256usize {
+        body.extend_from_slice(&(1.0f32 + i as f32 * 0.01).to_be_bytes());
+    }
+    for i in 0..256usize {
+        body.extend_from_slice(&(100.0f64 + i as f64 * 0.1).to_be_bytes());
+    }
+    for i in 0..256i32 {
+        body.extend_from_slice(&(1_000_000 + i * 3).to_be_bytes());
+    }
+    body.resize(5760, 0);
+    fits.extend_from_slice(&body);
+
+    assert!(numeric_vec::probe(&fits));
+    let p3 = numeric_vec::compress(&fits, 3).expect("compress fits_be L3");
+    assert_eq!(p3[0], 0x8C, "expected FMT_FITS_BE");
+    assert_eq!(numeric_vec::decompress(&p3, fits.len()).unwrap(), fits);
+    let p9 = numeric_vec::compress(&fits, 9).expect("compress fits_be L9");
+    assert_eq!(numeric_vec::decompress(&p9, fits.len()).unwrap(), fits);
+
+    // 3) Adversarial FMT_FITS_BE headers + 300-case mutation fuzz.
+    assert!(numeric_vec::decompress(&[0x8C, 0], 5760).is_err()); // 0 spans
+    assert!(numeric_vec::decompress(&[0x8C, 1, 0, 16, 3], 5760).is_err()); // invalid width 3
+    assert!(numeric_vec::decompress(&[0x8C, 2, 0, 16, 4, 8, 24, 4], 5760).is_err()); // overlapping spans
+    for cut in 0..p3.len().min(80) {
+        assert!(numeric_vec::decompress(&p3[..cut], fits.len()).is_err());
+    }
+    for _ in 0..300 {
+        let mut bad = p3.clone();
+        let idx = rng.usize(bad.len());
+        bad[idx] ^= (1 + rng.usize(255)) as u8;
+        let _ = numeric_vec::decompress(&bad, fits.len());
+    }
+}

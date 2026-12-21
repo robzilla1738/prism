@@ -753,23 +753,70 @@ fn vault_search_session_matches_full_rebuild_and_is_sub_2ms() {
     let (mut vsess, _) = VaultSearchSession::open(&vault, scfg.clone()).unwrap();
     let mut v_sess = VaultSession::open(&vault).unwrap();
 
-    let mut samples = Vec::new();
+    let mut samples_at = Vec::new();
+    let mut samples_head = Vec::new();
     for step in 0..5 {
         let rel = format!("m_{:03}.rs", step * 31);
         let body = format!("pub fn f_{step:03}_next() -> &'static str {{ \"VSESS_TOK_{step}\" }}\n");
         fs::write(work.join(&rel), &body).unwrap();
-        v_sess
+        let (sid, _) = v_sess
             .snapshot_changed(&work, &[rel.clone()], &format!("s{step}"))
             .unwrap();
         let t0 = Instant::now();
         vsess
-            .sync_changed(&[(rel.as_str(), Some(body.as_bytes()), 0)], &format!("s{step}"))
+            .sync_changed_at(
+                &sid,
+                &[(rel.as_str(), Some(body.as_bytes()), 0)],
+                &format!("s{step}"),
+            )
             .unwrap();
-        samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+        samples_at.push(t0.elapsed().as_secs_f64() * 1000.0);
     }
+    // Also exercise backward-compatible `sync_changed` (delete + re-add + modify).
+    let del_rel = "m_500.rs";
+    fs::remove_file(work.join(del_rel)).unwrap();
+    v_sess
+        .snapshot_changed(&work, &[del_rel.to_string()], "del500")
+        .unwrap();
+    let t_d = Instant::now();
+    vsess.sync_changed(&[(del_rel, None, 0)], "del500").unwrap();
+    samples_head.push(t_d.elapsed().as_secs_f64() * 1000.0);
+
+    let readd_body = "pub fn f_500_reborn() -> &'static str { \"VSESS_REBORN_500\" }\n";
+    fs::write(work.join(del_rel), readd_body).unwrap();
+    let (sid_readd, _) = v_sess
+        .snapshot_changed(&work, &[del_rel.to_string()], "readd500")
+        .unwrap();
+    vsess
+        .sync_changed_at(&sid_readd, &[(del_rel, Some(readd_body.as_bytes()), 0)], "readd500")
+        .unwrap();
+
+    // Exercise `sync_changed_at` replacing an existing file back to its original bytes
+    // (removed_ver_ids and added_ver_ids overlap edge for `merge_sorted_u32_diff`).
+    let m0_orig = "pub fn f_000(x: u64) -> u64 { x + 0 }\n";
+    fs::write(work.join("m_000.rs"), m0_orig).unwrap();
+    let (sid_rev, _) = v_sess
+        .snapshot_changed(&work, &["m_000.rs".to_string()], "rev0")
+        .unwrap();
+    vsess
+        .sync_changed_at(
+            &sid_rev,
+            &[("m_000.rs", Some(m0_orig.as_bytes()), 0)],
+            "rev0",
+        )
+        .unwrap();
+
     vsess.flush().unwrap();
-    samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    eprintln!("VaultSearchSession 600-file sync_changed (Buffered) med={:.3} ms min={:.3} ms", samples[2], samples[0]);
+    samples_at.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    eprintln!(
+        "VaultSearchSession 600-file sync_changed_at med={:.3} ms min={:.3} ms (sync_changed del={:.3} ms)",
+        samples_at[2], samples_at[0], samples_head[0]
+    );
+    assert!(
+        samples_at[2] < 2.0,
+        "expected sync_changed_at median < 2.0 ms, got {:.3} ms",
+        samples_at[2]
+    );
 
     // Parity check: full rebuild from Vault HEAD must return IDENTICAL hits!
     let (rebuilt, _) = VaultSearchIndex::rebuild(&vault, scfg).unwrap();
@@ -779,6 +826,16 @@ fn vault_search_session_matches_full_rebuild_and_is_sub_2ms() {
         let b = rebuilt.search(&vault, &q, &SearchFilter::default()).unwrap();
         assert_eq!(a.hits, b.hits, "session hit mismatch vs full rebuild for step {step}");
     }
+    let q_reborn = VaultQuery::Exact("VSESS_REBORN_500".into());
+    assert_eq!(
+        vsess.search(&q_reborn, &SearchFilter::default()).unwrap().hits,
+        rebuilt.search(&vault, &q_reborn, &SearchFilter::default()).unwrap().hits
+    );
+    let q_rev = VaultQuery::Exact("f_000".into());
+    assert_eq!(
+        vsess.search(&q_rev, &SearchFilter::default()).unwrap().hits,
+        rebuilt.search(&vault, &q_rev, &SearchFilter::default()).unwrap().hits
+    );
 
     let _ = fs::remove_dir_all(&tmp);
 }

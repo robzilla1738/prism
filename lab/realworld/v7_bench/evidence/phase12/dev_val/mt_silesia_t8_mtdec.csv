@@ -1,0 +1,3 @@
+file,category,raw_bytes,codec,out_bytes,ratio,enc_med_ms,enc_iqr_ms,enc_mbs,dec_med_ms,dec_iqr_ms,dec_mbs,roundtrip_ok,joint_vs_zstd3,joint_vs_br11,joint_vs_zstd22,enc_cpu_ms,dec_cpu_ms,proc_peak_rss_bytes,enc_bw_pct,dec_bw_pct
+silesia.raw,silesia,211938580,v7:auto,66032534,3.210,76.4913,0.9002,2770.75,30.0534,1.3408,7052.07,true,no,-,-,525.5450,137.3170,1032765440,2.42,6.16
+silesia.raw,silesia,211938580,zstd:3,66209343,3.201,75.5841,0.1291,2804.01,109.2589,0.1575,1939.78,true,no,-,-,466.4040,109.1850,1032765440,2.45,1.69

@@ -20,6 +20,7 @@ const MODE_FLOAT_P2_OSUB: u8 = 7; // pure-integer order-preserving float delta2 
 
 const FMT_ALP_F32: u8 = 0x84; // bit-exact ALP decimal-origin float32 stream
 const FMT_ALP_F64: u8 = 0x88; // bit-exact ALP decimal-origin float64 stream
+const FMT_FITS_BE: u8 = 0x8C; // bit-exact FITS container with big-endian byte-plane spans
 const FMT_TENSOR: u8 = 0x90;  // bit-exact ML tensor / safetensors / npy stream (`tensor.rs`)
 
 const POW10_F64: [f64; 16] = [
@@ -209,12 +210,238 @@ fn detect_width(input: &[u8]) -> Option<usize> {
 
 /// Fast O(1) sample probe (<=8 KiB).
 #[inline]
-fn is_sqlite_container(input: &[u8]) -> bool {
-    input.starts_with(b"SQLite format 3\0")
+fn is_known_container(input: &[u8]) -> bool {
+    if input.starts_with(b"SQLite format 3\0") {
+        return true;
+    }
+    if input.len() >= 12 && input.starts_with(b"PAR1") && input.ends_with(b"PAR1") {
+        return true;
+    }
+    if input.starts_with(b"II*\0") || input.starts_with(b"MM\0*") {
+        return true;
+    }
+    if input.starts_with(b"\x89HDF\r\n\x1a\n") {
+        return true;
+    }
+    false
+}
+
+/// Parses FITS 2880-byte HDU headers to locate contiguous big-endian numeric spans.
+/// Skips `ZIMAGE=T` compressed tile tables and returns `None` when no numeric spans exist.
+fn parse_fits_spans(input: &[u8]) -> Option<Vec<(usize, usize, u8)>> {
+    if input.len() < 5760 || !input.starts_with(b"SIMPLE  = ") {
+        return None;
+    }
+    let mut spans = Vec::new();
+    let mut pos = 0usize;
+    let n = input.len();
+    while pos + 2880 <= n {
+        let blk = &input[pos..pos + 2880];
+        if !blk.starts_with(b"SIMPLE  =") && !blk.starts_with(b"XTENSION=") {
+            break;
+        }
+        let mut bitpix: i64 = 0;
+        let mut naxis: usize = 0;
+        let mut dims = [0usize; 16];
+        let mut pcount: usize = 0;
+        let mut gcount: usize = 1;
+        let mut is_bintable = false;
+        let mut is_zimage = false;
+        let mut tfields: usize = 0;
+        let mut tforms: [Option<(usize, u8)>; 64] = [None; 64];
+        let mut found_end = false;
+
+        while pos + 2880 <= n {
+            let hb = &input[pos..pos + 2880];
+            pos += 2880;
+            for card in hb.chunks_exact(80) {
+                if card.starts_with(b"END ") {
+                    found_end = true;
+                    break;
+                }
+                if card[8] != b'=' {
+                    continue;
+                }
+                let key = card[..8].trim_ascii();
+                let val_raw = &card[10..];
+                let val_end = val_raw.iter().position(|&b| b == b'/').unwrap_or(val_raw.len());
+                let val = val_raw[..val_end].trim_ascii();
+                let val = val.strip_prefix(b"'").and_then(|v| v.strip_suffix(b"'")).unwrap_or(val).trim_ascii();
+                let parse_i = |b: &[u8]| std::str::from_utf8(b).ok()?.parse::<i64>().ok();
+                if key == b"BITPIX" {
+                    bitpix = parse_i(val)?;
+                } else if key == b"NAXIS" {
+                    naxis = usize::try_from(parse_i(val)?).ok()?;
+                    if naxis > 16 {
+                        return None;
+                    }
+                } else if key.starts_with(b"NAXIS") {
+                    if let Ok(idx) = std::str::from_utf8(&key[5..]).unwrap_or("").parse::<usize>() {
+                        if (1..=16).contains(&idx) {
+                            dims[idx - 1] = usize::try_from(parse_i(val)?).ok()?;
+                        }
+                    }
+                } else if key == b"PCOUNT" {
+                    pcount = usize::try_from(parse_i(val)?).ok()?;
+                } else if key == b"GCOUNT" {
+                    gcount = usize::try_from(parse_i(val)?).ok()?;
+                } else if key == b"XTENSION" {
+                    is_bintable = val == b"BINTABLE";
+                } else if key == b"ZIMAGE" {
+                    is_zimage = val == b"T";
+                } else if key == b"TFIELDS" {
+                    tfields = usize::try_from(parse_i(val)?).ok()?;
+                } else if key.starts_with(b"TFORM") {
+                    if let Ok(fi) = std::str::from_utf8(&key[5..]).unwrap_or("").parse::<usize>() {
+                        if (1..=64).contains(&fi) && !val.is_empty() {
+                            let code = *val.last().unwrap();
+                            let rep = if val.len() == 1 {
+                                1usize
+                            } else {
+                                std::str::from_utf8(&val[..val.len() - 1]).ok()?.parse::<usize>().ok()?
+                            };
+                            let w = match code {
+                                b'E' | b'J' => 4u8,
+                                b'D' | b'K' => 8u8,
+                                b'I' => 2u8,
+                                _ => 0u8,
+                            };
+                            if w > 0 {
+                                tforms[fi - 1] = Some((rep, w));
+                            }
+                        }
+                    }
+                }
+            }
+            if found_end {
+                break;
+            }
+        }
+        if !found_end {
+            return None;
+        }
+        if naxis == 0 || dims[..naxis].contains(&0) {
+            continue;
+        }
+        let mut elem_cnt = 1usize;
+        for &d in &dims[..naxis] {
+            elem_cnt = elem_cnt.checked_mul(d)?;
+        }
+        let bp_bytes = usize::try_from(bitpix.unsigned_abs() / 8).ok()?;
+        let raw_sz = gcount.checked_mul(pcount.checked_add(elem_cnt)?)?.checked_mul(bp_bytes)?;
+        let padded = raw_sz.checked_add(2879)? / 2880 * 2880;
+        let dstart = pos;
+        let dend = dstart.checked_add(padded)?.min(n);
+        if is_bintable && !is_zimage && raw_sz >= 512 && naxis == 2 && dims[1] == 1 && (1..=64).contains(&tfields) {
+            let mut fpos = dstart;
+            let raw_end = dstart.checked_add(raw_sz)?.min(n);
+            for fi in 0..tfields {
+                let Some((rep, w)) = tforms[fi] else { break; };
+                let Some(flen) = rep.checked_mul(w as usize) else { break; };
+                if flen >= 256 && fpos.checked_add(flen).is_some_and(|e| e <= raw_end) && spans.len() < 1024 {
+                    spans.push((fpos, fpos + flen, w));
+                }
+                fpos = fpos.checked_add(flen)?;
+            }
+        } else if !is_bintable && matches!(bitpix.abs(), 16 | 32 | 64) && raw_sz >= 512 && dstart + raw_sz <= n && spans.len() < 1024 {
+            spans.push((dstart, dstart + raw_sz, bp_bytes as u8));
+        }
+        pos = dend;
+    }
+    (!spans.is_empty()).then_some(spans)
+}
+
+fn try_compress_fits_be(input: &[u8], level: u8) -> Option<Vec<u8>> {
+    let spans = parse_fits_spans(input)?;
+    let mut sc = col_entropy::Scratch::new();
+    let mut out = Vec::with_capacity(input.len() / 2 + 64);
+    let mut blob = Vec::new();
+    let mut plane = Vec::new();
+    out.push(FMT_FITS_BE);
+    write_varint(&mut out, spans.len() as u64);
+    for &(s, e, w) in &spans {
+        write_varint(&mut out, s as u64);
+        write_varint(&mut out, e as u64);
+        out.push(w);
+    }
+    let write_blob = |data: &[u8], sc: &mut col_entropy::Scratch, blob: &mut Vec<u8>, out: &mut Vec<u8>| {
+        blob.clear();
+        col_entropy::encode_bytes_scratch(data, true, level >= 5, sc, blob);
+        write_varint(out, blob.len() as u64);
+        out.extend_from_slice(blob);
+    };
+    let mut cursor = 0usize;
+    for &(s, e, w) in &spans {
+        write_blob(&input[cursor..s], &mut sc, &mut blob, &mut out);
+        let ws = w as usize;
+        let seg = &input[s..e];
+        let cnt = seg.len() / ws;
+        plane.resize(cnt, 0);
+        for l in 0..ws {
+            for i in 0..cnt {
+                plane[i] = seg[i * ws + l];
+            }
+            write_blob(&plane[..cnt], &mut sc, &mut blob, &mut out);
+        }
+        cursor = e;
+    }
+    write_blob(&input[cursor..], &mut sc, &mut blob, &mut out);
+    (out.len() < input.len()).then_some(out)
+}
+
+fn decompress_fits_be(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    let mut pos = 1usize; // skip FMT_FITS_BE
+    let n_spans = usize::try_from(read_varint(payload, &mut pos)?).map_err(|_| "fits spans overflow".to_string())?;
+    if n_spans == 0 || n_spans > 1024 {
+        return Err("invalid fits span count".to_string());
+    }
+    let mut spans = Vec::with_capacity(n_spans);
+    let mut prev_end = 0usize;
+    for _ in 0..n_spans {
+        let s = usize::try_from(read_varint(payload, &mut pos)?).map_err(|_| "fits s overflow".to_string())?;
+        let e = usize::try_from(read_varint(payload, &mut pos)?).map_err(|_| "fits e overflow".to_string())?;
+        let w = *payload.get(pos).ok_or_else(|| "truncated fits width".to_string())?;
+        pos += 1;
+        if !matches!(w, 2 | 4 | 8) || s < prev_end || s >= e || e > expected_len || (e - s) % (w as usize) != 0 {
+            return Err("invalid fits span bounds".to_string());
+        }
+        spans.push((s, e, w as usize));
+        prev_end = e;
+    }
+    let read_blob = |src: &[u8], pos: &mut usize, raw_len: usize| -> Result<Vec<u8>, String> {
+        let blen = usize::try_from(read_varint(src, pos)?).map_err(|_| "fits blob overflow".to_string())?;
+        let end = pos.checked_add(blen).ok_or_else(|| "fits blob overflow".to_string())?;
+        let sl = src.get(*pos..end).ok_or_else(|| "truncated fits blob".to_string())?;
+        *pos = end;
+        col_entropy::decode_blob(sl, raw_len)
+    };
+    let mut out = vec![0u8; expected_len];
+    let mut cursor = 0usize;
+    for (s, e, ws) in spans {
+        let gap = read_blob(payload, &mut pos, s - cursor)?;
+        out[cursor..s].copy_from_slice(&gap);
+        let cnt = (e - s) / ws;
+        for l in 0..ws {
+            let pl = read_blob(payload, &mut pos, cnt)?;
+            for i in 0..cnt {
+                out[s + i * ws + l] = pl[i];
+            }
+        }
+        cursor = e;
+    }
+    let tail = read_blob(payload, &mut pos, expected_len - cursor)?;
+    out[cursor..expected_len].copy_from_slice(&tail);
+    if pos != payload.len() {
+        return Err("trailing bytes in fits_be frame".to_string());
+    }
+    Ok(out)
 }
 
 pub fn probe(input: &[u8]) -> bool {
-    if is_sqlite_container(input) {
+    if input.starts_with(b"SIMPLE  = ") {
+        return parse_fits_spans(input).is_some();
+    }
+    if is_known_container(input) {
         return false;
     }
     detect_alp(input).is_some() || super::tensor::probe(input) || detect_width(input).is_some()
@@ -1645,7 +1872,10 @@ fn score_planes(planes: &[u8], width: usize, fast: bool) -> f64 {
 }
 
 pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
-    if is_sqlite_container(input) {
+    if input.starts_with(b"SIMPLE  = ") {
+        return try_compress_fits_be(input, level);
+    }
+    if is_known_container(input) {
         return None;
     }
     if let Some(alp) = try_compress_alp(input) {
@@ -1802,6 +2032,11 @@ where
 {
     let mut pos = 0usize;
     let width = *payload.get(pos).ok_or_else(|| "truncated numeric width".to_string())? as usize;
+    if width == FMT_FITS_BE as usize {
+        let out = decompress_fits_be(payload, expected_len)?;
+        on_chunk(&out);
+        return Ok(());
+    }
     if width == FMT_ALP_F32 as usize {
         return decompress_alp_stream(4, payload, expected_len, on_chunk);
     }

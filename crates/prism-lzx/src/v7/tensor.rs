@@ -962,57 +962,71 @@ fn encode_huff8(
         code = (code + bl_count[b - 1]) << 1;
         next_code[b] = code;
     }
-    // Pre-reversed LSB-first codes so decode shifts right with zero bit-reversal!
-    let mut enc_code = [0u16; 256];
-    let mut enc_len = [0u8; 256];
+    // Pack `(len << 16) | reversed_lsb_code` into one table load (zero second array dereference!).
+    let mut enc_tab = [0u32; 256];
     for s in 0..256 {
         let l = lens[s];
         if l > 0 {
             let c = next_code[l as usize];
             next_code[l as usize] += 1;
-            enc_code[s] = reverse_bits(c, l);
-            enc_len[s] = l;
+            enc_tab[s] = ((l as u32) << 16) | (reverse_bits(c, l) as u32);
         }
     }
 
     let lane_len = n / 8;
+    let lane_cap = (lane_len * HUFF_MAX_BITS).div_ceil(8) + 16;
     for l in &mut rsc.hlanes {
         l.clear();
-        l.reserve(lane_len + 16);
+        l.resize(lane_cap, 0);
     }
-    let mut acc = [0u64; 8];
-    let mut nb = [0u32; 8];
+    let mut a0 = 0u64; let mut b0 = 0u32; let mut p0 = 0usize;
+    let mut a1 = 0u64; let mut b1 = 0u32; let mut p1 = 0usize;
+    let mut a2 = 0u64; let mut b2 = 0u32; let mut p2 = 0usize;
+    let mut a3 = 0u64; let mut b3 = 0u32; let mut p3 = 0usize;
+    let mut a4 = 0u64; let mut b4 = 0u32; let mut p4 = 0usize;
+    let mut a5 = 0u64; let mut b5 = 0u32; let mut p5 = 0usize;
+    let mut a6 = 0u64; let mut b6 = 0u32; let mut p6 = 0usize;
+    let mut a7 = 0u64; let mut b7 = 0u32; let mut p7 = 0usize;
     let [l0, l1, l2, l3, l4, l5, l6, l7] = &mut rsc.hlanes;
 
+    // Branchless flush: writes low u32 unconditionally and advances cursor only when `nb >= 32`.
+    // Eliminates unpredictable per-lane branches on skewed float exponents (0 wire change!).
     #[inline(always)]
-    fn put(a: &mut u64, b: &mut u32, sym: usize, ec: &[u16; 256], el: &[u8; 256], buf: &mut Vec<u8>) {
-        *a |= (ec[sym] as u64) << *b;
-        *b += el[sym] as u32;
-        if *b >= 32 {
-            buf.extend_from_slice(&(*a as u32).to_le_bytes());
-            *a >>= 32;
-            *b -= 32;
-        }
+    fn put(a: &mut u64, b: &mut u32, p: &mut usize, sym: usize, et: &[u32; 256], buf: &mut [u8]) {
+        let e = et[sym];
+        *a |= ((e & 0xFFFF) as u64) << *b;
+        *b += e >> 16;
+        let pi = *p;
+        buf[pi..pi + 4].copy_from_slice(&(*a as u32).to_le_bytes());
+        let fl = (*b >> 5) as usize;
+        *a >>= fl * 32;
+        *b &= 31;
+        *p = pi + fl * 4;
     }
 
     // Strict forward linear pass (hardware prefetcher loves it, zero buf.reverse()!).
     for c8 in plane[..lane_len * 8].chunks_exact(8) {
-        put(&mut acc[0], &mut nb[0], c8[0] as usize, &enc_code, &enc_len, l0);
-        put(&mut acc[1], &mut nb[1], c8[1] as usize, &enc_code, &enc_len, l1);
-        put(&mut acc[2], &mut nb[2], c8[2] as usize, &enc_code, &enc_len, l2);
-        put(&mut acc[3], &mut nb[3], c8[3] as usize, &enc_code, &enc_len, l3);
-        put(&mut acc[4], &mut nb[4], c8[4] as usize, &enc_code, &enc_len, l4);
-        put(&mut acc[5], &mut nb[5], c8[5] as usize, &enc_code, &enc_len, l5);
-        put(&mut acc[6], &mut nb[6], c8[6] as usize, &enc_code, &enc_len, l6);
-        put(&mut acc[7], &mut nb[7], c8[7] as usize, &enc_code, &enc_len, l7);
+        put(&mut a0, &mut b0, &mut p0, c8[0] as usize, &enc_tab, l0);
+        put(&mut a1, &mut b1, &mut p1, c8[1] as usize, &enc_tab, l1);
+        put(&mut a2, &mut b2, &mut p2, c8[2] as usize, &enc_tab, l2);
+        put(&mut a3, &mut b3, &mut p3, c8[3] as usize, &enc_tab, l3);
+        put(&mut a4, &mut b4, &mut p4, c8[4] as usize, &enc_tab, l4);
+        put(&mut a5, &mut b5, &mut p5, c8[5] as usize, &enc_tab, l5);
+        put(&mut a6, &mut b6, &mut p6, c8[6] as usize, &enc_tab, l6);
+        put(&mut a7, &mut b7, &mut p7, c8[7] as usize, &enc_tab, l7);
     }
+    let mut acc = [a0, a1, a2, a3, a4, a5, a6, a7];
+    let mut nb = [b0, b1, b2, b3, b4, b5, b6, b7];
+    let ps = [p0, p1, p2, p3, p4, p5, p6, p7];
     for (k, buf) in rsc.hlanes.iter_mut().enumerate() {
+        let mut p = ps[k];
         while nb[k] > 0 {
-            buf.push(acc[k] as u8);
+            buf[p] = acc[k] as u8;
+            p += 1;
             acc[k] >>= 8;
             nb[k] = nb[k].saturating_sub(8);
         }
-        // Zero-pad 8 bytes? No, keep wire compact and pad safe tail in decode!
+        buf.truncate(p);
     }
 
     let total_body = 1

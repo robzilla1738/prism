@@ -160,53 +160,81 @@ fn has_sparse_cross_repeat(input: &[u8]) -> bool {
     const SPAN: usize = 128;
     const TAB_BITS: u32 = 14;
     const TAB_LEN: usize = 1 << TAB_BITS;
-    let mut tab = vec![0u32; TAB_LEN];
-    let mut hits = 0usize;
-    // Pass 1: index every `STRIDE`th byte (with opportunistic hit check on aligned repeats).
-    let mut p = 0usize;
-    while p < end_p {
-        let w = u64::from_le_bytes(input[p..p + 8].try_into().unwrap());
-        let h = (w.wrapping_mul(0xCF1B_BCDC_BBA5_AA63) >> (64 - TAB_BITS)) as usize;
-        let prev = tab[h];
-        if prev != 0 {
-            let pp = (prev - 1) as usize;
-            if p - pp <= max_dist && u64::from_le_bytes(input[pp..pp + 8].try_into().unwrap()) == w {
-                hits += 1;
-                if hits >= 2 {
-                    return true;
+    struct ProbeTab {
+        stamp: u32,
+        slots: Vec<u64>,
+    }
+    thread_local! {
+        static SPARSE_PROBE_TAB: std::cell::RefCell<ProbeTab> = std::cell::RefCell::new(ProbeTab {
+            stamp: 0,
+            slots: Vec::new(),
+        });
+    }
+    let check_with = |pt: &mut ProbeTab| -> bool {
+        if pt.slots.len() != TAB_LEN {
+            pt.slots.resize(TAB_LEN, 0);
+            pt.stamp = 0;
+        }
+        pt.stamp = pt.stamp.wrapping_add(1);
+        if pt.stamp == 0 {
+            pt.slots.fill(0);
+            pt.stamp = 1;
+        }
+        let stamp_hi = (pt.stamp as u64) << 32;
+        let tab = &mut pt.slots;
+        let mut hits = 0usize;
+        // Pass 1: index every `STRIDE`th byte (with opportunistic hit check on aligned repeats).
+        let mut p = 0usize;
+        while p < end_p {
+            let w = u64::from_le_bytes(input[p..p + 8].try_into().unwrap());
+            let h = (w.wrapping_mul(0xCF1B_BCDC_BBA5_AA63) >> (64 - TAB_BITS)) as usize;
+            let prev = tab[h];
+            if (prev >> 32) as u32 == pt.stamp {
+                let pp = (prev & 0xFFFF_FFFF) as usize;
+                if p - pp <= max_dist && u64::from_le_bytes(input[pp..pp + 8].try_into().unwrap()) == w {
+                    hits += 1;
+                    if hits >= 2 {
+                        return true;
+                    }
                 }
             }
+            tab[h] = stamp_hi | (p as u64);
+            p += STRIDE;
         }
-        tab[h] = (p + 1) as u32;
-        p += STRIDE;
-    }
-    // Pass 2: probe 16 evenly spaced contiguous `SPAN`-byte windows (all phases mod `STRIDE`).
-    let n_win = (scan_len / (128 * 1024)).clamp(4, 32);
-    let step_w = end_p.saturating_sub(SPAN) / n_win.max(1);
-    if step_w > 0 {
-        for k in 0..n_win {
-            let start = k * step_w;
-            let w_end = (start + SPAN).min(end_p);
-            for q in start..w_end {
-                let w = u64::from_le_bytes(input[q..q + 8].try_into().unwrap());
-                let h = (w.wrapping_mul(0xCF1B_BCDC_BBA5_AA63) >> (64 - TAB_BITS)) as usize;
-                let prev = tab[h];
-                if prev != 0 {
-                    let pp = (prev - 1) as usize;
-                    if pp != q
-                        && q.abs_diff(pp) <= max_dist
-                        && u64::from_le_bytes(input[pp..pp + 8].try_into().unwrap()) == w
-                    {
-                        hits += 1;
-                        if hits >= 2 {
-                            return true;
+        // Pass 2: probe evenly spaced contiguous `SPAN`-byte windows (all phases mod `STRIDE`).
+        let n_win = (scan_len / (128 * 1024)).clamp(4, 32);
+        let step_w = end_p.saturating_sub(SPAN) / n_win.max(1);
+        if step_w > 0 {
+            for k in 0..n_win {
+                let start = k * step_w;
+                let w_end = (start + SPAN).min(end_p);
+                for q in start..w_end {
+                    let w = u64::from_le_bytes(input[q..q + 8].try_into().unwrap());
+                    let h = (w.wrapping_mul(0xCF1B_BCDC_BBA5_AA63) >> (64 - TAB_BITS)) as usize;
+                    let prev = tab[h];
+                    if (prev >> 32) as u32 == pt.stamp {
+                        let pp = (prev & 0xFFFF_FFFF) as usize;
+                        if pp != q
+                            && q.abs_diff(pp) <= max_dist
+                            && u64::from_le_bytes(input[pp..pp + 8].try_into().unwrap()) == w
+                        {
+                            hits += 1;
+                            if hits >= 2 {
+                                return true;
+                            }
                         }
                     }
                 }
             }
         }
-    }
-    false
+        false
+    };
+    SPARSE_PROBE_TAB
+        .try_with(|c| check_with(&mut c.borrow_mut()))
+        .unwrap_or_else(|_| {
+            let mut tmp = ProbeTab { stamp: 0, slots: Vec::new() };
+            check_with(&mut tmp)
+        })
 }
 
 fn route_for_level(input: &[u8], opts: V7Options, user_level: u8) -> RouteDecision {
@@ -705,7 +733,7 @@ fn compress_inner(input: &[u8], user_level: u8, checksum: bool) -> Vec<u8> {
             if let Some(p) = table_v2::compress(input, user_level) {
                 if user_level >= 9
                     && input.len() <= 8 * 1024 * 1024
-                    && p.len() * 5 >= input.len()
+                    && p.len() * 7 >= input.len()
                     && bwt_cm::probe(input)
                 {
                     if let Some(bp) = bwt_cm::compress(input, user_level) {
@@ -933,15 +961,25 @@ fn emit_raw_blocks_crc(input: &[u8], with_crc: bool, out: &mut Vec<u8>) -> u32 {
     crc
 }
 
-/// Decodes domain transform blocks (`TransformId` 3..=9) with strict budget & overflow checks.
+/// Decodes domain transform blocks (`TransformId` 3..=10) with strict budget & overflow checks.
 pub fn decode_transform_block(
+    tid: TransformId,
+    body: &[u8],
+    out: &mut Vec<u8>,
+    window: usize,
+    budget: usize,
+    _fast_dec: &mut FastDecoder,
+    _dense_dec: &mut DenseDecoder,
+) -> Result<(), String> {
+    decode_transform_block_inner(tid, body, out, window, budget)
+}
+
+pub(crate) fn decode_transform_block_inner(
     tid: TransformId,
     body: &[u8],
     out: &mut Vec<u8>,
     _window: usize,
     budget: usize,
-    _fast_dec: &mut FastDecoder,
-    _dense_dec: &mut DenseDecoder,
 ) -> Result<(), String> {
     let mut bp = 0usize;
     let raw_len = usize::try_from(read_varint(body, &mut bp)?)

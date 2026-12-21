@@ -17,7 +17,7 @@
 //! corrupting it never loses data, and `rebuild_index()` reconstructs it
 //! solely from `packs/*.pzm`.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -28,6 +28,8 @@ use crate::manifest::{decode_hex64, is_hex64, safe_rel_path};
 use crate::{list_dir_sorted, write_atomic, Result, VaultError};
 
 const INDEX_MAGIC: &[u8; 8] = b"PVCI\x01\0\0\0";
+/// Fast `PZS\x07` level-1 wrapper for `index/chunks.idx` (readers still accept `PVZ\x01` and raw `PVCI\x01`).
+const INDEX_V7_WRAP_MAGIC: &[u8; 8] = b"PV7I\x01\0\0\0";
 const HEADER_LEN: usize = 8 + 8 + 8;
 const FOOTER_LEN: usize = 4 + 32;
 pub(crate) const INDEX_REL_DIR: &str = "index";
@@ -53,7 +55,7 @@ pub struct RebuildStats {
 /// In-memory view of the chunk location index.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ChunkIndex {
-    entries: BTreeMap<[u8; 32], ChunkLoc>,
+    entries: HashMap<[u8; 32], ChunkLoc>,
 }
 
 impl ChunkIndex {
@@ -117,7 +119,9 @@ impl ChunkIndex {
             body.extend_from_slice(&raw);
         }
 
-        for (digest, loc) in &self.entries {
+        let mut sorted_entries: Vec<(&[u8; 32], &ChunkLoc)> = self.entries.iter().collect();
+        sorted_entries.sort_unstable_by_key(|(d, _)| *d);
+        for (digest, loc) in sorted_entries {
             let path_bytes = loc.pack_path.as_bytes();
             let path_len = u16::try_from(path_bytes.len()).map_err(|_| {
                 VaultError::InvalidPath(format!(
@@ -180,10 +184,10 @@ impl ChunkIndex {
             cur += 32;
         }
 
-        let mut entries = BTreeMap::new();
-        let mut prev_digest: Option<[u8; 32]> = None;
         let count_usize = usize::try_from(entry_count)
             .map_err(|_| bad("entry_count exceeds usize"))?;
+        let mut entries = HashMap::with_capacity(count_usize);
+        let mut prev_digest: Option<[u8; 32]> = None;
         for _ in 0..count_usize {
             if cur.checked_add(32 + 4 + 8 + 2).map_or(true, |e| e > body_len) {
                 return Err(bad("chunk entry header truncated"));
@@ -248,8 +252,25 @@ pub(crate) fn try_load_index(vault_root: &Path) -> Result<Option<ChunkIndex>> {
     let p = index_path(vault_root);
     let mut idx = match fs::read(&p) {
         Ok(bytes) => {
-            let bytes = crate::stored::unwrap(bytes)
-                .map_err(|e| VaultError::CorruptIndex(format!("compressed index: {e}")))?;
+            let bytes = if bytes.len() >= 16 && &bytes[..8] == INDEX_V7_WRAP_MAGIC {
+                let raw_len = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+                if raw_len > crate::stored::MAX_UNWRAPPED_BYTES {
+                    return Err(VaultError::CorruptIndex(format!(
+                        "PV7I raw_len {raw_len} exceeds limit"
+                    )));
+                }
+                let raw_len_u = usize::try_from(raw_len)
+                    .map_err(|_| VaultError::CorruptIndex("PV7I raw_len overflow".to_string()))?;
+                let out = prism_lzx::v7::decompress(&bytes[16..], raw_len_u)
+                    .map_err(|e| VaultError::CorruptIndex(format!("PV7I decode: {e}")))?;
+                if out.len() != raw_len_u {
+                    return Err(VaultError::CorruptIndex("PV7I length mismatch".to_string()));
+                }
+                out
+            } else {
+                crate::stored::unwrap(bytes)
+                    .map_err(|e| VaultError::CorruptIndex(format!("compressed index: {e}")))?
+            };
             ChunkIndex::decode(&bytes)?
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -267,7 +288,17 @@ pub(crate) fn save_index(vault_root: &Path, idx: &ChunkIndex) -> Result<()> {
     if let Some(parent) = p.parent() {
         fs::create_dir_all(parent)?;
     }
-    let bytes = crate::stored::wrap(&idx.encode()?);
+    let raw = idx.encode()?;
+    let frame = prism_lzx::v7::compress(&raw, 3);
+    let bytes = if 16 + frame.len() < raw.len() {
+        let mut w = Vec::with_capacity(16 + frame.len());
+        w.extend_from_slice(INDEX_V7_WRAP_MAGIC);
+        w.extend_from_slice(&(raw.len() as u64).to_le_bytes());
+        w.extend_from_slice(&frame);
+        w
+    } else {
+        raw
+    };
     write_atomic(&p, &bytes, "idx")?;
     crate::metadata_v3::clear_chunks_wal(vault_root);
     Ok(())
@@ -328,12 +359,12 @@ pub(crate) fn rebuild_index_from_packs(
                 let sealed = fs::read(&path)?;
                 let plain =
                     crate::crypto::open(key, &crate::crypto::pack_aad(&pack_id), &sealed)?;
-                if plain.len() < 8 || &plain[..8] != crate::v7_pack::V7_PACK_MAGIC {
+                if plain.len() < 8 || !crate::v7_pack::is_v7_pack_magic(&plain) {
                     return Err(VaultError::Unsupported(format!(
                         "unsupported encrypted legacy pack {pack_id}"
                     )));
                 }
-                let r = crate::v7_pack::V7PackReader::from_bytes(&plain)?;
+                let mut r = crate::v7_pack::V7PackReader::from_bytes(&plain)?;
                 r.verify_all_hashes()?;
                 Ok(r.entries
                     .into_iter()
@@ -351,7 +382,7 @@ pub(crate) fn rebuild_index_from_packs(
                 }
             }
         } else if crate::v7_pack::is_v7_pack_path(&path) {
-            let res = crate::v7_pack::V7PackReader::open(&path).and_then(|r| {
+            let res = crate::v7_pack::V7PackReader::open(&path).and_then(|mut r| {
                 r.verify_all_hashes()?;
                 Ok(r.entries
                     .into_iter()

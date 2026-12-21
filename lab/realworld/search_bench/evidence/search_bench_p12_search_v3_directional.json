@@ -1,0 +1,709 @@
+{
+  "run_mode": "directional (Phase 12A parallel swarm active; re-run uncontended on quiet CPU for official Phase 12B numbers)",
+  "environment": {
+    "timestamp_utc": "2026-12-21T01:24:06Z",
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "cpu_count": 18,
+    "python": "3.15.3",
+    "python_sqlite3": "3.55.0",
+    "sqlite3_fts5": true,
+    "load_avg_1m_5m_15m": [
+      8.86,
+      7.24,
+      5.41
+    ],
+    "git_head": "f107868",
+    "tools": {
+      "rg": "/opt/homebrew/bin/rg | ripgrep 16.0.0",
+      "grep": "/usr/bin/grep | grep (BSD grep, GNU compatible) 2.6.0-FreeBSD",
+      "sqlite3_cli": "/usr/bin/sqlite3 | 3.54.0 2026-04-09 12:25:13 8fa8248e303219400c646a885e36dfc52eae33d83f4412e3f369b2be5373aapl (64-bit)",
+      "duckdb": null,
+      "java_lucene": null,
+      "git": "/opt/homebrew/bin/git | git version 2.56.1",
+      "zstd": "/opt/homebrew/bin/zstd | *** Zstandard CLI (64-bit) v1.6.0, by Yann Collet ***",
+      "brotli": "/opt/homebrew/bin/brotli | brotli 1.2.1",
+      "lz4": "/opt/homebrew/bin/lz4 | *** lz4 v1.11.1 64-bit multithread, by Yann Collet ***"
+    },
+    "python_packages": {
+      "pyarrow": "26.0.1",
+      "duckdb": null,
+      "pandas": null,
+      "polars": null,
+      "tantivy": null,
+      "whoosh": null,
+      "bm25s": null,
+      "rank_bm25": null,
+      "zstandard": null
+    }
+  },
+  "workloads": {
+    "text": {
+      "corpus_files": 12,
+      "corpus_raw_bytes": 18714685,
+      "ground_truth_counts": {
+        "exact_rare": 253,
+        "exact_med": 18,
+        "exact_common": 11308,
+        "phrase": 30,
+        "wildcard": 4,
+        "regex": 45
+      },
+      "engines": {
+        "zstd3_decompress_scan": {
+          "index_build_ms": 142.45,
+          "storage_bytes": 4119793,
+          "overhead_pct_vs_raw": -77.99,
+          "recovery_sha256_ok": true,
+          "queries": {
+            "exact_rare": {
+              "count": 253,
+              "exact_match": true,
+              "warm_ms_med": 26.107,
+              "warm_ms_min": 25.864,
+              "bytes_read": 4119793,
+              "bytes_decompressed": 18714685
+            },
+            "exact_med": {
+              "count": 18,
+              "exact_match": true,
+              "warm_ms_med": 25.915,
+              "warm_ms_min": 25.553,
+              "bytes_read": 4119793,
+              "bytes_decompressed": 18714685
+            },
+            "exact_common": {
+              "count": 11308,
+              "exact_match": true,
+              "warm_ms_med": 29.498,
+              "warm_ms_min": 29.06,
+              "bytes_read": 4119793,
+              "bytes_decompressed": 18714685
+            },
+            "phrase": {
+              "count": 30,
+              "exact_match": true,
+              "warm_ms_med": 26.39,
+              "warm_ms_min": 25.481,
+              "bytes_read": 4119793,
+              "bytes_decompressed": 18714685
+            },
+            "wildcard": {
+              "count": 4,
+              "exact_match": true,
+              "warm_ms_med": 24.184,
+              "warm_ms_min": 23.252,
+              "bytes_read": 4119793,
+              "bytes_decompressed": 18714685
+            },
+            "regex": {
+              "count": 45,
+              "exact_match": true,
+              "warm_ms_med": 25.209,
+              "warm_ms_min": 24.852,
+              "bytes_read": 4119793,
+              "bytes_decompressed": 18714685
+            }
+          }
+        },
+        "ripgrep_raw": {
+          "index_build_ms": 0.0,
+          "storage_bytes": 18714685,
+          "overhead_pct_vs_raw": 0.0,
+          "recovery_sha256_ok": true,
+          "note": "Uncompressed raw files (no index); scans all raw bytes per query.",
+          "queries": {
+            "exact_rare": {
+              "count": 253,
+              "exact_match": true,
+              "cold_ms": 14.216,
+              "warm_ms_med": 11.505,
+              "warm_ms_min": 10.999,
+              "bytes_read": 18714685,
+              "bytes_decompressed": 0
+            },
+            "exact_med": {
+              "count": 18,
+              "exact_match": true,
+              "cold_ms": 12.597,
+              "warm_ms_med": 12.063,
+              "warm_ms_min": 10.676,
+              "bytes_read": 18714685,
+              "bytes_decompressed": 0
+            },
+            "exact_common": {
+              "count": 11308,
+              "exact_match": true,
+              "cold_ms": 10.176,
+              "warm_ms_med": 12.139,
+              "warm_ms_min": 10.859,
+              "bytes_read": 18714685,
+              "bytes_decompressed": 0
+            },
+            "phrase": {
+              "count": 30,
+              "exact_match": true,
+              "cold_ms": 9.798,
+              "warm_ms_med": 10.099,
+              "warm_ms_min": 9.579,
+              "bytes_read": 18714685,
+              "bytes_decompressed": 0
+            },
+            "wildcard": {
+              "count": 4,
+              "exact_match": true,
+              "cold_ms": 10.858,
+              "warm_ms_med": 11.109,
+              "warm_ms_min": 9.752,
+              "bytes_read": 18714685,
+              "bytes_decompressed": 0
+            },
+            "regex": {
+              "count": 45,
+              "exact_match": true,
+              "cold_ms": 10.832,
+              "warm_ms_med": 12.047,
+              "warm_ms_min": 11.259,
+              "bytes_read": 18714685,
+              "bytes_decompressed": 0
+            }
+          }
+        },
+        "sqlite_fts5": {
+          "index_build_ms": 177.25,
+          "storage_bytes": 26775552,
+          "overhead_pct_vs_raw": 43.07,
+          "overhead_pct_vs_zstd3": 549.92,
+          "recovery_sha256_ok": null,
+          "queries": {
+            "exact_rare": {
+              "doc_matches": 1,
+              "exact_match": null,
+              "note": "FTS5 doc-level token match (not raw byte substring occurrence count)",
+              "cold_ms": 0.147,
+              "warm_ms_med": 0.015,
+              "warm_ms_min": 0.014,
+              "bytes_read": null,
+              "bytes_decompressed": 0
+            },
+            "exact_med": {
+              "doc_matches": 1,
+              "exact_match": null,
+              "note": "FTS5 doc-level token match (not raw byte substring occurrence count)",
+              "cold_ms": 0.04,
+              "warm_ms_med": 0.022,
+              "warm_ms_min": 0.022,
+              "bytes_read": null,
+              "bytes_decompressed": 0
+            },
+            "exact_common": {
+              "doc_matches": 10,
+              "exact_match": null,
+              "note": "FTS5 doc-level token match (not raw byte substring occurrence count)",
+              "cold_ms": 0.023,
+              "warm_ms_med": 0.014,
+              "warm_ms_min": 0.014,
+              "bytes_read": null,
+              "bytes_decompressed": 0
+            },
+            "phrase": {
+              "doc_matches": 1,
+              "exact_match": null,
+              "note": "FTS5 doc-level token match (not raw byte substring occurrence count)",
+              "cold_ms": 0.049,
+              "warm_ms_med": 0.027,
+              "warm_ms_min": 0.027,
+              "bytes_read": null,
+              "bytes_decompressed": 0
+            },
+            "wildcard": {
+              "supported": false,
+              "note": "SQLite FTS5 unicode61 does not support arbitrary substring regex/wildcard natively"
+            },
+            "regex": {
+              "supported": false,
+              "note": "SQLite FTS5 unicode61 does not support arbitrary substring regex/wildcard natively"
+            }
+          }
+        },
+        "prism_search": {
+          "index_build_ms": 1182.32,
+          "storage_bytes": 3563261,
+          "bwt_payload_bytes": 3421614,
+          "index_overhead_bytes": 141647,
+          "index_overhead_pct_vs_bwt": 4.14,
+          "overhead_pct_vs_raw": -80.96,
+          "overhead_breakdown": {
+            "chunk_occ": 55867,
+            "chunk_crc": 4592,
+            "super_occ": 15085,
+            "chunk_dir": 2236,
+            "sa_inv": 58692,
+            "headers": 5175
+          },
+          "recovery_sha256_ok": true,
+          "queries": {
+            "exact_rare": {
+              "count": 253,
+              "exact_match": true,
+              "warm_ms_med": 3.8681,
+              "warm_ms_min": 3.8413,
+              "bytes_read": 785621,
+              "bytes_decompressed": 14,
+              "bwt_chunks_skipped": 152,
+              "bwt_chunks_decoded": 69,
+              "crc_checks": 221
+            },
+            "exact_med": {
+              "count": 18,
+              "exact_match": true,
+              "warm_ms_med": 4.4256,
+              "warm_ms_min": 4.3677,
+              "bytes_read": 826742,
+              "bytes_decompressed": 18,
+              "bwt_chunks_skipped": 179,
+              "bwt_chunks_decoded": 93,
+              "crc_checks": 272
+            },
+            "exact_common": {
+              "count": 11308,
+              "exact_match": true,
+              "warm_ms_med": 5.1742,
+              "warm_ms_min": 5.0673,
+              "bytes_read": 907608,
+              "bytes_decompressed": 10,
+              "bwt_chunks_skipped": 194,
+              "bwt_chunks_decoded": 97,
+              "crc_checks": 291
+            },
+            "phrase": {
+              "count": 30,
+              "exact_match": true,
+              "warm_ms_med": 5.2887,
+              "warm_ms_min": 5.149,
+              "bytes_read": 1021292,
+              "bytes_decompressed": 20,
+              "bwt_chunks_skipped": 200,
+              "bwt_chunks_decoded": 101,
+              "crc_checks": 301
+            },
+            "wildcard": {
+              "count": 4,
+              "exact_match": true,
+              "warm_ms_med": 20.5813,
+              "warm_ms_min": 20.5383,
+              "bytes_read": 2541918,
+              "bytes_decompressed": 7288,
+              "bwt_chunks_skipped": 439,
+              "bwt_chunks_decoded": 393,
+              "crc_checks": 832
+            },
+            "regex": {
+              "count": 45,
+              "exact_match": true,
+              "warm_ms_med": 18.4049,
+              "warm_ms_min": 18.35,
+              "bytes_read": 2272525,
+              "bytes_decompressed": 26341,
+              "bwt_chunks_skipped": 345,
+              "bwt_chunks_decoded": 313,
+              "crc_checks": 658
+            }
+          },
+          "locate_plus_snippet_rare": {
+            "count": 253,
+            "warm_ms_med": 21.2199,
+            "bytes_read": 1873504,
+            "bytes_decompressed": 1276329,
+            "bwt_chunks_skipped": 206,
+            "bwt_chunks_decoded": 140,
+            "crc_checks": 424
+          },
+          "v7_l3_inproc_scan": {
+            "build_ms": 34.7,
+            "storage_bytes": 4068337,
+            "rare_count": 253,
+            "rare_warm_ms_med": 13.473,
+            "bytes_decompressed": 18714685
+          },
+          "grammar_search_moby": {
+            "file": "pg2701_moby_dick.txt",
+            "raw_bytes": 1276315,
+            "storage_bytes": 699981,
+            "build_ms": 23.68,
+            "recovery_ok": true,
+            "query": "Queequeg",
+            "count": 253,
+            "exact_match": true,
+            "query_ms": 0.343,
+            "rules": 142,
+            "bytes_expanded": 2489
+          }
+        }
+      }
+    },
+    "tables": {
+      "dataset": "seaborn_diamonds.csv",
+      "raw_bytes": 2772143,
+      "reference": {
+        "rows": 53940,
+        "filtered_count": 14478,
+        "group_counts": {
+          "Fair": 1610,
+          "Good": 4906,
+          "Ideal": 21551,
+          "Premium": 13791,
+          "Very Good": 12082
+        },
+        "group_sums": {
+          "Fair": 7017600.0,
+          "Good": 19275009.0,
+          "Ideal": 74513487.0,
+          "Premium": 63221498.0,
+          "Very Good": 48107623.0
+        },
+        "top10_max_price": 18823.0,
+        "mean_price": 3932.7997,
+        "std_price": 3989.4028
+      },
+      "engines": {
+        "python_csv_raw": {
+          "build_ms": 0.0,
+          "storage_bytes": 2772143,
+          "all_queries_ms_med": 60.574,
+          "all_queries_ms_min": 59.26,
+          "bytes_read": 2772143,
+          "bytes_decompressed": 0,
+          "exact_match": true
+        },
+        "zstd3_decompress_python_csv": {
+          "build_ms": 14.5,
+          "storage_bytes": 681856,
+          "all_queries_ms_med": 72.427,
+          "all_queries_ms_min": 72.09,
+          "bytes_read": 681856,
+          "bytes_decompressed": 2772143,
+          "exact_match": true
+        },
+        "sqlite3_on_disk": {
+          "build_ms": 94.42,
+          "storage_bytes": 3788800,
+          "all_queries_ms_med": 22.018,
+          "all_queries_ms_min": 21.276,
+          "bytes_read": null,
+          "bytes_decompressed": 0,
+          "join_rows": 53940,
+          "exact_match": true
+        },
+        "pyarrow_parquet_zstd": {
+          "build_ms": 17.75,
+          "storage_bytes": 422964,
+          "overhead_pct_vs_raw": -84.74,
+          "all_queries_ms_med": 3.479,
+          "all_queries_ms_min": 3.207,
+          "bytes_read": 422964,
+          "bytes_decompressed": null,
+          "join_rows": 53940,
+          "exact_match": true
+        },
+        "prism_search_compute": {
+          "available": true,
+          "build_ms": 14.62,
+          "storage_bytes": 294201,
+          "overhead_pct_vs_raw": -89.39,
+          "rows": 53940,
+          "ncols": 10,
+          "all_queries_ms_med": 7.085,
+          "all_queries_ms_min": 6.865,
+          "all_queries_streaming_ms_med": 2.406,
+          "all_queries_streaming_ms_min": 2.243,
+          "join_agg_only_ms_med": 0.338,
+          "join_agg_only_ms_min": 0.316,
+          "join_agg_rows": 53940,
+          "join_agg_groups": 5,
+          "filtered_count": 14478,
+          "group_count": 5,
+          "top_k_rows": 10,
+          "join_rows": 53940,
+          "mean_price": 3932.7997,
+          "std_price": 3989.4028,
+          "cols_decoded_sum": 7,
+          "cols_skipped_sum": 33,
+          "o1_shortcuts": 0,
+          "filter_bytes_read": 42670,
+          "bytes_decompressed": 42670,
+          "exact_match": true
+        }
+      }
+    },
+    "vault15": {
+      "commits": 15,
+      "total_logical_bytes": 51889345,
+      "query_token": "VaultSession",
+      "ground_truth_occurrences": 44,
+      "ground_truth_lines": 44,
+      "engines": {
+        "git_grep_15_revs": {
+          "storage_bytes_total_git": 1335806,
+          "cold_ms": 293.37,
+          "warm_ms_med": 264.05,
+          "warm_ms_min": 261.03,
+          "matching_lines": 44,
+          "exact_match": true,
+          "note": "git grep --count counts matching lines (compared against ground_truth_lines)."
+        },
+        "git_log_S_pickaxe": {
+          "storage_bytes_total_git": 1335806,
+          "warm_ms_med": 25.23,
+          "warm_ms_min": 24.91,
+          "commits_touched": 2
+        },
+        "git_checkout_plus_rg_15_revs": {
+          "storage_bytes_total_git": 1335806,
+          "cold_ms": 3020.05,
+          "occurrences": 44,
+          "exact_match": true,
+          "bytes_decompressed": 51889345
+        },
+        "prism_vault_search": {
+          "vault_ingest_ms": 1106.29,
+          "index_build_ms": 702.61,
+          "vault_only_bytes": 1600201,
+          "search_index_bytes": 751203,
+          "total_storage_bytes": 2351404,
+          "search_overhead_pct_of_vault": 46.94,
+          "search_overhead_pct_of_logical": 1.45,
+          "unique_chunks": 339,
+          "unindexed_high_entropy_chunks": 0,
+          "unique_file_versions": 300,
+          "unique_seams": 54,
+          "trigram_buckets": 46847,
+          "snapshots_indexed": 15,
+          "chunks_reused_during_build": 1740,
+          "cold_ms": 37.691,
+          "warm_ms_med": 28.698,
+          "warm_ms_min": 27.528,
+          "symbol_history_ms": 28.922,
+          "symbol_history_events": 12,
+          "occurrences": 44,
+          "matching_lines": 44,
+          "bytes_read": 1083713,
+          "index_bytes_read": 751203,
+          "pack_bytes_read": 332510,
+          "bytes_decompressed": 560164,
+          "logical_bytes_in_scope": 51889345,
+          "decompressed_fraction": 0.010795,
+          "chunks_decompressed": 19,
+          "chunks_verified": 19,
+          "crc_checks_passed": 1,
+          "head_verify_files": 154,
+          "inc_1file_buffered_ms": 13.211,
+          "inc_1file_hinted_ms": 13.022,
+          "inc_1file_buffered_new_chunks": 1,
+          "inc_1file_buffered_reused_chunks": 173,
+          "inc_1file_fullfsync_ms": 14.663,
+          "inc_1file_fullfsync_new_chunks": 1,
+          "unified_fm": {
+            "build_ms": 1807.2,
+            "pvsi_bytes": 755034,
+            "fm_store_bytes": 3128668,
+            "total_search_bytes": 3883702,
+            "count": 44,
+            "cold_count_ms": 8.889,
+            "warm_count_ms_med": 3.958,
+            "bytes_read": 325204,
+            "bytes_decompressed": 144,
+            "chunks_decompressed": 0,
+            "crc_checks_passed": 148,
+            "exact_match": true
+          },
+          "query_token": "VaultSession",
+          "exact_match": true
+        }
+      }
+    },
+    "docs": {
+      "doc_count": 9,
+      "total_raw_bytes": 6530539,
+      "zstd3_total_bytes": 5374559,
+      "docs": [
+        {
+          "name": "nist_fips_197.pdf",
+          "source": "target/holdout-v1-data/nist_fips_197.pdf",
+          "provenance": "reclassified_dev_corpus",
+          "bytes": 1184436,
+          "sha256": "62c86eb567f13edb8f71826e985da870b04ef6381634f303cdb16e84d47becd1"
+        },
+        {
+          "name": "us_hdoc_110_50.pdf",
+          "source": "target/holdout-v3-data/us_hdoc_110_50.pdf",
+          "provenance": "reclassified_dev_corpus",
+          "bytes": 4020598,
+          "sha256": "7f29c4a79e310cc7bcee5f3fd07fb1367e463bd4530fa5d854ebdd4fd4402e57"
+        },
+        {
+          "name": "chinook_sqlite.sqlite",
+          "source": "target/holdout-v3-data/chinook_sqlite.sqlite",
+          "provenance": "reclassified_dev_corpus",
+          "bytes": 1007616,
+          "sha256": "7651ba378ac2fcd0dfc3c66fb101f7a7eed3ba39a612ec642b96e20702061f15"
+        },
+        {
+          "name": "sqlite_fts5.html",
+          "source": "target/holdout-v1-data/sqlite_fts5.html",
+          "provenance": "reclassified_dev_corpus",
+          "bytes": 215586,
+          "sha256": "ec0cddec88e2b492ed7eca01f89e4a59b4b7ccf070ff3328b4fc2c524ed2650d"
+        },
+        {
+          "name": "sample.docx",
+          "provenance": "synthetic_valid_ooxml",
+          "bytes": 2998,
+          "sha256": "13ed2b9abaad4eb1326e3b03a627875e0e8f4e2b3aac6611485f32df75d9378d",
+          "marker": "TOKEN_DOCX_ALPHA_7741"
+        },
+        {
+          "name": "sample.xlsx",
+          "provenance": "synthetic_valid_ooxml",
+          "bytes": 8458,
+          "sha256": "1d535d9def68804f9a01ba2b7dd6efe3b5c5e29907d7a144b1f525e5e694dc86",
+          "marker": "TOKEN_XLSX_BETA_8832"
+        },
+        {
+          "name": "sample.pptx",
+          "provenance": "synthetic_valid_ooxml",
+          "bytes": 1715,
+          "sha256": "204e147a1f4a27f813f2382b40c65b898279501fb636dde1f0c25463385b5bce",
+          "marker": "TOKEN_PPTX_GAMMA_9914"
+        },
+        {
+          "name": "sample.mbox",
+          "provenance": "synthetic_valid_mbox",
+          "bytes": 85937,
+          "sha256": "f2186ed31652dc2aa9d64a12010580346dc211038d8d31f9618c7bfbd0b0fae0",
+          "marker": "TOKEN_MBOX_DELTA_5521"
+        },
+        {
+          "name": "nested_bundle.zip",
+          "provenance": "synthetic_valid_nested_zip",
+          "bytes": 3195,
+          "sha256": "ee734f54e199191d3d9692eeae39002d6b39c22fabb9ef9b067daa57b42efc03",
+          "marker": "TOKEN_NESTED_ZIP_6630"
+        }
+      ],
+      "prism_docs": {
+        "doc_count": 9,
+        "raw_total_bytes": 6530539,
+        "psdc_total_bytes": 6305117,
+        "overhead_pct_vs_raw": -3.45,
+        "all_roundtrip_ok": true,
+        "docs": [
+          {
+            "name": "chinook_sqlite.sqlite",
+            "format": "sqlite",
+            "raw_bytes": 1007616,
+            "psdc_bytes": 1034587,
+            "pack_ms": 8.59,
+            "roundtrip_ok": true,
+            "spans": 15618,
+            "marker_found": null
+          },
+          {
+            "name": "nested_bundle.zip",
+            "format": "zip",
+            "raw_bytes": 3195,
+            "psdc_bytes": 16813,
+            "pack_ms": 0.41,
+            "roundtrip_ok": true,
+            "spans": 209,
+            "marker_found": true
+          },
+          {
+            "name": "nist_fips_197.pdf",
+            "format": "pdf",
+            "raw_bytes": 1184436,
+            "psdc_bytes": 1099163,
+            "pack_ms": 18.14,
+            "roundtrip_ok": true,
+            "spans": 47,
+            "marker_found": null
+          },
+          {
+            "name": "sample.docx",
+            "format": "docx",
+            "raw_bytes": 2998,
+            "psdc_bytes": 11570,
+            "pack_ms": 0.27,
+            "roundtrip_ok": true,
+            "spans": 205,
+            "marker_found": true
+          },
+          {
+            "name": "sample.mbox",
+            "format": "mbox",
+            "raw_bytes": 85937,
+            "psdc_bytes": 75711,
+            "pack_ms": 0.31,
+            "roundtrip_ok": true,
+            "spans": 1750,
+            "marker_found": true
+          },
+          {
+            "name": "sample.pptx",
+            "format": "pptx",
+            "raw_bytes": 1715,
+            "psdc_bytes": 1744,
+            "pack_ms": 0.08,
+            "roundtrip_ok": true,
+            "spans": 4,
+            "marker_found": true
+          },
+          {
+            "name": "sample.xlsx",
+            "format": "xlsx",
+            "raw_bytes": 8458,
+            "psdc_bytes": 41561,
+            "pack_ms": 0.66,
+            "roundtrip_ok": true,
+            "spans": 1505,
+            "marker_found": true
+          },
+          {
+            "name": "sqlite_fts5.html",
+            "format": "html",
+            "raw_bytes": 215586,
+            "psdc_bytes": 83923,
+            "pack_ms": 0.91,
+            "roundtrip_ok": true,
+            "spans": 1851,
+            "marker_found": null
+          },
+          {
+            "name": "us_hdoc_110_50.pdf",
+            "format": "pdf",
+            "raw_bytes": 4020598,
+            "psdc_bytes": 3940045,
+            "pack_ms": 18.67,
+            "roundtrip_ok": true,
+            "spans": 85,
+            "marker_found": null
+          }
+        ]
+      }
+    }
+  },
+  "inc600": {
+    "files": 600,
+    "buffered_ms_med": 6.279,
+    "buffered_ms_min": 5.726,
+    "hinted_ms_med": 3.556,
+    "hinted_ms_min": 3.025,
+    "session_at_buffered_ms_med": 0.028,
+    "session_at_buffered_ms_min": 0.024,
+    "session_buffered_ms_med": 1.071,
+    "session_buffered_ms_min": 0.061,
+    "session_flush_ms": 4.079,
+    "fullfsync_ms_med": 8.797,
+    "fullfsync_ms_min": 8.207
+  }
+}

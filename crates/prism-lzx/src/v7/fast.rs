@@ -24,28 +24,82 @@ use std::cell::RefCell;
 
 thread_local! {
     static DFAST2_POOL: RefCell<Option<DFast2Tables>> = const { RefCell::new(None) };
+    static FAST_SCRATCH_POOL: RefCell<Option<Box<FastScratch>>> = const { RefCell::new(None) };
+}
+
+struct FastScratch {
+    lits: Vec<u8>,
+    subs: Vec<u8>,
+    lit_sec: Vec<u8>,
+    block_body: Vec<u8>,
+    toks0: Vec<u64>,
+    toks1: Vec<u64>,
+    a0_esc: Vec<u64>,
+    a1_esc: Vec<u64>,
+    ml_esc: Vec<u64>,
+    entropy: EntropyScratch,
+    rwa0: RawBitWriter,
+    rwa1: RawBitWriter,
+    rwb: RawBitWriter,
+    rwc0: RawBitWriter,
+    rwc1: RawBitWriter,
+}
+
+impl Default for FastScratch {
+    fn default() -> Self {
+        Self {
+            lits: Vec::new(),
+            subs: Vec::new(),
+            lit_sec: Vec::new(),
+            block_body: Vec::new(),
+            toks0: Vec::new(),
+            toks1: Vec::new(),
+            a0_esc: Vec::new(),
+            a1_esc: Vec::new(),
+            ml_esc: Vec::new(),
+            entropy: EntropyScratch::default(),
+            rwa0: RawBitWriter::new(0),
+            rwa1: RawBitWriter::new(0),
+            rwb: RawBitWriter::new(0),
+            rwc0: RawBitWriter::new(0),
+            rwc1: RawBitWriter::new(0),
+        }
+    }
+}
+
+fn take_fast_scratch() -> Box<FastScratch> {
+    FAST_SCRATCH_POOL
+        .try_with(|c| c.borrow_mut().take())
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| Box::new(FastScratch::default()))
+}
+
+fn put_fast_scratch(s: Box<FastScratch>) {
+    let _ = FAST_SCRATCH_POOL.try_with(|c| {
+        let mut slot = c.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(s);
+        }
+    });
 }
 
 fn take_dfast2(opts: V7Options, input_len: usize) -> DFast2Tables {
-    if input_len > 4 << 10 {
-        let pooled = DFAST2_POOL.with(|c| c.borrow_mut().take());
-        if let Some(mut t) = pooled {
-            t.ensure_for_level_size(opts.level, input_len, opts.window_log);
-            return t;
-        }
+    let pooled = DFAST2_POOL.try_with(|c| c.borrow_mut().take()).ok().flatten();
+    if let Some(mut t) = pooled {
+        t.ensure_for_level_size(opts.level, input_len, opts.window_log);
+        return t;
     }
     DFast2Tables::for_level_size(opts.level, input_len, opts.window_log)
 }
 
 fn put_dfast2(t: DFast2Tables) {
-    if t.is_poolable() {
-        let _ = DFAST2_POOL.try_with(|c| {
-            let mut slot = c.borrow_mut();
-            if slot.is_none() {
-                *slot = Some(t);
-            }
-        });
-    }
+    let _ = DFAST2_POOL.try_with(|c| {
+        let mut slot = c.borrow_mut();
+        if slot.is_none() || (t.is_poolable() && !slot.as_ref().unwrap().is_poolable()) {
+            *slot = Some(t);
+        }
+    });
 }
 
 pub const MIN_MATCH: u32 = 3;
@@ -1339,6 +1393,7 @@ pub struct FastEncoder {
     ph_ml: PrevHuffTab,
     ph_of: PrevHuffTab,
     ph_al: PrevHuffTab,
+    block_body: Vec<u8>,
 }
 
 impl Drop for FastEncoder {
@@ -1348,11 +1403,29 @@ impl Drop for FastEncoder {
                 put_dfast2(t);
             }
         }
+        put_fast_scratch(Box::new(FastScratch {
+            lits: core::mem::take(&mut self.lits),
+            subs: core::mem::take(&mut self.subs),
+            lit_sec: core::mem::take(&mut self.lit_sec),
+            block_body: core::mem::take(&mut self.block_body),
+            toks0: core::mem::take(&mut self.toks0),
+            toks1: core::mem::take(&mut self.toks1),
+            a0_esc: core::mem::take(&mut self.a0_esc),
+            a1_esc: core::mem::take(&mut self.a1_esc),
+            ml_esc: core::mem::take(&mut self.ml_esc),
+            entropy: core::mem::take(&mut self.entropy),
+            rwa0: RawBitWriter { buf: core::mem::take(&mut self.rwa0.buf) },
+            rwa1: RawBitWriter { buf: core::mem::take(&mut self.rwa1.buf) },
+            rwb: RawBitWriter { buf: core::mem::take(&mut self.rwb.buf) },
+            rwc0: RawBitWriter { buf: core::mem::take(&mut self.rwc0.buf) },
+            rwc1: RawBitWriter { buf: core::mem::take(&mut self.rwc1.buf) },
+        }));
     }
 }
 
 impl FastEncoder {
     pub fn new(opts: V7Options) -> Self {
+        let s = take_fast_scratch();
         Self {
             opts,
             tables: None,
@@ -1361,26 +1434,27 @@ impl FastEncoder {
             emitted_lz: false,
             after_barrier: false,
             reps: [1, 4, 8],
-            lits: Vec::new(),
-            subs: Vec::new(),
-            lit_sec: Vec::new(),
-            toks0: Vec::new(),
-            toks1: Vec::new(),
-            a0_esc: Vec::new(),
-            a1_esc: Vec::new(),
-            ml_esc: Vec::new(),
-            entropy: EntropyScratch::default(),
-            rwa0: RawBitWriter::new(0),
-            rwa1: RawBitWriter::new(0),
-            rwb: RawBitWriter::new(0),
-            rwc0: RawBitWriter::new(0),
-            rwc1: RawBitWriter::new(0),
+            lits: s.lits,
+            subs: s.subs,
+            lit_sec: s.lit_sec,
+            toks0: s.toks0,
+            toks1: s.toks1,
+            a0_esc: s.a0_esc,
+            a1_esc: s.a1_esc,
+            ml_esc: s.ml_esc,
+            entropy: s.entropy,
+            rwa0: s.rwa0,
+            rwa1: s.rwa1,
+            rwb: s.rwb,
+            rwc0: s.rwc0,
+            rwc1: s.rwc1,
             prev_huff_lens: None,
             ph_cmd: PrevHuffTab::new(),
             ph_ll: PrevHuffTab::new(),
             ph_ml: PrevHuffTab::new(),
             ph_of: PrevHuffTab::new(),
             ph_al: PrevHuffTab::new(),
+            block_body: s.block_body,
         }
     }
 
@@ -1417,7 +1491,10 @@ impl FastEncoder {
         self.reset_prev_tables();
 
         let mut bs = 0usize;
-        let mut block_body = Vec::with_capacity(data.len().min(FAST_BLOCK_MAX) + 64);
+        let mut block_body = core::mem::take(&mut self.block_body);
+        if block_body.capacity() < data.len().min(FAST_BLOCK_MAX) + 64 {
+            block_body.reserve(data.len().min(FAST_BLOCK_MAX) + 64 - block_body.capacity());
+        }
         while bs < data.len() {
             let be = (bs + FAST_BLOCK_MAX).min(data.len());
             let last = be == data.len();
@@ -1477,6 +1554,7 @@ impl FastEncoder {
             }
             bs = be;
         }
+        self.block_body = block_body;
     }
 
     pub fn reset_stream_history(&mut self) {
@@ -1720,7 +1798,10 @@ impl FastEncoder {
                 }
             }
             if delta_stride == 0 {
-                if est + 32 >= raw_len {
+                // Require >= 0.78% savings (raw_len / 128) on literal-only Fast blocks so
+                // high-entropy gzip/zip/media blocks stay Raw (15x faster decode, ~0.03% size).
+                let min_gain = (raw_len >> 7).max(32);
+                if est + min_gain >= raw_len {
                     return false;
                 }
                 self.lits[..raw_len].copy_from_slice(&data[bs..be]);
@@ -1847,7 +1928,8 @@ impl FastEncoder {
         let nseq = final_nseq;
         write_varint(out, nseq as u64);
         if nseq == 0 {
-            return out.len() - out_start < raw_len;
+            let min_lit_gain = if delta_stride == 0 { (raw_len >> 7).max(1) } else { 1 };
+            return out.len() - out_start + min_lit_gain <= raw_len;
         }
         self.reps = end_reps;
 

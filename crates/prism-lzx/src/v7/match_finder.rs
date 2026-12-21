@@ -985,6 +985,15 @@ impl DenseMatcher {
         }
     }
 
+    pub fn jump_to(&mut self, pos: usize) {
+        if pos > self.next {
+            self.next = pos;
+        }
+        if pos > self.ldm_next {
+            self.ldm_next = pos;
+        }
+    }
+
     pub fn skip_to(&mut self, d: &[u8], target: usize) {
         let lim = target.min(d.len().saturating_sub(4));
         let dlen = d.len();
@@ -1027,16 +1036,23 @@ impl DenseMatcher {
         let h3 = hash3(d, pos, BT_HASH3_BITS);
         let [c3a, c3b] = self.head3[h3];
         self.head3[h3] = [pos as u32, c3a];
+        let h3_lim = match_end.min(pos.saturating_add(self.nice));
         if collect {
             for c3 in [c3a, c3b] {
                 if c3 != NIL {
                     let c3 = c3 as usize;
                     let dist = pos - c3;
                     if dist > 0 && dist <= self.window && dist <= 32768 {
-                        let l = count_simd(d, c3, pos, match_end);
+                        let mut l = count_simd(d, c3, pos, h3_lim);
+                        if l >= self.nice && pos + l < match_end {
+                            l += count_simd(d, c3 + l, pos + l, match_end);
+                        }
                         if l >= 3 && l > best_len {
                             out.push((l as u32, dist as u32));
                             best_len = l;
+                            if best_len >= out_cap {
+                                break;
+                            }
                         }
                     }
                 }
@@ -1045,13 +1061,13 @@ impl DenseMatcher {
 
         // Long-distance rolling hash (4 MiB table covering 128 MiB).
         if self.ldm_enabled && pos + LDM_MIN_MATCH <= d.len() {
-            if pos % 16 == 0 || pos == self.ldm_next {
+            if pos % 16 == 0 || pos >= self.ldm_next {
                 let sig = hash8(r64(d, pos), LDM_BITS) ^ hash8(r64(d, pos + 16), LDM_BITS);
                 let slot = sig & ((1 << LDM_BITS) - 1);
                 let cl = self.ldm[slot];
                 self.ldm[slot] = pos as u32;
                 self.ldm_next = pos + 16;
-                if collect && cl != NIL {
+                if collect && cl != NIL && best_len < out_cap {
                     let c = cl as usize;
                     let dist = pos - c;
                     if dist > self.bt_mask && dist <= self.window {
@@ -1077,6 +1093,7 @@ impl DenseMatcher {
         let (mut len0, mut len1) = (0usize, 0usize);
         let mut depth = self.depth;
         let nice = self.nice;
+        let bt_limit = limit.min(pos.saturating_add(nice));
         let dp = d.as_ptr();
         loop {
             if cur == NIL || depth == 0 || pos.saturating_sub(cur as usize) > bt_win {
@@ -1091,18 +1108,28 @@ impl DenseMatcher {
             prefetch(dp.wrapping_add(c));
             let mut len = len0.min(len1);
             debug_assert_eq!(&d[c..c + len], &d[pos..pos + len], "bt prefix invariant broke: c={c} pos={pos} len0={len0} len1={len1}");
-            len += count_simd(d, c + len, pos + len, limit);
+            len += count_simd(d, c + len, pos + len, bt_limit);
+            if len >= nice || pos + len >= limit {
+                if collect && best_len < out_cap {
+                    let mut full = len;
+                    if full >= nice && pos + full < match_end {
+                        full += count_simd(d, c + full, pos + full, match_end);
+                    }
+                    let rep_len = full.min(out_cap);
+                    if rep_len >= 3 && rep_len > best_len {
+                        out.push((rep_len as u32, (pos - c) as u32));
+                    }
+                }
+                self.son[p1] = self.son[pair];
+                self.son[p0] = self.son[pair + 1];
+                break;
+            }
             if collect {
                 let rep_len = len.min(out_cap);
                 if rep_len >= 3 && rep_len > best_len {
                     best_len = rep_len;
                     out.push((rep_len as u32, (pos - c) as u32));
                 }
-            }
-            if len >= nice || pos + len >= limit {
-                self.son[p1] = self.son[pair];
-                self.son[p0] = self.son[pair + 1];
-                break;
             }
             if d[c + len] < d[pos + len] {
                 self.son[p1] = cur;

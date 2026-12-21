@@ -120,3 +120,12 @@ hot read, 200 iterations, uncontended macOS 27.2.1 arm64, `buffered` hot tier):
   - Run 3: `raw=23.5 us`, `drive=24.5 us` (`+4.4%`)
   - Median: **`+4.4%`** (`< 5%` target; mean `+5.9%`; absolute delta `+1.0` to
     `+2.2 us` on a `24 us` buffered read).
+
+## 9. Phase 12B.2 Uncontended Zero-Clone Hot Read
+
+- Phase 12B.2 3× isolated `vault_drive::hot_file_read_overhead_measurement`
+  (`target/w-verifier`, `active rustc/cargo: none`, `load 3.99 4.00 4.81`):
+  - Run 1: `raw=27.3 us`, `drive=26.5 us` (`-2.9%`)
+  - Run 2: `raw=28.2 us`, `drive=25.8 us` (`-8.5%`)
+  - Run 3: `raw=21.6 us`, `drive=22.7 us` (`+4.9%`)
+  - Median: **`-2.9%`** (mean **`-2.2%`**, comfortably below `< 5%` target).

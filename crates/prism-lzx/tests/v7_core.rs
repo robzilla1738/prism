@@ -1810,3 +1810,82 @@ fn phase11_cross_block_probe_and_standalone_zero_copy() {
     let base_hit = mf.prepare_block(dst_off, dst_off + 256 * 1024, 1 << 21);
     assert!(mf.probe_and_index_incompressible(&data, dst_off, dst_off + 256 * 1024, 1 << 21, base_hit));
 }
+
+#[test]
+fn phase12_bug008_min_gain_and_pool_isolation() {
+    use std::time::Instant;
+    // 1. BUG-008 regression: 2 MiB repeating period-2 pattern (`0xFF 0x82`) at L8/L9 must finish
+    //    well under 100 ms (release) instead of going quadratic in CompactBt4/DenseEncoder.
+    let mut pat2 = Vec::with_capacity(2 * 1024 * 1024);
+    for _ in 0..(1024 * 1024) {
+        pat2.extend_from_slice(&[0xFF, 0x82]);
+    }
+    for lv in [8u8, 9] {
+        let t0 = Instant::now();
+        let c = v7::compress(&pat2, lv);
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1e3;
+        assert_eq!(v7::decompress(&c, pat2.len() + 64).unwrap(), pat2);
+        let max_b = if lv == 8 { 256 } else { 2048 };
+        assert!(c.len() < max_b, "period-2 2 MiB L{lv} did not collapse: {} B", c.len());
+        let cap_ms = if cfg!(debug_assertions) { 5000.0 } else { 100.0 };
+        assert!(elapsed_ms < cap_ms, "BUG-008 L{lv} took {elapsed_ms:.1} ms (limit {cap_ms} ms)");
+    }
+    // Directly exercise `DenseEncoder` at L9/L10 (bypassing `bwt_cm` routing).
+    {
+        let opts = v7::frame::V7Options::for_level(9, pat2.len());
+        let mut enc = v7::dense::DenseEncoder::new(opts);
+        let mut body = Vec::new();
+        let t0 = Instant::now();
+        enc.encode_all(&pat2, &mut body);
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1e3;
+        assert!(body.len() < 256, "DenseEncoder L9 period-2 did not collapse: {} B", body.len());
+        let cap_ms = if cfg!(debug_assertions) { 5000.0 } else { 100.0 };
+        assert!(elapsed_ms < cap_ms, "BUG-008 DenseEncoder L9 took {elapsed_ms:.1} ms");
+    }
+
+    // 2. Mixed random prefix + 1 MiB repeating period-2 run (modeled on PDF binary+padding).
+    let mut rng = 0x1234_5678_9ABC_DEF0u64;
+    let mut mixed: Vec<u8> = (0..(128 * 1024)).map(|_| xorshift64(&mut rng) as u8).collect();
+    mixed.extend_from_slice(&pat2[..1024 * 1024]);
+    let t0 = Instant::now();
+    let cm = v7::compress(&mixed, 8);
+    let mixed_ms = t0.elapsed().as_secs_f64() * 1e3;
+    assert_eq!(v7::decompress(&cm, mixed.len() + 64).unwrap(), mixed);
+    assert!(cm.len() < 160 * 1024, "mixed period-2 did not compress: {} B", cm.len());
+    let cap_ms = if cfg!(debug_assertions) { 5000.0 } else { 150.0 };
+    assert!(mixed_ms < cap_ms, "BUG-008 mixed L8 took {mixed_ms:.1} ms (limit {cap_ms} ms)");
+
+    // 3. Literal-only `min_gain` gate (`raw_len / 128`): high-entropy 256 KiB block with tiny
+    //    (~0.2%) skew must emit Raw (`tid == 0`) instead of slow `huff4` literal-only (`tid == 1`).
+    let mut rng_s = 0xCAFE_BABE_DEAD_BEEFu64;
+    let mut skew = vec![0u8; 256 * 1024];
+    for (i, b) in skew.iter_mut().enumerate() {
+        let v = xorshift64(&mut rng_s) as u8;
+        // Mild skew (~0.3% extra zeros, well below the 0.78% min_gain floor).
+        *b = if i % 300 == 0 { 0 } else { v };
+    }
+    let sc = v7::compress(&skew, 3);
+    assert_eq!(v7::decompress(&sc, skew.len() + 64).unwrap(), skew);
+    let mut bp = 6usize;
+    if sc[4] & 1 != 0 {
+        while sc[bp] & 0x80 != 0 {
+            bp += 1;
+        }
+        bp += 1;
+    }
+    assert_eq!(sc[bp] & 0x0F, 0, "slightly skewed 256 KiB block should stay Raw (tid=0)");
+
+    // 4. Pooled `LazyDecoders` + `FastScratch` + `SPARSE_PROBE_TAB` cross-frame state isolation.
+    let txt_small = b"alpha beta gamma delta alpha beta gamma delta ".repeat(32); // 1.4 KiB (<= 4 KiB)
+    let txt_med = b"fn main() { println!(\"hello prism v7 pooled\"); }\n".repeat(1600); // ~78 KiB
+    let txt_lg = b"record,value,tag,flag\n1,200,ok,true\n2,404,err,false\n".repeat(6000); // ~300 KiB
+    for sample in [txt_small.as_slice(), txt_med.as_slice(), txt_lg.as_slice(), skew.as_slice()] {
+        let c3 = v7::compress(sample, 3);
+        assert_eq!(v7::decompress(&c3, sample.len() + 64).unwrap(), sample);
+        assert!(v7::decompress(&c3[..c3.len() - 1], sample.len() + 64).is_err());
+    }
+    let c8 = v7::compress(&txt_med, 8);
+    assert_eq!(v7::decompress(&c8, txt_med.len() + 64).unwrap(), txt_med);
+    let c3_after = v7::compress(&txt_small, 3);
+    assert_eq!(v7::decompress(&c3_after, txt_small.len() + 64).unwrap(), txt_small);
+}

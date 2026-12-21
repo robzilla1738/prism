@@ -209,6 +209,20 @@ pub enum JoinType {
     Left,
 }
 
+/// Identifies which input table a column belongs to inside [`hash_join_agg`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinSide {
+    Left,
+    Right,
+}
+
+/// Aggregation specification for [`hash_join_agg`], referencing a column on either join side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JoinAggSpec {
+    pub side: JoinSide,
+    pub agg: AggSpec,
+}
+
 /// Exact statistical summary computed via Welford's online algorithm.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColumnStats {
@@ -1081,6 +1095,327 @@ pub fn hash_join(
         }
         out.push(row);
     }
+    Ok((out, l_stats, r_stats))
+}
+
+enum DictIdStream<'a> {
+    Borrowed(&'a [u32]),
+    Owned(Vec<u32>),
+}
+
+impl<'a> DictIdStream<'a> {
+    fn from_col(col: &'a ColData) -> Option<Self> {
+        match col {
+            ColData::Dict { ids, .. } => Some(Self::Borrowed(ids)),
+            ColData::DictRle { .. } => col.expand_dict_ids().map(Self::Owned),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::Borrowed(s) => s,
+            Self::Owned(v) => v.as_slice(),
+        }
+    }
+}
+
+/// Compressed-domain streaming hash/dictionary join + aggregation with ZERO row materialization.
+///
+/// Matches join keys directly via `u32` dictionary-ID remapping when both keys are `Dict`/`DictRle`
+/// (with byte-key fallback), groups directly in flat dict-ID buckets (or one global bucket when
+/// `group_by` is `None`), and evaluates `aggs` without allocating intermediate joined row vectors.
+pub fn hash_join_agg(
+    left: &CompressedTable<'_>,
+    left_key: usize,
+    right: &CompressedTable<'_>,
+    right_key: usize,
+    join_type: JoinType,
+    group_by: Option<(JoinSide, usize)>,
+    aggs: &[JoinAggSpec],
+) -> Result<(Vec<GroupRow>, ComputeStats, ComputeStats), String> {
+    let mut l_need = vec![left_key];
+    let mut r_need = vec![right_key];
+    if let Some((side, gcol)) = group_by {
+        let target = match side {
+            JoinSide::Left => &mut l_need,
+            JoinSide::Right => &mut r_need,
+        };
+        if !target.contains(&gcol) {
+            target.push(gcol);
+        }
+    }
+    for spec in aggs {
+        if let Some(c) = spec.agg.col() {
+            let target = match spec.side {
+                JoinSide::Left => &mut l_need,
+                JoinSide::Right => &mut r_need,
+            };
+            if !target.contains(&c) {
+                target.push(c);
+            }
+        }
+    }
+
+    let (l_cols, mut l_stats) = left.decode_selective(&l_need)?;
+    let (r_cols, mut r_stats) = right.decode_selective(&r_need)?;
+    let plain_aggs: Vec<AggSpec> = aggs.iter().map(|s| s.agg).collect();
+    let agg_sources: Vec<Option<NumAccessor>> = aggs
+        .iter()
+        .map(|s| match s.agg.col() {
+            None => Ok(None),
+            Some(ci) => Ok(Some(match s.side {
+                JoinSide::Left => NumAccessor::from_col(&l_cols, ci, left.rows, left.expected_len)?,
+                JoinSide::Right => NumAccessor::from_col(&r_cols, ci, right.rows, right.expected_len)?,
+            })),
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+
+    let update_pair = |accs: &mut [GroupAcc], lr: usize, ropt: Option<usize>| {
+        for ((acc, spec), src) in accs.iter_mut().zip(aggs.iter()).zip(agg_sources.iter()) {
+            match spec.side {
+                JoinSide::Left => update_acc_at(acc, &spec.agg, src.as_ref(), lr),
+                JoinSide::Right => {
+                    if let Some(rr) = ropt {
+                        update_acc_at(acc, &spec.agg, src.as_ref(), rr);
+                    }
+                }
+            }
+        }
+    };
+
+    let lk = l_cols[left_key].as_ref().unwrap();
+    let rk = r_cols[right_key].as_ref().unwrap();
+    l_stats.rows_scanned = left.rows;
+    r_stats.rows_scanned = right.rows;
+
+    // Fast path: dict-ID join keys + flat bucket array.
+    // Supports `None` (global), `Left` Dict/DictRle, and ANY `Right` column (mapped in O(right.rows)
+    // so star-schema joins on numeric/string dimension attributes never hash/materialize left rows!).
+    enum FastGroup<'a> {
+        Global,
+        LeftDict(&'a ColData, Option<DictIdStream<'a>>),
+        RightMapped { r_row_to_bid: Vec<u32>, keys: Vec<Vec<u8>> },
+    }
+
+    let fast_group: Option<FastGroup<'_>> = match group_by {
+        None => Some(FastGroup::Global),
+        Some((JoinSide::Left, gcol)) => {
+            let col = l_cols[gcol].as_ref().unwrap();
+            col.dict_count().map(|_| {
+                let stream = (gcol != left_key).then(|| DictIdStream::from_col(col).unwrap());
+                FastGroup::LeftDict(col, stream)
+            })
+        }
+        Some((JoinSide::Right, gcol)) => {
+            let col = r_cols[gcol].as_ref().unwrap();
+            if let Some(rd) = col.dict_count() {
+                let r_gids = DictIdStream::from_col(col).unwrap();
+                let mut keys = Vec::with_capacity(rd);
+                for id in 0..rd {
+                    keys.push(col.dict_slice(id).unwrap_or(&[]).to_vec());
+                }
+                Some(FastGroup::RightMapped {
+                    r_row_to_bid: r_gids.as_slice().to_vec(),
+                    keys,
+                })
+            } else {
+                let r_rows: Vec<usize> = (0..right.rows).collect();
+                let r_cells = materialize_col_rows(&r_cols, gcol, &r_rows, right.expected_len)?;
+                let mut key_to_bid: HashMap<Vec<u8>, u32> = HashMap::new();
+                let mut keys = Vec::new();
+                let mut r_row_to_bid = Vec::with_capacity(right.rows);
+                for cell in r_cells {
+                    let bid = match key_to_bid.get(&cell) {
+                        Some(&id) => id,
+                        None => {
+                            let id = keys.len() as u32;
+                            keys.push(cell.clone());
+                            key_to_bid.insert(cell, id);
+                            id
+                        }
+                    };
+                    r_row_to_bid.push(bid);
+                }
+                Some(FastGroup::RightMapped { r_row_to_bid, keys })
+            }
+        }
+    };
+
+    // Primary fast path: whenever the FACT (left) join key is `Dict`/`DictRle`, remap each
+    // distinct left dictionary entry once against the RIGHT key column (of ANY encoding —
+    // dimension primary keys are typically unique so `table_v2` stores them as `COL_RAW`/`COL_TYPED`,
+    // NOT `COL_DICT`!). Zero left-key materialization and zero per-row hashing!
+    if let (Some(ld), Some(fg)) = (lk.dict_count(), fast_group) {
+        let mut l_to_r_rows: Vec<Vec<usize>> = vec![Vec::new(); ld];
+        if let Some(rd) = rk.dict_count() {
+            let mut r_bytes_to_id: HashMap<&[u8], u32> = HashMap::with_capacity(rd);
+            for id in 0..rd {
+                r_bytes_to_id.insert(rk.dict_slice(id).unwrap(), id as u32);
+            }
+            let r_ids_stream = DictIdStream::from_col(rk).unwrap();
+            let mut r_buckets: Vec<Vec<usize>> = vec![Vec::new(); rd];
+            for (rr, &rid) in r_ids_stream.as_slice().iter().enumerate() {
+                r_buckets[rid as usize].push(rr);
+            }
+            for id in 0..ld {
+                if let Some(&rid) = r_bytes_to_id.get(lk.dict_slice(id).unwrap()) {
+                    l_to_r_rows[id].extend_from_slice(&r_buckets[rid as usize]);
+                }
+            }
+        } else {
+            let r_rows: Vec<usize> = (0..right.rows).collect();
+            let r_keys = materialize_col_rows(&r_cols, right_key, &r_rows, right.expected_len)?;
+            let mut r_map: HashMap<Vec<u8>, Vec<usize>> = HashMap::with_capacity(right.rows);
+            for (rr, k) in r_keys.into_iter().enumerate() {
+                r_map.entry(k).or_default().push(rr);
+            }
+            for id in 0..ld {
+                if let Some(hits) = r_map.get(lk.dict_slice(id).unwrap()) {
+                    l_to_r_rows[id].extend_from_slice(hits);
+                }
+            }
+        }
+        let l_ids_stream = DictIdStream::from_col(lk).unwrap();
+        let l_ids = l_ids_stream.as_slice();
+
+        let n_buckets = match &fg {
+            FastGroup::Global => 1,
+            FastGroup::LeftDict(c, _) => c.dict_count().unwrap(),
+            FastGroup::RightMapped { keys, .. } => keys.len(),
+        };
+        let mut buckets: Vec<Option<Vec<GroupAcc>>> = vec![None; n_buckets];
+        let mut null_bucket: Option<Vec<GroupAcc>> = None;
+
+        for (lr, &lid) in l_ids.iter().enumerate() {
+            let hits = &l_to_r_rows[lid as usize];
+            if !hits.is_empty() {
+                for &rr in hits {
+                    let bid = match &fg {
+                        FastGroup::Global => 0usize,
+                        FastGroup::LeftDict(_, st) => match st {
+                            Some(s) => s.as_slice()[lr] as usize,
+                            None => lid as usize,
+                        },
+                        FastGroup::RightMapped { r_row_to_bid, .. } => r_row_to_bid[rr] as usize,
+                    };
+                    let accs = buckets[bid]
+                        .get_or_insert_with(|| vec![GroupAcc::default(); aggs.len()]);
+                    update_pair(accs, lr, Some(rr));
+                    l_stats.rows_matched += 1;
+                    r_stats.rows_matched += 1;
+                }
+            } else if join_type == JoinType::Left {
+                let accs = match &fg {
+                    FastGroup::Global => buckets[0]
+                        .get_or_insert_with(|| vec![GroupAcc::default(); aggs.len()]),
+                    FastGroup::LeftDict(_, st) => {
+                        let bid = match st {
+                            Some(s) => s.as_slice()[lr] as usize,
+                            None => lid as usize,
+                        };
+                        buckets[bid]
+                            .get_or_insert_with(|| vec![GroupAcc::default(); aggs.len()])
+                    }
+                    FastGroup::RightMapped { .. } => null_bucket
+                        .get_or_insert_with(|| vec![GroupAcc::default(); aggs.len()]),
+                };
+                update_pair(accs, lr, None);
+                l_stats.rows_matched += 1;
+            }
+        }
+
+        let mut out = Vec::new();
+        for (bid, opt) in buckets.into_iter().enumerate() {
+            if let Some(accs) = opt {
+                let keys = match &fg {
+                    FastGroup::Global => Vec::new(),
+                    FastGroup::LeftDict(c, _) => vec![c.dict_slice(bid).unwrap_or(&[]).to_vec()],
+                    FastGroup::RightMapped { keys, .. } => vec![keys[bid].clone()],
+                };
+                out.push(GroupRow {
+                    keys,
+                    values: finalize_accs(&accs, &plain_aggs),
+                });
+            }
+        }
+        if let Some(accs) = null_bucket {
+            out.push(GroupRow {
+                keys: vec![Vec::new()],
+                values: finalize_accs(&accs, &plain_aggs),
+            });
+        }
+        return Ok((out, l_stats, r_stats));
+    }
+
+    // General streaming byte-key fallback (still zero joined-row materialization).
+    let r_rows: Vec<usize> = (0..right.rows).collect();
+    let r_keys = materialize_col_rows(&r_cols, right_key, &r_rows, right.expected_len)?;
+    let mut r_map: HashMap<Vec<u8>, Vec<usize>> = HashMap::new();
+    for (rr, k) in r_keys.into_iter().enumerate() {
+        r_map.entry(k).or_default().push(rr);
+    }
+    let l_rows: Vec<usize> = (0..left.rows).collect();
+    let l_keys = materialize_col_rows(&l_cols, left_key, &l_rows, left.expected_len)?;
+    let l_gkeys = match group_by {
+        Some((JoinSide::Left, gcol)) => {
+            Some(materialize_col_rows(&l_cols, gcol, &l_rows, left.expected_len)?)
+        }
+        _ => None,
+    };
+    let r_gkeys = match group_by {
+        Some((JoinSide::Right, gcol)) => {
+            Some(materialize_col_rows(&r_cols, gcol, &r_rows, right.expected_len)?)
+        }
+        _ => None,
+    };
+
+    let mut groups: HashMap<Vec<u8>, Vec<GroupAcc>> = HashMap::new();
+    for (lr, k) in l_keys.into_iter().enumerate() {
+        if let Some(hits) = r_map.get(&k) {
+            for &rr in hits {
+                let gk = if let Some(ref lg) = l_gkeys {
+                    lg[lr].as_slice()
+                } else if let Some(ref rg) = r_gkeys {
+                    rg[rr].as_slice()
+                } else {
+                    &[]
+                };
+                let accs = match groups.get_mut(gk) {
+                    Some(v) => v,
+                    None => groups
+                        .entry(gk.to_vec())
+                        .or_insert_with(|| vec![GroupAcc::default(); aggs.len()]),
+                };
+                update_pair(accs, lr, Some(rr));
+                l_stats.rows_matched += 1;
+                r_stats.rows_matched += 1;
+            }
+        } else if join_type == JoinType::Left {
+            let gk = if let Some(ref lg) = l_gkeys {
+                lg[lr].as_slice()
+            } else {
+                &[]
+            };
+            let accs = match groups.get_mut(gk) {
+                Some(v) => v,
+                None => groups
+                    .entry(gk.to_vec())
+                    .or_insert_with(|| vec![GroupAcc::default(); aggs.len()]),
+            };
+            update_pair(accs, lr, None);
+            l_stats.rows_matched += 1;
+        }
+    }
+
+    let out = groups
+        .into_iter()
+        .map(|(gk, accs)| GroupRow {
+            keys: if group_by.is_some() { vec![gk] } else { Vec::new() },
+            values: finalize_accs(&accs, &plain_aggs),
+        })
+        .collect();
     Ok((out, l_stats, r_stats))
 }
 
@@ -2891,30 +3226,35 @@ struct GroupAcc {
     wf: Welford,
 }
 
-fn update_accs(accs: &mut [GroupAcc], aggs: &[AggSpec], sources: &[Option<NumAccessor>], r: usize) {
-    for ((acc, spec), src) in accs.iter_mut().zip(aggs.iter()).zip(sources.iter()) {
-        match spec {
-            AggSpec::Count => acc.count += 1,
-            AggSpec::SumI64(_) | AggSpec::MinI64(_) | AggSpec::MaxI64(_) => {
-                if let Some(iv) = src.as_ref().unwrap().get_i64(r) {
-                    let v = iv as i128;
-                    acc.count += 1;
-                    acc.sum_i += v;
-                    acc.min_i = Some(acc.min_i.map_or(v, |m| m.min(v)));
-                    acc.max_i = Some(acc.max_i.map_or(v, |m| m.max(v)));
-                }
-            }
-            AggSpec::SumF64(_)
-            | AggSpec::MeanF64(_)
-            | AggSpec::MinF64(_)
-            | AggSpec::MaxF64(_)
-            | AggSpec::VariancePopF64(_)
-            | AggSpec::StdDevPopF64(_) => {
-                if let Some(fv) = src.as_ref().unwrap().get_f64(r) {
-                    acc.wf.push(fv);
-                }
+#[inline]
+fn update_acc_at(acc: &mut GroupAcc, spec: &AggSpec, src: Option<&NumAccessor>, r: usize) {
+    match spec {
+        AggSpec::Count => acc.count += 1,
+        AggSpec::SumI64(_) | AggSpec::MinI64(_) | AggSpec::MaxI64(_) => {
+            if let Some(iv) = src.unwrap().get_i64(r) {
+                let v = iv as i128;
+                acc.count += 1;
+                acc.sum_i += v;
+                acc.min_i = Some(acc.min_i.map_or(v, |m| m.min(v)));
+                acc.max_i = Some(acc.max_i.map_or(v, |m| m.max(v)));
             }
         }
+        AggSpec::SumF64(_)
+        | AggSpec::MeanF64(_)
+        | AggSpec::MinF64(_)
+        | AggSpec::MaxF64(_)
+        | AggSpec::VariancePopF64(_)
+        | AggSpec::StdDevPopF64(_) => {
+            if let Some(fv) = src.unwrap().get_f64(r) {
+                acc.wf.push(fv);
+            }
+        }
+    }
+}
+
+fn update_accs(accs: &mut [GroupAcc], aggs: &[AggSpec], sources: &[Option<NumAccessor>], r: usize) {
+    for ((acc, spec), src) in accs.iter_mut().zip(aggs.iter()).zip(sources.iter()) {
+        update_acc_at(acc, spec, src.as_ref(), r);
     }
 }
 

@@ -1088,52 +1088,59 @@ fn is_canonical_u32_leb(bytes: &[u8], val: u32) -> bool {
     bytes == &tmp[..n]
 }
 
+#[inline(never)]
+fn take_leb_slow(body: &[u8], pos: &mut usize, rem: usize, dst: &mut Vec<u8>) -> Option<()> {
+    for _ in 0..rem {
+        let b = *body.get(*pos)?;
+        *pos += 1;
+        dst.push(b);
+        if b < 0x80 {
+            return Some(());
+        }
+    }
+    None
+}
+
+#[inline(always)]
+fn take_leb_fast(body: &[u8], pos: &mut usize, max_bytes: usize, dst: &mut Vec<u8>) -> Option<()> {
+    let b0 = *body.get(*pos)?;
+    *pos += 1;
+    dst.push(b0);
+    if b0 < 0x80 {
+        return Some(());
+    }
+    take_leb_slow(body, pos, max_bytes - 1, dst)
+}
+
 fn split_wasm_expr_v2(body: &[u8], st: &mut WasmStreams) -> Option<()> {
     let mut pos = 0usize;
     let mut depth = 1u32;
-    while pos < body.len() {
+    let len = body.len();
+    while pos < len {
         let op = body[pos];
         pos += 1;
         st.ops.push(op);
         match op {
-            0x02..=0x04 => {
-                depth = depth.checked_add(1)?;
-                let s = pos;
-                skip_leb(body, &mut pos, 5)?;
-                st.oth.extend_from_slice(&body[s..pos]);
+            0x20..=0x26 => take_leb_fast(body, &mut pos, 5, &mut st.loc)?,
+            0x41 => take_leb_fast(body, &mut pos, 5, &mut st.con)?,
+            0x28..=0x3E => {
+                take_leb_fast(body, &mut pos, 5, &mut st.mal)?;
+                take_leb_fast(body, &mut pos, 5, &mut st.mof)?;
             }
+            0x00 | 0x01 | 0x05 | 0x0F | 0x1A | 0x1B | 0x45..=0xC4 => {}
             0x0B => {
                 depth -= 1;
                 if depth == 0 {
-                    return (pos == body.len()).then_some(());
+                    return (pos == len).then_some(());
                 }
             }
-            0x00 | 0x01 | 0x05 | 0x0F | 0x1A | 0x1B | 0x45..=0xC4 => {}
-            0x0C | 0x0D | 0x3F | 0x40 => {
-                let s = pos;
-                skip_leb(body, &mut pos, 5)?;
-                st.oth.extend_from_slice(&body[s..pos]);
+            0x02..=0x04 => {
+                depth = depth.checked_add(1)?;
+                take_leb_fast(body, &mut pos, 5, &mut st.oth)?;
             }
-            0x10 => {
-                let s = pos;
-                skip_leb(body, &mut pos, 5)?;
-                st.cal.extend_from_slice(&body[s..pos]);
-            }
-            0x20..=0x26 => {
-                let s = pos;
-                skip_leb(body, &mut pos, 5)?;
-                st.loc.extend_from_slice(&body[s..pos]);
-            }
-            0x41 => {
-                let s = pos;
-                skip_leb(body, &mut pos, 5)?;
-                st.con.extend_from_slice(&body[s..pos]);
-            }
-            0x42 => {
-                let s = pos;
-                skip_leb(body, &mut pos, 10)?;
-                st.oth.extend_from_slice(&body[s..pos]);
-            }
+            0x0C | 0x0D | 0x3F | 0x40 => take_leb_fast(body, &mut pos, 5, &mut st.oth)?,
+            0x10 => take_leb_fast(body, &mut pos, 5, &mut st.cal)?,
+            0x42 => take_leb_fast(body, &mut pos, 10, &mut st.oth)?,
             0x0E => {
                 let s = pos;
                 let n = skip_leb(body, &mut pos, 5)? as usize;
@@ -1146,28 +1153,18 @@ fn split_wasm_expr_v2(body: &[u8], st: &mut WasmStreams) -> Option<()> {
                 st.oth.extend_from_slice(&body[s..pos]);
             }
             0x11 => {
-                let s = pos;
-                skip_leb(body, &mut pos, 5)?;
-                skip_leb(body, &mut pos, 5)?;
-                st.oth.extend_from_slice(&body[s..pos]);
-            }
-            0x28..=0x3E => {
-                let sa = pos;
-                skip_leb(body, &mut pos, 5)?;
-                st.mal.extend_from_slice(&body[sa..pos]);
-                let so = pos;
-                skip_leb(body, &mut pos, 5)?;
-                st.mof.extend_from_slice(&body[so..pos]);
+                take_leb_fast(body, &mut pos, 5, &mut st.oth)?;
+                take_leb_fast(body, &mut pos, 5, &mut st.oth)?;
             }
             0x43 => {
                 let end = pos.checked_add(4)?;
-                if end > body.len() { return None; }
+                if end > len { return None; }
                 st.oth.extend_from_slice(&body[pos..end]);
                 pos = end;
             }
             0x44 => {
                 let end = pos.checked_add(8)?;
-                if end > body.len() { return None; }
+                if end > len { return None; }
                 st.oth.extend_from_slice(&body[pos..end]);
                 pos = end;
             }
@@ -1334,15 +1331,9 @@ fn copy_leb_checked(src: &[u8], pos: &mut usize, max_bytes: usize, out: &mut Vec
     Err("wasm2 leb too long".to_string())
 }
 
-#[inline]
-fn copy_leb_skip(src: &[u8], pos: &mut usize, max_bytes: usize, out: &mut Vec<u8>) -> Result<(), String> {
-    let b0 = *src.get(*pos).ok_or_else(|| "wasm2 leb underrun".to_string())?;
-    *pos += 1;
-    out.push(b0);
-    if b0 < 0x80 {
-        return Ok(());
-    }
-    for _ in 1..max_bytes {
+#[inline(never)]
+fn copy_leb_skip_slow(src: &[u8], pos: &mut usize, rem: usize, out: &mut Vec<u8>) -> Result<(), String> {
+    for _ in 0..rem {
         let b = *src.get(*pos).ok_or_else(|| "wasm2 leb underrun".to_string())?;
         *pos += 1;
         out.push(b);
@@ -1351,6 +1342,17 @@ fn copy_leb_skip(src: &[u8], pos: &mut usize, max_bytes: usize, out: &mut Vec<u8
         }
     }
     Err("wasm2 leb too long".to_string())
+}
+
+#[inline(always)]
+fn copy_leb_skip(src: &[u8], pos: &mut usize, max_bytes: usize, out: &mut Vec<u8>) -> Result<(), String> {
+    let b0 = *src.get(*pos).ok_or_else(|| "wasm2 leb underrun".to_string())?;
+    *pos += 1;
+    out.push(b0);
+    if b0 < 0x80 {
+        return Ok(());
+    }
+    copy_leb_skip_slow(src, pos, max_bytes - 1, out)
 }
 
 fn wasm_v2_inverse(transformed: &[u8], meta: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {

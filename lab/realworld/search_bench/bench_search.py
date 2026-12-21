@@ -865,9 +865,13 @@ def write_reports(report: dict, tag: str) -> None:
         md.append(
             f"| `{eng}` | {ed.get('build_ms', '—')} | {ed.get('storage_bytes', '—'):,} | {ed.get('all_queries_ms_med', '—')} | {jr} | {ed.get('exact_match', '—')} |"
         )
+        if eng == "prism_search_compute" and ed.get("all_queries_streaming_ms_med") is not None:
+            md.append(
+                f"| `prism_search_compute (hash_join_agg)` | {ed.get('build_ms', '—')} | {ed.get('storage_bytes', '—'):,} | {ed.get('all_queries_streaming_ms_med')} (join `{ed.get('join_agg_only_ms_med')}` ms) | {ed.get('join_agg_rows', '—')} | {ed.get('exact_match', '—')} |"
+            )
     md += [
         "",
-        "*(Join parity disclosure: `TableV2::hash_join` materializes all 53,940 joined `Vec<Vec<Vec<u8>>>` rows, PyArrow keeps columnar Arrow buffers, and SQLite3 aggregates `GROUP BY t.tier, count(*)`.)*",
+        "*(Join parity disclosure: `hash_join` materializes all 53,940 joined `Vec<Vec<Vec<u8>>>` rows; `hash_join_agg` streams directly over dictionary IDs into `GROUP BY t.tier, count(*)` with zero row materialization, matching SQLite3's aggregation while PyArrow retains columnar Arrow buffers.)*",
     ]
 
     md += [
@@ -936,7 +940,8 @@ def write_reports(report: dict, tag: str) -> None:
             "",
             "## 600-File Incremental 1-File Search Sync",
             "",
-            f"- `VaultSearchSession::sync_changed` (`Buffered`, resident WAL): **`{inc600.get('session_buffered_ms_med', '—')} ms` med** (`min {inc600.get('session_buffered_ms_min', '—')} ms`, batch `flush()={inc600.get('session_flush_ms', '—')} ms`)",
+            f"- `VaultSearchSession::sync_changed_at` (`Buffered`, resident WAL + passed `SnapshotId`): **`{inc600.get('session_at_buffered_ms_med', '—')} ms` med** (`min {inc600.get('session_at_buffered_ms_min', '—')} ms`, batch `flush()={inc600.get('session_flush_ms', '—')} ms`)",
+            f"- `VaultSearchSession::sync_changed` (`Buffered`, re-reads `HEAD` post-rename APFS): `{inc600.get('session_buffered_ms_med', '—')} ms` med (`min {inc600.get('session_buffered_ms_min', '—')} ms`)",
             f"- `VaultSearchIndex::sync` (`Buffered`, derived WAL + manifest reload): `{inc600['buffered_ms_med']} ms` med (`min {inc600['buffered_ms_min']} ms`)",
             f"- `VaultSearchIndex::sync` (`Buffered + changed_bytes hint`): `{inc600['hinted_ms_med']} ms` med (`min {inc600['hinted_ms_min']} ms`)",
             f"- `VaultSearchIndex::sync` (`FullFsync`, macOS `F_FULLFSYNC` barrier): `{inc600['fullfsync_ms_med']} ms` med (`min {inc600['fullfsync_ms_min']} ms`)",

@@ -1743,10 +1743,19 @@ fn try_encode_split_cells(cells: &[&[u8]], level: u8, sc: &mut Scratch, out: &mu
     if nparts == 1 && !first_is_dig {
         return false;
     }
-    // Concatenate all cells' segments into one buffer? Even simpler: store `(start, end)` relative to `part_buf`.
+    // Fast sample validation avoids allocating part buffers on irregular/float columns.
+    let mut segs: Vec<&[u8]> = Vec::with_capacity(nparts);
+    for &cell in cells.iter().take(64) {
+        if cell.is_empty() || cell[0].is_ascii_digit() != first_is_dig {
+            return false;
+        }
+        if !split_digit_runs(cell, &mut segs) || segs.len() != nparts {
+            return false;
+        }
+    }
+    // Concatenate all cells' segments into per-part contiguous buffers.
     let mut part_bufs: Vec<Vec<u8>> = vec![Vec::new(); nparts];
     let mut part_ranges: Vec<Vec<(u32, u32)>> = vec![Vec::with_capacity(n); nparts];
-    let mut segs: Vec<&[u8]> = Vec::with_capacity(nparts);
     for &cell in cells {
         if cell.is_empty() || cell[0].is_ascii_digit() != first_is_dig {
             return false;

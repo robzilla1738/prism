@@ -641,7 +641,7 @@ impl PackReaderCache {
                 })?;
                 let sealed = fs::read(&p)?;
                 let plain = crypto::open(key, &crypto::pack_aad(pack_id), &sealed)?;
-                if plain.len() >= 8 && &plain[..8] == v7_pack::V7_PACK_MAGIC {
+                if v7_pack::is_v7_pack_magic(&plain) {
                     let reader = V7PackReader::from_bytes(&plain).map_err(|err| {
                         VaultError::Pack(format!("opening encrypted v7 pack {pack_id}: {err}"))
                     })?;
@@ -1641,7 +1641,7 @@ impl Vault {
         changed_rel_paths: &[String],
         label: &str,
     ) -> Result<(SnapshotId, SnapshotCreateStats)> {
-        let mut sess = VaultSession::open_with_opts(self, false, None, None)?;
+        let mut sess = VaultSession::open_with_opts(self, false, None, None, false)?;
         sess.snapshot_changed(src_dir, changed_rel_paths, label)
     }
 
@@ -1656,7 +1656,7 @@ impl Vault {
         label: &str,
     ) -> Result<(SnapshotId, SnapshotCreateStats)> {
         let (vault, cached_idx, head) = Self::init_with_config_reusing_index(vault_dir, config)?;
-        let mut sess = VaultSession::open_with_opts(&vault, false, cached_idx, Some(head))?;
+        let mut sess = VaultSession::open_with_opts(&vault, false, cached_idx, Some(head), false)?;
         sess.snapshot_changed(src_dir, changed_rel_paths, label)
     }
 
@@ -2165,7 +2165,7 @@ impl Vault {
             for (path, digest) in &pending.keys {
                 expected.insert(path.clone(), *digest);
             }
-            let reader = V7PackReader::from_bytes(bytes)
+            let mut reader = V7PackReader::from_bytes(bytes)
                 .map_err(|e| VaultError::Pack(format!("new v7 pack does not open: {e}")))?;
             reader.verify_all_hashes()?;
             if reader.entries.len() != packed_chunks {
@@ -3403,7 +3403,7 @@ impl Vault {
         };
         let raw_pack_bytes = v7_pack::encode_pack(&inputs, compact_codec)?;
         {
-            let r = V7PackReader::from_bytes(&raw_pack_bytes)?;
+            let mut r = V7PackReader::from_bytes(&raw_pack_bytes)?;
             r.verify_all_hashes()?;
         }
         let (level, _) = compact_codec.v7_level_and_flags().unwrap_or((3, 0));

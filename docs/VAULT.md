@@ -1,16 +1,17 @@
 # Prism Vault & Prism Inspector
 
-> **Status (Phase 11B.2 uncontended):** Pure Rust (`#![forbid(unsafe_code)]`,
+> **Status (Phase 12B.2 uncontended):** Pure Rust (`#![forbid(unsafe_code)]`,
 > zero external crates), backward-compatible with all prior
 > `PRISM_VAULT_MANIFEST_V1`,
-> `PRISM_VAULT_MANIFEST_V2` (`PVZ\x01`), `PZM\x01`, `PV7P\x01`, `PVCI\x01`,
-> `PVDL\x01`, `PVSC\x01`, and `PVM3\x01` formats. Clean uncontended measurements
-> are archived in
+> `PRISM_VAULT_MANIFEST_V2` (`PVZ\x01`), `PZM\x01`, `PV7P\x01` / `PV7P\x02`,
+> `PVCI\x01` (`PV7I\x01`), `PVDL\x01`, `PVSC\x01`, and `PVM3\x01` formats. Clean
+> uncontended measurements are archived in
 > [`lab/realworld/v7_bench/evidence/phase8/vault/`](../lab/realworld/v7_bench/evidence/phase8/vault/),
 > [`lab/realworld/v7_bench/evidence/phase9/vault/`](../lab/realworld/v7_bench/evidence/phase9/vault/),
 > [`lab/realworld/v7_bench/evidence/phase10/vault/`](../lab/realworld/v7_bench/evidence/phase10/vault/),
+> [`lab/realworld/v7_bench/evidence/phase11/vault/`](../lab/realworld/v7_bench/evidence/phase11/vault/),
 > and
-> [`lab/realworld/v7_bench/evidence/phase11/vault/`](../lab/realworld/v7_bench/evidence/phase11/vault/).
+> [`lab/realworld/v7_bench/evidence/phase12/vault/`](../lab/realworld/v7_bench/evidence/phase12/vault/).
 
 ## 1. Architecture & On-Disk Layout
 
@@ -337,6 +338,62 @@ Uncontended comparisons:
   - Cold CLI `--changed`: `FullFsync` **`16.84 ms`** (`min 15.83`), `SyncData` **`18.80 ms`**, `DeferredFlush` (non-durable) **`13.56 ms` (`min 13.04`, `< 15 ms`!)** + `flush 17.53 ms`.
   - In-process `full_walk`: `FullFsync` **`13.02 ms`**, `SyncData` **`14.02 ms`**, `DeferredFlush` **`7.51 ms`**.
   - Warm `VaultSession::snapshot_changed`: `FullFsync` **`8.07 ms`** (`min 6.77`), `SyncData` **`7.83 ms`** (`min 5.77`), `DeferredFlush` **`3.36 ms`** (`min 2.12`) + `flush 20.96 ms`.
+
+## 2C. Phase 12B.2 Uncontended Benchmark (`PV7P\x02` Lazy `--ultra` + `PV7I\x01`)
+
+Phase 12A upgrades (pure Rust, `#![forbid(unsafe_code)]`, **83/83** `prism-vault`
+tests PASS, **0 compiler warnings**):
+
+- **Bucket-grouped lazy-segment `PV7P\x02\0\0\0` (`V7Ultra`, `> 256 KiB`, `>= 2` entries):**
+  isolates `deltas`, `docs`, `code+data`, and `other` into independent `PZS\x07`
+  L9 segments with a `PZS\x07` L3 directory so `sel_restore` and full-walk delta
+  base reads decode only the target bucket (`PV7P\x01` remains readable; `PVAE`
+  wraps the full pack).
+- **`PV7I\x01\0\0\0` `chunks.idx` wrapper + zero-clone cold path:** replaces
+  legacy `prism_vm` `PVZ\x01` on `chunks.idx` with `PZS\x07` L3 + `HashMap`
+  (`PVZ\x01` and raw `PVCI\x01` still accepted), adds `commit_record_snapshot_id`
+  + linear `apply_pvm3_deltas_in_place` (`total_ops <= 16`) in `metadata_v3.rs`,
+  and adds `resident: bool` in `VaultSession::open_with_opts` to skip eager
+  `HashMap` builds on single-shot `--changed`.
+
+**Official uncontended 15-commit benchmark** (`cc4c37d .. f107868`,
+`167,162,643 B` / `159.42 MiB` logical, `20,292,730 B` latest, `27,536,293 B`
+changed, `target/w-verifier/release/prism`, `active rustc/cargo: none`,
+`load 3.99 → 5.92`; raw JSON & log in
+[`lab/realworld/v7_bench/evidence/phase12/vault/`](../lab/realworld/v7_bench/evidence/phase12/vault/)):
+
+| Mode | Total Physical (ALL meta) | Packs / Data | StAmp | WrAmp | Med Inc ms | 1-File ms (CLI full / `--changed`) | Noop ms | Restore ms | Sel. Restore ms | Peak RSS | Verified |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `prism vault` (legacy PZM, no-cache) | 4,818,354 B | 3,864,013 B | 0.24× | 0.13× | 459.6 | 256.0 / n/a | 234.6 | 592.3 | 60.0 | 70.6 MiB | 15/15 |
+| `prism vault --v7` (`PVM3+WAL+PV7I`) | 4,926,037 B | 4,416,533 B | 0.24× | 0.12× | 268.7 | 55.5 / **28.3** | **33.5** | **517.5** | 51.5 | **38.8 MiB** | 15/15 |
+| `prism vault --v7` (`PVAE` encrypted) | 4,927,252 B | 4,417,193 B | 0.24× | 0.12× | **243.6** | 58.3 / 35.9 | 35.0 | 520.1 | 57.4 | 40.0 MiB | 15/15 |
+| **`prism vault --ultra` (`PV7P\x02+WAL`)** | **4,065,095 B** | **3,543,863 B** | **0.20×** | **0.10×** | 608.6 | **51.7** / 37.6 | 35.3 | 626.7 | **48.7** | 93.4 MiB | 15/15 |
+| `git gc` (total `.git/`) | 5,039,333 B | 4,850,595 B | 0.25× | 0.18× | 321.9 | 68.5 / n/a | n/a | **298.1** | n/a | 11.0 MiB | 15/15 |
+| `restic` (`auto`, encrypted)* | 8,572,336 B | 8,480,820 B | 0.42× | 0.25× | 1,001.8 | 859.7 / n/a | 819.6 | 1,039.1 | 768.2 | 159.2 MiB | 15/15 |
+| `tar+zstd -3` | 35,638,605 B | 35,638,605 B | 1.76× | 1.25× | 1,052.9 | n/a | n/a | 5,254.6 | n/a | 33.6 MiB | 15/15 |
+| `tar+zstd -19` | 26,377,750 B | 26,377,750 B | 1.30× | 0.92× | 3,157.1 | n/a | n/a | 5,428.6 | n/a | 110.6 MiB | 15/15 |
+
+\*`restic 0.20.0` always encrypts (`AES-256-CTR + Poly1305-AES`); repo remainder
+is `613 B` (`config`/`keys`). External `RESTIC_CACHE_DIR` was **`438,552 B`**
+(reported separately from `physical_bytes`).
+- **`--ultra` random access fixed:** `sel_restore` dropped `96.0 →` **`48.7 ms`**
+  (`15.8×` vs `restic`), `full-walk 1-file` dropped `93.3 →` **`51.7 ms`**
+  (`RSS 107.0 → 93.4 MiB`), while still beating `.git/` by **`-19.3%`
+  (`-974,238 B`, packs `-26.9%`)** and `restic` by **`-52.6%`**.
+- **vs `restic 0.20.0`:** `--v7 (PVAE)` (`+1,215 B` = **`+0.025%`** enc overhead)
+  is **`-42.5%` smaller**, **`4.11×` faster** incremental, **`23.9×` faster**
+  `--changed/FullFsync` (`--v7`: **`30.4×`** at `28.3 ms`, **`2.42×`** vs Git!),
+  and **`13.4×` faster** selective restore at `40.0 MiB` RSS vs `159.2 MiB`.
+- **600-file uncontended 3-tier latency matrix (`--version` `4.72 ms` med / `4.28` min):**
+  - Cold CLI `--changed`: `FullFsync` `16.90 ms` (`min 16.55`), `SyncData`
+    **`15.83 ms` (`min 14.98`)**, `DeferredFlush` (non-durable) **`12.14 ms`
+    (`min 11.39`)** + `flush 15.50 ms`.
+  - In-process `full_walk`: `FullFsync` **`13.34 ms`**, `SyncData` **`13.82 ms`**,
+    `DeferredFlush` **`8.88 ms`**.
+  - Warm `VaultSession`: `FullFsync` **`7.83 ms`** (`min 6.06`), `SyncData`
+    **`7.95 ms`** (`min 5.66`), `DeferredFlush` **`3.19 ms`** (`min 2.33`) +
+    `flush 20.48 ms`. *(Honest gap: macOS `F_FULLFSYNC` `~4.04 ms` + `4.72 ms`
+    spawn keep cold CLI `FullFsync` at `16.90 ms` med.)*
 
 - `prism vault flush <vault> [--key-file <path>]`
 - `prism vault init <vault> [--chunk-kb <avg>] [--key-file <path>]`

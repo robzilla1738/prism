@@ -26,7 +26,78 @@
 //! - bit 4 (`0x10`): `DENSE_HINT` (advisory flag)
 //! - bits 3, 5..=7: reserved, MUST be 0.
 
+use std::cell::RefCell;
 use std::io::{self, Read, Write};
+
+thread_local! {
+    static FAST_DEC_POOL: RefCell<Option<Box<fast::FastDecoder>>> = const { RefCell::new(None) };
+    static DENSE_DEC_POOL: RefCell<Option<Box<dense::DenseDecoder>>> = const { RefCell::new(None) };
+}
+
+struct LazyDecoders {
+    fast: Option<Box<fast::FastDecoder>>,
+    dense: Option<Box<dense::DenseDecoder>>,
+}
+
+impl LazyDecoders {
+    #[inline(always)]
+    fn new() -> Self {
+        Self { fast: None, dense: None }
+    }
+
+    #[inline]
+    fn fast_mut(&mut self) -> &mut fast::FastDecoder {
+        self.fast.get_or_insert_with(|| {
+            FAST_DEC_POOL
+                .try_with(|c| {
+                    c.borrow_mut().take().map(|mut d| {
+                        d.reset_state();
+                        d
+                    })
+                })
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| Box::new(fast::FastDecoder::default()))
+        })
+    }
+
+    #[inline]
+    fn dense_mut(&mut self) -> &mut dense::DenseDecoder {
+        self.dense.get_or_insert_with(|| {
+            DENSE_DEC_POOL
+                .try_with(|c| {
+                    c.borrow_mut().take().map(|mut d| {
+                        d.reset_state();
+                        d
+                    })
+                })
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| Box::new(dense::DenseDecoder::default()))
+        })
+    }
+}
+
+impl Drop for LazyDecoders {
+    fn drop(&mut self) {
+        if let Some(d) = self.fast.take() {
+            let _ = FAST_DEC_POOL.try_with(|c| {
+                let mut slot = c.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(d);
+                }
+            });
+        }
+        if let Some(d) = self.dense.take() {
+            let _ = DENSE_DEC_POOL.try_with(|c| {
+                let mut slot = c.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(d);
+                }
+            });
+        }
+    }
+}
 
 use super::checksum::Crc32cHasher;
 use super::{dense, fast, router};
@@ -365,8 +436,7 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>, max_output: usize) -> Res
         return Ok(());
     }
 
-    let mut fast_dec = fast::FastDecoder::default();
-    let mut dense_dec = dense::DenseDecoder::default();
+    let mut decs = LazyDecoders::new();
     let mut saw_last = false;
 
     while pos < body_limit {
@@ -432,13 +502,13 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>, max_output: usize) -> Res
                 let remaining_budget = known_total
                     .map(|t| t.saturating_sub(out.len()))
                     .unwrap_or_else(|| max_output.saturating_sub(out.len()));
-                fast_dec.decode_block(body, out, window, remaining_budget)?;
+                decs.fast_mut().decode_block(body, out, window, remaining_budget)?;
             }
             TransformId::LzDense => {
                 let remaining_budget = known_total
                     .map(|t| t.saturating_sub(out.len()))
                     .unwrap_or_else(|| max_output.saturating_sub(out.len()));
-                dense_dec.decode_block(body, out, window, remaining_budget)?;
+                decs.dense_mut().decode_block(body, out, window, remaining_budget)?;
             }
             TransformId::TableV2
             | TransformId::Records
@@ -451,7 +521,7 @@ pub fn decompress_into(data: &[u8], out: &mut Vec<u8>, max_output: usize) -> Res
                 let remaining_budget = known_total
                     .map(|t| t.saturating_sub(out.len()))
                     .unwrap_or_else(|| max_output.saturating_sub(out.len()));
-                router::decode_transform_block(tid, body, out, window, remaining_budget, &mut fast_dec, &mut dense_dec)?;
+                router::decode_transform_block_inner(tid, body, out, window, remaining_budget)?;
             }
         }
         // Hash each block immediately while still hot in L2 cache (Raw already hashed in 64 KiB tiles).
@@ -567,8 +637,7 @@ pub fn decompress_inner_lz(data: &[u8], max_output: usize) -> Result<Vec<u8>, St
         .min(data.len().saturating_mul(16).max(64 * 1024));
     let mut out = Vec::with_capacity(init_cap);
     let mut pos = hdr.body_offset;
-    let mut fast_dec = fast::FastDecoder::default();
-    let mut dense_dec = dense::DenseDecoder::default();
+    let mut decs = LazyDecoders::new();
     let mut saw_last = false;
     while pos < data.len() {
         let bhdr = read_varint(data, &mut pos)?;
@@ -600,8 +669,8 @@ pub fn decompress_inner_lz(data: &[u8], max_output: usize) -> Result<Vec<u8>, St
                 }
                 out.resize(out.len() + rl, body[bp]);
             }
-            TransformId::LzFast => fast_dec.decode_block(body, &mut out, window, rem)?,
-            TransformId::LzDense => dense_dec.decode_block(body, &mut out, window, rem)?,
+            TransformId::LzFast => decs.fast_mut().decode_block(body, &mut out, window, rem)?,
+            TransformId::LzDense => decs.dense_mut().decode_block(body, &mut out, window, rem)?,
             _ => return Err("nested transform disallowed inside inner LZ frame".to_string()),
         }
         if last {

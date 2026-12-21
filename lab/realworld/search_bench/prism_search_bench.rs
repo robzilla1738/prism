@@ -14,7 +14,8 @@ use std::time::Instant;
 
 use prism_lzx::v7::{self, checksum::crc32c};
 use prism_search::compute::{
-    hash_join, AggSpec, AggValue, CompressedTable, Expr, JoinType,
+    hash_join, hash_join_agg, AggSpec, AggValue, CompressedTable, Expr, JoinAggSpec, JoinSide,
+    JoinType,
 };
 use prism_search::docs_format::PrismDocument;
 use prism_search::fm_index::{FmIndex, FmIndexOptions, FmIndexStats, QueryStats};
@@ -370,16 +371,24 @@ fn run_tables(csv_path: &Path, _out_dir: &Path) {
     );
 
     let mut samples = Vec::new();
+    let mut stream_samples = Vec::new();
+    let mut join_agg_samples = Vec::new();
     let mut last_fc = 0usize;
     let mut last_mean = 0.0f64;
     let mut last_std = 0.0f64;
     let mut last_groups = 0usize;
     let mut last_top = 0usize;
     let mut last_join = 0usize;
+    let mut last_join_agg_rows = 0usize;
+    let mut last_join_agg_groups = 0usize;
     let mut total_cols_decoded = 0usize;
     let mut total_cols_skipped = 0usize;
     let mut total_o1 = 0usize;
     let mut total_bytes_read = 0usize;
+    let join_agg_specs = [JoinAggSpec {
+        side: JoinSide::Left,
+        agg: AggSpec::Count,
+    }];
 
     for _ in 0..5 {
         let t0 = Instant::now();
@@ -400,12 +409,52 @@ fn run_tables(csv_path: &Path, _out_dir: &Path) {
             0
         };
         samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+
+        let ts0 = Instant::now();
+        let _ = tbl.count_where(&pred).expect("count_where stream");
+        let _ = tbl
+            .group_by(&Expr::All, &[c_cut], &[AggSpec::Count, AggSpec::SumF64(c_price)])
+            .expect("group_by stream");
+        let _ = tbl
+            .order_by_top_k(&Expr::All, c_price, true, true, 10, &[c_price, c_cut])
+            .expect("top_k stream");
+        let _ = tbl
+            .column_stats(&Expr::All, c_price, &[0.5, 0.95])
+            .expect("stats stream");
+        let tj0 = Instant::now();
+        let (ja_groups, ja_rows) = if let Some(ref dt) = dim_tbl_opt {
+            let (jgrps, _, _) = hash_join_agg(
+                &tbl,
+                c_cut,
+                dt,
+                0,
+                JoinType::Inner,
+                Some((JoinSide::Right, 1)),
+                &join_agg_specs,
+            )
+            .expect("hash_join_agg");
+            let total_r: usize = jgrps
+                .iter()
+                .map(|g| match g.values[0] {
+                    AggValue::Count(c) => c as usize,
+                    _ => 0,
+                })
+                .sum();
+            (jgrps.len(), total_r)
+        } else {
+            (0, 0)
+        };
+        join_agg_samples.push(tj0.elapsed().as_secs_f64() * 1000.0);
+        stream_samples.push(ts0.elapsed().as_secs_f64() * 1000.0);
+
         last_fc = fc;
         last_mean = st.mean.unwrap_or(0.0);
         last_std = st.stddev_pop.unwrap_or(0.0);
         last_groups = grp.len();
         last_top = top.len();
         last_join = jn_rows;
+        last_join_agg_rows = ja_rows;
+        last_join_agg_groups = ja_groups;
         total_cols_decoded = s1.columns_decoded + s2.columns_decoded + s3.columns_decoded + s4.columns_decoded;
         total_cols_skipped = s1.columns_skipped + s2.columns_skipped + s3.columns_skipped + s4.columns_skipped;
         total_o1 = s1.o1_shortcuts_used + s2.o1_shortcuts_used + s3.o1_shortcuts_used + s4.o1_shortcuts_used;
@@ -414,6 +463,10 @@ fn run_tables(csv_path: &Path, _out_dir: &Path) {
     }
     let med = median(&mut samples.clone());
     let mn = samples.iter().copied().fold(f64::INFINITY, f64::min);
+    let stream_med = median(&mut stream_samples.clone());
+    let stream_min = stream_samples.iter().copied().fold(f64::INFINITY, f64::min);
+    let ja_med = median(&mut join_agg_samples.clone());
+    let ja_min = join_agg_samples.iter().copied().fold(f64::INFINITY, f64::min);
 
     println!(
         "{{\
@@ -424,6 +477,12 @@ fn run_tables(csv_path: &Path, _out_dir: &Path) {
 \"rows\":{},\"ncols\":{},\
 \"all_queries_ms_med\":{med:.3},\
 \"all_queries_ms_min\":{mn:.3},\
+\"all_queries_streaming_ms_med\":{stream_med:.3},\
+\"all_queries_streaming_ms_min\":{stream_min:.3},\
+\"join_agg_only_ms_med\":{ja_med:.3},\
+\"join_agg_only_ms_min\":{ja_min:.3},\
+\"join_agg_rows\":{last_join_agg_rows},\
+\"join_agg_groups\":{last_join_agg_groups},\
 \"filtered_count\":{last_fc},\
 \"group_count\":{last_groups},\
 \"top_k_rows\":{last_top},\
@@ -440,7 +499,11 @@ fn run_tables(csv_path: &Path, _out_dir: &Path) {
         (tbl_bytes as f64 / raw_bytes.max(1) as f64 - 1.0) * 100.0,
         tbl.rows(),
         tbl.ncols(),
-        last_fc == 14478 && (last_mean - 3932.7997).abs() < 0.01 && last_join == 53940,
+        last_fc == 14478
+            && (last_mean - 3932.7997).abs() < 0.01
+            && last_join == 53940
+            && last_join_agg_rows == 53940
+            && last_join_agg_groups == 5,
     );
 }
 
@@ -838,6 +901,7 @@ fn run_inc600(tmp: &Path) {
     }
 
     let mut sess_samples = Vec::new();
+    let mut sess_at_samples = Vec::new();
     let (mut vsess, _) = prism_search::vault_search::VaultSearchSession::open(
         &vault,
         VaultSearchConfig {
@@ -859,12 +923,26 @@ fn run_inc600(tmp: &Path) {
             .sync_changed(&[(rel.as_str(), Some(content.as_bytes()), 0)], &format!("vs{step}"))
             .unwrap();
         sess_samples.push(t0.elapsed().as_secs_f64() * 1000.0);
+
+        let rel_a = format!("mod_{:03}.rs", 480 + step * 7);
+        let content_a = format!("pub fn func_vsess_at_{step:03}(x: u64) -> u64 {{ x + {} }}\n", 500 + step);
+        fs::write(work.join(&rel_a), &content_a).unwrap();
+        let (sid_a, _) = sess
+            .snapshot_changed(&work, &[rel_a.clone()], &format!("vsa{step}"))
+            .unwrap();
+        let t1 = Instant::now();
+        vsess
+            .sync_changed_at(&sid_a, &[(rel_a.as_str(), Some(content_a.as_bytes()), 0)], &format!("vsa{step}"))
+            .unwrap();
+        sess_at_samples.push(t1.elapsed().as_secs_f64() * 1000.0);
     }
     let t_fl = Instant::now();
     vsess.flush().unwrap();
     let sess_flush_ms = t_fl.elapsed().as_secs_f64() * 1000.0;
     let sess_med = median(&mut sess_samples.clone());
     let sess_min = sess_samples.iter().copied().fold(f64::INFINITY, f64::min);
+    let sess_at_med = median(&mut sess_at_samples.clone());
+    let sess_at_min = sess_at_samples.iter().copied().fold(f64::INFINITY, f64::min);
 
     let scfg_fs = VaultSearchConfig {
         durability: SearchDurability::FullFsync,
@@ -892,7 +970,7 @@ fn run_inc600(tmp: &Path) {
     let fs_med = median(&mut fs_samples.clone());
     let _ = fs::remove_dir_all(tmp);
     println!(
-        "{{\"files\":600,\"buffered_ms_med\":{buf_med:.3},\"buffered_ms_min\":{:.3},\"hinted_ms_med\":{hinted_med:.3},\"hinted_ms_min\":{:.3},\"session_buffered_ms_med\":{sess_med:.3},\"session_buffered_ms_min\":{sess_min:.3},\"session_flush_ms\":{sess_flush_ms:.3},\"fullfsync_ms_med\":{fs_med:.3},\"fullfsync_ms_min\":{:.3}}}",
+        "{{\"files\":600,\"buffered_ms_med\":{buf_med:.3},\"buffered_ms_min\":{:.3},\"hinted_ms_med\":{hinted_med:.3},\"hinted_ms_min\":{:.3},\"session_at_buffered_ms_med\":{sess_at_med:.3},\"session_at_buffered_ms_min\":{sess_at_min:.3},\"session_buffered_ms_med\":{sess_med:.3},\"session_buffered_ms_min\":{sess_min:.3},\"session_flush_ms\":{sess_flush_ms:.3},\"fullfsync_ms_med\":{fs_med:.3},\"fullfsync_ms_min\":{:.3}}}",
         buf_samples.iter().copied().fold(f64::INFINITY, f64::min),
         hinted_samples.iter().copied().fold(f64::INFINITY, f64::min),
         fs_samples.iter().copied().fold(f64::INFINITY, f64::min),

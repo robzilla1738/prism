@@ -457,17 +457,15 @@ pub(crate) fn decode_pvm3(bytes: &[u8]) -> Result<Pvm3Manifest> {
     if kind == MANIFEST_KIND_BASE && rem_count != 0 {
         return Err(bad("base manifest must have zero removed_paths".to_string()));
     }
-    let mut removed_paths = Vec::with_capacity(rem_count);
-    let mut prev_rem: Option<String> = None;
+    let mut removed_paths: Vec<String> = Vec::with_capacity(rem_count);
     for _ in 0..rem_count {
         let p = r.str_u16().map_err(bad)?;
         safe_rel_path(&p).map_err(|e| bad(e.to_string()))?;
-        if let Some(prev) = &prev_rem {
+        if let Some(prev) = removed_paths.last() {
             if p <= *prev {
                 return Err(bad("removed_paths not strictly sorted".to_string()));
             }
         }
-        prev_rem = Some(p.clone());
         removed_paths.push(p);
     }
 
@@ -475,16 +473,14 @@ pub(crate) fn decode_pvm3(bytes: &[u8]) -> Result<Pvm3Manifest> {
     if ent_count > (body_len.saturating_sub(r.pos)) / 50 {
         return Err(bad("entry count exceeds buffer".to_string()));
     }
-    let mut entries = Vec::with_capacity(ent_count);
-    let mut prev_path: Option<String> = None;
+    let mut entries: Vec<ManifestV2Entry> = Vec::with_capacity(ent_count);
     for _ in 0..ent_count {
         let e = decode_entry(&mut r).map_err(bad)?;
-        if let Some(prev) = &prev_path {
-            if e.path <= *prev {
+        if let Some(prev) = entries.last() {
+            if e.path <= prev.path {
                 return Err(bad(format!("entries not strictly sorted at {:?}", e.path)));
             }
         }
-        prev_path = Some(e.path.clone());
         entries.push(e);
     }
     r.finish().map_err(bad)?;
@@ -595,31 +591,50 @@ pub(crate) fn apply_pvm3_deltas_in_place(
     mut entries: Vec<ManifestV2Entry>,
     deltas_oldest_first: Vec<Pvm3Manifest>,
 ) -> Result<ManifestV2> {
-    let mut by_path: HashMap<String, usize> = HashMap::with_capacity(entries.len());
-    let mut cur_peeled = 0usize;
-    for (i, e) in entries.iter().enumerate() {
-        if e.is_peeled() {
-            cur_peeled += 1;
+    let total_ops: usize = deltas_oldest_first
+        .iter()
+        .map(|d| d.removed_paths.len() + d.entries.len())
+        .sum();
+    let use_map = total_ops > 16;
+    let mut by_path: HashMap<String, usize> = if use_map {
+        let mut m = HashMap::with_capacity(entries.len());
+        for (i, e) in entries.iter().enumerate() {
+            m.insert(e.path.clone(), i);
         }
-        by_path.insert(e.path.clone(), i);
-    }
+        m
+    } else {
+        HashMap::new()
+    };
+    let mut cur_peeled = entries.iter().filter(|e| e.is_peeled()).count();
+    let mut need_sort = false;
     let mut last_hdr: Option<Pvm3Manifest> = None;
     for delta in deltas_oldest_first {
         for rpath in &delta.removed_paths {
-            if let Some(idx) = by_path.remove(rpath) {
+            let found = if use_map {
+                by_path.remove(rpath)
+            } else {
+                entries.iter().position(|e| e.path == *rpath)
+            };
+            if let Some(idx) = found {
                 let last_idx = entries.len() - 1;
                 if entries[idx].is_peeled() {
                     cur_peeled = cur_peeled.saturating_sub(1);
                 }
                 entries.swap_remove(idx);
-                if idx < last_idx {
+                need_sort = true;
+                if use_map && idx < last_idx {
                     let moved_path = entries[idx].path.clone();
                     by_path.insert(moved_path, idx);
                 }
             }
         }
         for ne in delta.entries.iter() {
-            if let Some(&idx) = by_path.get(&ne.path) {
+            let found = if use_map {
+                by_path.get(&ne.path).copied()
+            } else {
+                entries.iter().position(|e| e.path == ne.path)
+            };
+            if let Some(idx) = found {
                 if entries[idx].is_peeled() {
                     cur_peeled = cur_peeled.saturating_sub(1);
                 }
@@ -632,8 +647,11 @@ pub(crate) fn apply_pvm3_deltas_in_place(
                     cur_peeled += 1;
                 }
                 let idx = entries.len();
-                by_path.insert(ne.path.clone(), idx);
+                if use_map {
+                    by_path.insert(ne.path.clone(), idx);
+                }
                 entries.push(ne.clone());
+                need_sort = true;
             }
         }
         let cur_raw = entries.len() - cur_peeled;
@@ -644,7 +662,9 @@ pub(crate) fn apply_pvm3_deltas_in_place(
         }
         last_hdr = Some(delta);
     }
-    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    if need_sort {
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+    }
     let hdr = last_hdr.ok_or_else(|| {
         VaultError::InvalidManifest("empty PVM3 delta chain".to_string())
     })?;
@@ -1238,6 +1258,21 @@ pub(crate) fn sync_commit_wal(vault_root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Verify record SHA-256 and extract just `snapshot_id` without cloning pack/manifest blobs.
+fn commit_record_snapshot_id(payload: &[u8]) -> std::result::Result<SnapshotId, String> {
+    if payload.len() < 32 + 32 {
+        return Err("commit record truncated".to_string());
+    }
+    let body_len = payload.len() - 32;
+    let body = &payload[..body_len];
+    let want_sha: [u8; 32] = payload[body_len..].try_into().unwrap();
+    if sha256(body) != want_sha {
+        return Err("commit record SHA-256 mismatch".to_string());
+    }
+    let snap: [u8; 32] = body[..32].try_into().unwrap();
+    Ok(SnapshotId(hex_sha256(&snap)))
+}
+
 /// Same as `recover_commit_wal`, also returning any already-decoded
 /// [`ChunkIndex`] and parsed `HEAD` string so cold `--changed` opens avoid
 /// re-reading `HEAD` and double-decoding `chunks.idx`.
@@ -1262,66 +1297,87 @@ pub(crate) fn recover_commit_wal_with_index(
 
     let mut replayed = false;
     let mut cached_index: Option<crate::index::ChunkIndex> = None;
-    // Replay records whose snapshot is ahead of (or not yet materialized for) HEAD.
-    let mut decoded_records = Vec::with_capacity(records.len());
+    let mut valid_ids: Vec<SnapshotId> = Vec::with_capacity(records.len());
     for raw in &records {
-        match decode_commit_record(raw) {
-            Ok(rec) => decoded_records.push(rec),
+        match commit_record_snapshot_id(raw) {
+            Ok(id) => valid_ids.push(id),
             Err(_) => break,
         }
     }
-    let head_pos = cur_head.as_deref().and_then(|h| {
-        decoded_records
-            .iter()
-            .position(|r| r.snapshot_id.as_str() == h)
-    });
+    let head_pos = cur_head
+        .as_deref()
+        .and_then(|h| valid_ids.iter().position(|id| id.as_str() == h));
+    let mut decoded_records: Vec<CommitRecord> = Vec::new();
     let start_idx = match head_pos {
         Some(idx) => {
             // Re-verify pack, manifest, and derived chunks.wal entries for the
-            // HEAD record (idempotent: handles crashes between pack/manifest,
-            // chunks.wal, and HEAD updates).
-            let rec = &decoded_records[idx];
-            let pack_ok = vault_root
-                .join("packs")
-                .join(format!("{}.pzm", rec.pack_id))
-                .exists();
-            let man_ok = vault_root
-                .join("manifests")
-                .join(format!("{}.manifest", rec.snapshot_id.as_str()))
-                .exists();
-            let idx_ok = if rec.index_entries.is_empty()
-                || !vault_root.join("index").join("chunks.idx").exists()
-            {
-                true
-            } else {
-                match crate::index::try_load_index(vault_root) {
-                    Ok(Some(ci)) => {
-                        let ok = rec.index_entries.iter().all(|(d, _)| ci.contains_key(d));
-                        cached_index = Some(ci);
-                        ok
+            // HEAD record only (avoiding decoding earlier already-committed blobs).
+            let rec = decode_commit_record(&records[idx]).ok();
+            let (pack_ok, man_ok, idx_ok) = if let Some(ref r) = rec {
+                let pack_ok = vault_root
+                    .join("packs")
+                    .join(format!("{}.pzm", r.pack_id))
+                    .exists();
+                let man_ok = vault_root
+                    .join("manifests")
+                    .join(format!("{}.manifest", r.snapshot_id.as_str()))
+                    .exists();
+                let idx_ok = if r.index_entries.is_empty()
+                    || !vault_root.join("index").join("chunks.idx").exists()
+                {
+                    true
+                } else {
+                    match crate::index::try_load_index(vault_root) {
+                        Ok(Some(ci)) => {
+                            let ok = r.index_entries.iter().all(|(d, _)| ci.contains_key(d));
+                            cached_index = Some(ci);
+                            ok
+                        }
+                        _ => false,
                     }
-                    _ => false,
-                }
-            };
-            if pack_ok && man_ok && idx_ok {
-                idx + 1
+                };
+                (pack_ok, man_ok, idx_ok)
             } else {
-                idx
+                (false, false, false)
+            };
+            let replay_from = if pack_ok && man_ok && idx_ok { idx + 1 } else { idx };
+            if replay_from < valid_ids.len() {
+                if replay_from == idx {
+                    if let Some(r) = rec {
+                        decoded_records.push(r);
+                    }
+                    for raw in &records[idx + 1..valid_ids.len()] {
+                        match decode_commit_record(raw) {
+                            Ok(r) => decoded_records.push(r),
+                            Err(_) => break,
+                        }
+                    }
+                } else {
+                    for raw in &records[replay_from..valid_ids.len()] {
+                        match decode_commit_record(raw) {
+                            Ok(r) => decoded_records.push(r),
+                            Err(_) => break,
+                        }
+                    }
+                }
             }
+            0
         }
         None => {
-            // Only replay if the first record chains cleanly from current HEAD
-            // (or HEAD is empty). If HEAD has already moved past a truncated WAL,
-            // leave HEAD alone.
-            if let Some(first) = decoded_records.first() {
-                if first.parent_id.as_ref().map(|p| p.as_str()) == cur_head.as_deref() {
-                    0
-                } else {
-                    decoded_records.len()
+            if let Some(first_raw) = records.first().filter(|_| !valid_ids.is_empty()) {
+                if let Ok(first) = decode_commit_record(first_raw) {
+                    if first.parent_id.as_ref().map(|p| p.as_str()) == cur_head.as_deref() {
+                        decoded_records.push(first);
+                        for raw in &records[1..valid_ids.len()] {
+                            match decode_commit_record(raw) {
+                                Ok(r) => decoded_records.push(r),
+                                Err(_) => break,
+                            }
+                        }
+                    }
                 }
-            } else {
-                0
             }
+            0
         }
     };
 

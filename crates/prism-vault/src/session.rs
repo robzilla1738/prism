@@ -42,6 +42,7 @@ pub struct VaultSession<'a> {
     chunk_index: ChunkIndex,
     stat_cache: StatCache,
     stat_cache_loaded: bool,
+    maps_built: bool,
     index_exists: bool,
     dirty_wal: bool,
 }
@@ -49,16 +50,18 @@ pub struct VaultSession<'a> {
 impl<'a> VaultSession<'a> {
     /// Open a warm session anchored at `vault`'s current `HEAD`.
     pub fn open(vault: &'a Vault) -> Result<Self> {
-        Self::open_with_opts(vault, true, None, None)
+        Self::open_with_opts(vault, true, None, None, true)
     }
 
     /// Open a warm session with optional preloaded `ChunkIndex` / `HEAD` (avoids
-    /// duplicate reads after WAL recovery) and lazy stat-cache loading.
+    /// duplicate reads after WAL recovery), lazy stat-cache loading, and lazy
+    /// resident index maps (skipping 600+ `String` clones on single-shot CLI `--changed`).
     pub(crate) fn open_with_opts(
         vault: &'a Vault,
         load_stat_cache: bool,
         preloaded_index: Option<ChunkIndex>,
         preloaded_head: Option<Option<SnapshotId>>,
+        resident: bool,
     ) -> Result<Self> {
         let parent_id = match preloaded_head {
             Some(h) => h,
@@ -80,18 +83,26 @@ impl<'a> VaultSession<'a> {
         let mut peeled_files = 0usize;
         let mut chunk_refcounts: HashMap<[u8; 32], usize> = HashMap::new();
         if let Some(entries) = &parent_entries {
-            parent_by_path.reserve(entries.len());
-            chunk_refcounts.reserve(entries.len());
+            if resident {
+                parent_by_path.reserve(entries.len());
+                chunk_refcounts.reserve(entries.len());
+            }
             for (i, e) in entries.iter().enumerate() {
-                parent_by_path.insert(e.path.clone(), i);
+                if resident {
+                    parent_by_path.insert(e.path.clone(), i);
+                }
                 logical_bytes = logical_bytes.saturating_add(e.size);
                 if let FileRepr::Peeled { recipe } = &e.repr {
                     peeled_files += 1;
-                    *chunk_refcounts.entry(recipe.sha256).or_insert(0) += 1;
+                    if resident {
+                        *chunk_refcounts.entry(recipe.sha256).or_insert(0) += 1;
+                    }
                     total_chunk_refs += 1;
                 }
                 for c in &e.chunks {
-                    *chunk_refcounts.entry(c.sha256).or_insert(0) += 1;
+                    if resident {
+                        *chunk_refcounts.entry(c.sha256).or_insert(0) += 1;
+                    }
                     total_chunk_refs += 1;
                 }
             }
@@ -122,9 +133,40 @@ impl<'a> VaultSession<'a> {
             chunk_index,
             stat_cache,
             stat_cache_loaded,
+            maps_built: resident,
             index_exists,
             dirty_wal: false,
         })
+    }
+
+    fn find_parent_idx(&self, rel: &str) -> Option<usize> {
+        if self.maps_built {
+            self.parent_by_path.get(rel).copied()
+        } else {
+            self.parent_entries
+                .as_ref()
+                .and_then(|es| es.binary_search_by(|e| e.path.as_str().cmp(rel)).ok())
+        }
+    }
+
+    fn ensure_maps(&mut self) {
+        if self.maps_built {
+            return;
+        }
+        if let Some(entries) = &self.parent_entries {
+            self.parent_by_path.reserve(entries.len());
+            self.chunk_refcounts.reserve(entries.len());
+            for (i, e) in entries.iter().enumerate() {
+                self.parent_by_path.insert(e.path.clone(), i);
+                if let FileRepr::Peeled { recipe } = &e.repr {
+                    *self.chunk_refcounts.entry(recipe.sha256).or_insert(0) += 1;
+                }
+                for c in &e.chunks {
+                    *self.chunk_refcounts.entry(c.sha256).or_insert(0) += 1;
+                }
+            }
+        }
+        self.maps_built = true;
     }
 
     pub fn head(&self) -> Option<&SnapshotId> {
@@ -168,6 +210,9 @@ impl<'a> VaultSession<'a> {
             let res = self.vault.create_snapshot_with_stats(src_dir, label)?;
             *self = Self::open(self.vault)?;
             return Ok(res);
+        }
+        if changed_rel_paths.len() > 8 {
+            self.ensure_maps();
         }
 
         // Deduplicate & validate listed relative paths.
@@ -214,8 +259,8 @@ impl<'a> VaultSession<'a> {
             }
             let stat = FileStatKey::from_metadata(&meta);
             if self.stat_cache_loaded {
-                if let (Some(ce), Some(&pidx)) =
-                    (self.stat_cache.get(rel), self.parent_by_path.get(rel))
+                if let (Some(ce), Some(pidx)) =
+                    (self.stat_cache.get(rel), self.find_parent_idx(rel))
                 {
                     let pe = &self.parent_entries.as_ref().unwrap()[pidx];
                     if ce.stat == stat && pe.size == stat.size && pe.sha256 == hex_sha256(&ce.file_sha256)
@@ -333,7 +378,7 @@ impl<'a> VaultSession<'a> {
         let mut replaced_existing = 0usize;
 
         for (rel, opt) in &updates {
-            let old_ent = self.parent_by_path.get(rel).map(|&idx| &prev_entries[idx]);
+            let old_ent = self.find_parent_idx(rel).map(|idx| &prev_entries[idx]);
             match (old_ent, opt) {
                 (Some(_), None) => {
                     removed_paths.push(rel.clone());
@@ -391,10 +436,12 @@ impl<'a> VaultSession<'a> {
             }
         };
         for rpath in &removed_paths {
-            dec_entry(&prev_entries[self.parent_by_path[rpath]]);
+            if let Some(idx) = self.find_parent_idx(rpath) {
+                dec_entry(&prev_entries[idx]);
+            }
         }
         for ne in &upserted_entries {
-            if let Some(&idx) = self.parent_by_path.get(&ne.path) {
+            if let Some(idx) = self.find_parent_idx(&ne.path) {
                 dec_entry(&prev_entries[idx]);
             }
         }
@@ -411,17 +458,44 @@ impl<'a> VaultSession<'a> {
                 next_total_refs += 1;
             }
         }
-        let mut unique_delta: isize = 0;
-        for (h, d) in &ref_deltas {
-            let old_c = self.chunk_refcounts.get(h).copied().unwrap_or(0) as isize;
-            let new_c = old_c + *d;
-            if old_c == 0 && new_c > 0 {
-                unique_delta += 1;
-            } else if old_c > 0 && new_c <= 0 {
-                unique_delta -= 1;
+        let unique_chunks = if self.maps_built {
+            let mut unique_delta: isize = 0;
+            for (h, d) in &ref_deltas {
+                let old_c = self.chunk_refcounts.get(h).copied().unwrap_or(0) as isize;
+                let new_c = old_c + *d;
+                if old_c == 0 && new_c > 0 {
+                    unique_delta += 1;
+                } else if old_c > 0 && new_c <= 0 {
+                    unique_delta -= 1;
+                }
             }
-        }
-        let unique_chunks = (self.chunk_refcounts.len() as isize + unique_delta).max(0) as usize;
+            (self.chunk_refcounts.len() as isize + unique_delta).max(0) as usize
+        } else {
+            let mut seen_all: HashSet<[u8; 32]> = HashSet::with_capacity(prev_entries.len());
+            let mut removed_set: HashSet<&str> =
+                removed_paths.iter().map(|s| s.as_str()).collect();
+            for ne in &upserted_entries {
+                removed_set.insert(ne.path.as_str());
+                if let FileRepr::Peeled { recipe } = &ne.repr {
+                    seen_all.insert(recipe.sha256);
+                }
+                for c in &ne.chunks {
+                    seen_all.insert(c.sha256);
+                }
+            }
+            for e in prev_entries {
+                if removed_set.contains(e.path.as_str()) {
+                    continue;
+                }
+                if let FileRepr::Peeled { recipe } = &e.repr {
+                    seen_all.insert(recipe.sha256);
+                }
+                for c in &e.chunks {
+                    seen_all.insert(c.sha256);
+                }
+            }
+            seen_all.len()
+        };
         let reused_chunks = next_total_refs.saturating_sub(packed_chunks);
         let actual_raw = next_file_count.saturating_sub(next_peeled);
 
@@ -518,32 +592,53 @@ impl<'a> VaultSession<'a> {
         }
 
         // Apply O(changed) updates directly to resident parent table & refcounts.
-        let entries_mut = self.parent_entries.as_mut().unwrap();
-        for rpath in &removed_paths {
-            if let Some(idx) = self.parent_by_path.remove(rpath) {
-                let last_idx = entries_mut.len() - 1;
-                entries_mut.swap_remove(idx);
-                if idx < last_idx {
-                    let moved_path = entries_mut[idx].path.clone();
-                    self.parent_by_path.insert(moved_path, idx);
+        if self.maps_built {
+            let entries_mut = self.parent_entries.as_mut().unwrap();
+            for rpath in &removed_paths {
+                if let Some(idx) = self.parent_by_path.remove(rpath) {
+                    let last_idx = entries_mut.len() - 1;
+                    entries_mut.swap_remove(idx);
+                    if idx < last_idx {
+                        let moved_path = entries_mut[idx].path.clone();
+                        self.parent_by_path.insert(moved_path, idx);
+                    }
                 }
             }
-        }
-        for ne in upserted_entries {
-            if let Some(&idx) = self.parent_by_path.get(&ne.path) {
-                entries_mut[idx] = ne;
-            } else {
-                let idx = entries_mut.len();
-                self.parent_by_path.insert(ne.path.clone(), idx);
-                entries_mut.push(ne);
+            for ne in upserted_entries {
+                if let Some(&idx) = self.parent_by_path.get(&ne.path) {
+                    entries_mut[idx] = ne;
+                } else {
+                    let idx = entries_mut.len();
+                    self.parent_by_path.insert(ne.path.clone(), idx);
+                    entries_mut.push(ne);
+                }
             }
-        }
-        for (h, d) in ref_deltas {
-            let new_c = self.chunk_refcounts.get(&h).copied().unwrap_or(0) as isize + d;
-            if new_c <= 0 {
-                self.chunk_refcounts.remove(&h);
-            } else {
-                self.chunk_refcounts.insert(h, new_c as usize);
+            for (h, d) in ref_deltas {
+                let new_c = self.chunk_refcounts.get(&h).copied().unwrap_or(0) as isize + d;
+                if new_c <= 0 {
+                    self.chunk_refcounts.remove(&h);
+                } else {
+                    self.chunk_refcounts.insert(h, new_c as usize);
+                }
+            }
+        } else {
+            let entries_mut = self.parent_entries.as_mut().unwrap();
+            let mut need_sort = false;
+            for rpath in &removed_paths {
+                if let Ok(idx) = entries_mut.binary_search_by(|e| e.path.as_str().cmp(rpath.as_str())) {
+                    entries_mut.remove(idx);
+                }
+            }
+            for ne in upserted_entries {
+                if let Some(e) = entries_mut.iter_mut().find(|e| e.path == ne.path) {
+                    *e = ne;
+                } else {
+                    entries_mut.push(ne);
+                    need_sort = true;
+                }
+            }
+            if need_sort {
+                entries_mut.sort_by(|a, b| a.path.cmp(&b.path));
             }
         }
         self.logical_bytes = next_logical;

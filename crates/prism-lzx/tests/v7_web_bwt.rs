@@ -331,6 +331,23 @@ fn bwt_cm_edges_and_multiblock() {
     enc_vi(&mut bad_lz8, 5);
     bad_lz8.extend_from_slice(&[0; 5]);
     assert!(bwt_cm::decompress(&bad_lz8, bwt_cm::MAX_LZRC_BLOCK_SIZE + 1).is_err());
+
+    // Phase 12: high-entropy L9 bailout (>= 65% ratio returns None so LzDense handles it fast);
+    // L10 still compresses strictly < raw.
+    let mut hi_ent = Vec::with_capacity(32_768);
+    let mut hr = Rng(0xC0FF_EE12_CAFE_BABE);
+    for _ in 0..32_768 {
+        hi_ent.push((hr.next_u64() as u8) & 0x7F); // ~87.5% entropy, zero-free ASCII
+    }
+    assert!(bwt_cm::compress(&hi_ent, 9).is_none());
+    if let Some(p10) = bwt_cm::compress(&hi_ent, 10) {
+        assert_eq!(bwt_cm::decompress(&p10, hi_ent.len()).unwrap(), hi_ent);
+    }
+    // Phase 12: repair_inverse tiny output (< 8 B) boundary check (safe checked_sub(8)).
+    assert_eq!(grammar::repair_inverse(b"x", &[2, 1, b'x', b'a', b'a'], 2).unwrap(), b"aa");
+    let r_meta = [2, 1, 200, b'a', b'b'];
+    assert_eq!(grammar::repair_inverse(&[200, 200, 200, 200], &r_meta, 8).unwrap(), b"abababab");
+    assert_eq!(grammar::repair_inverse(&[200, b'a', b'b'], &r_meta, 4).unwrap(), b"abab");
 }
 
 #[test]

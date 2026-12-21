@@ -696,7 +696,6 @@ pub fn repair_inverse(
     let mut off = [0u16; 256];
     let mut len = [1u8; 256];
     let mut slot8 = [[0u8; 8]; 256];
-    let mut is_rule = [false; 256];
     let mut defined = [false; 256];
     for b in 0..256 {
         off[b] = b as u16;
@@ -728,31 +727,44 @@ pub fn repair_inverse(
         }
         off[code] = start as u16;
         len[code] = total as u8;
-        is_rule[code] = true;
         defined[code] = true;
     }
 
+    let mut slot_u64 = [0u64; 256];
+    for b in 0..256 {
+        slot_u64[b] = u64::from_le_bytes(slot8[b]);
+    }
     let mut out = vec![0u8; expected_len];
     let mut op = 0usize;
     let mut i = 0usize;
     let tlen = transformed.len();
+    // Branch-minimal fast path: single 8-byte store for every symbol with len <= 8 (~98%+).
+    if let Some(fast_out) = expected_len.checked_sub(8) {
+        while i < tlen && op <= fast_out {
+            let b = transformed[i] as usize;
+            i += 1;
+            let el = len[b] as usize;
+            if el <= 8 {
+                out[op..op + 8].copy_from_slice(&slot_u64[b].to_le_bytes());
+            } else {
+                if el > expected_len - op {
+                    return Err("grammar repair output overrun".to_string());
+                }
+                let oa = off[b] as usize;
+                out[op..op + el].copy_from_slice(&arena[oa..oa + el]);
+            }
+            op += el;
+        }
+    }
     while i < tlen {
         let b = transformed[i] as usize;
         i += 1;
         let el = len[b] as usize;
-        if el == 1 && !is_rule[b] {
-            if op >= expected_len {
-                return Err("grammar repair output overrun".to_string());
-            }
-            out[op] = b as u8;
-            op += 1;
-            continue;
-        }
         if el > expected_len - op {
             return Err("grammar repair output overrun".to_string());
         }
-        if el <= 8 && op + 8 <= expected_len {
-            out[op..op + 8].copy_from_slice(&slot8[b]);
+        if el == 1 {
+            out[op] = slot8[b][0];
         } else {
             let oa = off[b] as usize;
             out[op..op + el].copy_from_slice(&arena[oa..oa + el]);

@@ -769,6 +769,186 @@ fn docs_format_tar_nested_zlib_pdf_and_extra_compute_ops() {
 }
 
 #[test]
+fn compute_hash_join_agg_exact_and_diamonds_bench() {
+    use prism_search::compute::{hash_join_agg, JoinAggSpec, JoinSide};
+
+    // 1. Dict-key Inner & Left joins with duplicate dim keys, unmatched rows, and both-side aggs.
+    let mut fact_csv = String::from("id,dept,amount\n");
+    let depts = ["eng", "ops", "sales", "hr"];
+    let mut want_cnt: HashMap<&str, usize> = HashMap::new();
+    let mut want_amt: HashMap<&str, i128> = HashMap::new();
+    for i in 0..400i64 {
+        let d = depts[(i as usize) % depts.len()];
+        let amt = (i % 25) + 1;
+        fact_csv.push_str(&format!("{i},{d},{amt}\n"));
+        *want_cnt.entry(d).or_default() += 1;
+        *want_amt.entry(d).or_default() += amt as i128;
+    }
+    let fact_raw = fact_csv.into_bytes();
+    let fact_pay = table_v2::compress(&fact_raw, 3).unwrap();
+    let fact = CompressedTable::open_payload(&fact_pay, fact_raw.len()).unwrap();
+
+    let mut dim_csv = String::from("dept,weight,label\n");
+    for i in 0..20i64 {
+        let d = if i < 10 { "eng" } else { "ops" };
+        dim_csv.push_str(&format!("{d},{},grp_{}\n", i + 1, if i < 10 { "A" } else { "B" }));
+    }
+    let dim_raw = dim_csv.into_bytes();
+    let dim_pay = table_v2::compress(&dim_raw, 3).unwrap();
+    let dim = CompressedTable::open_payload(&dim_pay, dim_raw.len()).unwrap();
+
+    let aggs = [
+        JoinAggSpec { side: JoinSide::Left, agg: AggSpec::Count },
+        JoinAggSpec { side: JoinSide::Left, agg: AggSpec::SumI64(2) },
+        JoinAggSpec { side: JoinSide::Right, agg: AggSpec::SumI64(1) },
+    ];
+
+    // Inner grouped by Right label ("grp_A" / "grp_B"): 10 matches per row.
+    let (inner_r, ls, rs) = hash_join_agg(&fact, 1, &dim, 0, JoinType::Inner, Some((JoinSide::Right, 2)), &aggs).unwrap();
+    assert_eq!(ls.rows_matched, 2000);
+    assert_eq!(rs.rows_matched, 2000);
+    assert_eq!(inner_r.len(), 2);
+    for row in &inner_r {
+        let key = std::str::from_utf8(&row.keys[0]).unwrap();
+        match key {
+            "grp_A" => {
+                assert_eq!(row.values[0], AggValue::Count(1000));
+                assert_eq!(row.values[1], AggValue::I64(Some(want_amt["eng"] * 10)));
+                assert_eq!(row.values[2], AggValue::I64(Some(100 * 55))); // sum(1..=10)=55
+            }
+            "grp_B" => {
+                assert_eq!(row.values[0], AggValue::Count(1000));
+                assert_eq!(row.values[1], AggValue::I64(Some(want_amt["ops"] * 10)));
+                assert_eq!(row.values[2], AggValue::I64(Some(100 * 155))); // sum(11..=20)=155
+            }
+            other => panic!("unexpected key {other}"),
+        }
+    }
+
+    // Left grouped by Left dept: eng/ops x10, sales/hr x1 with Right SumI64 = None.
+    let (left_l, ls2, rs2) = hash_join_agg(&fact, 1, &dim, 0, JoinType::Left, Some((JoinSide::Left, 1)), &aggs).unwrap();
+    assert_eq!(ls2.rows_matched, 2200);
+    assert_eq!(rs2.rows_matched, 2000);
+    assert_eq!(left_l.len(), 4);
+    for row in &left_l {
+        let d = std::str::from_utf8(&row.keys[0]).unwrap();
+        match d {
+            "eng" | "ops" => {
+                assert_eq!(row.values[0], AggValue::Count(1000));
+                assert_eq!(row.values[1], AggValue::I64(Some(want_amt[d] * 10)));
+            }
+            "sales" | "hr" => {
+                assert_eq!(row.values[0], AggValue::Count(100));
+                assert_eq!(row.values[1], AggValue::I64(Some(want_amt[d])));
+                assert_eq!(row.values[2], AggValue::I64(None));
+            }
+            other => panic!("unexpected dept {other}"),
+        }
+    }
+
+    // Left grouped by Right label: unmatched rows bucket into empty key "".
+    let (left_r, _, _) = hash_join_agg(&fact, 1, &dim, 0, JoinType::Left, Some((JoinSide::Right, 2)), &aggs).unwrap();
+    assert_eq!(left_r.len(), 3);
+    let unmatched = left_r.iter().find(|r| r.keys[0].is_empty()).unwrap();
+    assert_eq!(unmatched.values[0], AggValue::Count(200));
+    assert_eq!(unmatched.values[1], AggValue::I64(Some(want_amt["sales"] + want_amt["hr"])));
+    assert_eq!(unmatched.values[2], AggValue::I64(None));
+
+    // Global (no group_by) + non-dict fallback (numeric join key `id` vs `weight`).
+    let (glob, _, _) = hash_join_agg(&fact, 1, &dim, 0, JoinType::Inner, None, &aggs[..2]).unwrap();
+    assert_eq!(glob.len(), 1);
+    assert_eq!(glob[0].values[0], AggValue::Count(2000));
+    let (fb, fbl, fbr) = hash_join_agg(
+        &fact, 0, &dim, 1, JoinType::Inner, Some((JoinSide::Right, 2)), &aggs[..2],
+    ).unwrap();
+    assert_eq!(fbl.rows_matched, 20); // ids 1..=20 match weights 1..=20
+    assert_eq!(fbr.rows_matched, 20);
+    assert_eq!(fb.len(), 2);
+
+    // 2. Real 53,940-row seaborn_diamonds.csv parity + speed check (runs when fixture is present).
+    let csv_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/w-search-bench/tmp/search_bench_fixtures/tables/seaborn_diamonds.csv");
+    if !csv_path.is_file() {
+        return;
+    }
+    let raw = std::fs::read(&csv_path).unwrap();
+    let frame = prism_lzx::v7::compress(&raw, 3);
+    let tbl = CompressedTable::open_frame(&frame).unwrap();
+    let mut dcsv = String::from("\"cut\",\"tier\",\"region\",\"note\"\n");
+    for (c, t) in [("Fair", 1), ("Good", 2), ("Very Good", 3), ("Premium", 4), ("Ideal", 5)] {
+        dcsv.push_str(&format!("\"{c}\",{t},\"global\",\"diamond_quality_grade\"\n"));
+    }
+    for i in 0..80 {
+        dcsv.push_str(&format!("\"UnusedTier_{i:02}\",{},\"global\",\"diamond_quality_grade\"\n", 10 + i));
+    }
+    let dpay = table_v2::compress(dcsv.as_bytes(), 3).unwrap();
+    let dtbl = CompressedTable::open_payload(&dpay, dcsv.len()).unwrap();
+    let col_idx = |name: &str| tbl.header_names().iter().position(|h| h.trim_matches('"') == name).unwrap();
+    let (c_carat, c_cut, c_price) = (col_idx("carat"), col_idx("cut"), col_idx("price"));
+    let pred = Expr::And(
+        Box::new(Expr::GeF64 { col: c_price, value: 5000.0 }),
+        Box::new(Expr::GeF64 { col: c_carat, value: 1.0 }),
+    );
+    let j_aggs = [
+        JoinAggSpec { side: JoinSide::Left, agg: AggSpec::Count },
+        JoinAggSpec { side: JoinSide::Left, agg: AggSpec::SumF64(c_price) },
+        JoinAggSpec { side: JoinSide::Right, agg: AggSpec::SumI64(1) },
+    ];
+    let mut times_all = Vec::new();
+    let mut times_j = Vec::new();
+    let mut last_rows = Vec::new();
+    for _ in 0..7 {
+        let t0 = std::time::Instant::now();
+        let (fc, _) = tbl.count_where(&pred).unwrap();
+        let (grp, _) = tbl.group_by(&Expr::All, &[c_cut], &[AggSpec::Count, AggSpec::SumF64(c_price)]).unwrap();
+        let (top, _) = tbl.order_by_top_k(&Expr::All, c_price, true, true, 10, &[c_price, c_cut]).unwrap();
+        let (st, _) = tbl.column_stats(&Expr::All, c_price, &[0.5, 0.95]).unwrap();
+        let tj = std::time::Instant::now();
+        let (jrows, jl, jr) = hash_join_agg(&tbl, c_cut, &dtbl, 0, JoinType::Inner, Some((JoinSide::Right, 1)), &j_aggs).unwrap();
+        times_j.push(tj.elapsed().as_secs_f64() * 1000.0);
+        times_all.push(t0.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(fc, 14478);
+        assert_eq!(grp.len(), 5);
+        assert_eq!(top.len(), 10);
+        assert!((st.mean.unwrap() - 3932.7997).abs() < 0.01);
+        assert_eq!(jl.rows_matched, 53940);
+        assert_eq!(jr.rows_matched, 53940);
+        last_rows = jrows;
+    }
+    assert_eq!(last_rows.len(), 5);
+    let mut total_cnt = 0usize;
+    let mut total_sum = 0.0f64;
+    for r in &last_rows {
+        let tier = std::str::from_utf8(&r.keys[0]).unwrap();
+        let (wc, ws) = match tier {
+            "1" => (1610, 7_017_600.0),
+            "2" => (4906, 19_275_009.0),
+            "3" => (12082, 48_107_623.0),
+            "4" => (13791, 63_221_498.0),
+            "5" => (21551, 74_513_487.0),
+            other => panic!("unexpected tier {other}"),
+        };
+        assert_eq!(r.values[0], AggValue::Count(wc));
+        match r.values[1] {
+            AggValue::F64(Some(s)) => assert!((s - ws).abs() < 0.5),
+            ref v => panic!("unexpected sum {v:?}"),
+        }
+        total_cnt += wc;
+        total_sum += ws;
+    }
+    assert_eq!(total_cnt, 53940);
+    times_all.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    times_j.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    eprintln!(
+        "[v3 diamonds] all_5_queries_med={:.3} ms (min={:.3})  hash_join_agg_med={:.3} ms (min={:.3})  sum={total_sum:.0}",
+        times_all[times_all.len() / 2],
+        times_all[0],
+        times_j[times_j.len() / 2],
+        times_j[0],
+    );
+}
+
+#[test]
 fn fm_index_multimb_real_source_metrics() {
     let v7_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../prism-lzx/src/v7");

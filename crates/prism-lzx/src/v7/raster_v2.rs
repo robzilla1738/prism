@@ -116,6 +116,9 @@ impl Layout {
         if data.len() >= 26 && &data[..2] == b"BM" {
             return Self::bmp(data);
         }
+        if data.len() >= 64 && matches!(&data[..4], b"II\x2A\x00" | b"MM\x00\x2A") {
+            return Self::tiff(data);
+        }
         if data.len() >= 18 {
             return Self::tga(data);
         }
@@ -261,6 +264,131 @@ impl Layout {
             width,
             height,
             channels,
+            stride,
+            is_bmp: false,
+        })
+    }
+
+    /// Strict baseline uncompressed chunky 8-bit TIFF parser (`II*\0`/`MM\0*`, single IFD,
+    /// `Compression=1`, `PlanarConfig=1`, contiguous strips, `spp ∈ {1, 3, 4}`, `bps == 8`).
+    fn tiff(data: &[u8]) -> Option<Self> {
+        let le = match data.get(..4)? {
+            b"II\x2A\x00" => true,
+            b"MM\x00\x2A" => false,
+            _ => return None,
+        };
+        let ru16 = |o: usize| -> Option<u16> {
+            let s: [u8; 2] = data.get(o..o + 2)?.try_into().ok()?;
+            Some(if le { u16::from_le_bytes(s) } else { u16::from_be_bytes(s) })
+        };
+        let ru32 = |o: usize| -> Option<u32> {
+            let s: [u8; 4] = data.get(o..o + 4)?.try_into().ok()?;
+            Some(if le { u32::from_le_bytes(s) } else { u32::from_be_bytes(s) })
+        };
+        let read_ints = |ty: u16, cnt: usize, val_off: usize| -> Option<Vec<usize>> {
+            if cnt == 0 || cnt > 4096 {
+                return None;
+            }
+            let esz = match ty {
+                3 => 2usize,
+                4 => 4usize,
+                _ => return None,
+            };
+            let tot = cnt.checked_mul(esz)?;
+            let base = if tot <= 4 { val_off } else { ru32(val_off)? as usize };
+            if base.checked_add(tot)? > data.len() {
+                return None;
+            }
+            let mut out = Vec::with_capacity(cnt);
+            for i in 0..cnt {
+                let v = if ty == 3 { ru16(base + i * 2)? as usize } else { ru32(base + i * 4)? as usize };
+                out.push(v);
+            }
+            Some(out)
+        };
+
+        let ifd = ru32(4)? as usize;
+        if ifd < 8 {
+            return None;
+        }
+        let n = ru16(ifd)? as usize;
+        if n == 0 || n > 128 {
+            return None;
+        }
+        let next_ifd_off = ifd.checked_add(2)?.checked_add(n.checked_mul(12)?)?;
+        // Single-page TIFF only (multi-page TIFFs such as masks stay on LZ/BWT).
+        if ru32(next_ifd_off)? != 0 {
+            return None;
+        }
+        let mut width: Option<usize> = None;
+        let mut height: Option<usize> = None;
+        let mut comp: Option<usize> = None;
+        let mut spp: usize = 1;
+        let mut planar: usize = 1;
+        let mut bps_info: Option<(u16, usize, usize)> = None;
+        let mut offs_info: Option<(u16, usize, usize)> = None;
+        let mut bcs_info: Option<(u16, usize, usize)> = None;
+        for i in 0..n {
+            let e = ifd + 2 + i * 12;
+            let tag = ru16(e)?;
+            let ty = ru16(e + 2)?;
+            let cnt = ru32(e + 4)? as usize;
+            let vo = e + 8;
+            match tag {
+                256 => width = Some(*read_ints(ty, 1, vo)?.first()?),
+                257 => height = Some(*read_ints(ty, 1, vo)?.first()?),
+                258 => bps_info = Some((ty, cnt, vo)),
+                259 => comp = Some(*read_ints(ty, 1, vo)?.first()?),
+                273 => offs_info = Some((ty, cnt, vo)),
+                277 => spp = *read_ints(ty, 1, vo)?.first()?,
+                279 => bcs_info = Some((ty, cnt, vo)),
+                284 => planar = *read_ints(ty, 1, vo)?.first()?,
+                322 | 323 => return None, // tiled TIFFs rejected
+                _ => {}
+            }
+        }
+        if comp != Some(1) || planar != 1 || !matches!(spp, 1 | 3 | 4) {
+            return None;
+        }
+        let w = width?;
+        let h = height?;
+        if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM {
+            return None;
+        }
+        let (bt, bc, bv) = bps_info?;
+        if bc != spp {
+            return None;
+        }
+        let bps = read_ints(bt, bc, bv)?;
+        if !bps.iter().all(|&b| b == 8) {
+            return None;
+        }
+        let (ot, oc, ov) = offs_info?;
+        let (ct, cc, cv) = bcs_info?;
+        if oc != cc || oc == 0 {
+            return None;
+        }
+        let offs = read_ints(ot, oc, ov)?;
+        let bcs = read_ints(ct, cc, cv)?;
+        let start = offs[0];
+        let mut cursor = start;
+        for (&o, &c) in offs.iter().zip(&bcs) {
+            if o != cursor {
+                return None; // non-contiguous strips rejected
+            }
+            cursor = cursor.checked_add(c)?;
+        }
+        let stride = w.checked_mul(spp)?;
+        let expected_body = stride.checked_mul(h)?;
+        if cursor.checked_sub(start)? != expected_body || cursor > data.len() {
+            return None;
+        }
+        Some(Self {
+            start,
+            end: cursor,
+            width: w,
+            height: h,
+            channels: spp,
             stride,
             is_bmp: false,
         })
@@ -6147,6 +6275,37 @@ fn decode_pix_cache(payload: &[u8], expected_len: usize) -> Result<Vec<u8>, Stri
     Ok(out)
 }
 
+#[inline]
+fn is_tiff_header(data: &[u8]) -> bool {
+    data.len() >= 4 && matches!(&data[..4], b"II\x2A\x00" | b"MM\x00\x2A")
+}
+
+/// Anti-SAR/noise guard for baseline uncompressed TIFFs: require >=4x drop in byte MAD under UP.
+fn tiff_delta_worthwhile(data: &[u8], l: &Layout) -> bool {
+    let rows = l.height.min(64);
+    if rows < 2 {
+        return false;
+    }
+    let step_y = (l.height / rows).max(1);
+    let mut raw_abs = 0u64;
+    let mut up_abs = 0u64;
+    let mut y = step_y;
+    while y < l.height {
+        let ro = l.start + y * l.stride;
+        let po = ro - l.stride;
+        let lim = l.stride.min(512);
+        for x in 0..lim {
+            let v = data[ro + x];
+            let p = data[po + x];
+            raw_abs += v.min(255 - v) as u64;
+            let d = v.wrapping_sub(p);
+            up_abs += (d as i8).unsigned_abs() as u64;
+        }
+        y += step_y;
+    }
+    raw_abs > 0 && up_abs.saturating_mul(4) < raw_abs
+}
+
 // ---------- public API ----------
 
 pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
@@ -6166,6 +6325,9 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     }
     let l = Layout::parse(input)?;
     if l.width.saturating_mul(l.height) < 16 {
+        return None;
+    }
+    if is_tiff_header(input) && !tiff_delta_worthwhile(input, &l) {
         return None;
     }
     if is_packed_4bit_bmp(input) {

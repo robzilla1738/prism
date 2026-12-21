@@ -2019,3 +2019,144 @@ fn phase11_audio8_bail_bmp_idx_guard_and_pix_cache() {
     assert!(raster_v2::decompress(&[13, 0, 4, 4, 3, 0, 12, 0, 2], 48).is_err()); // flag == 2 rejected
     assert!(raster_v2::decompress(&[13, 0xFF, 0xFF, 0xFF], 48).is_err());
 }
+
+#[test]
+fn phase12_tiff_and_wasm_v2_fast() {
+    let make_tiff = |le: bool, w: u32, h: u32, spp: u16, bps: u16, comp: u16, tiled: bool, next_ifd: u32, two_strips: bool, body: &[u8]| -> Vec<u8> {
+        let pu16 = |buf: &mut Vec<u8>, v: u16| {
+            buf.extend_from_slice(&if le { v.to_le_bytes() } else { v.to_be_bytes() });
+        };
+        let pu32 = |buf: &mut Vec<u8>, v: u32| {
+            buf.extend_from_slice(&if le { v.to_le_bytes() } else { v.to_be_bytes() });
+        };
+        let mut v = Vec::new();
+        v.extend_from_slice(if le { b"II\x2A\x00" } else { b"MM\x00\x2A" });
+        let data_off = 8u32;
+        let body_end = data_off + body.len() as u32;
+        // Put extra tables after body, IFD right after tables.
+        let bps_off = body_end;
+        let mut extra = Vec::new();
+        if spp > 2 {
+            for _ in 0..spp { pu16(&mut extra, bps); }
+        }
+        let strip_off_pos = bps_off + extra.len() as u32;
+        let half = (body.len() / 2) as u32;
+        if two_strips {
+            pu32(&mut extra, data_off);
+            pu32(&mut extra, data_off + half);
+        }
+        let strip_bc_pos = bps_off + extra.len() as u32;
+        if two_strips {
+            pu32(&mut extra, half);
+            pu32(&mut extra, body.len() as u32 - half);
+        }
+        let ifd_off = bps_off + extra.len() as u32;
+        // Patch IFD offset at byte 4.
+        pu32(&mut v, ifd_off);
+        v.extend_from_slice(body);
+        v.extend_from_slice(&extra);
+
+        let n_tags: u16 = if tiled { 8 } else { 7 };
+        pu16(&mut v, n_tags);
+        let add_entry = |buf: &mut Vec<u8>, tag: u16, ty: u16, cnt: u32, val: u32, short_inline: Option<u16>| {
+            pu16(buf, tag);
+            pu16(buf, ty);
+            pu32(buf, cnt);
+            if let Some(sv) = short_inline {
+                pu16(buf, sv);
+                pu16(buf, 0);
+            } else {
+                pu32(buf, val);
+            }
+        };
+        add_entry(&mut v, 256, 4, 1, w, None);
+        add_entry(&mut v, 257, 4, 1, h, None);
+        if spp > 2 {
+            add_entry(&mut v, 258, 3, spp as u32, bps_off, None);
+        } else {
+            add_entry(&mut v, 258, 3, 1, 0, Some(bps));
+        }
+        add_entry(&mut v, 259, 3, 1, 0, Some(comp));
+        if two_strips {
+            add_entry(&mut v, 273, 4, 2, strip_off_pos, None);
+        } else {
+            add_entry(&mut v, 273, 4, 1, data_off, None);
+        }
+        add_entry(&mut v, 277, 3, 1, 0, Some(spp));
+        if two_strips {
+            add_entry(&mut v, 279, 4, 2, strip_bc_pos, None);
+        } else {
+            add_entry(&mut v, 279, 4, 1, body.len() as u32, None);
+        }
+        if tiled {
+            add_entry(&mut v, 322, 4, 1, 16, None);
+        }
+        pu32(&mut v, next_ifd);
+        v
+    };
+
+    // Smooth RGB 8-bit LE (two contiguous strips) & grayscale 8-bit BE (single strip).
+    let mut rgb = Vec::with_capacity(64 * 48 * 3);
+    for y in 0..48usize {
+        for x in 0..64usize {
+            let g = ((x * 3 + y * 2) & 255) as u8;
+            rgb.extend_from_slice(&[g.wrapping_add(1), g, g.wrapping_sub(1)]);
+        }
+    }
+    let tif_le = make_tiff(true, 64, 48, 3, 8, 1, false, 0, true, &rgb);
+    assert!(raster_v2::probe(&tif_le));
+    for lvl in [3u8, 6, 10] {
+        let c = raster_v2::compress(&tif_le, lvl).expect("uncompressed LE RGB TIFF should compress");
+        assert_eq!(raster_v2::decompress(&c, tif_le.len()).unwrap(), tif_le);
+    }
+
+    let gray: Vec<u8> = (0..48usize).flat_map(|y| (0..64usize).map(move |x| ((x * 3 + (y / 4)) & 255) as u8)).collect();
+    let tif_be = make_tiff(false, 64, 48, 1, 8, 1, false, 0, false, &gray);
+    assert!(raster_v2::probe(&tif_be));
+    let cb = raster_v2::compress(&tif_be, 3).expect("uncompressed BE gray TIFF should compress");
+    assert_eq!(raster_v2::decompress(&cb, tif_be.len()).unwrap(), tif_be);
+
+    // Reject compressed (comp=7), tiled (tag 322), multi-page (next_ifd!=0), and 16-bit TIFFs.
+    assert!(!raster_v2::probe(&make_tiff(true, 64, 48, 3, 8, 7, false, 0, false, &rgb)));
+    assert!(!raster_v2::probe(&make_tiff(true, 64, 48, 3, 8, 1, true, 0, false, &rgb)));
+    assert!(!raster_v2::probe(&make_tiff(true, 64, 48, 3, 8, 1, false, 12, false, &rgb)));
+    assert!(!raster_v2::probe(&make_tiff(true, 64, 48, 1, 16, 1, false, 0, false, &vec![0u8; 64 * 48 * 2])));
+
+    // Noisy SAR-like 8-bit TIFF must bail out via tiff_delta_worthwhile (None).
+    let mut seed = 0x1212_2026_ABCD_4321u64;
+    let noisy: Vec<u8> = (0..(64 * 48)).map(|_| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((seed >> 40) as u8) & 0x7F
+    }).collect();
+    let tif_noisy = make_tiff(true, 64, 48, 1, 8, 1, false, 0, false, &noisy);
+    assert!(raster_v2::compress(&tif_noisy, 3).is_none());
+
+    // MODE_WASM_V2 fast 1-byte + slow multi-byte LEB128 roundtrip & truncation check.
+    let mut sec = vec![1u8]; // 1 function
+    let mut body = vec![0x00u8]; // 0 local decls
+    for i in 0..80u32 {
+        body.push(0x41); // i32.const
+        let mut v = if i % 4 == 0 { 300 + i * 17 } else { i & 0x3F };
+        loop {
+            if v >= 0x80 { body.push((v as u8) | 0x80); v >>= 7; } else { body.push(v as u8); break; }
+        }
+        body.push(0x10); // call
+        if i % 5 == 0 { body.extend_from_slice(&[0x82, 0x01]); } else { body.push(0x01); }
+        body.extend_from_slice(&[0x6A, 0x1A]); // i32.add, drop
+    }
+    body.push(0x0B); // end
+    let mut bl = body.len();
+    while bl >= 0x80 { sec.push((bl as u8) | 0x80); bl >>= 7; }
+    sec.push(bl as u8);
+    sec.extend_from_slice(&body);
+    let mut wasm = b"\0asm\x01\0\0\0\x0A".to_vec();
+    let mut sl = sec.len();
+    while sl >= 0x80 { wasm.push((sl as u8) | 0x80); sl >>= 7; }
+    wasm.push(sl as u8);
+    wasm.extend_from_slice(&sec);
+    wasm.resize(wasm.len().max(1100), 0);
+    assert_eq!(bcj::probe(&wasm), Some(bcj::MODE_WASM_V2));
+    let (wtr, wmeta) = bcj::forward(&wasm, bcj::MODE_WASM_V2).unwrap();
+    assert_eq!(bcj::inverse(&wtr, &wmeta, wasm.len()).unwrap(), wasm);
+    assert!(bcj::inverse(&wtr[..wtr.len() - 1], &wmeta, wasm.len()).is_err());
+}

@@ -972,11 +972,28 @@ impl DenseEncoder {
             self.mcache_off.push(self.mcache.len() as u32);
             if pos < ilimit {
                 matcher.collect_at(d, pos, be, true, &mut self.tmp_matches);
+                let mut max_l = 0usize;
                 for &(l, dist) in &self.tmp_matches {
                     let l = (l as usize).min(be - pos);
                     if l >= DENSE_MIN_MATCH as usize {
                         self.mcache.push((l as u32, dist));
+                        max_l = max_l.max(l);
                     }
+                }
+                if max_l >= 512 {
+                    // Match `dp_pass`'s `longest >= 512` jump so long periodic/repeated runs
+                    // stay O(N) instead of scanning megabytes at every interior byte.
+                    let skip_end = (pos + max_l).min(be);
+                    let cur_off = self.mcache.len() as u32;
+                    let extra = skip_end - pos - 1;
+                    self.mcache_off.resize(self.mcache_off.len() + extra, cur_off);
+                    let tail_start = skip_end.saturating_sub(64).max(pos + 1);
+                    if tail_start > pos + 1 {
+                        matcher.jump_to(tail_start);
+                    }
+                    matcher.skip_to(d, skip_end);
+                    pos = skip_end;
+                    continue;
                 }
             }
             pos += 1;
@@ -1029,27 +1046,64 @@ impl DenseEncoder {
             let mut longest = 0usize;
 
             // All 16 short-distance ring entries (rep0..3, rep0±1..3, rep1±1..3), min_match = 2!
+            let mut seen_r = [0u32; DENSE_OF_SPECIAL as usize];
+            let mut seen_n = 0usize;
+            let mut best_ring_len = 0usize;
             for code in 0..DENSE_OF_SPECIAL as usize {
-                let r = ring_resolve(code, cur.reps) as usize;
-                if r == 0 || r > pos {
+                if code >= 4 && best_ring_len >= 128 {
+                    break;
+                }
+                let r = ring_resolve(code, cur.reps);
+                if r == 0 || r as usize > pos || seen_r[..seen_n].contains(&r) {
                     continue;
                 }
-                if d[pos] != d[pos - r] || d[pos + 1] != d[pos - r + 1] {
+                let ru = r as usize;
+                if d[pos] != d[pos - ru] || d[pos + 1] != d[pos - ru + 1] {
                     continue;
                 }
-                let len = (2 + count_simd(d, pos - r + 2, pos + 2, be)).min(cap);
+                seen_r[seen_n] = r;
+                seen_n += 1;
+                let len = (2 + count_simd(d, pos - ru + 2, pos + 2, be)).min(cap);
                 let ofp = pr.of[code];
-                let nr = ring_update(cur.reps, r as u32);
-                let mut ml = if len >= 256 { len } else { 2 };
-                while ml <= len {
-                    let p = base.saturating_add(ofp).saturating_add(pr.seq_cmd_ml(l_cur, ml));
-                    let nx = &mut self.nodes[i + ml];
+                let nr = ring_update(cur.reps, r);
+                if len >= 256 {
+                    let p = base.saturating_add(ofp).saturating_add(pr.seq_cmd_ml(l_cur, len));
+                    let nx = &mut self.nodes[i + len];
                     if p < nx.price {
-                        *nx = DpNode { price: p, litlen: 0, ml: ml as u32, dist: r as u32, reps: nr };
+                        *nx = DpNode { price: p, litlen: 0, ml: len as u32, dist: r, reps: nr };
                     }
-                    ml += 1;
+                } else if len <= 24 {
+                    for ml in 2..=len {
+                        let p = base.saturating_add(ofp).saturating_add(pr.seq_cmd_ml(l_cur, ml));
+                        let nx = &mut self.nodes[i + ml];
+                        if p < nx.price {
+                            *nx = DpNode { price: p, litlen: 0, ml: ml as u32, dist: r, reps: nr };
+                        }
+                    }
+                } else {
+                    for &ml in &[2usize, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 20, 24, 28, 32, 48, 64, 96, 128] {
+                        if ml >= len - 2 {
+                            break;
+                        }
+                        let p = base.saturating_add(ofp).saturating_add(pr.seq_cmd_ml(l_cur, ml));
+                        let nx = &mut self.nodes[i + ml];
+                        if p < nx.price {
+                            *nx = DpNode { price: p, litlen: 0, ml: ml as u32, dist: r, reps: nr };
+                        }
+                    }
+                    for ml in (len - 2)..=len {
+                        let p = base.saturating_add(ofp).saturating_add(pr.seq_cmd_ml(l_cur, ml));
+                        let nx = &mut self.nodes[i + ml];
+                        if p < nx.price {
+                            *nx = DpNode { price: p, litlen: 0, ml: ml as u32, dist: r, reps: nr };
+                        }
+                    }
                 }
                 longest = longest.max(len);
+                best_ring_len = best_ring_len.max(len);
+                if len >= 256 && code == 0 {
+                    break;
+                }
             }
 
             // Normal match candidates from CompactBt4 + head3 + head2 + Ldm.
@@ -1064,14 +1118,47 @@ impl DenseEncoder {
                 }
                 let ofp = pr.of_dist(dist, cur.reps);
                 let nr = ring_update(cur.reps, dist);
-                let mut ml = if len >= 256 { len } else { (prev_l + 1).max(2) };
-                while ml <= len {
-                    let p = base.saturating_add(ofp).saturating_add(pr.seq_cmd_ml(l_cur, ml));
-                    let nx = &mut self.nodes[i + ml];
+                if len >= 256 {
+                    let p = base.saturating_add(ofp).saturating_add(pr.seq_cmd_ml(l_cur, len));
+                    let nx = &mut self.nodes[i + len];
                     if p < nx.price {
-                        *nx = DpNode { price: p, litlen: 0, ml: ml as u32, dist, reps: nr };
+                        *nx = DpNode { price: p, litlen: 0, ml: len as u32, dist, reps: nr };
                     }
-                    ml += 1;
+                } else {
+                    let start_ml = (prev_l + 1).max(2);
+                    if len <= start_ml + 24 {
+                        for ml in start_ml..=len {
+                            let p = base.saturating_add(ofp).saturating_add(pr.seq_cmd_ml(l_cur, ml));
+                            let nx = &mut self.nodes[i + ml];
+                            if p < nx.price {
+                                *nx = DpNode { price: p, litlen: 0, ml: ml as u32, dist, reps: nr };
+                            }
+                        }
+                    } else {
+                        for ml in start_ml..=(start_ml + 12).min(len - 3) {
+                            let p = base.saturating_add(ofp).saturating_add(pr.seq_cmd_ml(l_cur, ml));
+                            let nx = &mut self.nodes[i + ml];
+                            if p < nx.price {
+                                *nx = DpNode { price: p, litlen: 0, ml: ml as u32, dist, reps: nr };
+                            }
+                        }
+                        for &ml in &[16usize, 20, 24, 28, 32, 48, 64, 96, 128] {
+                            if ml > start_ml + 12 && ml < len - 2 {
+                                let p = base.saturating_add(ofp).saturating_add(pr.seq_cmd_ml(l_cur, ml));
+                                let nx = &mut self.nodes[i + ml];
+                                if p < nx.price {
+                                    *nx = DpNode { price: p, litlen: 0, ml: ml as u32, dist, reps: nr };
+                                }
+                            }
+                        }
+                        for ml in (len - 2)..=len {
+                            let p = base.saturating_add(ofp).saturating_add(pr.seq_cmd_ml(l_cur, ml));
+                            let nx = &mut self.nodes[i + ml];
+                            if p < nx.price {
+                                *nx = DpNode { price: p, litlen: 0, ml: ml as u32, dist, reps: nr };
+                            }
+                        }
+                    }
                 }
                 prev_l = len;
                 longest = longest.max(len);

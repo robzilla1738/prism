@@ -2340,38 +2340,34 @@ const MTF_HI128: [u128; 16] = {
             let s1 = ((e1 >> 21) & 0xF) as usize;
             let s2 = ((e2 >> 21) & 0xF) as usize;
             let s3 = ((e3 >> 21) & 0xF) as usize;
-            if s0 < 9 && s1 < 9 && s2 < 9 && s3 < 9 {
-                rans_renorm_bl(&mut st[0], stream, &mut sp);
-                rans_renorm_bl(&mut st[1], stream, &mut sp);
-                rans_renorm_bl(&mut st[2], stream, &mut sp);
-                rans_renorm_bl(&mut st[3], stream, &mut sp);
-                toks[ti] = s0 as u16;
-                toks[ti + 1] = s1 as u16;
-                toks[ti + 2] = s2 as u16;
-                toks[ti + 3] = s3 as u16;
-            } else {
-                for (k, &(e, s)) in [(e0, s0), (e1, s1), (e2, s2), (e3, s3)].iter().enumerate() {
-                    rans_renorm_bl(&mut st[k], stream, &mut sp);
-                    if s < 9 {
-                        toks[ti + k] = s as u16;
-                    } else {
-                        let oe = off_lut[s - 9][(st[k] & OFF_MASK) as usize];
-                        st[k] = (oe & 0x7F) as u32 * (st[k] >> OFF_LOG) + ((oe >> 7) & 0x3F) as u32;
-                        rans_renorm_bl(&mut st[k], stream, &mut sp);
+            // Unrolled per-lane decode eliminates the 45-58% mispredicting all-lanes `s < 9` quad branch.
+            macro_rules! fin_lane {
+                ($k:expr, $e:expr, $s:expr) => {{
+                    rans_renorm_bl(&mut st[$k], stream, &mut sp);
+                    let mut tk = $s as u16;
+                    if $s >= 9 {
+                        let oe = off_lut[$s - 9][(st[$k] & OFF_MASK) as usize];
+                        st[$k] = (oe & 0x7F) as u32 * (st[$k] >> OFF_LOG) + ((oe >> 7) & 0x3F) as u32;
+                        rans_renorm_bl(&mut st[$k], stream, &mut sp);
                         let hi = (oe >> 13) as usize;
-                        let lo_bits = (e >> 25) - 2;
+                        let lo_bits = ($e >> 25) - 2;
                         let lo = if lo_bits > 0 {
-                            let lv = (st[k] & ((1u32 << lo_bits) - 1)) as usize;
-                            st[k] >>= lo_bits;
-                            rans_renorm_bl(&mut st[k], stream, &mut sp);
+                            let lv = (st[$k] & ((1u32 << lo_bits) - 1)) as usize;
+                            st[$k] >>= lo_bits;
+                            rans_renorm_bl(&mut st[$k], stream, &mut sp);
                             lv
                         } else {
                             0
                         };
-                        toks[ti + k] = (CLS_BASE[s] + ((hi << lo_bits) | lo) + 1) as u16;
+                        tk = (CLS_BASE[$s] + ((hi << lo_bits) | lo) + 1) as u16;
                     }
-                }
+                    toks[ti + $k] = tk;
+                }};
             }
+            fin_lane!(0, e0, s0);
+            fin_lane!(1, e1, s1);
+            fin_lane!(2, e2, s2);
+            fin_lane!(3, e3, s3);
             ti += 4;
         }
         while ti < g_len {
@@ -3851,7 +3847,7 @@ fn encode_block(block: &[u8], level: u8, allow_lzrc: bool, prev_lzrc: bool, out:
         && level >= 9
         && (level >= 10
             || prev_lzrc
-            || block.len() <= 128 * 1024
+            || block.len() <= 256 * 1024
             || (block.len() <= MAX_BLOCK_SIZE && has_mid_lz_density(block)))
     {
         let depth = if level >= 10 { 64 } else { 32 };
@@ -3988,7 +3984,14 @@ pub fn compress(input: &[u8], level: u8) -> Option<Vec<u8>> {
     }
 
     let out = best?;
-    if out.len() < input.len() {
+    // At L9 (`level <= 9`), decline high-entropy outputs (>= 65% ratio) where BWT/LZRC
+    // decodes at ~40-60 MB/s and LzDense is both far faster and often smaller (e.g. sparse TIFF/WAV).
+    let max_out = if level <= 9 && input.len() >= 8 * 1024 {
+        (input.len() * 65) / 100
+    } else {
+        input.len()
+    };
+    if out.len() < max_out {
         Some(out)
     } else {
         None

@@ -937,6 +937,166 @@ fn phase11_bwt_cm_v6_lzrc_over_4m_and_coprime_stride() {
     assert_eq!(decode_stream(&enc, stride_buf.len()).unwrap(), stride_buf);
 }
 
+fn make_tiff_rgb(w: usize, h: usize, comp: u16, tiled: bool, noisy: bool) -> Vec<u8> {
+    let spp = 3usize;
+    let body_len = w * h * spp;
+    let n_tags = if tiled { 8u16 } else { 7u16 };
+    let bps_off = 8 + 2 + (n_tags as u32) * 12 + 4;
+    let data_off = bps_off + 6;
+    let mut v = Vec::with_capacity(data_off as usize + body_len);
+    v.extend_from_slice(b"II\x2A\x00");
+    v.extend_from_slice(&8u32.to_le_bytes());
+    v.extend_from_slice(&n_tags.to_le_bytes());
+    let mut push_tag = |tag: u16, ty: u16, cnt: u32, val: u32| {
+        v.extend_from_slice(&tag.to_le_bytes());
+        v.extend_from_slice(&ty.to_le_bytes());
+        v.extend_from_slice(&cnt.to_le_bytes());
+        v.extend_from_slice(&val.to_le_bytes());
+    };
+    push_tag(256, 4, 1, w as u32);
+    push_tag(257, 4, 1, h as u32);
+    push_tag(258, 3, 3, bps_off);
+    push_tag(259, 3, 1, comp as u32);
+    push_tag(273, 4, 1, data_off);
+    push_tag(277, 3, 1, spp as u32);
+    push_tag(279, 4, 1, body_len as u32);
+    if tiled {
+        push_tag(322, 4, 1, 16);
+    }
+    v.extend_from_slice(&0u32.to_le_bytes()); // next_ifd = 0
+    for _ in 0..3 {
+        v.extend_from_slice(&8u16.to_le_bytes());
+    }
+    if noisy {
+        let mut rng = Rng(0x5A12_FEED_0099_1122);
+        let mut px = vec![0u8; body_len];
+        rng.fill_bytes(&mut px);
+        v.extend_from_slice(&px);
+    } else {
+        for y in 0..h {
+            for x in 0..w {
+                v.push(((x * 2 + y * 3) & 0xFF) as u8);
+                v.push(((x * 2 + y * 2) & 0xFF) as u8);
+                v.push(((y * 4 + x) & 0xFF) as u8);
+            }
+        }
+    }
+    v
+}
+
+fn make_fits_bintable_sample() -> Vec<u8> {
+    let mut out = Vec::new();
+    let pad_hdu = |buf: &mut Vec<u8>, cards: &[&str]| {
+        let start = buf.len();
+        for c in cards {
+            let mut card = [b' '; 80];
+            let b = c.as_bytes();
+            card[..b.len()].copy_from_slice(b);
+            buf.extend_from_slice(&card);
+        }
+        let mut end_card = [b' '; 80];
+        end_card[..3].copy_from_slice(b"END");
+        buf.extend_from_slice(&end_card);
+        while (buf.len() - start) % 2880 != 0 {
+            buf.extend_from_slice(&[b' '; 80]);
+        }
+    };
+    pad_hdu(&mut out, &["SIMPLE  =                    T", "BITPIX  =                    8", "NAXIS   =                    0"]);
+    let rows = 512usize;
+    pad_hdu(
+        &mut out,
+        &[
+            "XTENSION= 'BINTABLE'",
+            "BITPIX  =                    8",
+            "NAXIS   =                    2",
+            &format!("NAXIS1  =                 {}", rows * 8),
+            "NAXIS2  =                    1",
+            "PCOUNT  =                    0",
+            "GCOUNT  =                    1",
+            "TFIELDS =                    2",
+            &format!("TFORM1  = '{rows}E'"),
+            &format!("TFORM2  = '{rows}J'"),
+        ],
+    );
+    let data_start = out.len();
+    for i in 0..rows {
+        let f = 100.0f32 + (i as f32) * 0.125;
+        out.extend_from_slice(&f.to_be_bytes());
+    }
+    for i in 0..rows {
+        let j = (10_000i32).wrapping_add((i as i32) * 7);
+        out.extend_from_slice(&j.to_be_bytes());
+    }
+    while (out.len() - data_start) % 2880 != 0 {
+        out.push(0);
+    }
+    out
+}
+
+#[test]
+fn phase12_bug008_fits_tiff_and_min_gain() {
+    // BUG-008 regression: 128 KiB random + 4 MiB period-2 (82 ff) run must finish well under 2 s.
+    let mut rng = Rng(0xB008_1951_7000_0001);
+    let mut bug8 = vec![0u8; 128 * 1024 + 4 * 1024 * 1024];
+    rng.fill_bytes(&mut bug8[..128 * 1024]);
+    for pair in bug8[128 * 1024..].chunks_exact_mut(2) {
+        pair[0] = 0x82;
+        pair[1] = 0xFF;
+    }
+    for lvl in [8u8, 9, 10] {
+        let t0 = std::time::Instant::now();
+        let enc = router::compress(&bug8, lvl);
+        let dt = t0.elapsed();
+        assert!(dt.as_secs_f64() < 2.0, "BUG-008 regression at L{lvl}: took {dt:?}");
+        assert_eq!(router::decompress(&enc, bug8.len()).unwrap(), bug8);
+    }
+
+    // FMT_FITS_BE = 0x8C roundtrip + crafted rejections (0 spans, overlap, width 3, trailing).
+    let fits = make_fits_bintable_sample();
+    assert!(numeric_vec::probe(&fits));
+    let f_enc = numeric_vec::compress(&fits, 3).expect("fits should compress");
+    assert_eq!(f_enc[0], 0x8C);
+    assert_eq!(numeric_vec::decompress(&f_enc, fits.len()).unwrap(), fits);
+    assert!(numeric_vec::decompress(&[0x8C, 0], 64).is_err()); // 0 spans
+    let mut bad_w = vec![0x8C, 1];
+    frame::write_varint(&mut bad_w, 0);
+    frame::write_varint(&mut bad_w, 6);
+    bad_w.push(3); // invalid width
+    assert!(numeric_vec::decompress(&bad_w, 64).is_err());
+    let mut bad_ov = vec![0x8C, 2];
+    frame::write_varint(&mut bad_ov, 0);
+    frame::write_varint(&mut bad_ov, 8);
+    bad_ov.push(4);
+    frame::write_varint(&mut bad_ov, 4); // overlaps prior end=8
+    frame::write_varint(&mut bad_ov, 12);
+    bad_ov.push(4);
+    assert!(numeric_vec::decompress(&bad_ov, 64).is_err());
+    let mut f_trail = f_enc.clone();
+    f_trail.push(0);
+    assert!(numeric_vec::decompress(&f_trail, fits.len()).is_err());
+
+    // Baseline uncompressed 8-bit TIFF roundtrip + compressed / tiled / noisy-SAR rejections.
+    let tiff_ok = make_tiff_rgb(64, 48, 1, false, false);
+    assert!(raster_v2::probe(&tiff_ok));
+    let t_enc = raster_v2::compress(&tiff_ok, 3).expect("smooth baseline TIFF should compress");
+    assert_eq!(raster_v2::decompress(&t_enc, tiff_ok.len()).unwrap(), tiff_ok);
+    assert!(!raster_v2::probe(&make_tiff_rgb(32, 32, 5, false, false))); // LZW
+    assert!(!raster_v2::probe(&make_tiff_rgb(32, 32, 1, true, false))); // tiled
+    assert!(raster_v2::compress(&make_tiff_rgb(64, 48, 1, false, true), 3).is_none()); // noisy SAR
+
+    // min_gain Raw bypass on 262 KiB high-entropy input with slight byte bias.
+    let mut near_raw = vec![0u8; 262_144];
+    rng.fill_bytes(&mut near_raw);
+    for (i, b) in near_raw.iter_mut().enumerate() {
+        if i % 64 == 0 {
+            *b = 0;
+        }
+    }
+    let nr_enc = router::compress(&near_raw, 3);
+    assert_eq!(router::decompress(&nr_enc, near_raw.len()).unwrap(), near_raw);
+    assert_eq!(decode_stream(&nr_enc, near_raw.len()).unwrap(), near_raw);
+}
+
 #[test]
 fn crc32c_differential_simd_vs_portable() {
     let mut rng = Rng(0xC3C3_5A5A_1111_2222);

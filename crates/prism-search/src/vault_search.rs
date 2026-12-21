@@ -1167,30 +1167,33 @@ impl VaultSearchIndex {
 
     fn append_wal_to(&self, f: &mut File, delta: &WalDeltaRecord) -> Result<u64> {
         let payload = encode_wal_delta(delta);
-        let written: u64 = match &self.encryption_key {
+        let frame: Vec<u8> = match &self.encryption_key {
             Some(k) => {
                 let aad = pvsl_aad(self.wal_records_since_compact as u64);
                 let sealed = crypto::seal(k, &aad, &payload)?;
                 let len = u32::try_from(sealed.len())
                     .map_err(|_| VaultSearchError::CorruptIndex("encrypted WAL delta exceeds u32".into()))?;
-                f.write_all(PVSE_MAGIC)?;
-                f.write_all(&len.to_le_bytes())?;
-                f.write_all(&sealed)?;
-                (12 + sealed.len()) as u64
+                let mut buf = Vec::with_capacity(12 + sealed.len());
+                buf.extend_from_slice(PVSE_MAGIC);
+                buf.extend_from_slice(&len.to_le_bytes());
+                buf.extend_from_slice(&sealed);
+                buf
             }
             None => {
                 let len = u32::try_from(payload.len())
                     .map_err(|_| VaultSearchError::CorruptIndex("WAL delta exceeds u32".into()))?;
                 let crc = crc32c(&payload);
-                f.write_all(PVSL_MAGIC)?;
-                f.write_all(&len.to_le_bytes())?;
-                f.write_all(&payload)?;
-                f.write_all(&crc.to_le_bytes())?;
-                (16 + payload.len()) as u64
+                let mut buf = Vec::with_capacity(16 + payload.len());
+                buf.extend_from_slice(PVSL_MAGIC);
+                buf.extend_from_slice(&len.to_le_bytes());
+                buf.extend_from_slice(&payload);
+                buf.extend_from_slice(&crc.to_le_bytes());
+                buf
             }
         };
+        f.write_all(&frame)?;
         sync_file_by_mode(f, self.config.durability)?;
-        Ok(written)
+        Ok(frame.len() as u64)
     }
 
     fn append_wal(&self, delta: &WalDeltaRecord) -> Result<()> {
@@ -2125,6 +2128,25 @@ impl<'a> VaultSearchSession<'a> {
         let Some(head_id) = self.vault.head()? else {
             return self.sync();
         };
+        self.sync_changed_at(&head_id, changed_files, label)
+    }
+
+    /// Sub-millisecond incremental update accepting the exact [`SnapshotId`]
+    /// just returned by `Vault::create_snapshot` / `VaultSession::snapshot_changed`,
+    /// avoiding a redundant `HEAD` re-read (which on macOS APFS incurs a
+    /// `~2–3.5 ms` stall immediately after `snapshot_changed` renames + fsyncs
+    /// `HEAD`).
+    ///
+    /// *Trust boundary:* trusts caller-supplied committed `head_id` and
+    /// post-commit file bytes (co-located `VaultSession` / `PrismDrive` model).
+    /// Callers needing independent `HEAD`/pack verification should call
+    /// [`VaultSearchSession::sync`] or [`VaultSearchIndex::sync_with_changed_bytes`].
+    pub fn sync_changed_at(
+        &mut self,
+        head_id: &SnapshotId,
+        changed_files: &[(&str, Option<&[u8]>, u64)],
+        label: &str,
+    ) -> Result<SyncStats> {
         let head_bytes = decode_hex64(head_id.as_str())?;
         if self.index.indexed_head == Some(head_bytes) {
             return Ok(SyncStats::default());
@@ -2200,9 +2222,11 @@ impl<'a> VaultSearchSession<'a> {
             let mut cur_line = 0u32;
             let mut prev_cid: Option<u32> = None;
 
+            let single_full_chunk =
+                ranges.len() == 1 && ranges[0].0 == 0 && ranges[0].1 == bytes.len();
             for (ci, (s, e)) in ranges.into_iter().enumerate() {
                 let slice = &bytes[s..e];
-                let csha = sha256(slice);
+                let csha = if single_full_chunk { fsha } else { sha256(slice) };
                 let clen = slice.len() as u64;
                 let cid = if let Some(&existing_cid) = self.index.chunk_id_by_sha.get(&csha) {
                     stats.chunks_reused += 1;
@@ -2355,21 +2379,14 @@ impl<'a> VaultSearchSession<'a> {
             removed_ver_ids,
             added_ver_ids,
         };
-        let mut active_set: BTreeSet<u32> = self.index.snap_active_cache[parent_idx_usize]
-            .iter()
-            .copied()
-            .collect();
-        for &rv in &snap.removed_ver_ids {
-            active_set.remove(&rv);
-        }
-        for &av in &snap.added_ver_ids {
-            active_set.insert(av);
-        }
+        let next_active = merge_sorted_u32_diff(
+            &self.index.snap_active_cache[parent_idx_usize],
+            &snap.removed_ver_ids,
+            &snap.added_ver_ids,
+        );
         let sidx = self.index.snapshots.len();
         self.index.snap_idx_by_id.insert(head_bytes, sidx);
-        self.index
-            .snap_active_cache
-            .push(active_set.into_iter().collect());
+        self.index.snap_active_cache.push(next_active);
         self.index.indexed_head = Some(head_bytes);
         self.index.snapshots.push(snap.clone());
 
@@ -2601,6 +2618,57 @@ fn push_unique_sorted(vec: &mut Vec<u32>, val: u32) {
         Ok(_) => {}
         Err(pos) => vec.insert(pos, val),
     }
+}
+
+/// Linear `O(|base| + |removed| + |added|)` diff merge over strictly sorted `u32` slices,
+/// avoiding `BTreeSet` node allocations when advancing a snapshot's active file list.
+fn merge_sorted_u32_diff(base: &[u32], removed: &[u32], added: &[u32]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(base.len() + added.len());
+    let (mut bi, mut ri, mut ai) = (0usize, 0usize, 0usize);
+    while bi < base.len() || ai < added.len() {
+        let next = match (base.get(bi).copied(), added.get(ai).copied()) {
+            (Some(b), Some(a)) if b < a => {
+                bi += 1;
+                while ri < removed.len() && removed[ri] < b {
+                    ri += 1;
+                }
+                if ri < removed.len() && removed[ri] == b {
+                    ri += 1;
+                    continue;
+                }
+                b
+            }
+            (Some(b), Some(a)) if a < b => {
+                ai += 1;
+                a
+            }
+            (Some(b), Some(_)) => {
+                bi += 1;
+                ai += 1;
+                b
+            }
+            (Some(b), None) => {
+                bi += 1;
+                while ri < removed.len() && removed[ri] < b {
+                    ri += 1;
+                }
+                if ri < removed.len() && removed[ri] == b {
+                    ri += 1;
+                    continue;
+                }
+                b
+            }
+            (None, Some(a)) => {
+                ai += 1;
+                a
+            }
+            (None, None) => break,
+        };
+        if out.last().copied() != Some(next) {
+            out.push(next);
+        }
+    }
+    out
 }
 
 fn intersect_sorted(a: &[u32], b: &[u32]) -> Vec<u32> {
