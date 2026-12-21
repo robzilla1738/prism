@@ -1,0 +1,555 @@
+{
+  "joint_exp_mant_hi": [
+    {
+      "label": "qwen7b_L0_q_proj",
+      "n_elems": 12845056,
+      "H_sign": 0.9999999977209864,
+      "H_exp": 2.647264406639608,
+      "H_mant": 6.972285578158405,
+      "H_u16": 10.580591866797674,
+      "exp_only_raw8": 10.647264406639607,
+      "MI_mant_exp": 0.03878988532270711,
+      "by_k": [
+        {
+          "k_mant_hi": 0,
+          "active_syms": 28,
+          "H_joint_em": 2.647264406639608,
+          "total_bw_raw_lo": 10.647264406639607,
+          "total_bw_with_cb": 10.647292744390723,
+          "mi_captured_bits": 0.0
+        },
+        {
+          "k_mant_hi": 1,
+          "active_syms": 55,
+          "H_joint_em": 3.599092175535245,
+          "total_bw_raw_lo": 10.599092175535246,
+          "total_bw_with_cb": 10.59915212077799,
+          "mi_captured_bits": 0.04817223110436286
+        },
+        {
+          "k_mant_hi": 2,
+          "active_syms": 105,
+          "H_joint_em": 4.5858868854871355,
+          "total_bw_raw_lo": 10.585886885487135,
+          "total_bw_with_cb": 10.586009500756386,
+          "mi_captured_bits": 0.061377521152472525
+        },
+        {
+          "k_mant_hi": 3,
+          "active_syms": 202,
+          "H_joint_em": 5.582501930789929,
+          "total_bw_raw_lo": 10.58250193078993,
+          "total_bw_with_cb": 10.582753545107531,
+          "mi_captured_bits": 0.06476247584967876
+        },
+        {
+          "k_mant_hi": 4,
+          "active_syms": 388,
+          "H_joint_em": 6.581689640277186,
+          "total_bw_raw_lo": 10.581689640277187,
+          "total_bw_with_cb": 10.582203145239719,
+          "mi_captured_bits": 0.06557476636242221
+        },
+        {
+          "k_mant_hi": 5,
+          "active_syms": 746,
+          "H_joint_em": 7.5814263239128845,
+          "total_bw_raw_lo": 10.581426323912885,
+          "total_bw_with_cb": 10.582471706665595,
+          "mi_captured_bits": 0.06583808272672353
+        },
+        {
+          "k_mant_hi": 6,
+          "active_syms": 1423,
+          "H_joint_em": 8.581181105010074,
+          "total_bw_raw_lo": 10.581181105010074,
+          "total_bw_with_cb": 10.583285961540088,
+          "mi_captured_bits": 0.0660833016295328
+        },
+        {
+          "k_mant_hi": 7,
+          "active_syms": 2699,
+          "H_joint_em": 9.580760099475306,
+          "total_bw_raw_lo": 10.580760099475306,
+          "total_bw_with_cb": 10.584962494544662,
+          "mi_captured_bits": 0.06650430716430122
+        }
+      ],
+      "em8_csr": {
+        "H_em8": 5.582501930789929,
+        "esc_frac": 0.0,
+        "total_bw": 10.582581650177685,
+        "gain_vs_exp_only_raw8": 0.0646827564619219
+      }
+    },
+    {
+      "label": "qwen7b_L14_gate_proj",
+      "n_elems": 14680064,
+      "H_sign": 0.9999993474947984,
+      "H_exp": 2.5898447047718967,
+      "H_mant": 6.972361868957696,
+      "H_u16": 10.515958450757438,
+      "exp_only_raw8": 10.589844704771897,
+      "MI_mant_exp": 0.046109300980058165,
+      "by_k": [
+        {
+          "k_mant_hi": 0,
+          "active_syms": 30,
+          "H_joint_em": 2.5898447047718967,
+          "total_bw_raw_lo": 10.589844704771897,
+          "total_bw_with_cb": 10.589871271413568,
+          "mi_captured_bits": 0.0
+        },
+        {
+          "k_mant_hi": 1,
+          "active_syms": 57,
+          "H_joint_em": 3.5367974474230173,
+          "total_bw_raw_lo": 10.536797447423018,
+          "total_bw_with_cb": 10.536851806859053,
+          "mi_captured_bits": 0.053047257348879384
+        },
+        {
+          "k_mant_hi": 2,
+          "active_syms": 109,
+          "H_joint_em": 4.521792931489318,
+          "total_bw_raw_lo": 10.521792931489319,
+          "total_bw_with_cb": 10.521904307025556,
+          "mi_captured_bits": 0.06805177328257894
+        },
+        {
+          "k_mant_hi": 3,
+          "active_syms": 207,
+          "H_joint_em": 5.517973226835595,
+          "total_bw_raw_lo": 10.517973226835595,
+          "total_bw_with_cb": 10.518198838931019,
+          "mi_captured_bits": 0.07187147793630189
+        },
+        {
+          "k_mant_hi": 4,
+          "active_syms": 391,
+          "H_joint_em": 6.5170498209030985,
+          "total_bw_raw_lo": 10.517049820903098,
+          "total_bw_with_cb": 10.517502611844609,
+          "mi_captured_bits": 0.07279488386879862
+        },
+        {
+          "k_mant_hi": 5,
+          "active_syms": 750,
+          "H_joint_em": 7.51674897203207,
+          "total_bw_raw_lo": 10.516748972032069,
+          "total_bw_with_cb": 10.51766858655146,
+          "mi_captured_bits": 0.07309573273982739
+        },
+        {
+          "k_mant_hi": 6,
+          "active_syms": 1424,
+          "H_joint_em": 8.516489352440006,
+          "total_bw_raw_lo": 10.516489352440006,
+          "total_bw_with_cb": 10.518332396176055,
+          "mi_captured_bits": 0.07335535233189105
+        },
+        {
+          "k_mant_hi": 7,
+          "active_syms": 2688,
+          "H_joint_em": 9.516097272749535,
+          "total_bw_raw_lo": 10.516097272749535,
+          "total_bw_with_cb": 10.519759382124535,
+          "mi_captured_bits": 0.07374743202236189
+        }
+      ],
+      "em8_csr": {
+        "H_em8": 5.517973226835595,
+        "esc_frac": 0.0,
+        "total_bw": 10.518042981299882,
+        "gain_vs_exp_only_raw8": 0.07180172347201541
+      }
+    },
+    {
+      "label": "qwen7b_embed_2048",
+      "n_elems": 14680064,
+      "H_sign": 0.9999994514144724,
+      "H_exp": 2.5885831026806825,
+      "H_mant": 6.971220020407268,
+      "H_u16": 10.488594145476606,
+      "exp_only_raw8": 10.588583102680683,
+      "MI_mant_exp": 0.07104855984377778,
+      "by_k": [
+        {
+          "k_mant_hi": 0,
+          "active_syms": 32,
+          "H_joint_em": 2.5885831026806825,
+          "total_bw_raw_lo": 10.588583102680683,
+          "total_bw_with_cb": 10.5886114404318,
+          "mi_captured_bits": 0.0
+        },
+        {
+          "k_mant_hi": 1,
+          "active_syms": 59,
+          "H_joint_em": 3.5300565199641363,
+          "total_bw_raw_lo": 10.530056519964136,
+          "total_bw_with_cb": 10.530112786748804,
+          "mi_captured_bits": 0.058526582716546205
+        },
+        {
+          "k_mant_hi": 2,
+          "active_syms": 111,
+          "H_joint_em": 4.510664606761461,
+          "total_bw_raw_lo": 10.51066460676146,
+          "total_bw_with_cb": 10.51077802588552,
+          "mi_captured_bits": 0.07791849591922162
+        },
+        {
+          "k_mant_hi": 3,
+          "active_syms": 212,
+          "H_joint_em": 5.503391328059849,
+          "total_bw_raw_lo": 10.503391328059848,
+          "total_bw_with_cb": 10.503622389722794,
+          "mi_captured_bits": 0.08519177462083327
+        },
+        {
+          "k_mant_hi": 4,
+          "active_syms": 405,
+          "H_joint_em": 6.49923233278474,
+          "total_bw_raw_lo": 10.49923233278474,
+          "total_bw_with_cb": 10.499701336189629,
+          "mi_captured_bits": 0.08935076989594215
+        },
+        {
+          "k_mant_hi": 5,
+          "active_syms": 758,
+          "H_joint_em": 7.49573895860432,
+          "total_bw_raw_lo": 10.49573895860432,
+          "total_bw_with_cb": 10.496668382345252,
+          "mi_captured_bits": 0.09284414407636277
+        },
+        {
+          "k_mant_hi": 6,
+          "active_syms": 1433,
+          "H_joint_em": 8.492316661409411,
+          "total_bw_raw_lo": 10.492316661409411,
+          "total_bw_with_cb": 10.49417135359604,
+          "mi_captured_bits": 0.09626644127127193
+        },
+        {
+          "k_mant_hi": 7,
+          "active_syms": 2709,
+          "H_joint_em": 9.488754563244171,
+          "total_bw_raw_lo": 10.488754563244171,
+          "total_bw_with_cb": 10.492445282848664,
+          "mi_captured_bits": 0.09982853943651193
+        }
+      ],
+      "em8_csr": {
+        "H_em8": 5.50339132805985,
+        "esc_frac": 0.003173896244594029,
+        "total_bw": 10.605025762351145,
+        "gain_vs_exp_only_raw8": -0.01644265967046188
+      }
+    },
+    {
+      "label": "smollm17b_L12_q_proj",
+      "n_elems": 4194304,
+      "H_sign": 0.9999997502444948,
+      "H_exp": 2.6559193097667713,
+      "H_mant": 6.972135777958393,
+      "H_u16": 10.589242076871768,
+      "exp_only_raw8": 10.655919309766771,
+      "MI_mant_exp": 0.03834883794349864,
+      "by_k": [
+        {
+          "k_mant_hi": 0,
+          "active_syms": 29,
+          "H_joint_em": 2.6559193097667713,
+          "total_bw_raw_lo": 10.655919309766771,
+          "total_bw_with_cb": 10.656009193571093,
+          "mi_captured_bits": 0.0
+        },
+        {
+          "k_mant_hi": 1,
+          "active_syms": 53,
+          "H_joint_em": 3.608405911379414,
+          "total_bw_raw_lo": 10.608405911379414,
+          "total_bw_with_cb": 10.608582817965107,
+          "mi_captured_bits": 0.04751339838735724
+        },
+        {
+          "k_mant_hi": 2,
+          "active_syms": 101,
+          "H_joint_em": 4.595073078131406,
+          "total_bw_raw_lo": 10.595073078131406,
+          "total_bw_with_cb": 10.595434282278745,
+          "mi_captured_bits": 0.060846231635364845
+        },
+        {
+          "k_mant_hi": 3,
+          "active_syms": 190,
+          "H_joint_em": 5.591664557496684,
+          "total_bw_raw_lo": 10.591664557496685,
+          "total_bw_with_cb": 10.592389349977154,
+          "mi_captured_bits": 0.06425475227008715
+        },
+        {
+          "k_mant_hi": 4,
+          "active_syms": 363,
+          "H_joint_em": 6.590800691049113,
+          "total_bw_raw_lo": 10.590800691049113,
+          "total_bw_with_cb": 10.592271972100749,
+          "mi_captured_bits": 0.06511861871765845
+        },
+        {
+          "k_mant_hi": 5,
+          "active_syms": 687,
+          "H_joint_em": 7.590519048091577,
+          "total_bw_raw_lo": 10.590519048091577,
+          "total_bw_with_cb": 10.593467332240747,
+          "mi_captured_bits": 0.06540026167519386
+        },
+        {
+          "k_mant_hi": 6,
+          "active_syms": 1312,
+          "H_joint_em": 8.590231072295621,
+          "total_bw_raw_lo": 10.590231072295621,
+          "total_bw_with_cb": 10.596174370635465,
+          "mi_captured_bits": 0.06568823747115005
+        },
+        {
+          "k_mant_hi": 7,
+          "active_syms": 2460,
+          "H_joint_em": 9.589706249781665,
+          "total_bw_raw_lo": 10.589706249781665,
+          "total_bw_with_cb": 10.601436443873462,
+          "mi_captured_bits": 0.06621305998510607
+        }
+      ],
+      "em8_csr": {
+        "H_em8": 5.591664557496683,
+        "esc_frac": 9.5367431640625e-07,
+        "total_bw": 10.591939215699808,
+        "gain_vs_exp_only_raw8": 0.06398009406696303
+      }
+    },
+    {
+      "label": "qwen05b_L10_q_proj",
+      "n_elems": 802816,
+      "H_sign": 0.9999999909343797,
+      "H_exp": 2.7028312331485296,
+      "H_mant": 6.957403465444239,
+      "H_u16": 10.621166281271272,
+      "exp_only_raw8": 10.70283123314853,
+      "MI_mant_exp": 0.03723330270496561,
+      "by_k": [
+        {
+          "k_mant_hi": 0,
+          "active_syms": 23,
+          "H_joint_em": 2.7028312331485296,
+          "total_bw_raw_lo": 10.70283123314853,
+          "total_bw_with_cb": 10.703203672163198,
+          "mi_captured_bits": 0.0
+        },
+        {
+          "k_mant_hi": 1,
+          "active_syms": 42,
+          "H_joint_em": 3.658452596108511,
+          "total_bw_raw_lo": 10.65845259610851,
+          "total_bw_with_cb": 10.65918501798351,
+          "mi_captured_bits": 0.04437863704001854
+        },
+        {
+          "k_mant_hi": 2,
+          "active_syms": 82,
+          "H_joint_em": 4.6457871539085405,
+          "total_bw_raw_lo": 10.64578715390854,
+          "total_bw_with_cb": 10.647319260891958,
+          "mi_captured_bits": 0.05704407923998911
+        },
+        {
+          "k_mant_hi": 3,
+          "active_syms": 156,
+          "H_joint_em": 5.642645170764202,
+          "total_bw_raw_lo": 10.642645170764201,
+          "total_bw_with_cb": 10.64575422688665,
+          "mi_captured_bits": 0.060186062384327776
+        },
+        {
+          "k_mant_hi": 4,
+          "active_syms": 294,
+          "H_joint_em": 6.641795522455791,
+          "total_bw_raw_lo": 10.64179552245579,
+          "total_bw_with_cb": 10.64802110839329,
+          "mi_captured_bits": 0.06103571069273883
+        },
+        {
+          "k_mant_hi": 5,
+          "active_syms": 553,
+          "H_joint_em": 7.641245804982024,
+          "total_bw_raw_lo": 10.641245804982024,
+          "total_bw_with_cb": 10.65364466100881,
+          "mi_captured_bits": 0.06158542816650581
+        },
+        {
+          "k_mant_hi": 6,
+          "active_syms": 1043,
+          "H_joint_em": 8.640407358874496,
+          "total_bw_raw_lo": 10.640407358874496,
+          "total_bw_with_cb": 10.665091719923604,
+          "mi_captured_bits": 0.06242387427403351
+        },
+        {
+          "k_mant_hi": 7,
+          "active_syms": 1935,
+          "H_joint_em": 9.623001395887803,
+          "total_bw_raw_lo": 10.623001395887803,
+          "total_bw_with_cb": 10.671206713170966,
+          "mi_captured_bits": 0.07982983726072668
+        }
+      ],
+      "em8_csr": {
+        "H_em8": 5.642645170764202,
+        "esc_frac": 2.4912308673469386e-06,
+        "total_bw": 10.644000400356038,
+        "gain_vs_exp_only_raw8": 0.05883083279249135
+      }
+    },
+    {
+      "label": "granite125m_L6_query",
+      "n_elems": 589824,
+      "H_sign": 0.9999451335212706,
+      "H_exp": 2.5671386212980356,
+      "H_mant": 6.972202918341438,
+      "H_u16": 10.487828932503213,
+      "exp_only_raw8": 10.567138621298035,
+      "MI_mant_exp": 0.04884274186349735,
+      "by_k": [
+        {
+          "k_mant_hi": 0,
+          "active_syms": 24,
+          "H_joint_em": 2.5671386212980356,
+          "total_bw_raw_lo": 10.567138621298035,
+          "total_bw_with_cb": 10.567667592652201,
+          "mi_captured_bits": 0.0
+        },
+        {
+          "k_mant_hi": 1,
+          "active_syms": 46,
+          "H_joint_em": 3.513818961024622,
+          "total_bw_raw_lo": 10.513818961024622,
+          "total_bw_with_cb": 10.514910812153094,
+          "mi_captured_bits": 0.053319660273413394
+        },
+        {
+          "k_mant_hi": 2,
+          "active_syms": 86,
+          "H_joint_em": 4.4988118673303585,
+          "total_bw_raw_lo": 10.498811867330359,
+          "total_bw_with_cb": 10.500998960429317,
+          "mi_captured_bits": 0.06832675396767662
+        },
+        {
+          "k_mant_hi": 3,
+          "active_syms": 158,
+          "H_joint_em": 5.495007335577402,
+          "total_bw_raw_lo": 10.495007335577402,
+          "total_bw_with_cb": 10.499293359882957,
+          "mi_captured_bits": 0.07213128572063354
+        },
+        {
+          "k_mant_hi": 4,
+          "active_syms": 294,
+          "H_joint_em": 6.4938600986452855,
+          "total_bw_raw_lo": 10.493860098645285,
+          "total_bw_with_cb": 10.502333812837994,
+          "mi_captured_bits": 0.0732785226527497
+        },
+        {
+          "k_mant_hi": 5,
+          "active_syms": 545,
+          "H_joint_em": 7.493200961105437,
+          "total_bw_raw_lo": 10.493200961105437,
+          "total_bw_with_cb": 10.509833041183562,
+          "mi_captured_bits": 0.07393766019259829
+        },
+        {
+          "k_mant_hi": 6,
+          "active_syms": 1021,
+          "H_joint_em": 8.492275690516816,
+          "total_bw_raw_lo": 10.492275690516816,
+          "total_bw_with_cb": 10.525165162630532,
+          "mi_captured_bits": 0.07486293078121875
+        },
+        {
+          "k_mant_hi": 7,
+          "active_syms": 1901,
+          "H_joint_em": 9.490498797775976,
+          "total_bw_raw_lo": 10.490498797775976,
+          "total_bw_with_cb": 10.554958704460004,
+          "mi_captured_bits": 0.07663982352205956
+        }
+      ],
+      "em8_csr": {
+        "H_em8": 5.495007335577402,
+        "esc_frac": 0.0,
+        "total_bw": 10.496743446688512,
+        "gain_vs_exp_only_raw8": 0.07039517460952283
+      }
+    }
+  ],
+  "fp16_and_sb_full": {
+    "fp16_mxbai": {
+      "H_sem": 13.533752248839571,
+      "H_byte_split": 13.48862723147521,
+      "H_e5_mhi2_plus9": 13.490845308733121,
+      "H_e5_mhi3_plus8": 13.486566522413135
+    },
+    "q4g64_sb_full": {
+      "n_groups": 1060864,
+      "H_es_plus_H_eb": 1.4058463669170318,
+      "H_es_plus_H_diff": 1.2767971090755923,
+      "H_joint_es_eb": 1.2414302326305415,
+      "H_signs": -0.0,
+      "H_mants": 13.70247921892702,
+      "MI_ms_hi2_mb_hi2": 0.14463273972212054,
+      "total_b_per_group": 14.943909451557563,
+      "total_b_per_weight": 0.23349858518058692
+    }
+  },
+  "qwen05b_fp16_origin": {
+    "qwen05b_even": 0.5705778160873725,
+    "qwen05b_mod4": [
+      0.2857155313297194,
+      0.21643315529336735,
+      0.2848622847576531,
+      0.2129890286192602
+    ],
+    "qwen05b_mant_bit_p1": [
+      0.42942218391262754,
+      0.49785131337691324,
+      0.49551453882334184,
+      0.49047104193239793,
+      0.4785953443877551,
+      0.45694032007334184,
+      0.4164926957110969
+    ],
+    "sim_fp16_to_bf16_even": 0.563079,
+    "sim_fp16_to_bf16_mod4": [
+      0.2816925,
+      0.219889,
+      0.2813865,
+      0.217032
+    ]
+  },
+  "mxfp4_ea": {
+    "e2m1_pair": {
+      "raw_val": 7.862415313720703,
+      "ea_val": 7.862415313720703,
+      "delta": 0.0,
+      "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7])"
+    },
+    "e8m0": {
+      "raw_val": 1.320068359375,
+      "ea_val": 1.247802734375,
+      "delta": -0.072265625,
+      "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3] | [4,5,6,7])"
+    }
+  },
+  "elapsed_s": 3.05099383299239
+}

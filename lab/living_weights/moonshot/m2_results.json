@@ -1,0 +1,2498 @@
+{
+  "elapsed_total_s": 214.27350512502016,
+  "m2_1_intra": {
+    "elapsed_s": 12.151323916972615,
+    "qwen7b_embed_vs_lm_head": {
+      "n_elems_full": 544997376,
+      "n_elems_eval": 6000000,
+      "cosine": 0.0009425945265356671,
+      "pearson_r": 0.000953903270031687,
+      "opt_alpha": 0.0008315682613820138,
+      "exact_eq_frac": 0.0008545,
+      "sign_eq_frac": 0.500547,
+      "exp_eq_frac": 0.19910916666666667,
+      "MI_exp_bits": 0.009668734682003688,
+      "H_b_split": 10.580074193791383,
+      "H_xor_split": 11.225937786208663,
+      "H_ord_zz_split": 11.809302099365826,
+      "H_aff_zz_split": 12.290062802431729,
+      "zstd_b_split_bw": 11.415625,
+      "zstd_xor_split_bw": 11.796125,
+      "zstd_ord_zz_bw": 12.20115625,
+      "zstd_aff_zz_bw": 12.4603125,
+      "best_delta_gain_vs_b": -0.64586359241728,
+      "full_exact_eq_frac": 0.0008311324420028033,
+      "full_sign_eq_frac": 0.5005819239026942,
+      "full_exp_eq_frac": 0.1978463837594697,
+      "row_cos_mean": 0.0015710461009551138,
+      "row_cos_median": 0.001195829542639163,
+      "row_cos_p90": 0.023189236271090187,
+      "row_cos_p10": -0.01988843483343826,
+      "row_cos_shuf_mean": -0.0004214578676289301,
+      "row_alpha_median": 0.0010681879548191352,
+      "row_alpha_iqr": 0.019719741434225356,
+      "H_per_row_aff_zz_incl_alpha": 12.55339778186469,
+      "diff_svd_R2_r64": 0.13432011290307033,
+      "rawdiff_svd_R2_r64": 0.14929845798032615,
+      "zstd_rawdiff_bytes_est": null
+    },
+    "qwen7b_intra": {
+      "same_layer": {
+        "gate_vs_up": [
+          {
+            "n_elems_full": 67895296,
+            "n_elems_eval": 2000000,
+            "cosine": 7.593917644567428e-05,
+            "pearson_r": 7.50967808727182e-05,
+            "opt_alpha": 6.498712687540655e-05,
+            "exact_eq_frac": 0.0008055,
+            "sign_eq_frac": 0.4998585,
+            "exp_eq_frac": 0.190911,
+            "MI_exp_bits": 0.18394258150704434,
+            "H_b_split": 10.837444663983813,
+            "H_xor_split": 11.46829672146596,
+            "H_ord_zz_split": 12.02422402925098,
+            "H_aff_zz_split": 12.5213747260755,
+            "zstd_b_split_bw": 11.53375,
+            "zstd_xor_split_bw": 11.9590625,
+            "zstd_ord_zz_bw": 12.3973125,
+            "zstd_aff_zz_bw": 12.6871875,
+            "best_delta_gain_vs_b": -0.6308520574821461,
+            "layer": 0
+          },
+          {
+            "n_elems_full": 67895296,
+            "n_elems_eval": 2000000,
+            "cosine": 0.0010865325329903965,
+            "pearson_r": 0.0010873536004981656,
+            "opt_alpha": 0.0010838963829508327,
+            "exact_eq_frac": 0.0008985,
+            "sign_eq_frac": 0.5001075,
+            "exp_eq_frac": 0.211325,
+            "MI_exp_bits": 0.0018107406616492128,
+            "H_b_split": 10.557293885032243,
+            "H_xor_split": 11.080436356583348,
+            "H_ord_zz_split": 11.684855230154643,
+            "H_aff_zz_split": 12.186413589143791,
+            "zstd_b_split_bw": 11.4315,
+            "zstd_xor_split_bw": 11.7690625,
+            "zstd_ord_zz_bw": 12.1859375,
+            "zstd_aff_zz_bw": 12.46375,
+            "best_delta_gain_vs_b": -0.5231424715511057,
+            "layer": 14
+          },
+          {
+            "n_elems_full": 67895296,
+            "n_elems_eval": 2000000,
+            "cosine": 0.00016027320928120774,
+            "pearson_r": 0.00016078452722562085,
+            "opt_alpha": 0.00016637430503743203,
+            "exact_eq_frac": 0.0009415,
+            "sign_eq_frac": 0.500084,
+            "exp_eq_frac": 0.215954,
+            "MI_exp_bits": 0.0017942557181918062,
+            "H_b_split": 10.539242598639714,
+            "H_xor_split": 11.073295822958915,
+            "H_ord_zz_split": 11.670897829633407,
+            "H_aff_zz_split": 12.173442593196786,
+            "zstd_b_split_bw": 11.428375,
+            "zstd_xor_split_bw": 11.760875,
+            "zstd_ord_zz_bw": 12.17340625,
+            "zstd_aff_zz_bw": 12.4536875,
+            "best_delta_gain_vs_b": -0.5340532243192015,
+            "layer": 27
+          }
+        ],
+        "k_vs_v": [
+          {
+            "n_elems_full": 1835008,
+            "n_elems_eval": 1835008,
+            "cosine": 0.0009832087909766238,
+            "pearson_r": 0.0009826641766068718,
+            "opt_alpha": 0.0003222035392756341,
+            "exact_eq_frac": 0.0005825587681361607,
+            "sign_eq_frac": 0.5009989057268415,
+            "exp_eq_frac": 0.13861083984375,
+            "MI_exp_bits": 0.00039205541091380525,
+            "H_b_split": 10.538314062688606,
+            "H_xor_split": 11.259180978632603,
+            "H_ord_zz_split": 11.845001493059733,
+            "H_aff_zz_split": 12.206679365056925,
+            "zstd_b_split_bw": 11.446,
+            "zstd_xor_split_bw": 11.895875,
+            "zstd_ord_zz_bw": 12.255125,
+            "zstd_aff_zz_bw": 12.45684375,
+            "best_delta_gain_vs_b": -0.7208669159439971,
+            "layer": 0
+          },
+          {
+            "n_elems_full": 1835008,
+            "n_elems_eval": 1835008,
+            "cosine": 0.00040369147551633163,
+            "pearson_r": 0.000403698459277746,
+            "opt_alpha": 0.00031516762684185613,
+            "exact_eq_frac": 0.0007634844098772321,
+            "sign_eq_frac": 0.5003923688616071,
+            "exp_eq_frac": 0.18777411324637278,
+            "MI_exp_bits": 0.0007577571157426632,
+            "H_b_split": 10.624267310587848,
+            "H_xor_split": 11.198324713642709,
+            "H_ord_zz_split": 11.790294523631754,
+            "H_aff_zz_split": 12.291522658737506,
+            "zstd_b_split_bw": 11.4374375,
+            "zstd_xor_split_bw": 11.86778125,
+            "zstd_ord_zz_bw": 12.2298125,
+            "zstd_aff_zz_bw": 12.51771875,
+            "best_delta_gain_vs_b": -0.5740574030548604,
+            "layer": 14
+          },
+          {
+            "n_elems_full": 1835008,
+            "n_elems_eval": 1835008,
+            "cosine": -3.42135716633848e-05,
+            "pearson_r": -3.425776377010763e-05,
+            "opt_alpha": -6.967140691799967e-05,
+            "exact_eq_frac": 0.0006697518484933036,
+            "sign_eq_frac": 0.4998337881905692,
+            "exp_eq_frac": 0.1563905988420759,
+            "MI_exp_bits": 0.004649772491338133,
+            "H_b_split": 10.59782034235314,
+            "H_xor_split": 11.247983425776557,
+            "H_ord_zz_split": 11.836374301115091,
+            "H_aff_zz_split": 12.256596432776195,
+            "zstd_b_split_bw": 11.505875,
+            "zstd_xor_split_bw": 11.9125625,
+            "zstd_ord_zz_bw": 12.28146875,
+            "zstd_aff_zz_bw": 12.47078125,
+            "best_delta_gain_vs_b": -0.6501630834234167,
+            "layer": 27
+          }
+        ]
+      },
+      "cross_layer": {
+        "self_attn.q_proj.weight": {
+          "n_pairs": 27,
+          "max_abs_cosine": 0.007739592669133219,
+          "mean_abs_cosine": 0.0020517972309125705,
+          "mean_MI_exp": 0.003990101236009965,
+          "max_MI_exp": 0.03738313207683053,
+          "mean_H_b_split": 10.662194265489498,
+          "mean_H_ord_zz": 11.776607082455893,
+          "mean_best_gain_bits": -0.5213938241785371,
+          "max_best_gain_bits": -0.4497791260614221,
+          "mean_zstd_b_bw": 11.508766203703706,
+          "mean_zstd_ord_bw": 12.237532407407409
+        },
+        "self_attn.k_proj.weight": {
+          "n_pairs": 27,
+          "max_abs_cosine": 0.006722117786579879,
+          "mean_abs_cosine": 0.002288038931011778,
+          "mean_MI_exp": 0.008610471083956838,
+          "max_MI_exp": 0.029989310605974318,
+          "mean_H_b_split": 10.702168589278866,
+          "mean_H_ord_zz": 11.805264678104038,
+          "mean_best_gain_bits": -0.5039231717570777,
+          "max_best_gain_bits": -0.35220771310078014,
+          "mean_zstd_b_bw": 11.52587152777778,
+          "mean_zstd_ord_bw": 12.251168981481483
+        },
+        "self_attn.v_proj.weight": {
+          "n_pairs": 27,
+          "max_abs_cosine": 0.005080772067539436,
+          "mean_abs_cosine": 0.0020607110668489355,
+          "mean_MI_exp": 0.0038865110194740518,
+          "max_MI_exp": 0.018520196415414247,
+          "mean_H_b_split": 10.631902939144881,
+          "mean_H_ord_zz": 11.744623426598672,
+          "mean_best_gain_bits": -0.5241471176930474,
+          "max_best_gain_bits": -0.4672946045985604,
+          "mean_zstd_b_bw": 11.488422453703704,
+          "mean_zstd_ord_bw": 12.218193287037037
+        },
+        "self_attn.o_proj.weight": {
+          "n_pairs": 9,
+          "max_abs_cosine": 0.005592035424584437,
+          "mean_abs_cosine": 0.0017600474515040343,
+          "mean_MI_exp": 0.001375862320818655,
+          "max_MI_exp": 0.002536955060045365,
+          "mean_H_b_split": 10.586294965628529,
+          "mean_H_ord_zz": 11.70704124145976,
+          "mean_best_gain_bits": -0.5240580913008545,
+          "max_best_gain_bits": -0.500838295314221,
+          "mean_zstd_b_bw": 11.451086805555557,
+          "mean_zstd_ord_bw": 12.196743055555556
+        },
+        "mlp.gate_proj.weight": {
+          "n_pairs": 9,
+          "max_abs_cosine": 0.021229438871296785,
+          "mean_abs_cosine": 0.009932946156424075,
+          "mean_MI_exp": 0.00087488728850666,
+          "max_MI_exp": 0.0014753931860846947,
+          "mean_H_b_split": 10.631596162897978,
+          "mean_H_ord_zz": 11.751942565837389,
+          "mean_best_gain_bits": -0.5445760591369928,
+          "max_best_gain_bits": -0.5199325639727128,
+          "mean_zstd_b_bw": 11.45626388888889,
+          "mean_zstd_ord_bw": 12.227416666666667
+        },
+        "mlp.up_proj.weight": {
+          "n_pairs": 9,
+          "max_abs_cosine": 0.0024918660557431034,
+          "mean_abs_cosine": 0.0010748726493694616,
+          "mean_MI_exp": 0.0008448551773896856,
+          "max_MI_exp": 0.0010032917766693572,
+          "mean_H_b_split": 10.617136498370805,
+          "mean_H_ord_zz": 11.73254334669479,
+          "mean_best_gain_bits": -0.5314141496183711,
+          "max_best_gain_bits": -0.5169916374715999,
+          "mean_zstd_b_bw": 11.447618055555557,
+          "mean_zstd_ord_bw": 12.212211805555555
+        },
+        "mlp.down_proj.weight": {
+          "n_pairs": 9,
+          "max_abs_cosine": 0.0035315372763327635,
+          "mean_abs_cosine": 0.0016096160886791605,
+          "mean_MI_exp": 0.001129140525792099,
+          "max_MI_exp": 0.0020086411425461748,
+          "mean_H_b_split": 10.615278283750747,
+          "mean_H_ord_zz": 11.733439151537274,
+          "mean_best_gain_bits": -0.5317137292787439,
+          "max_best_gain_bits": -0.5185005917055605,
+          "mean_zstd_b_bw": 11.473524305555555,
+          "mean_zstd_ord_bw": 12.207083333333333
+        },
+        "input_layernorm.weight": {
+          "n_pairs": 27,
+          "max_abs_cosine": 0.9959516384356969,
+          "mean_abs_cosine": 0.9420311394444193,
+          "mean_MI_exp": 0.7674271020884177,
+          "max_MI_exp": 1.5840500668616833,
+          "mean_H_b_split": 8.434339322062332,
+          "mean_H_ord_zz": 7.046716838122557,
+          "mean_best_gain_bits": 1.400902745141428,
+          "max_best_gain_bits": 3.216023412737588,
+          "mean_zstd_b_bw": 9.621114417989418,
+          "mean_zstd_ord_bw": 7.714947089947089
+        },
+        "post_attention_layernorm.weight": {
+          "n_pairs": 27,
+          "max_abs_cosine": 0.9993975731444747,
+          "mean_abs_cosine": 0.9916508166167702,
+          "mean_MI_exp": 0.6234493573201568,
+          "max_MI_exp": 1.3877082654720707,
+          "mean_H_b_split": 7.428285377220977,
+          "mean_H_ord_zz": 5.302368909818689,
+          "mean_best_gain_bits": 2.202689888445077,
+          "max_best_gain_bits": 4.195171150956154,
+          "mean_zstd_b_bw": 8.239500661375661,
+          "mean_zstd_ord_bw": 5.759011243386242
+        },
+        "self_attn.q_proj.bias": {
+          "n_pairs": 27,
+          "max_abs_cosine": 0.086915880308798,
+          "mean_abs_cosine": 0.01917128563001251,
+          "mean_MI_exp": 0.05334405175487386,
+          "max_MI_exp": 0.08516234340753748,
+          "mean_H_b_split": 10.972581696065127,
+          "mean_H_ord_zz": 11.978971035750677,
+          "mean_best_gain_bits": -0.6173436145105696,
+          "max_best_gain_bits": -0.4701292998854978,
+          "mean_zstd_b_bw": 12.871693121693122,
+          "mean_zstd_ord_bw": 13.814814814814815
+        },
+        "self_attn.k_proj.bias": {
+          "n_pairs": 27,
+          "max_abs_cosine": 0.17081638501779006,
+          "mean_abs_cosine": 0.045111788940535184,
+          "mean_MI_exp": 0.21647244262467086,
+          "max_MI_exp": 0.3650020084075454,
+          "mean_H_b_split": 10.83053720782923,
+          "mean_H_ord_zz": 11.608208952900638,
+          "mean_best_gain_bits": -0.5459779694532229,
+          "max_best_gain_bits": -0.39712734359915913,
+          "mean_zstd_b_bw": 14.103587962962964,
+          "mean_zstd_ord_bw": 14.730324074074074
+        },
+        "self_attn.v_proj.bias": {
+          "n_pairs": 27,
+          "max_abs_cosine": 0.1012328421337068,
+          "mean_abs_cosine": 0.025489261574825627,
+          "mean_MI_exp": 0.1789796172004321,
+          "max_MI_exp": 0.29692185011297845,
+          "mean_H_b_split": 10.592436630815932,
+          "mean_H_ord_zz": 11.4641737591614,
+          "mean_best_gain_bits": -0.6269016361570613,
+          "max_best_gain_bits": -0.3705112996326392,
+          "mean_zstd_b_bw": 13.971064814814815,
+          "mean_zstd_ord_bw": 14.640046296296296
+        }
+      }
+    },
+    "smollm17b_intra": {
+      "same_layer": {
+        "gate_vs_up": [
+          {
+            "n_elems_full": 16777216,
+            "n_elems_eval": 2000000,
+            "cosine": 0.0013194994508982354,
+            "pearson_r": 0.0013172665382169785,
+            "opt_alpha": 0.0012842344430952037,
+            "exact_eq_frac": 0.000912,
+            "sign_eq_frac": 0.500565,
+            "exp_eq_frac": 0.2123925,
+            "MI_exp_bits": 0.0003579608370216647,
+            "H_b_split": 10.519130065539187,
+            "H_xor_split": 11.30471805112083,
+            "H_ord_zz_split": 11.655391166519738,
+            "H_aff_zz_split": 12.157194300164663,
+            "zstd_b_split_bw": 11.4734375,
+            "zstd_xor_split_bw": 11.9446875,
+            "zstd_ord_zz_bw": 12.16621875,
+            "zstd_aff_zz_bw": 12.45878125,
+            "best_delta_gain_vs_b": -0.7855879855816426,
+            "layer": 0
+          },
+          {
+            "n_elems_full": 16777216,
+            "n_elems_eval": 2000000,
+            "cosine": 0.0006901367769648989,
+            "pearson_r": 0.0006893750247020554,
+            "opt_alpha": 0.0007347889697461652,
+            "exact_eq_frac": 0.0008945,
+            "sign_eq_frac": 0.4999745,
+            "exp_eq_frac": 0.2096665,
+            "MI_exp_bits": 0.0007131997927407596,
+            "H_b_split": 10.536933669452106,
+            "H_xor_split": 11.31596737207801,
+            "H_ord_zz_split": 11.677708409935294,
+            "H_aff_zz_split": 12.178805482548892,
+            "zstd_b_split_bw": 11.47203125,
+            "zstd_xor_split_bw": 11.9446875,
+            "zstd_ord_zz_bw": 12.1744375,
+            "zstd_aff_zz_bw": 12.4375625,
+            "best_delta_gain_vs_b": -0.7790337026259042,
+            "layer": 12
+          },
+          {
+            "n_elems_full": 16777216,
+            "n_elems_eval": 2000000,
+            "cosine": -0.0004520180435019391,
+            "pearson_r": -0.0004520349145158627,
+            "opt_alpha": -0.0004995629617965311,
+            "exact_eq_frac": 0.00088,
+            "sign_eq_frac": 0.500185,
+            "exp_eq_frac": 0.2121435,
+            "MI_exp_bits": 0.0012446977315390129,
+            "H_b_split": 10.526381417883716,
+            "H_xor_split": 11.2959162786244,
+            "H_ord_zz_split": 11.669571521983029,
+            "H_aff_zz_split": 12.171841806493603,
+            "zstd_b_split_bw": 11.4595,
+            "zstd_xor_split_bw": 11.93103125,
+            "zstd_ord_zz_bw": 12.17340625,
+            "zstd_aff_zz_bw": 12.377375,
+            "best_delta_gain_vs_b": -0.7695348607406842,
+            "layer": 23
+          }
+        ],
+        "k_vs_v": [
+          {
+            "n_elems_full": 4194304,
+            "n_elems_eval": 2000000,
+            "cosine": -0.0013705450370010003,
+            "pearson_r": -0.001370518814684901,
+            "opt_alpha": -0.00033533957422144815,
+            "exact_eq_frac": 0.000507,
+            "sign_eq_frac": 0.4992565,
+            "exp_eq_frac": 0.120744,
+            "MI_exp_bits": 0.004575053365126536,
+            "H_b_split": 10.677361758608408,
+            "H_xor_split": 11.673351862669843,
+            "H_ord_zz_split": 11.989942342626128,
+            "H_aff_zz_split": 12.31063827037212,
+            "zstd_b_split_bw": 11.48309375,
+            "zstd_xor_split_bw": 12.108875,
+            "zstd_ord_zz_bw": 12.29540625,
+            "zstd_aff_zz_bw": 12.49540625,
+            "best_delta_gain_vs_b": -0.9959901040614358,
+            "layer": 0
+          },
+          {
+            "n_elems_full": 4194304,
+            "n_elems_eval": 2000000,
+            "cosine": -0.0012213386647740865,
+            "pearson_r": -0.001221075786549251,
+            "opt_alpha": -0.00111823548424406,
+            "exact_eq_frac": 0.0008295,
+            "sign_eq_frac": 0.499656,
+            "exp_eq_frac": 0.1984015,
+            "MI_exp_bits": 0.0002089321268758937,
+            "H_b_split": 10.568966495959172,
+            "H_xor_split": 11.367485700031088,
+            "H_ord_zz_split": 11.721271161660471,
+            "H_aff_zz_split": 12.220023648145364,
+            "zstd_b_split_bw": 11.48428125,
+            "zstd_xor_split_bw": 11.975125,
+            "zstd_ord_zz_bw": 12.20846875,
+            "zstd_aff_zz_bw": 12.499375,
+            "best_delta_gain_vs_b": -0.7985192040719156,
+            "layer": 12
+          },
+          {
+            "n_elems_full": 4194304,
+            "n_elems_eval": 2000000,
+            "cosine": 0.00017812910928626582,
+            "pearson_r": 0.00017911602062366114,
+            "opt_alpha": 0.00037132392280414826,
+            "exact_eq_frac": 0.000706,
+            "sign_eq_frac": 0.5000475,
+            "exp_eq_frac": 0.1664545,
+            "MI_exp_bits": 0.00020663243179619428,
+            "H_b_split": 10.558289394109119,
+            "H_xor_split": 11.43541846947208,
+            "H_ord_zz_split": 11.76519682503774,
+            "H_aff_zz_split": 12.187211536331324,
+            "zstd_b_split_bw": 11.43290625,
+            "zstd_xor_split_bw": 11.9969375,
+            "zstd_ord_zz_bw": 12.203625,
+            "zstd_aff_zz_bw": 12.45846875,
+            "best_delta_gain_vs_b": -0.8771290753629604,
+            "layer": 23
+          }
+        ]
+      },
+      "cross_layer": {
+        "self_attn.q_proj.weight": {
+          "n_pairs": 23,
+          "max_abs_cosine": 0.003904146493500088,
+          "mean_abs_cosine": 0.001998157064326335,
+          "mean_MI_exp": 0.0016855875263068368,
+          "max_MI_exp": 0.0032865878047401154,
+          "mean_H_b_split": 10.59100437127659,
+          "mean_H_ord_zz": 11.714787403965316,
+          "mean_best_gain_bits": -0.7270215670110107,
+          "max_best_gain_bits": -0.6593073606005948,
+          "mean_zstd_b_bw": 11.478304347826086,
+          "mean_zstd_ord_bw": 12.198396739130432
+        },
+        "self_attn.k_proj.weight": {
+          "n_pairs": 23,
+          "max_abs_cosine": 0.004308048125957311,
+          "mean_abs_cosine": 0.0018239693500622068,
+          "mean_MI_exp": 0.001652314710540629,
+          "max_MI_exp": 0.0033547573322758595,
+          "mean_H_b_split": 10.597208200093842,
+          "mean_H_ord_zz": 11.718569825710945,
+          "mean_best_gain_bits": -0.7235555422421048,
+          "max_best_gain_bits": -0.6570705306912927,
+          "mean_zstd_b_bw": 11.478277173913042,
+          "mean_zstd_ord_bw": 12.200385869565215
+        },
+        "self_attn.v_proj.weight": {
+          "n_pairs": 23,
+          "max_abs_cosine": 0.005747285251621592,
+          "mean_abs_cosine": 0.0019546639177566287,
+          "mean_MI_exp": 0.0007850913242887467,
+          "max_MI_exp": 0.0010114909453520227,
+          "mean_H_b_split": 10.548066468846226,
+          "mean_H_ord_zz": 11.681464702184812,
+          "mean_best_gain_bits": -0.754169986340387,
+          "max_best_gain_bits": -0.6237528391778842,
+          "mean_zstd_b_bw": 11.463938858695649,
+          "mean_zstd_ord_bw": 12.178486413043476
+        },
+        "self_attn.o_proj.weight": {
+          "n_pairs": 8,
+          "max_abs_cosine": 0.003577085733334728,
+          "mean_abs_cosine": 0.0013763864900364756,
+          "mean_MI_exp": 0.0011144667743583359,
+          "max_MI_exp": 0.001395961577880911,
+          "mean_H_b_split": 10.54961297462852,
+          "mean_H_ord_zz": 11.705596441307199,
+          "mean_best_gain_bits": -0.770693835322684,
+          "max_best_gain_bits": -0.6668902428004664,
+          "mean_zstd_b_bw": 11.465808593750001,
+          "mean_zstd_ord_bw": 12.1923203125
+        },
+        "mlp.gate_proj.weight": {
+          "n_pairs": 8,
+          "max_abs_cosine": 0.006118725838320589,
+          "mean_abs_cosine": 0.0019319197261351893,
+          "mean_MI_exp": 0.0007414449728890826,
+          "max_MI_exp": 0.000816563330658937,
+          "mean_H_b_split": 10.535817453507363,
+          "mean_H_ord_zz": 11.665549624964191,
+          "mean_best_gain_bits": -0.7821164344747136,
+          "max_best_gain_bits": -0.7748706922276778,
+          "mean_zstd_b_bw": 11.472304687500001,
+          "mean_zstd_ord_bw": 12.169601562499999
+        },
+        "mlp.up_proj.weight": {
+          "n_pairs": 8,
+          "max_abs_cosine": 0.0026729646114390148,
+          "mean_abs_cosine": 0.0008966702991550686,
+          "mean_MI_exp": 0.0007594941387869536,
+          "max_MI_exp": 0.0008641118164458561,
+          "mean_H_b_split": 10.525194164730078,
+          "mean_H_ord_zz": 11.657201555554602,
+          "mean_best_gain_bits": -0.7684917739164785,
+          "max_best_gain_bits": -0.7509584505484348,
+          "mean_zstd_b_bw": 11.4658984375,
+          "mean_zstd_ord_bw": 12.165132812500001
+        },
+        "mlp.down_proj.weight": {
+          "n_pairs": 8,
+          "max_abs_cosine": 0.002176367548161007,
+          "mean_abs_cosine": 0.0010694514306372246,
+          "mean_MI_exp": 0.0008798558285310065,
+          "max_MI_exp": 0.0010535336813868312,
+          "mean_H_b_split": 10.534081859043532,
+          "mean_H_ord_zz": 11.665679482410908,
+          "mean_best_gain_bits": -0.7700693786889459,
+          "max_best_gain_bits": -0.753016696616708,
+          "mean_zstd_b_bw": 11.47166796875,
+          "mean_zstd_ord_bw": 12.169636718749999
+        },
+        "input_layernorm.weight": {
+          "n_pairs": 23,
+          "max_abs_cosine": 0.999461460679397,
+          "mean_abs_cosine": 0.974677876676382,
+          "mean_MI_exp": 0.13496700439890946,
+          "max_MI_exp": 0.4307816140833357,
+          "mean_H_b_split": 5.972804470809115,
+          "mean_H_ord_zz": 5.288263814248033,
+          "mean_best_gain_bits": 0.7470064564664333,
+          "max_best_gain_bits": 2.5465861549680913,
+          "mean_zstd_b_bw": 6.657438858695652,
+          "mean_zstd_ord_bw": 5.726052989130435
+        },
+        "post_attention_layernorm.weight": {
+          "n_pairs": 23,
+          "max_abs_cosine": 0.9997852328528053,
+          "mean_abs_cosine": 0.9972858588292796,
+          "mean_MI_exp": 0.24708177172152693,
+          "max_MI_exp": 0.6710274519960379,
+          "mean_H_b_split": 5.664358746225173,
+          "mean_H_ord_zz": 4.410490806711321,
+          "mean_best_gain_bits": 1.3038878391765556,
+          "max_best_gain_bits": 2.8620698208636384,
+          "mean_zstd_b_bw": 6.558254076086956,
+          "mean_zstd_ord_bw": 4.876528532608695
+        }
+      }
+    }
+  },
+  "m2_2_families": {
+    "elapsed_s": 202.05241716699675,
+    "families": [
+      {
+        "name": "vit_base -> facial_emotions",
+        "parent_file": "target/holdout-v4-data/hf_vit_base_p16.safetensors",
+        "parent_prerequisite_bytes": 346293852,
+        "child_file": "target/holdout-v7-data/hf_facial_emotions.safetensors",
+        "matched_tensors": 198,
+        "unmatched_tensors": 2,
+        "parent_precision": "true-F32",
+        "child_precision": "true-F32",
+        "totals_bytes": {
+          "child_raw_bytes": 343216156,
+          "unmatched_raw_bytes": 21532,
+          "unmatched_zstd_bytes": 18475,
+          "matched_raw_bytes": 343194624,
+          "matched_n_elems": 85798656,
+          "exact_eq_elems": 99,
+          "sign_eq_elems": 84903137,
+          "exp_eq_elems": 75744538,
+          "hi16_eq_elems": 5707762,
+          "child_zstd_split_bytes": 292295901,
+          "xor_zstd_split_bytes": 248923608,
+          "ord_zz_zstd_bytes": 240984158,
+          "rawu_zz_zstd_bytes": 240906704,
+          "aff_ord_zz_zstd_bytes": 240931687,
+          "expalign_zstd_bytes": 245482149,
+          "best_per_tensor_delta_bytes": 240438909
+        },
+        "full_child_with_unmatched": {
+          "child_solo_zstd_split_bytes": 292314376,
+          "xor_zstd_split_bytes": 248942083,
+          "ord_zz_zstd_bytes": 241002633,
+          "aff_ord_zz_zstd_bytes": 240950162,
+          "expalign_zstd_bytes": 245500624,
+          "best_per_tensor_bytes": 240457384,
+          "saving_vs_solo_zstd_pct": 17.740144261669844,
+          "saving_vs_raw_pct": 29.939957721570664,
+          "delta_bits_per_weight_child": 22.419213529097387
+        },
+        "matched_rates": {
+          "exact_eq_frac": 1.153864228362738e-06,
+          "sign_eq_frac": 0.9895625521220286,
+          "exp_eq_frac": 0.8828173019400211,
+          "hi16_eq_frac": 0.06652507470513291
+        },
+        "svd_highlights": [
+          {
+            "tensor": "vit.encoder.layer.0.attention.attention.key.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1575747,
+            "r2_r8": 0.5952986079208904,
+            "r2_r32": 0.8657085442233461,
+            "ord_zz_bytes": 1581993
+          },
+          {
+            "tensor": "vit.encoder.layer.0.attention.attention.query.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1594078,
+            "r2_r8": 0.5068370302102064,
+            "r2_r32": 0.8436592858679479,
+            "ord_zz_bytes": 1591150
+          },
+          {
+            "tensor": "vit.encoder.layer.0.attention.attention.value.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1761823,
+            "r2_r8": 0.15368617476061208,
+            "r2_r32": 0.39404152911573037,
+            "ord_zz_bytes": 1743568
+          },
+          {
+            "tensor": "vit.encoder.layer.0.attention.output.dense.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1765384,
+            "r2_r8": 0.1534925791845748,
+            "r2_r32": 0.3813708178151952,
+            "ord_zz_bytes": 1745357
+          },
+          {
+            "tensor": "vit.encoder.layer.0.intermediate.dense.weight",
+            "shape": [
+              3072,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 6638008,
+            "r2_r8": 0.211625217041894,
+            "r2_r32": 0.41660464293067373,
+            "ord_zz_bytes": 6618391
+          },
+          {
+            "tensor": "vit.encoder.layer.0.output.dense.weight",
+            "shape": [
+              768,
+              3072
+            ],
+            "best_r": 4,
+            "best_bytes": 6939291,
+            "r2_r8": 0.17758620504884345,
+            "r2_r32": 0.3439350768994062,
+            "ord_zz_bytes": 6914341
+          },
+          {
+            "tensor": "vit.encoder.layer.1.attention.attention.key.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1595350,
+            "r2_r8": 0.381499121856804,
+            "r2_r32": 0.7134503307635548,
+            "ord_zz_bytes": 1584569
+          },
+          {
+            "tensor": "vit.encoder.layer.1.attention.attention.query.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1593794,
+            "r2_r8": 0.40496160486163685,
+            "r2_r32": 0.7300775119968027,
+            "ord_zz_bytes": 1582974
+          },
+          {
+            "tensor": "vit.encoder.layer.1.attention.attention.value.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1732038,
+            "r2_r8": 0.21022336687324703,
+            "r2_r32": 0.4650171148345646,
+            "ord_zz_bytes": 1713823
+          },
+          {
+            "tensor": "vit.encoder.layer.1.attention.output.dense.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1746952,
+            "r2_r8": 0.175280935396474,
+            "r2_r32": 0.39986113983926586,
+            "ord_zz_bytes": 1727857
+          }
+        ],
+        "sample_tensors": [
+          {
+            "tensor": "vit.encoder.layer.0.attention.attention.key.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 1,
+            "sign_eq": 586946,
+            "exp_eq": 551019,
+            "hi16_eq": 73500,
+            "cos": 0.9999466971900678,
+            "rel_l2": 0.010725568494566193,
+            "linf": 0.010172724723815918,
+            "alpha": 0.9969892378493257,
+            "child_zstd_split_bytes": 2016832,
+            "xor_zstd_split_bytes": 1633280,
+            "ord_zz_zstd_bytes": 1581993,
+            "rawu_zz_zstd_bytes": 1581739,
+            "aff_ord_zz_zstd_bytes": 1580655,
+            "expalign_zstd_bytes": 1609006,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 1575747,
+              "r2_r8": 0.5952986079208904,
+              "r2_r32": 0.8657085442233461
+            }
+          },
+          {
+            "tensor": "vit.encoder.layer.0.attention.attention.query.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 1,
+            "sign_eq": 586810,
+            "exp_eq": 547477,
+            "hi16_eq": 71716,
+            "cos": 0.9999487985192792,
+            "rel_l2": 0.010548277129240759,
+            "linf": 0.01014178991317749,
+            "alpha": 0.9969202010165298,
+            "child_zstd_split_bytes": 2015253,
+            "xor_zstd_split_bytes": 1642512,
+            "ord_zz_zstd_bytes": 1591150,
+            "rawu_zz_zstd_bytes": 1590898,
+            "aff_ord_zz_zstd_bytes": 1589706,
+            "expalign_zstd_bytes": 1618848,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 1594078,
+              "r2_r8": 0.5068370302102064,
+              "r2_r32": 0.8436592858679479
+            }
+          },
+          {
+            "tensor": "vit.encoder.layer.0.attention.attention.value.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 0,
+            "sign_eq": 576427,
+            "exp_eq": 473085,
+            "hi16_eq": 20417,
+            "cos": 0.9978691548903637,
+            "rel_l2": 0.06544807837051325,
+            "linf": 0.037272874265909195,
+            "alpha": 0.9906253044178569,
+            "child_zstd_split_bytes": 2022289,
+            "xor_zstd_split_bytes": 1795494,
+            "ord_zz_zstd_bytes": 1743568,
+            "rawu_zz_zstd_bytes": 1742342,
+            "aff_ord_zz_zstd_bytes": 1743660,
+            "expalign_zstd_bytes": 1766355,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 1761823,
+              "r2_r8": 0.15368617476061208,
+              "r2_r32": 0.39404152911573037
+            }
+          },
+          {
+            "tensor": "vit.encoder.layer.0.attention.output.dense.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 1,
+            "sign_eq": 576788,
+            "exp_eq": 472298,
+            "hi16_eq": 19362,
+            "cos": 0.9978070766759325,
+            "rel_l2": 0.0663133831144906,
+            "linf": 0.03062368929386139,
+            "alpha": 0.9915748211744909,
+            "child_zstd_split_bytes": 2016317,
+            "xor_zstd_split_bytes": 1798455,
+            "ord_zz_zstd_bytes": 1745357,
+            "rawu_zz_zstd_bytes": 1743920,
+            "aff_ord_zz_zstd_bytes": 1745456,
+            "expalign_zstd_bytes": 1769442,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 1765384,
+              "r2_r8": 0.1534925791845748,
+              "r2_r32": 0.3813708178151952
+            }
+          }
+        ]
+      },
+      {
+        "name": "vit_base -> falconsai_nsfw",
+        "parent_file": "target/holdout-v4-data/hf_vit_base_p16.safetensors",
+        "parent_prerequisite_bytes": 346293852,
+        "child_file": "target/holdout-v7-data/hf_falconsai_nsfw.safetensors",
+        "matched_tensors": 198,
+        "unmatched_tensors": 2,
+        "parent_precision": "true-F32",
+        "child_precision": "true-F32",
+        "totals_bytes": {
+          "child_raw_bytes": 343200776,
+          "unmatched_raw_bytes": 6152,
+          "unmatched_zstd_bytes": 5377,
+          "matched_raw_bytes": 343194624,
+          "matched_n_elems": 85798656,
+          "exact_eq_elems": 46,
+          "sign_eq_elems": 84161820,
+          "exp_eq_elems": 69941500,
+          "hi16_eq_elems": 2831660,
+          "child_zstd_split_bytes": 292312484,
+          "xor_zstd_split_bytes": 260174281,
+          "ord_zz_zstd_bytes": 252035347,
+          "rawu_zz_zstd_bytes": 251921668,
+          "aff_ord_zz_zstd_bytes": 252033214,
+          "expalign_zstd_bytes": 255991847,
+          "best_per_tensor_delta_bytes": 251237164
+        },
+        "full_child_with_unmatched": {
+          "child_solo_zstd_split_bytes": 292317861,
+          "xor_zstd_split_bytes": 260179658,
+          "ord_zz_zstd_bytes": 252040724,
+          "aff_ord_zz_zstd_bytes": 252038591,
+          "expalign_zstd_bytes": 255997224,
+          "best_per_tensor_bytes": 251242541,
+          "saving_vs_solo_zstd_pct": 14.051594336207874,
+          "saving_vs_raw_pct": 26.79429693364097,
+          "delta_bits_per_weight_child": 23.42582498123489
+        },
+        "matched_rates": {
+          "exact_eq_frac": 5.361389343907671e-07,
+          "sign_eq_frac": 0.9809223585040773,
+          "exp_eq_frac": 0.8151817669498226,
+          "hi16_eq_frac": 0.03300354728167304
+        },
+        "svd_highlights": [
+          {
+            "tensor": "vit.encoder.layer.0.attention.attention.key.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1700734,
+            "r2_r8": 0.3436450460832417,
+            "r2_r32": 0.6918743104641455,
+            "ord_zz_bytes": 1695327
+          },
+          {
+            "tensor": "vit.encoder.layer.0.attention.attention.query.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1714380,
+            "r2_r8": 0.34958183574375884,
+            "r2_r32": 0.7009626546333674,
+            "ord_zz_bytes": 1705568
+          },
+          {
+            "tensor": "vit.encoder.layer.0.attention.attention.value.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1817069,
+            "r2_r8": 0.14996124335271502,
+            "r2_r32": 0.3943254799380389,
+            "ord_zz_bytes": 1800570
+          },
+          {
+            "tensor": "vit.encoder.layer.0.attention.output.dense.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1821981,
+            "r2_r8": 0.14569054554052357,
+            "r2_r32": 0.3732529633212471,
+            "ord_zz_bytes": 1803545
+          },
+          {
+            "tensor": "vit.encoder.layer.0.intermediate.dense.weight",
+            "shape": [
+              3072,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 6963727,
+            "r2_r8": 0.20612983812003574,
+            "r2_r32": 0.45195407460615233,
+            "ord_zz_bytes": 6952477
+          },
+          {
+            "tensor": "vit.encoder.layer.0.output.dense.weight",
+            "shape": [
+              768,
+              3072
+            ],
+            "best_r": 4,
+            "best_bytes": 7195792,
+            "r2_r8": 0.13410597892575865,
+            "r2_r32": 0.31991604616428115,
+            "ord_zz_bytes": 7157107
+          },
+          {
+            "tensor": "vit.encoder.layer.1.attention.attention.key.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1711997,
+            "r2_r8": 0.3115713101710536,
+            "r2_r32": 0.6433918742115585,
+            "ord_zz_bytes": 1700996
+          },
+          {
+            "tensor": "vit.encoder.layer.1.attention.attention.query.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1710587,
+            "r2_r8": 0.2805899862195079,
+            "r2_r32": 0.621655867553964,
+            "ord_zz_bytes": 1697570
+          },
+          {
+            "tensor": "vit.encoder.layer.1.attention.attention.value.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1792158,
+            "r2_r8": 0.18259687395504615,
+            "r2_r32": 0.45972477868082257,
+            "ord_zz_bytes": 1774910
+          },
+          {
+            "tensor": "vit.encoder.layer.1.attention.output.dense.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1799382,
+            "r2_r8": 0.1444081954662296,
+            "r2_r32": 0.370367432845066,
+            "ord_zz_bytes": 1780050
+          }
+        ],
+        "sample_tensors": [
+          {
+            "tensor": "vit.encoder.layer.0.attention.attention.key.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 0,
+            "sign_eq": 581170,
+            "exp_eq": 500845,
+            "hi16_eq": 29594,
+            "cos": 0.9995553594504911,
+            "rel_l2": 0.029818091996272375,
+            "linf": 0.020732184872031212,
+            "alpha": 0.9992984937594255,
+            "child_zstd_split_bytes": 2016760,
+            "xor_zstd_split_bytes": 1752144,
+            "ord_zz_zstd_bytes": 1695327,
+            "rawu_zz_zstd_bytes": 1695358,
+            "aff_ord_zz_zstd_bytes": 1695886,
+            "expalign_zstd_bytes": 1724898,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 1700734,
+              "r2_r8": 0.3436450460832417,
+              "r2_r32": 0.6918743104641455
+            }
+          },
+          {
+            "tensor": "vit.encoder.layer.0.attention.attention.query.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 0,
+            "sign_eq": 580310,
+            "exp_eq": 494193,
+            "hi16_eq": 27936,
+            "cos": 0.9995759272395681,
+            "rel_l2": 0.029121796370780873,
+            "linf": 0.01873438712209463,
+            "alpha": 0.9994885526590763,
+            "child_zstd_split_bytes": 2015244,
+            "xor_zstd_split_bytes": 1761853,
+            "ord_zz_zstd_bytes": 1705568,
+            "rawu_zz_zstd_bytes": 1704962,
+            "aff_ord_zz_zstd_bytes": 1705874,
+            "expalign_zstd_bytes": 1734068,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 1714380,
+              "r2_r8": 0.34958183574375884,
+              "r2_r32": 0.7009626546333674
+            }
+          },
+          {
+            "tensor": "vit.encoder.layer.0.attention.attention.value.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 0,
+            "sign_eq": 569847,
+            "exp_eq": 433180,
+            "hi16_eq": 11981,
+            "cos": 0.9963336068165403,
+            "rel_l2": 0.0855813844172308,
+            "linf": 0.03607510798610747,
+            "alpha": 0.9948701954210019,
+            "child_zstd_split_bytes": 2022220,
+            "xor_zstd_split_bytes": 1847984,
+            "ord_zz_zstd_bytes": 1800570,
+            "rawu_zz_zstd_bytes": 1798828,
+            "aff_ord_zz_zstd_bytes": 1800714,
+            "expalign_zstd_bytes": 1815565,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 1817069,
+              "r2_r8": 0.14996124335271502,
+              "r2_r32": 0.3943254799380389
+            }
+          },
+          {
+            "tensor": "vit.encoder.layer.0.attention.output.dense.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 0,
+            "sign_eq": 569670,
+            "exp_eq": 429318,
+            "hi16_eq": 11310,
+            "cos": 0.9960410311720398,
+            "rel_l2": 0.08895004288000832,
+            "linf": 0.03432849608361721,
+            "alpha": 0.9952231320187042,
+            "child_zstd_split_bytes": 2016603,
+            "xor_zstd_split_bytes": 1851847,
+            "ord_zz_zstd_bytes": 1803545,
+            "rawu_zz_zstd_bytes": 1801914,
+            "aff_ord_zz_zstd_bytes": 1803608,
+            "expalign_zstd_bytes": 1819566,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 1821981,
+              "r2_r8": 0.14569054554052357,
+              "r2_r32": 0.3732529633212471
+            }
+          }
+        ]
+      },
+      {
+        "name": "roberta_base -> roberta_go_emotions",
+        "parent_file": "target/holdout-v4-data/hf_roberta_base.safetensors",
+        "parent_prerequisite_bytes": 498818054,
+        "child_file": "target/holdout-v7-data/hf_roberta_go_emotions.safetensors",
+        "matched_tensors": 197,
+        "unmatched_tensors": 5,
+        "parent_precision": "FP16-in-F32",
+        "child_precision": "true-F32",
+        "totals_bytes": {
+          "child_raw_bytes": 498672768,
+          "unmatched_raw_bytes": 2452608,
+          "unmatched_zstd_bytes": 2073988,
+          "matched_raw_bytes": 496220160,
+          "matched_n_elems": 124055040,
+          "exact_eq_elems": 895,
+          "sign_eq_elems": 122502586,
+          "exp_eq_elems": 107835260,
+          "hi16_eq_elems": 14251475,
+          "child_zstd_split_bytes": 420550609,
+          "xor_zstd_split_bytes": 352993720,
+          "ord_zz_zstd_bytes": 340619305,
+          "rawu_zz_zstd_bytes": 339224548,
+          "aff_ord_zz_zstd_bytes": 333347874,
+          "expalign_zstd_bytes": 341223182,
+          "best_per_tensor_delta_bytes": 332939697
+        },
+        "full_child_with_unmatched": {
+          "child_solo_zstd_split_bytes": 422624597,
+          "xor_zstd_split_bytes": 355067708,
+          "ord_zz_zstd_bytes": 342693293,
+          "aff_ord_zz_zstd_bytes": 335421862,
+          "expalign_zstd_bytes": 343297170,
+          "best_per_tensor_bytes": 335013685,
+          "saving_vs_solo_zstd_pct": 20.730197111551462,
+          "saving_vs_raw_pct": 32.81893327690194,
+          "delta_bits_per_weight_child": 21.49794135139138
+        },
+        "matched_rates": {
+          "exact_eq_frac": 7.21453961080501e-06,
+          "sign_eq_frac": 0.987485764383293,
+          "exp_eq_frac": 0.8692533572195051,
+          "hi16_eq_frac": 0.11488025798871211
+        },
+        "svd_highlights": [
+          {
+            "tensor": "roberta.embeddings.position_embeddings.weight",
+            "shape": [
+              514,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 997244,
+            "r2_r8": 0.27695749741507836,
+            "r2_r32": 0.6092336070977018,
+            "ord_zz_bytes": 848013
+          },
+          {
+            "tensor": "roberta.encoder.layer.0.attention.output.dense.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1780218,
+            "r2_r8": 0.1942115862961312,
+            "r2_r32": 0.3780942917623227,
+            "ord_zz_bytes": 1764977
+          },
+          {
+            "tensor": "roberta.encoder.layer.0.attention.self.key.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1656009,
+            "r2_r8": 0.21874716382094755,
+            "r2_r32": 0.43588989457710886,
+            "ord_zz_bytes": 1640836
+          },
+          {
+            "tensor": "roberta.encoder.layer.0.attention.self.query.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1653481,
+            "r2_r8": 0.2236094793050739,
+            "r2_r32": 0.4336422994268782,
+            "ord_zz_bytes": 1637583
+          },
+          {
+            "tensor": "roberta.encoder.layer.0.attention.self.value.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1765313,
+            "r2_r8": 0.2052789555824189,
+            "r2_r32": 0.4022128368383366,
+            "ord_zz_bytes": 1750850
+          },
+          {
+            "tensor": "roberta.encoder.layer.0.intermediate.dense.weight",
+            "shape": [
+              3072,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 6872217,
+            "r2_r8": 0.18466695435327327,
+            "r2_r32": 0.30259153352493773,
+            "ord_zz_bytes": 6851157
+          },
+          {
+            "tensor": "roberta.encoder.layer.0.output.dense.weight",
+            "shape": [
+              768,
+              3072
+            ],
+            "best_r": 4,
+            "best_bytes": 6968654,
+            "r2_r8": 0.16346134674524973,
+            "r2_r32": 0.298099804140111,
+            "ord_zz_bytes": 6939835
+          },
+          {
+            "tensor": "roberta.encoder.layer.1.attention.output.dense.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1784639,
+            "r2_r8": 0.15508012736881924,
+            "r2_r32": 0.33875960677030936,
+            "ord_zz_bytes": 1766978
+          },
+          {
+            "tensor": "roberta.encoder.layer.1.attention.self.key.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1692511,
+            "r2_r8": 0.19647821633383583,
+            "r2_r32": 0.41431135304642136,
+            "ord_zz_bytes": 1676375
+          },
+          {
+            "tensor": "roberta.encoder.layer.1.attention.self.query.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1684586,
+            "r2_r8": 0.24267623478742997,
+            "r2_r32": 0.4790028190441648,
+            "ord_zz_bytes": 1670203
+          }
+        ],
+        "sample_tensors": [
+          {
+            "tensor": "roberta.embeddings.position_embeddings.weight",
+            "shape": [
+              514,
+              768
+            ],
+            "n_elems": 394752,
+            "raw_bytes": 1579008,
+            "exact_eq": 769,
+            "sign_eq": 393499,
+            "exp_eq": 379549,
+            "hi16_eq": 136035,
+            "cos": 0.9999087922214205,
+            "rel_l2": 0.013774037244380671,
+            "linf": 0.01019766554236412,
+            "alpha": 0.9971128692895935,
+            "child_zstd_split_bytes": 1285860,
+            "xor_zstd_split_bytes": 888502,
+            "ord_zz_zstd_bytes": 848013,
+            "rawu_zz_zstd_bytes": 813589,
+            "aff_ord_zz_zstd_bytes": 758561,
+            "expalign_zstd_bytes": 772048,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 997244,
+              "r2_r8": 0.27695749741507836,
+              "r2_r32": 0.6092336070977018
+            }
+          },
+          {
+            "tensor": "roberta.embeddings.word_embeddings.weight",
+            "shape": [
+              50265,
+              768
+            ],
+            "n_elems": 38603520,
+            "raw_bytes": 154414080,
+            "exact_eq": 60,
+            "sign_eq": 38525895,
+            "exp_eq": 36918157,
+            "hi16_eq": 10783635,
+            "cos": 0.9999686497791468,
+            "rel_l2": 0.008376877649020965,
+            "linf": 0.01557832956314087,
+            "alpha": 0.9972037768541567,
+            "child_zstd_split_bytes": 129391303,
+            "xor_zstd_split_bytes": 96520582,
+            "ord_zz_zstd_bytes": 92121217,
+            "rawu_zz_zstd_bytes": 90862554,
+            "aff_ord_zz_zstd_bytes": 84942616,
+            "expalign_zstd_bytes": 88680528,
+            "sparse_zstd_bytes": null,
+            "svd_delta": null
+          },
+          {
+            "tensor": "roberta.encoder.layer.0.attention.output.dense.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 0,
+            "sign_eq": 574943,
+            "exp_eq": 459279,
+            "hi16_eq": 15829,
+            "cos": 0.9981254004758073,
+            "rel_l2": 0.06120515158950934,
+            "linf": 0.011934980750083923,
+            "alpha": 0.995634467078142,
+            "child_zstd_split_bytes": 2016869,
+            "xor_zstd_split_bytes": 1816759,
+            "ord_zz_zstd_bytes": 1764977,
+            "rawu_zz_zstd_bytes": 1763963,
+            "aff_ord_zz_zstd_bytes": 1764941,
+            "expalign_zstd_bytes": 1787447,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 1780218,
+              "r2_r8": 0.1942115862961312,
+              "r2_r32": 0.3780942917623227
+            }
+          },
+          {
+            "tensor": "roberta.encoder.layer.0.attention.self.key.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 0,
+            "sign_eq": 584591,
+            "exp_eq": 526198,
+            "hi16_eq": 40749,
+            "cos": 0.9996961546345329,
+            "rel_l2": 0.02478701228232483,
+            "linf": 0.012311935424804688,
+            "alpha": 0.9967859789921604,
+            "child_zstd_split_bytes": 2016272,
+            "xor_zstd_split_bytes": 1699022,
+            "ord_zz_zstd_bytes": 1640836,
+            "rawu_zz_zstd_bytes": 1640460,
+            "aff_ord_zz_zstd_bytes": 1640358,
+            "expalign_zstd_bytes": 1674037,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 1656009,
+              "r2_r8": 0.21874716382094755,
+              "r2_r32": 0.43588989457710886
+            }
+          }
+        ]
+      },
+      {
+        "name": "bert_uncased -> bert_base_ner",
+        "parent_file": "target/holdout-v4-data/hf_bert_base_uncased.safetensors",
+        "parent_prerequisite_bytes": 440449768,
+        "child_file": "target/holdout-v7-data/hf_bert_base_ner.safetensors",
+        "matched_tensors": 148,
+        "unmatched_tensors": 53,
+        "parent_precision": "true-F32",
+        "child_precision": "true-F32",
+        "totals_bytes": {
+          "child_raw_bytes": 433268772,
+          "unmatched_raw_bytes": 89256996,
+          "unmatched_zstd_bytes": 75548196,
+          "matched_raw_bytes": 344011776,
+          "matched_n_elems": 86002944,
+          "exact_eq_elems": 1,
+          "sign_eq_elems": 43004106,
+          "exp_eq_elems": 17919371,
+          "hi16_eq_elems": 75425,
+          "child_zstd_split_bytes": 292692400,
+          "xor_zstd_split_bytes": 296229540,
+          "ord_zz_zstd_bytes": 302754594,
+          "rawu_zz_zstd_bytes": 298302709,
+          "aff_ord_zz_zstd_bytes": 306793970,
+          "expalign_zstd_bytes": 287208257,
+          "best_per_tensor_delta_bytes": 287198194
+        },
+        "full_child_with_unmatched": {
+          "child_solo_zstd_split_bytes": 368240596,
+          "xor_zstd_split_bytes": 371777736,
+          "ord_zz_zstd_bytes": 378302790,
+          "aff_ord_zz_zstd_bytes": 382342166,
+          "expalign_zstd_bytes": 362756453,
+          "best_per_tensor_bytes": 362746390,
+          "saving_vs_solo_zstd_pct": 1.4920152910028461,
+          "saving_vs_raw_pct": 16.27682089213667,
+          "delta_bits_per_weight_child": 26.791417314516266
+        },
+        "matched_rates": {
+          "exact_eq_frac": 1.162750893736847e-08,
+          "sign_eq_frac": 0.500030626858541,
+          "exp_eq_frac": 0.20835764645452137,
+          "hi16_eq_frac": 0.0008770048616010168
+        },
+        "svd_highlights": [
+          {
+            "tensor": "bert.embeddings.position_embeddings.weight",
+            "shape": [
+              512,
+              768
+            ],
+            "best_r": 0,
+            "best_bytes": 1334132,
+            "r2_r8": 0.38918244347206243,
+            "r2_r32": 0.8077267224113125,
+            "ord_zz_bytes": 1380292
+          },
+          {
+            "tensor": "bert.pooler.dense.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 0,
+            "best_bytes": 2017303,
+            "r2_r8": 0.6670192980234488,
+            "r2_r32": 0.7732842444849697,
+            "ord_zz_bytes": 2088152
+          }
+        ],
+        "sample_tensors": [
+          {
+            "tensor": "bert.embeddings.position_embeddings.weight",
+            "shape": [
+              512,
+              768
+            ],
+            "n_elems": 393216,
+            "raw_bytes": 1572864,
+            "exact_eq": 0,
+            "sign_eq": 196523,
+            "exp_eq": 82157,
+            "hi16_eq": 366,
+            "cos": -0.004548171867289866,
+            "rel_l2": 1.3529960822071043,
+            "linf": 0.9520590091124177,
+            "alpha": -0.004124440932171568,
+            "child_zstd_split_bytes": 1334132,
+            "xor_zstd_split_bytes": 1354815,
+            "ord_zz_zstd_bytes": 1380292,
+            "rawu_zz_zstd_bytes": 1360821,
+            "aff_ord_zz_zstd_bytes": 1397624,
+            "expalign_zstd_bytes": 1312111,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 0,
+              "best_bytes": 1334132,
+              "r2_r8": 0.38918244347206243,
+              "r2_r32": 0.8077267224113125
+            }
+          },
+          {
+            "tensor": "bert.encoder.layer.0.attention.output.dense.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 0,
+            "sign_eq": 295015,
+            "exp_eq": 120546,
+            "hi16_eq": 466,
+            "cos": -0.00013318112287990383,
+            "rel_l2": 1.3239691611931774,
+            "linf": 0.5912813693284988,
+            "alpha": -0.00011554283759785413,
+            "child_zstd_split_bytes": 2016841,
+            "xor_zstd_split_bytes": 2044030,
+            "ord_zz_zstd_bytes": 2082013,
+            "rawu_zz_zstd_bytes": 2051403,
+            "aff_ord_zz_zstd_bytes": 2109609,
+            "expalign_zstd_bytes": 1969397,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 0,
+              "best_bytes": 2016841,
+              "r2_r8": 0.07092395477453997,
+              "r2_r32": 0.203417455733356
+            }
+          },
+          {
+            "tensor": "bert.encoder.layer.0.attention.self.key.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 0,
+            "sign_eq": 295361,
+            "exp_eq": 120441,
+            "hi16_eq": 463,
+            "cos": 0.0012624038189957014,
+            "rel_l2": 1.276817975244144,
+            "linf": 0.8083885405212641,
+            "alpha": 0.001003806932346463,
+            "child_zstd_split_bytes": 2012222,
+            "xor_zstd_split_bytes": 2038755,
+            "ord_zz_zstd_bytes": 2081283,
+            "rawu_zz_zstd_bytes": 2051007,
+            "aff_ord_zz_zstd_bytes": 2108291,
+            "expalign_zstd_bytes": 1968452,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 0,
+              "best_bytes": 2012222,
+              "r2_r8": 0.10172273280032258,
+              "r2_r32": 0.22524255278149696
+            }
+          },
+          {
+            "tensor": "bert.encoder.layer.0.attention.self.query.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 0,
+            "sign_eq": 294657,
+            "exp_eq": 120634,
+            "hi16_eq": 486,
+            "cos": -0.0009026777747740921,
+            "rel_l2": 1.2817162055162161,
+            "linf": 0.5566441304981709,
+            "alpha": -0.0007229038045740419,
+            "child_zstd_split_bytes": 2012445,
+            "xor_zstd_split_bytes": 2037081,
+            "ord_zz_zstd_bytes": 2081047,
+            "rawu_zz_zstd_bytes": 2052232,
+            "aff_ord_zz_zstd_bytes": 2108272,
+            "expalign_zstd_bytes": 1968301,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 0,
+              "best_bytes": 2012445,
+              "r2_r8": 0.08975981948644722,
+              "r2_r32": 0.227829007598293
+            }
+          }
+        ]
+      },
+      {
+        "name": "bert_uncased -> colbert_v2",
+        "parent_file": "target/holdout-v4-data/hf_bert_base_uncased.safetensors",
+        "parent_prerequisite_bytes": 440449768,
+        "child_file": "target/holdout-v6-data/hf_colbert_v2.safetensors",
+        "matched_tensors": 149,
+        "unmatched_tensors": 52,
+        "parent_precision": "true-F32",
+        "child_precision": "true-F32",
+        "totals_bytes": {
+          "child_raw_bytes": 438326272,
+          "unmatched_raw_bytes": 550912,
+          "unmatched_zstd_bytes": 460305,
+          "matched_raw_bytes": 437775360,
+          "matched_n_elems": 109443840,
+          "exact_eq_elems": 2990618,
+          "sign_eq_elems": 104890772,
+          "exp_eq_elems": 75446968,
+          "hi16_eq_elems": 4476617,
+          "child_zstd_split_bytes": 371230750,
+          "xor_zstd_split_bytes": 338928339,
+          "ord_zz_zstd_bytes": 330923599,
+          "rawu_zz_zstd_bytes": 330575150,
+          "aff_ord_zz_zstd_bytes": 335907355,
+          "expalign_zstd_bytes": 332424774,
+          "best_per_tensor_delta_bytes": 330561630
+        },
+        "full_child_with_unmatched": {
+          "child_solo_zstd_split_bytes": 371691055,
+          "xor_zstd_split_bytes": 339388644,
+          "ord_zz_zstd_bytes": 331383904,
+          "aff_ord_zz_zstd_bytes": 336367660,
+          "expalign_zstd_bytes": 332885079,
+          "best_per_tensor_bytes": 331021935,
+          "saving_vs_solo_zstd_pct": 10.94164614749742,
+          "saving_vs_raw_pct": 24.48047125042051,
+          "delta_bits_per_weight_child": 24.166249199865437
+        },
+        "matched_rates": {
+          "exact_eq_frac": 0.02732559456978118,
+          "sign_eq_frac": 0.9583981336912155,
+          "exp_eq_frac": 0.6893669666561407,
+          "hi16_eq_frac": 0.04090332539501538
+        },
+        "svd_highlights": [
+          {
+            "tensor": "bert.embeddings.position_embeddings.weight",
+            "shape": [
+              512,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 525320,
+            "r2_r8": 0.3918148866574513,
+            "r2_r32": 0.5667228862864367,
+            "ord_zz_bytes": 508443
+          },
+          {
+            "tensor": "bert.encoder.layer.0.attention.output.dense.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1888636,
+            "r2_r8": 0.12209356542796923,
+            "r2_r32": 0.306238458877683,
+            "ord_zz_bytes": 1868370
+          },
+          {
+            "tensor": "bert.encoder.layer.0.attention.self.key.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1846231,
+            "r2_r8": 0.25634721411540407,
+            "r2_r32": 0.4290341785038506,
+            "ord_zz_bytes": 1835286
+          },
+          {
+            "tensor": "bert.encoder.layer.0.attention.self.query.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1847721,
+            "r2_r8": 0.20198356912836066,
+            "r2_r32": 0.3913175667197101,
+            "ord_zz_bytes": 1831903
+          },
+          {
+            "tensor": "bert.encoder.layer.0.attention.self.value.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1880257,
+            "r2_r8": 0.16274236952737056,
+            "r2_r32": 0.3515911326683758,
+            "ord_zz_bytes": 1863247
+          },
+          {
+            "tensor": "bert.encoder.layer.0.intermediate.dense.weight",
+            "shape": [
+              3072,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 7413808,
+            "r2_r8": 0.06927211327600864,
+            "r2_r32": 0.1487099783553427,
+            "ord_zz_bytes": 7366409
+          },
+          {
+            "tensor": "bert.encoder.layer.0.output.dense.weight",
+            "shape": [
+              768,
+              3072
+            ],
+            "best_r": 4,
+            "best_bytes": 7426767,
+            "r2_r8": 0.09464600441729268,
+            "r2_r32": 0.21794974682476442,
+            "ord_zz_bytes": 7379049
+          },
+          {
+            "tensor": "bert.encoder.layer.1.attention.output.dense.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1890566,
+            "r2_r8": 0.11574277827082119,
+            "r2_r32": 0.28540043599183273,
+            "ord_zz_bytes": 1870386
+          },
+          {
+            "tensor": "bert.encoder.layer.1.attention.self.key.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1841151,
+            "r2_r8": 0.1744763022827115,
+            "r2_r32": 0.3567400914228449,
+            "ord_zz_bytes": 1824641
+          },
+          {
+            "tensor": "bert.encoder.layer.1.attention.self.query.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "best_r": 4,
+            "best_bytes": 1841624,
+            "r2_r8": 0.1672901293510124,
+            "r2_r32": 0.3609235792878238,
+            "ord_zz_bytes": 1824687
+          }
+        ],
+        "sample_tensors": [
+          {
+            "tensor": "bert.embeddings.position_embeddings.weight",
+            "shape": [
+              512,
+              768
+            ],
+            "n_elems": 393216,
+            "raw_bytes": 1572864,
+            "exact_eq": 239616,
+            "sign_eq": 375091,
+            "exp_eq": 310114,
+            "hi16_eq": 240478,
+            "cos": 0.9806409580182015,
+            "rel_l2": 0.19922081749575643,
+            "linf": 0.09214162826538086,
+            "alpha": 0.9976292758493962,
+            "child_zstd_split_bytes": 1334923,
+            "xor_zstd_split_bytes": 512150,
+            "ord_zz_zstd_bytes": 508443,
+            "rawu_zz_zstd_bytes": 506782,
+            "aff_ord_zz_zstd_bytes": 1009271,
+            "expalign_zstd_bytes": 498026,
+            "sparse_zstd_bytes": 529198,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 525320,
+              "r2_r8": 0.3918148866574513,
+              "r2_r32": 0.5667228862864367
+            }
+          },
+          {
+            "tensor": "bert.embeddings.word_embeddings.weight",
+            "shape": [
+              30522,
+              768
+            ],
+            "n_elems": 23440896,
+            "raw_bytes": 93763584,
+            "exact_eq": 2159622,
+            "sign_eq": 22749059,
+            "exp_eq": 17649765,
+            "hi16_eq": 2531445,
+            "cos": 0.99476238061686,
+            "rel_l2": 0.10251832577374075,
+            "linf": 0.09212344884872437,
+            "alpha": 0.9973976477257858,
+            "child_zstd_split_bytes": 78643491,
+            "xor_zstd_split_bytes": 66779867,
+            "ord_zz_zstd_bytes": 65035285,
+            "rawu_zz_zstd_bytes": 64982982,
+            "aff_ord_zz_zstd_bytes": 69499377,
+            "expalign_zstd_bytes": 65660619,
+            "sparse_zstd_bytes": 71506807,
+            "svd_delta": null
+          },
+          {
+            "tensor": "bert.encoder.layer.0.attention.output.dense.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 0,
+            "sign_eq": 556794,
+            "exp_eq": 366317,
+            "hi16_eq": 6205,
+            "cos": 0.986504184801895,
+            "rel_l2": 0.16386977229532715,
+            "linf": 0.04257526993751526,
+            "alpha": 0.9666610036445736,
+            "child_zstd_split_bytes": 2013779,
+            "xor_zstd_split_bytes": 1907220,
+            "ord_zz_zstd_bytes": 1868370,
+            "rawu_zz_zstd_bytes": 1865840,
+            "aff_ord_zz_zstd_bytes": 1868242,
+            "expalign_zstd_bytes": 1866908,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 1888636,
+              "r2_r8": 0.12209356542796923,
+              "r2_r32": 0.306238458877683
+            }
+          },
+          {
+            "tensor": "bert.encoder.layer.0.attention.self.key.weight",
+            "shape": [
+              768,
+              768
+            ],
+            "n_elems": 589824,
+            "raw_bytes": 2359296,
+            "exact_eq": 0,
+            "sign_eq": 564384,
+            "exp_eq": 400494,
+            "hi16_eq": 8134,
+            "cos": 0.9918462332359137,
+            "rel_l2": 0.12757020975688657,
+            "linf": 0.03456480801105499,
+            "alpha": 0.989466058232886,
+            "child_zstd_split_bytes": 2012329,
+            "xor_zstd_split_bytes": 1879450,
+            "ord_zz_zstd_bytes": 1835286,
+            "rawu_zz_zstd_bytes": 1833383,
+            "aff_ord_zz_zstd_bytes": 1835428,
+            "expalign_zstd_bytes": 1842892,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 1846231,
+              "r2_r8": 0.25634721411540407,
+              "r2_r32": 0.4290341785038506
+            }
+          }
+        ]
+      },
+      {
+        "name": "t5_small -> flan_t5_small",
+        "parent_file": "target/holdout-v6-data/hf_t5_small.safetensors",
+        "parent_prerequisite_bytes": 242043056,
+        "child_file": "target/holdout-v4-data/hf_flan_t5_small.safetensors",
+        "matched_tensors": 33,
+        "unmatched_tensors": 157,
+        "parent_precision": "BF16-in-F32",
+        "child_precision": "true-F32",
+        "totals_bytes": {
+          "child_raw_bytes": 307844608,
+          "unmatched_raw_bytes": 241980928,
+          "unmatched_zstd_bytes": 204916379,
+          "matched_raw_bytes": 65863680,
+          "matched_n_elems": 16465920,
+          "exact_eq_elems": 22,
+          "sign_eq_elems": 8251010,
+          "exp_eq_elems": 3065253,
+          "hi16_eq_elems": 12647,
+          "child_zstd_split_bytes": 55751319,
+          "xor_zstd_split_bytes": 57193704,
+          "ord_zz_zstd_bytes": 57721062,
+          "rawu_zz_zstd_bytes": 57106726,
+          "aff_ord_zz_zstd_bytes": 58880312,
+          "expalign_zstd_bytes": 54894104,
+          "best_per_tensor_delta_bytes": 54890392
+        },
+        "full_child_with_unmatched": {
+          "child_solo_zstd_split_bytes": 260667698,
+          "xor_zstd_split_bytes": 262110083,
+          "ord_zz_zstd_bytes": 262637441,
+          "aff_ord_zz_zstd_bytes": 263796691,
+          "expalign_zstd_bytes": 259810483,
+          "best_per_tensor_bytes": 259806771,
+          "saving_vs_solo_zstd_pct": 0.3302775935052793,
+          "saving_vs_raw_pct": 15.60457313580753,
+          "delta_bits_per_weight_child": 27.00653659654159
+        },
+        "matched_rates": {
+          "exact_eq_frac": 1.336092972636816e-06,
+          "sign_eq_frac": 0.5010962035525498,
+          "exp_eq_frac": 0.18615740875699627,
+          "hi16_eq_frac": 0.0007680712647699005
+        },
+        "svd_highlights": [],
+        "sample_tensors": [
+          {
+            "tensor": "shared.weight",
+            "shape": [
+              32128,
+              512
+            ],
+            "n_elems": 16449536,
+            "raw_bytes": 65798144,
+            "exact_eq": 22,
+            "sign_eq": 8234754,
+            "exp_eq": 3060109,
+            "hi16_eq": 12605,
+            "cos": 0.0004726068283696629,
+            "rel_l2": 1.1573171293523996,
+            "linf": 791.5263722538948,
+            "alpha": 0.00027554803364272904,
+            "child_zstd_split_bytes": 55699187,
+            "xor_zstd_split_bytes": 57139802,
+            "ord_zz_zstd_bytes": 57667465,
+            "rawu_zz_zstd_bytes": 57053132,
+            "aff_ord_zz_zstd_bytes": 58827712,
+            "expalign_zstd_bytes": 54838804,
+            "sparse_zstd_bytes": null,
+            "svd_delta": null
+          }
+        ]
+      },
+      {
+        "name": "bge_small -> e5_small_v2",
+        "parent_file": "target/holdout-v3-data/hf_bge_small_en_v15.safetensors",
+        "parent_prerequisite_bytes": 133466304,
+        "child_file": "target/holdout-v4-data/hf_e5_small_v2.safetensors",
+        "matched_tensors": 199,
+        "unmatched_tensors": 1,
+        "parent_precision": "FP16-in-F32",
+        "child_precision": "FP16-in-F32",
+        "totals_bytes": {
+          "child_raw_bytes": 133444096,
+          "unmatched_raw_bytes": 4096,
+          "unmatched_zstd_bytes": 547,
+          "matched_raw_bytes": 133440000,
+          "matched_n_elems": 33360000,
+          "exact_eq_elems": 11551,
+          "sign_eq_elems": 25974583,
+          "exp_eq_elems": 10947879,
+          "hi16_eq_elems": 89603,
+          "child_zstd_split_bytes": 60874386,
+          "xor_zstd_split_bytes": 60344917,
+          "ord_zz_zstd_bytes": 69720070,
+          "rawu_zz_zstd_bytes": 65363134,
+          "aff_ord_zz_zstd_bytes": 113742619,
+          "expalign_zstd_bytes": 56896621,
+          "best_per_tensor_delta_bytes": 56875438
+        },
+        "full_child_with_unmatched": {
+          "child_solo_zstd_split_bytes": 60874933,
+          "xor_zstd_split_bytes": 60345464,
+          "ord_zz_zstd_bytes": 69720617,
+          "aff_ord_zz_zstd_bytes": 113743166,
+          "expalign_zstd_bytes": 56897168,
+          "best_per_tensor_bytes": 56875985,
+          "saving_vs_solo_zstd_pct": 6.569120987779975,
+          "saving_vs_raw_pct": 57.37841785072304,
+          "delta_bits_per_weight_child": 13.638906287768625
+        },
+        "matched_rates": {
+          "exact_eq_frac": 0.00034625299760191846,
+          "sign_eq_frac": 0.7786145983213429,
+          "exp_eq_frac": 0.3281738309352518,
+          "hi16_eq_frac": 0.002685941247002398
+        },
+        "svd_highlights": [
+          {
+            "tensor": "embeddings.position_embeddings.weight",
+            "shape": [
+              512,
+              384
+            ],
+            "best_r": 0,
+            "best_bytes": 358971,
+            "r2_r8": 0.639426889717542,
+            "r2_r32": 0.8483421372798877,
+            "ord_zz_bytes": 354101
+          },
+          {
+            "tensor": "encoder.layer.10.attention.self.query.weight",
+            "shape": [
+              384,
+              384
+            ],
+            "best_r": 0,
+            "best_bytes": 269327,
+            "r2_r8": 0.5752421138033346,
+            "r2_r32": 0.6962577787190839,
+            "ord_zz_bytes": 316203
+          },
+          {
+            "tensor": "encoder.layer.11.attention.self.query.weight",
+            "shape": [
+              384,
+              384
+            ],
+            "best_r": 0,
+            "best_bytes": 269643,
+            "r2_r8": 0.5922834094548944,
+            "r2_r32": 0.7168951871625979,
+            "ord_zz_bytes": 322769
+          },
+          {
+            "tensor": "encoder.layer.11.intermediate.dense.weight",
+            "shape": [
+              1536,
+              384
+            ],
+            "best_r": 0,
+            "best_bytes": 1087292,
+            "r2_r8": 0.31171315887918344,
+            "r2_r32": 0.5070403070161686,
+            "ord_zz_bytes": 1322698
+          },
+          {
+            "tensor": "encoder.layer.11.output.dense.weight",
+            "shape": [
+              384,
+              1536
+            ],
+            "best_r": 0,
+            "best_bytes": 1106456,
+            "r2_r8": 0.632304399936022,
+            "r2_r32": 0.7448165109777322,
+            "ord_zz_bytes": 1323731
+          },
+          {
+            "tensor": "encoder.layer.9.attention.self.query.weight",
+            "shape": [
+              384,
+              384
+            ],
+            "best_r": 0,
+            "best_bytes": 269887,
+            "r2_r8": 0.44790197096146,
+            "r2_r32": 0.6013783734180073,
+            "ord_zz_bytes": 315084
+          }
+        ],
+        "sample_tensors": [
+          {
+            "tensor": "embeddings.position_embeddings.weight",
+            "shape": [
+              512,
+              384
+            ],
+            "n_elems": 196608,
+            "raw_bytes": 786432,
+            "exact_eq": 315,
+            "sign_eq": 184251,
+            "exp_eq": 123709,
+            "hi16_eq": 2521,
+            "cos": 0.9660033452011256,
+            "rel_l2": 0.2586692281589634,
+            "linf": 0.4775390625,
+            "alpha": 0.9413724989511962,
+            "child_zstd_split_bytes": 358971,
+            "xor_zstd_split_bytes": 323407,
+            "ord_zz_zstd_bytes": 354101,
+            "rawu_zz_zstd_bytes": 343368,
+            "aff_ord_zz_zstd_bytes": 620669,
+            "expalign_zstd_bytes": 309755,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 0,
+              "best_bytes": 358971,
+              "r2_r8": 0.639426889717542,
+              "r2_r32": 0.8483421372798877
+            }
+          },
+          {
+            "tensor": "embeddings.word_embeddings.weight",
+            "shape": [
+              30522,
+              384
+            ],
+            "n_elems": 11720448,
+            "raw_bytes": 46881792,
+            "exact_eq": 3451,
+            "sign_eq": 9205216,
+            "exp_eq": 3854207,
+            "hi16_eq": 26988,
+            "cos": 0.7695693363265281,
+            "rel_l2": 0.6475679757475007,
+            "linf": 0.621337890625,
+            "alpha": 0.6750550914741527,
+            "child_zstd_split_bytes": 21285311,
+            "xor_zstd_split_bytes": 21029079,
+            "ord_zz_zstd_bytes": 24271897,
+            "rawu_zz_zstd_bytes": 22663569,
+            "aff_ord_zz_zstd_bytes": 39762036,
+            "expalign_zstd_bytes": 19798578,
+            "sparse_zstd_bytes": null,
+            "svd_delta": null
+          },
+          {
+            "tensor": "encoder.layer.0.attention.output.dense.weight",
+            "shape": [
+              384,
+              384
+            ],
+            "n_elems": 147456,
+            "raw_bytes": 589824,
+            "exact_eq": 66,
+            "sign_eq": 123035,
+            "exp_eq": 54892,
+            "hi16_eq": 521,
+            "cos": 0.87400370714793,
+            "rel_l2": 0.5083953869503448,
+            "linf": 0.1008453369140625,
+            "alpha": 0.8945404791135322,
+            "child_zstd_split_bytes": 268960,
+            "xor_zstd_split_bytes": 264402,
+            "ord_zz_zstd_bytes": 304307,
+            "rawu_zz_zstd_bytes": 288036,
+            "aff_ord_zz_zstd_bytes": 501122,
+            "expalign_zstd_bytes": 251274,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 0,
+              "best_bytes": 268960,
+              "r2_r8": 0.08819374719952619,
+              "r2_r32": 0.2707535062077545
+            }
+          },
+          {
+            "tensor": "encoder.layer.0.attention.self.key.weight",
+            "shape": [
+              384,
+              384
+            ],
+            "n_elems": 147456,
+            "raw_bytes": 589824,
+            "exact_eq": 97,
+            "sign_eq": 127840,
+            "exp_eq": 62627,
+            "hi16_eq": 661,
+            "cos": 0.9266409158708249,
+            "rel_l2": 0.37766100223319515,
+            "linf": 0.176513671875,
+            "alpha": 0.8919608789506327,
+            "child_zstd_split_bytes": 269608,
+            "xor_zstd_split_bytes": 261973,
+            "ord_zz_zstd_bytes": 297627,
+            "rawu_zz_zstd_bytes": 283077,
+            "aff_ord_zz_zstd_bytes": 495364,
+            "expalign_zstd_bytes": 248308,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 0,
+              "best_bytes": 269608,
+              "r2_r8": 0.12719914075898814,
+              "r2_r32": 0.3065318461454293
+            }
+          }
+        ]
+      },
+      {
+        "name": "bge_small -> msmarco_minilm_l12",
+        "parent_file": "target/holdout-v3-data/hf_bge_small_en_v15.safetensors",
+        "parent_prerequisite_bytes": 133466304,
+        "child_file": "target/holdout-v5-data/hf_msmarco_minilm_l12.safetensors",
+        "matched_tensors": 199,
+        "unmatched_tensors": 3,
+        "parent_precision": "FP16-in-F32",
+        "child_precision": "true-F32",
+        "totals_bytes": {
+          "child_raw_bytes": 133445636,
+          "unmatched_raw_bytes": 5636,
+          "unmatched_zstd_bytes": 1892,
+          "matched_raw_bytes": 133440000,
+          "matched_n_elems": 33360000,
+          "exact_eq_elems": 4,
+          "sign_eq_elems": 25783923,
+          "exp_eq_elems": 10002194,
+          "hi16_eq_elems": 76006,
+          "child_zstd_split_bytes": 113808978,
+          "xor_zstd_split_bytes": 113724626,
+          "ord_zz_zstd_bytes": 114042159,
+          "rawu_zz_zstd_bytes": 113227782,
+          "aff_ord_zz_zstd_bytes": 114150118,
+          "expalign_zstd_bytes": 109968763,
+          "best_per_tensor_delta_bytes": 109929087
+        },
+        "full_child_with_unmatched": {
+          "child_solo_zstd_split_bytes": 113810870,
+          "xor_zstd_split_bytes": 113726518,
+          "ord_zz_zstd_bytes": 114044051,
+          "aff_ord_zz_zstd_bytes": 114152010,
+          "expalign_zstd_bytes": 109970655,
+          "best_per_tensor_bytes": 109930979,
+          "saving_vs_solo_zstd_pct": 3.409068922854208,
+          "saving_vs_raw_pct": 17.621150983161414,
+          "delta_bits_per_weight_child": 26.361231685388347
+        },
+        "matched_rates": {
+          "exact_eq_frac": 1.199040767386091e-07,
+          "sign_eq_frac": 0.7728993705035971,
+          "exp_eq_frac": 0.2998259592326139,
+          "hi16_eq_frac": 0.002278357314148681
+        },
+        "svd_highlights": [
+          {
+            "tensor": "bert.embeddings.position_embeddings.weight",
+            "shape": [
+              512,
+              384
+            ],
+            "best_r": 4,
+            "best_bytes": 661633,
+            "r2_r8": 0.344634556378707,
+            "r2_r32": 0.5807832452956069,
+            "ord_zz_bytes": 649661
+          },
+          {
+            "tensor": "bert.encoder.layer.0.attention.self.query.weight",
+            "shape": [
+              384,
+              384
+            ],
+            "best_r": 4,
+            "best_bytes": 507112,
+            "r2_r8": 0.14170684024427765,
+            "r2_r32": 0.3309273963829537,
+            "ord_zz_bytes": 495773
+          },
+          {
+            "tensor": "bert.encoder.layer.1.attention.self.key.weight",
+            "shape": [
+              384,
+              384
+            ],
+            "best_r": 4,
+            "best_bytes": 508101,
+            "r2_r8": 0.11812015677156677,
+            "r2_r32": 0.31357270257969466,
+            "ord_zz_bytes": 496517
+          },
+          {
+            "tensor": "bert.encoder.layer.1.attention.self.query.weight",
+            "shape": [
+              384,
+              384
+            ],
+            "best_r": 4,
+            "best_bytes": 505983,
+            "r2_r8": 0.12497703511181173,
+            "r2_r32": 0.3185468590752307,
+            "ord_zz_bytes": 494593
+          },
+          {
+            "tensor": "bert.encoder.layer.11.attention.self.query.weight",
+            "shape": [
+              384,
+              384
+            ],
+            "best_r": 0,
+            "best_bytes": 507724,
+            "r2_r8": 0.331404936425841,
+            "r2_r32": 0.5218392023482439,
+            "ord_zz_bytes": 513001
+          },
+          {
+            "tensor": "bert.encoder.layer.11.output.dense.weight",
+            "shape": [
+              384,
+              1536
+            ],
+            "best_r": 0,
+            "best_bytes": 2011763,
+            "r2_r8": 0.5440866585639974,
+            "r2_r32": 0.7648790813616695,
+            "ord_zz_bytes": 2084979
+          },
+          {
+            "tensor": "bert.encoder.layer.2.attention.self.query.weight",
+            "shape": [
+              384,
+              384
+            ],
+            "best_r": 4,
+            "best_bytes": 506072,
+            "r2_r8": 0.1100615994158846,
+            "r2_r32": 0.3057213660811325,
+            "ord_zz_bytes": 494540
+          },
+          {
+            "tensor": "bert.pooler.dense.weight",
+            "shape": [
+              384,
+              384
+            ],
+            "best_r": 4,
+            "best_bytes": 458780,
+            "r2_r8": 0.986002180532547,
+            "r2_r32": 0.9888023563874839,
+            "ord_zz_bytes": 509505
+          }
+        ],
+        "sample_tensors": [
+          {
+            "tensor": "bert.embeddings.position_embeddings.weight",
+            "shape": [
+              512,
+              384
+            ],
+            "n_elems": 196608,
+            "raw_bytes": 786432,
+            "exact_eq": 0,
+            "sign_eq": 173785,
+            "exp_eq": 92993,
+            "hi16_eq": 938,
+            "cos": 0.9113406889548813,
+            "rel_l2": 0.4117865158084477,
+            "linf": 0.6410181522369385,
+            "alpha": 0.8209842401599272,
+            "child_zstd_split_bytes": 675878,
+            "xor_zstd_split_bytes": 655819,
+            "ord_zz_zstd_bytes": 649661,
+            "rawu_zz_zstd_bytes": 646912,
+            "aff_ord_zz_zstd_bytes": 648364,
+            "expalign_zstd_bytes": 633289,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 4,
+              "best_bytes": 661633,
+              "r2_r8": 0.344634556378707,
+              "r2_r32": 0.5807832452956069
+            }
+          },
+          {
+            "tensor": "bert.embeddings.word_embeddings.weight",
+            "shape": [
+              30522,
+              384
+            ],
+            "n_elems": 11720448,
+            "raw_bytes": 46881792,
+            "exact_eq": 4,
+            "sign_eq": 8983915,
+            "exp_eq": 3315207,
+            "hi16_eq": 20782,
+            "cos": 0.7236107942575313,
+            "rel_l2": 0.6902625141716133,
+            "linf": 0.6865426450967789,
+            "alpha": 0.5173492698430235,
+            "child_zstd_split_bytes": 39695499,
+            "xor_zstd_split_bytes": 39755919,
+            "ord_zz_zstd_bytes": 39848398,
+            "rawu_zz_zstd_bytes": 39527154,
+            "aff_ord_zz_zstd_bytes": 39890751,
+            "expalign_zstd_bytes": 38398328,
+            "sparse_zstd_bytes": null,
+            "svd_delta": null
+          },
+          {
+            "tensor": "bert.encoder.layer.0.attention.output.dense.weight",
+            "shape": [
+              384,
+              384
+            ],
+            "n_elems": 147456,
+            "raw_bytes": 589824,
+            "exact_eq": 0,
+            "sign_eq": 118575,
+            "exp_eq": 47627,
+            "hi16_eq": 398,
+            "cos": 0.8197821668684101,
+            "rel_l2": 0.6601415612591893,
+            "linf": 0.23229295015335083,
+            "alpha": 0.9412381977072714,
+            "child_zstd_split_bytes": 506432,
+            "xor_zstd_split_bytes": 504188,
+            "ord_zz_zstd_bytes": 505677,
+            "rawu_zz_zstd_bytes": 502473,
+            "aff_ord_zz_zstd_bytes": 506006,
+            "expalign_zstd_bytes": 490470,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 0,
+              "best_bytes": 506432,
+              "r2_r8": 0.09065124921398979,
+              "r2_r32": 0.2777179026913593
+            }
+          },
+          {
+            "tensor": "bert.encoder.layer.0.attention.self.key.weight",
+            "shape": [
+              384,
+              384
+            ],
+            "n_elems": 147456,
+            "raw_bytes": 589824,
+            "exact_eq": 0,
+            "sign_eq": 124406,
+            "exp_eq": 54692,
+            "hi16_eq": 522,
+            "cos": 0.8983134170585555,
+            "rel_l2": 0.4417140831626274,
+            "linf": 0.4245190918445587,
+            "alpha": 0.7660140843036634,
+            "child_zstd_split_bytes": 507924,
+            "xor_zstd_split_bytes": 502535,
+            "ord_zz_zstd_bytes": 499619,
+            "rawu_zz_zstd_bytes": 497350,
+            "aff_ord_zz_zstd_bytes": 499192,
+            "expalign_zstd_bytes": 487481,
+            "sparse_zstd_bytes": null,
+            "svd_delta": {
+              "best_r": 0,
+              "best_bytes": 507924,
+              "r2_r8": 0.20357153417554374,
+              "r2_r32": 0.38385635406015045
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

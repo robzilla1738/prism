@@ -1,0 +1,275 @@
+{
+  "compile_all_ms": 412.81854099361226,
+  "ring_512mib": {
+    "orig_bytes": 536870912,
+    "path1_mlx_ms": 1.3720419956371188,
+    "path2_ctrl_ms": 1.3836669968441129,
+    "codecs": {
+      "pex4": {
+        "ms": 1.5494170365855098,
+        "comp_bytes": 402987134,
+        "bits_per_weight": 12.00995248556137,
+        "saving_pct": 24.937796965241432,
+        "speedup_vs_mlx": 0.8855214337004601,
+        "speedup_vs_ctrl": 0.8930242563314881,
+        "eff_orig_GBps": 346.4986503460142,
+        "eff_comp_GBps": 260.08952043542337,
+        "theory_bw_ms": 1.0298849484872874,
+        "max_diff_vs_ctrl": 0.0,
+        "bit_mismatches_vs_ctrl": 0,
+        "max_diff_vs_mlx": 0.0,
+        "bit_mismatches_vs_mlx": 0
+      },
+      "pex3": {
+        "ms": 1.7651669913902879,
+        "comp_bytes": 377814190,
+        "bits_per_weight": 11.25974029302597,
+        "saving_pct": 29.626623168587685,
+        "speedup_vs_mlx": 0.7772873627987262,
+        "speedup_vs_ctrl": 0.7838731426505452,
+        "eff_orig_GBps": 304.1473779073716,
+        "eff_comp_GBps": 214.0387803776143,
+        "theory_bw_ms": 0.9655522838749393,
+        "max_diff_vs_ctrl": 0.0,
+        "bit_mismatches_vs_ctrl": 0,
+        "max_diff_vs_mlx": 0.0,
+        "bit_mismatches_vs_mlx": 0
+      },
+      "pex23": {
+        "ms": 1.9326250185258687,
+        "comp_bytes": 367035333,
+        "bits_per_weight": 10.938505321741104,
+        "saving_pct": 31.6343417391181,
+        "speedup_vs_mlx": 0.7099369937183465,
+        "speedup_vs_ctrl": 0.7159521291406651,
+        "eff_orig_GBps": 277.79362620975706,
+        "eff_comp_GBps": 189.91544116507418,
+        "theory_bw_ms": 0.9380055419330569,
+        "max_diff_vs_ctrl": 0.0,
+        "bit_mismatches_vs_ctrl": 0,
+        "max_diff_vs_mlx": 0.0,
+        "bit_mismatches_vs_mlx": 0
+      },
+      "exp3": {
+        "ms": 2.178541966713965,
+        "comp_bytes": 381700160,
+        "bits_per_weight": 11.375551223754883,
+        "saving_pct": 28.902804851531982,
+        "speedup_vs_mlx": 0.6297982855508898,
+        "speedup_vs_ctrl": 0.6351344238418262,
+        "eff_orig_GBps": 246.43588244012435,
+        "eff_comp_GBps": 175.20900025430444,
+        "theory_bw_ms": 0.9754833751570574,
+        "max_diff_vs_ctrl": 0.0,
+        "bit_mismatches_vs_ctrl": 0,
+        "max_diff_vs_mlx": 0.0,
+        "bit_mismatches_vs_mlx": 0
+      },
+      "phuff32": {
+        "ms": 1.6692919889464974,
+        "comp_bytes": 366155912,
+        "bits_per_weight": 10.912296533584595,
+        "saving_pct": 31.798146665096283,
+        "speedup_vs_mlx": 0.8219304979130851,
+        "speedup_vs_ctrl": 0.8288945289417913,
+        "eff_orig_GBps": 321.6159399044521,
+        "eff_comp_GBps": 219.34803163530648,
+        "theory_bw_ms": 0.9357580695577138,
+        "max_diff_vs_ctrl": 0.0,
+        "bit_mismatches_vs_ctrl": 0,
+        "max_diff_vs_mlx": 0.0,
+        "bit_mismatches_vs_mlx": 0
+      }
+    },
+    "path3_level_a_pex3_ms": 3.4279999672435224,
+    "path3_level_a_speedup_vs_mlx": 0.40024562682256587
+  },
+  "qwen_24l_ring": {
+    "orig_bytes": 715653120,
+    "path1_mlx_ms": 2.207666984759271,
+    "path2_ctrl_ms": 2.1771250176243484,
+    "codecs": {
+      "pex4": {
+        "ms": 2.2872909903526306,
+        "comp_bytes": 538062107,
+        "bits_per_weight": 12.029562187893486,
+        "saving_pct": 24.815236325665712,
+        "speedup_vs_mlx": 0.9651885108063649,
+        "speedup_vs_ctrl": 0.9518356111255883
+      },
+      "pex3": {
+        "ms": 2.876582962926477,
+        "comp_bytes": 503497934,
+        "bits_per_weight": 11.256804056132669,
+        "saving_pct": 29.64497464917082,
+        "speedup_vs_mlx": 0.7674616074737898,
+        "speedup_vs_ctrl": 0.7568441604790224
+      },
+      "pex23": {
+        "ms": 3.2201249850913882,
+        "comp_bytes": 490979616,
+        "bits_per_weight": 10.976929515796703,
+        "saving_pct": 31.394190526270606,
+        "speedup_vs_mlx": 0.685584253710766,
+        "speedup_vs_ctrl": 0.6760995389011464
+      },
+      "exp3": {
+        "ms": 3.382749971933663,
+        "comp_bytes": 511974417,
+        "bits_per_weight": 11.446314482636504,
+        "saving_pct": 28.460534483521847,
+        "speedup_vs_mlx": 0.6526249362430161,
+        "speedup_vs_ctrl": 0.6435961970845425
+      },
+      "phuff32": {
+        "ms": 4.464458965230733,
+        "comp_bytes": 523976968,
+        "bits_per_weight": 11.714657916952838,
+        "saving_pct": 26.783388019044764,
+        "speedup_vs_mlx": 0.49449821399471056,
+        "speedup_vs_ctrl": 0.4876570788487088
+      }
+    }
+  },
+  "large_and_csprng": {
+    "real_14336x4096": {
+      "shape": [
+        14336,
+        4096
+      ],
+      "orig_bytes": 117440512,
+      "mlx_ms": 0.2967430045828223,
+      "ctrl_ms": 0.2435763308312744,
+      "codecs": {
+        "pex4": {
+          "codec_mode_used": "pex4",
+          "ms": 0.338819498817126,
+          "bits_per_weight": 12.009950774056572,
+          "speedup_vs_mlx": 0.8758144251402309,
+          "speedup_vs_ctrl": 0.7188970283045664
+        },
+        "pex3": {
+          "codec_mode_used": "pex3",
+          "ms": 0.25009016583984095,
+          "bits_per_weight": 11.259803363255092,
+          "speedup_vs_mlx": 1.186544075359037,
+          "speedup_vs_ctrl": 0.9739540537841938
+        },
+        "pex23": {
+          "codec_mode_used": "pex23",
+          "ms": 0.3843055067894359,
+          "bits_per_weight": 10.938499314444405,
+          "speedup_vs_mlx": 0.7721539227003849,
+          "speedup_vs_ctrl": 0.6338091089720758
+        },
+        "exp3": {
+          "codec_mode_used": "exp3",
+          "ms": 0.3063541662413627,
+          "bits_per_weight": 11.375280788966588,
+          "speedup_vs_mlx": 0.9686272859401293,
+          "speedup_vs_ctrl": 0.7950808497879919
+        },
+        "phuff32": {
+          "codec_mode_used": "phuff32",
+          "ms": 0.36513882999618846,
+          "bits_per_weight": 10.909530775887626,
+          "speedup_vs_mlx": 0.8126854232016899,
+          "speedup_vs_ctrl": 0.6670786857530792
+        }
+      }
+    },
+    "real_4096x14336": {
+      "shape": [
+        4096,
+        14336
+      ],
+      "orig_bytes": 117440512,
+      "mlx_ms": 0.3081875038333237,
+      "ctrl_ms": 0.2807569981086999,
+      "codecs": {
+        "pex4": {
+          "codec_mode_used": "pex4",
+          "ms": 0.3130070011441906,
+          "bits_per_weight": 12.004370416913714,
+          "speedup_vs_mlx": 0.9846025894205264,
+          "speedup_vs_ctrl": 0.8969671511576371
+        },
+        "pex3": {
+          "codec_mode_used": "pex3",
+          "ms": 0.39033333693320554,
+          "bits_per_weight": 11.254223006112236,
+          "speedup_vs_mlx": 0.7895495328549436,
+          "speedup_vs_ctrl": 0.7192749671718239
+        },
+        "pex23": {
+          "codec_mode_used": "pex23",
+          "ms": 0.42511800226445,
+          "bits_per_weight": 10.924618176051549,
+          "speedup_vs_mlx": 0.7249457849155299,
+          "speedup_vs_ctrl": 0.6604213338724985
+        },
+        "exp3": {
+          "codec_mode_used": "exp3",
+          "ms": 0.32308332932492095,
+          "bits_per_weight": 11.370030403137207,
+          "speedup_vs_mlx": 0.9538947876923211,
+          "speedup_vs_ctrl": 0.8689925249171431
+        },
+        "phuff32": {
+          "codec_mode_used": "phuff32",
+          "ms": 0.36756950430572033,
+          "bits_per_weight": 10.727294513157435,
+          "speedup_vs_mlx": 0.8384468793607901,
+          "speedup_vs_ctrl": 0.76382016141139
+        }
+      }
+    },
+    "synth_csprng_4096x4096": {
+      "shape": [
+        4096,
+        4096
+      ],
+      "orig_bytes": 33554432,
+      "mlx_ms": 0.0776598365822186,
+      "ctrl_ms": 0.07383333286270499,
+      "codecs": {
+        "pex4": {
+          "codec_mode_used": "pex4(RAW)",
+          "ms": 0.12829850311391056,
+          "bits_per_weight": 16.000000476837158,
+          "speedup_vs_mlx": 0.6053058663768499,
+          "speedup_vs_ctrl": 0.5754808596414539
+        },
+        "pex3": {
+          "codec_mode_used": "pex3(RAW)",
+          "ms": 0.10171533601048093,
+          "bits_per_weight": 16.000000476837158,
+          "speedup_vs_mlx": 0.7635017454419695,
+          "speedup_vs_ctrl": 0.7258820130633701
+        },
+        "pex23": {
+          "codec_mode_used": "pex23(RAW)",
+          "ms": 0.10890966708151002,
+          "bits_per_weight": 16.000000476837158,
+          "speedup_vs_mlx": 0.7130665134078183,
+          "speedup_vs_ctrl": 0.6779318571183103
+        },
+        "exp3": {
+          "codec_mode_used": "exp3(RAW)",
+          "ms": 0.09712500226063032,
+          "bits_per_weight": 16.000000476837158,
+          "speedup_vs_mlx": 0.7995864584262466,
+          "speedup_vs_ctrl": 0.7601887376494134
+        },
+        "phuff32": {
+          "codec_mode_used": "phuff32(RAW)",
+          "ms": 0.10595133062452078,
+          "bits_per_weight": 16.000000476837158,
+          "speedup_vs_mlx": 0.7329765102944865,
+          "speedup_vs_ctrl": 0.6968608362679442
+        }
+      }
+    }
+  },
+  "total_wall_s": 64.74850179202622
+}

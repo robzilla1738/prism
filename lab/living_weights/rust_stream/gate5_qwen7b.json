@@ -1,0 +1,215 @@
+{
+  "model": "Qwen/Qwen2.5-7B-Instruct (15.231 GB BF16, 4 shards, 28L, untied embed/lm_head, 100% ILV-512)",
+  "lora_config": {
+    "rank": 8,
+    "alpha": 16.0,
+    "targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj"
+    ],
+    "backward_mode": "fused_level_b_rex4_512_dx_zero_slab",
+    "backward_dram_weight_scratch_bytes": 0
+  },
+  "loadavg_before": [
+    25.97021484375,
+    19.47607421875,
+    15.55810546875
+  ],
+  "stages": {
+    "1_initial_checkpoint": {
+      "source": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/lab/living_weights/rust_stream/dev_large_plw_results.json",
+      "orig_bytes": 15231271888,
+      "rex4_archive_bytes": 11472924095,
+      "rex4_bpw": 12.052,
+      "rex4_enc_mb_s": 933.6,
+      "rex4_enc_max_rss_mib": 36.72,
+      "dense_archive_bytes": 10127918383,
+      "dense_enc_max_rss_mib": 5.66,
+      "all_shards_sha256_exact": true
+    },
+    "2_verify": {
+      "stored_bytes": 11472851396,
+      "secs": 0.7218,
+      "mb_s": 15894.8,
+      "max_rss_mib": 2.42,
+      "manifest_sha256": "ca44de292983007fc851a97ad12d9edf05ef10420b467fd19a9472807c73f16a",
+      "shards": [
+        {
+          "shard": "model-00001-of-00004.plw",
+          "bytes": 2998072278,
+          "sha256": "d1af9565fcea2b987b26524748ce64baad2eda65bd822a778a2fa15cc072e3c5"
+        },
+        {
+          "shard": "model-00002-of-00004.plw",
+          "bytes": 2901991696,
+          "sha256": "bb1cc47e94bdc945fbaee17867b87c3784b03af496b2f28859b73f72b21d46bf"
+        },
+        {
+          "shard": "model-00003-of-00004.plw",
+          "bytes": 2902053753,
+          "sha256": "4d31f52cc8a1696dabbb650bfba68079e7ad73df753364e2a3690a2d6ae4c886"
+        },
+        {
+          "shard": "model-00004-of-00004.plw",
+          "bytes": 2670806368,
+          "sha256": "8ddb5e7c2f2c5a2dd59a2309212bce4ff7ee43585d5b6b425c30457578bf0af0"
+        }
+      ]
+    },
+    "3_cold_start": {
+      "load_secs": 1.9368,
+      "shard_count": 4,
+      "rex_matrices": 198,
+      "raw_tensors": 141,
+      "open_weight_mmaps": 0,
+      "mem": {
+        "phys_footprint_mb": 11556.58,
+        "malloc_dirty_mb": 60.93,
+        "graphics_dirty_mb": 11474.6,
+        "mx_active_mb": 11474.07,
+        "mx_peak_mb": 11474.07
+      }
+    },
+    "4_pre_update_infer": {
+      "prefill_mode": "level-b-fused",
+      "secs_incl_compile": 0.1911,
+      "top1_token": 9707,
+      "mem": {
+        "phys_footprint_mb": 11769.16,
+        "malloc_dirty_mb": 71.16,
+        "graphics_dirty_mb": 11676.58,
+        "mx_active_mb": 11498.52,
+        "mx_peak_mb": 11518.11
+      }
+    },
+    "5_live_lora_update": {
+      "vjp_check_layer0": {
+        "q_proj": {
+          "n": 3584,
+          "k": 3584,
+          "slab_rows": 1152,
+          "dA_max_abs": 0.0,
+          "dB_max_abs": 0.0,
+          "dx_max_abs": 5.960464477539063e-08,
+          "pass": true
+        },
+        "down_proj": {
+          "n": 3584,
+          "k": 18944,
+          "slab_rows": 128,
+          "dA_max_abs": 0.0,
+          "dB_max_abs": 0.0,
+          "dx_max_abs": 2.384185791015625e-07,
+          "pass": true
+        }
+      },
+      "trainable_params": 5046272,
+      "trainable_fp32_bytes": 20185088,
+      "adamw_mv_fp32_bytes": 40370176,
+      "losses_steps_1_to_4": [
+        13.86500358581543,
+        13.003124237060547,
+        13.325760841369629,
+        12.729364395141602
+      ],
+      "step_secs": [
+        0.6657,
+        0.775,
+        0.9131,
+        0.7286
+      ],
+      "post_top1_token": 9707,
+      "logits_changed_elems": 142958,
+      "mem_after_step3": {
+        "phys_footprint_mb": 13929.8,
+        "malloc_dirty_mb": 1819.03,
+        "graphics_dirty_mb": 12088.16,
+        "mx_active_mb": 11563.33,
+        "mx_peak_mb": 11696.39
+      }
+    },
+    "6_second_checkpoint": {
+      "adapter_raw_bytes": 60614512,
+      "adapter_s1_dense_bytes": 22410668,
+      "adapter_s3_ind_dense_bytes": 49338988,
+      "adapter_s3_delta_plw": {
+        "op": "delta",
+        "mode": "auto",
+        "orig_bytes": 60614512,
+        "archive_bytes": 47131468,
+        "ratio": 0.777561,
+        "secs": 1.4357,
+        "mb_s": 42.22,
+        "peak_rss_mib": 5.23,
+        "codec_counts": [
+          2,
+          0,
+          0,
+          0,
+          0,
+          354,
+          29,
+          137,
+          152,
+          0
+        ],
+        "codec_stored": [
+          48,
+          0,
+          0,
+          0,
+          0,
+          28001297,
+          2660803,
+          4106821,
+          12236093,
+          0
+        ]
+      },
+      "adapter_s3_sha256": "6077aa6c5eced9274d25182eb77cd0a2bc9ec5cd5f1547b8c0cb28fb6ba362a6",
+      "crash_truncations": [
+        {
+          "cut": "35pct",
+          "verify_rejected": true,
+          "restore_rejected": true
+        },
+        {
+          "cut": "70pct",
+          "verify_rejected": true,
+          "restore_rejected": true
+        },
+        {
+          "cut": "minus_16B",
+          "verify_rejected": true,
+          "restore_rejected": true
+        }
+      ]
+    },
+    "7_fresh_process_resume": {
+      "open_raw_or_plw_mmaps": 0,
+      "base_verify_mb_s": 16243.6,
+      "base_manifest_sha256_exact": true,
+      "adapter_s3_sha256_exact": true,
+      "post_logits_bit_diffs": 0,
+      "post_logits_total": 152064,
+      "logits_changed_vs_pre_update": 142958,
+      "resumed_step4_loss": 12.729364395141602,
+      "step4_loss_exact_match": true,
+      "step4_weights_m_v_bit_identical": true,
+      "mem": {
+        "phys_footprint_mb": 11870.46,
+        "malloc_dirty_mb": 90.1,
+        "graphics_dirty_mb": 11757.01,
+        "mx_active_mb": 11619.63,
+        "mx_peak_mb": 11689.18
+      }
+    }
+  },
+  "loadavg_after": [
+    23.76416015625,
+    19.59619140625,
+    15.73828125
+  ]
+}

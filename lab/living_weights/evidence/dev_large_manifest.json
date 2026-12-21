@@ -1,0 +1,429 @@
+{
+  "authorization": "board #44 (batch sub-cap 20,000,000,000 B)",
+  "batch_subcap_bytes": 20000000000,
+  "batch_total_bytes": 18663226808,
+  "generated_utc": "2026-12-21T04:29:36Z",
+  "ledger_snapshot": {
+    "active_reservations": 0,
+    "ceiling_bytes": 100000000000,
+    "ceiling_gb": 100.0,
+    "committed_bytes": 18663226808,
+    "disk_usage_bytes": 18663226808,
+    "disk_usage_gb": 18.663226808,
+    "over_ceiling_bytes": 0,
+    "released_reservations": 14,
+    "remaining_bytes": 81336773192,
+    "remaining_gb": 81.336773192,
+    "reservations": [
+      {
+        "attempts": 1,
+        "charged_bytes": 3945441440,
+        "held_bytes": 0,
+        "id": "dl1-qwen25_7b_instruct-0",
+        "in_flight": false,
+        "label": "qwen25_7b_instruct/model-00001-of-00004.safetensors",
+        "local_paths": [
+          "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/model-00001-of-00004.safetensors"
+        ],
+        "max_bytes": 3945441440,
+        "opaque": false,
+        "overrun_bytes": 0,
+        "status": "released"
+      },
+      {
+        "attempts": 1,
+        "charged_bytes": 3864726352,
+        "held_bytes": 0,
+        "id": "dl1-qwen25_7b_instruct-1",
+        "in_flight": false,
+        "label": "qwen25_7b_instruct/model-00002-of-00004.safetensors",
+        "local_paths": [
+          "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/model-00002-of-00004.safetensors"
+        ],
+        "max_bytes": 3864726352,
+        "opaque": false,
+        "overrun_bytes": 0,
+        "status": "released"
+      },
+      {
+        "attempts": 1,
+        "charged_bytes": 3864726424,
+        "held_bytes": 0,
+        "id": "dl1-qwen25_7b_instruct-2",
+        "in_flight": false,
+        "label": "qwen25_7b_instruct/model-00003-of-00004.safetensors",
+        "local_paths": [
+          "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/model-00003-of-00004.safetensors"
+        ],
+        "max_bytes": 3864726424,
+        "opaque": false,
+        "overrun_bytes": 0,
+        "status": "released"
+      },
+      {
+        "attempts": 1,
+        "charged_bytes": 3556377672,
+        "held_bytes": 0,
+        "id": "dl1-qwen25_7b_instruct-3",
+        "in_flight": false,
+        "label": "qwen25_7b_instruct/model-00004-of-00004.safetensors",
+        "local_paths": [
+          "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/model-00004-of-00004.safetensors"
+        ],
+        "max_bytes": 3556377672,
+        "opaque": false,
+        "overrun_bytes": 0,
+        "status": "released"
+      },
+      {
+        "attempts": 1,
+        "charged_bytes": 663,
+        "held_bytes": 0,
+        "id": "dl1-qwen25_7b_instruct-4",
+        "in_flight": false,
+        "label": "qwen25_7b_instruct/config.json",
+        "local_paths": [
+          "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/config.json"
+        ],
+        "max_bytes": 663,
+        "opaque": false,
+        "overrun_bytes": 0,
+        "status": "released"
+      },
+      {
+        "attempts": 1,
+        "charged_bytes": 243,
+        "held_bytes": 0,
+        "id": "dl1-qwen25_7b_instruct-5",
+        "in_flight": false,
+        "label": "qwen25_7b_instruct/generation_config.json",
+        "local_paths": [
+          "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/generation_config.json"
+        ],
+        "max_bytes": 243,
+        "opaque": false,
+        "overrun_bytes": 0,
+        "status": "released"
+      },
+      {
+        "attempts": 1,
+        "charged_bytes": 27752,
+        "held_bytes": 0,
+        "id": "dl1-qwen25_7b_instruct-6",
+        "in_flight": false,
+        "label": "qwen25_7b_instruct/model.safetensors.index.json",
+        "local_paths": [
+          "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/model.safetensors.index.json"
+        ],
+        "max_bytes": 27752,
+        "opaque": false,
+        "overrun_bytes": 0,
+        "status": "released"
+      },
+      {
+        "attempts": 1,
+        "charged_bytes": 7031645,
+        "held_bytes": 0,
+        "id": "dl1-qwen25_7b_instruct-7",
+        "in_flight": false,
+        "label": "qwen25_7b_instruct/tokenizer.json",
+        "local_paths": [
+          "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/tokenizer.json"
+        ],
+        "max_bytes": 7031645,
+        "opaque": false,
+        "overrun_bytes": 0,
+        "status": "released"
+      },
+      {
+        "attempts": 1,
+        "charged_bytes": 7305,
+        "held_bytes": 0,
+        "id": "dl1-qwen25_7b_instruct-8",
+        "in_flight": false,
+        "label": "qwen25_7b_instruct/tokenizer_config.json",
+        "local_paths": [
+          "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/tokenizer_config.json"
+        ],
+        "max_bytes": 7305,
+        "opaque": false,
+        "overrun_bytes": 0,
+        "status": "released"
+      },
+      {
+        "attempts": 1,
+        "charged_bytes": 3422777952,
+        "held_bytes": 0,
+        "id": "dl1-smollm2_1_7b_instruct-0",
+        "in_flight": false,
+        "label": "smollm2_1_7b_instruct/model.safetensors",
+        "local_paths": [
+          "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/SmolLM2-1.7B-Instruct/model.safetensors"
+        ],
+        "max_bytes": 3422777952,
+        "opaque": false,
+        "overrun_bytes": 0,
+        "status": "released"
+      },
+      {
+        "attempts": 1,
+        "charged_bytes": 908,
+        "held_bytes": 0,
+        "id": "dl1-smollm2_1_7b_instruct-1",
+        "in_flight": false,
+        "label": "smollm2_1_7b_instruct/config.json",
+        "local_paths": [
+          "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/SmolLM2-1.7B-Instruct/config.json"
+        ],
+        "max_bytes": 908,
+        "opaque": false,
+        "overrun_bytes": 0,
+        "status": "released"
+      },
+      {
+        "attempts": 1,
+        "charged_bytes": 132,
+        "held_bytes": 0,
+        "id": "dl1-smollm2_1_7b_instruct-2",
+        "in_flight": false,
+        "label": "smollm2_1_7b_instruct/generation_config.json",
+        "local_paths": [
+          "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/SmolLM2-1.7B-Instruct/generation_config.json"
+        ],
+        "max_bytes": 132,
+        "opaque": false,
+        "overrun_bytes": 0,
+        "status": "released"
+      },
+      {
+        "attempts": 1,
+        "charged_bytes": 2104556,
+        "held_bytes": 0,
+        "id": "dl1-smollm2_1_7b_instruct-3",
+        "in_flight": false,
+        "label": "smollm2_1_7b_instruct/tokenizer.json",
+        "local_paths": [
+          "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/SmolLM2-1.7B-Instruct/tokenizer.json"
+        ],
+        "max_bytes": 2104556,
+        "opaque": false,
+        "overrun_bytes": 0,
+        "status": "released"
+      },
+      {
+        "attempts": 1,
+        "charged_bytes": 3764,
+        "held_bytes": 0,
+        "id": "dl1-smollm2_1_7b_instruct-4",
+        "in_flight": false,
+        "label": "smollm2_1_7b_instruct/tokenizer_config.json",
+        "local_paths": [
+          "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/SmolLM2-1.7B-Instruct/tokenizer_config.json"
+        ],
+        "max_bytes": 3764,
+        "opaque": false,
+        "overrun_bytes": 0,
+        "status": "released"
+      }
+    ],
+    "reserved_bytes": 0,
+    "reserved_gb": 0.0,
+    "seq": 4502,
+    "spent_bytes": 18663226808,
+    "spent_gb": 18.663226808,
+    "uncertain_held_bytes": 0,
+    "uncertain_reservations": 0
+  },
+  "models": [
+    {
+      "files": [
+        {
+          "bytes": 663,
+          "file": "config.json",
+          "local_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/config.json",
+          "model_key": "qwen25_7b_instruct",
+          "oid_verified": false,
+          "pinned_lfs_oid": null,
+          "redirects": 1,
+          "reservation_id": "dl1-qwen25_7b_instruct-4",
+          "sha256": "7463bb0ea78315365e6c6b74de4e73bbcc8359dfb0c5a737584e077d42c0b03c",
+          "url": "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/resolve/a09a35458c702b33eeacc393d103063234e8bc28/config.json"
+        },
+        {
+          "bytes": 243,
+          "file": "generation_config.json",
+          "local_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/generation_config.json",
+          "model_key": "qwen25_7b_instruct",
+          "oid_verified": false,
+          "pinned_lfs_oid": null,
+          "redirects": 1,
+          "reservation_id": "dl1-qwen25_7b_instruct-5",
+          "sha256": "3a8f9087e486054c8a4a08dae2e5a3ba62e23da212b5b8c08bc42cb983c3459f",
+          "url": "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/resolve/a09a35458c702b33eeacc393d103063234e8bc28/generation_config.json"
+        },
+        {
+          "bytes": 3945441440,
+          "file": "model-00001-of-00004.safetensors",
+          "local_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/model-00001-of-00004.safetensors",
+          "model_key": "qwen25_7b_instruct",
+          "oid_verified": true,
+          "pinned_lfs_oid": "a1333e6293854747c481288ea83b348226af178dd565c49b6f9495ba1966aba7",
+          "redirects": 1,
+          "reservation_id": "dl1-qwen25_7b_instruct-0",
+          "sha256": "a1333e6293854747c481288ea83b348226af178dd565c49b6f9495ba1966aba7",
+          "url": "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/resolve/a09a35458c702b33eeacc393d103063234e8bc28/model-00001-of-00004.safetensors"
+        },
+        {
+          "bytes": 3864726352,
+          "file": "model-00002-of-00004.safetensors",
+          "local_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/model-00002-of-00004.safetensors",
+          "model_key": "qwen25_7b_instruct",
+          "oid_verified": true,
+          "pinned_lfs_oid": "f5d25a2772cb825164a2a2c0fb6d51a87e282abf21e4dd75bc5cfb3cd0ea6185",
+          "redirects": 1,
+          "reservation_id": "dl1-qwen25_7b_instruct-1",
+          "sha256": "f5d25a2772cb825164a2a2c0fb6d51a87e282abf21e4dd75bc5cfb3cd0ea6185",
+          "url": "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/resolve/a09a35458c702b33eeacc393d103063234e8bc28/model-00002-of-00004.safetensors"
+        },
+        {
+          "bytes": 3864726424,
+          "file": "model-00003-of-00004.safetensors",
+          "local_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/model-00003-of-00004.safetensors",
+          "model_key": "qwen25_7b_instruct",
+          "oid_verified": true,
+          "pinned_lfs_oid": "8efdec4c1bc12317ae1a38dc42b595ce777738a64deea3fcb8a0a91381bcdfd5",
+          "redirects": 1,
+          "reservation_id": "dl1-qwen25_7b_instruct-2",
+          "sha256": "8efdec4c1bc12317ae1a38dc42b595ce777738a64deea3fcb8a0a91381bcdfd5",
+          "url": "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/resolve/a09a35458c702b33eeacc393d103063234e8bc28/model-00003-of-00004.safetensors"
+        },
+        {
+          "bytes": 3556377672,
+          "file": "model-00004-of-00004.safetensors",
+          "local_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/model-00004-of-00004.safetensors",
+          "model_key": "qwen25_7b_instruct",
+          "oid_verified": true,
+          "pinned_lfs_oid": "1a72d403cdf0c1ec3cb7f289f17b394a01e64394c2e9b3c0f94dbce3faf879bd",
+          "redirects": 1,
+          "reservation_id": "dl1-qwen25_7b_instruct-3",
+          "sha256": "1a72d403cdf0c1ec3cb7f289f17b394a01e64394c2e9b3c0f94dbce3faf879bd",
+          "url": "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/resolve/a09a35458c702b33eeacc393d103063234e8bc28/model-00004-of-00004.safetensors"
+        },
+        {
+          "bytes": 27752,
+          "file": "model.safetensors.index.json",
+          "local_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/model.safetensors.index.json",
+          "model_key": "qwen25_7b_instruct",
+          "oid_verified": false,
+          "pinned_lfs_oid": null,
+          "redirects": 1,
+          "reservation_id": "dl1-qwen25_7b_instruct-6",
+          "sha256": "624bf7c47cd12468fdc16e38a47cf4f19e0415b859a223ba3c027eed2f0e1028",
+          "url": "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/resolve/a09a35458c702b33eeacc393d103063234e8bc28/model.safetensors.index.json"
+        },
+        {
+          "bytes": 7031645,
+          "file": "tokenizer.json",
+          "local_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/tokenizer.json",
+          "model_key": "qwen25_7b_instruct",
+          "oid_verified": false,
+          "pinned_lfs_oid": null,
+          "redirects": 1,
+          "reservation_id": "dl1-qwen25_7b_instruct-7",
+          "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+          "url": "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/resolve/a09a35458c702b33eeacc393d103063234e8bc28/tokenizer.json"
+        },
+        {
+          "bytes": 7305,
+          "file": "tokenizer_config.json",
+          "local_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct/tokenizer_config.json",
+          "model_key": "qwen25_7b_instruct",
+          "oid_verified": false,
+          "pinned_lfs_oid": null,
+          "redirects": 1,
+          "reservation_id": "dl1-qwen25_7b_instruct-8",
+          "sha256": "5b5d4f65d0acd3b2d56a35b56d374a36cbc1c8fa5cf3b3febbbfabf22f359583",
+          "url": "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/resolve/a09a35458c702b33eeacc393d103063234e8bc28/tokenizer_config.json"
+        }
+      ],
+      "gated": false,
+      "license": "apache-2.0",
+      "local_dir": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct",
+      "model_key": "qwen25_7b_instruct",
+      "repo": "Qwen/Qwen2.5-7B-Instruct",
+      "revision": "a09a35458c702b33eeacc393d103063234e8bc28",
+      "total_bytes": 15238339496
+    },
+    {
+      "files": [
+        {
+          "bytes": 908,
+          "file": "config.json",
+          "local_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/SmolLM2-1.7B-Instruct/config.json",
+          "model_key": "smollm2_1_7b_instruct",
+          "oid_verified": false,
+          "pinned_lfs_oid": null,
+          "redirects": 1,
+          "reservation_id": "dl1-smollm2_1_7b_instruct-1",
+          "sha256": "994f50b16abb4ae00880baefe03c10260b5bd608d2bf586f7056ca05a534feea",
+          "url": "https://huggingface.co/HuggingFaceTB/SmolLM2-1.7B-Instruct/resolve/31b70e2e869a7173562077fd711b654946d38674/config.json"
+        },
+        {
+          "bytes": 132,
+          "file": "generation_config.json",
+          "local_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/SmolLM2-1.7B-Instruct/generation_config.json",
+          "model_key": "smollm2_1_7b_instruct",
+          "oid_verified": false,
+          "pinned_lfs_oid": null,
+          "redirects": 1,
+          "reservation_id": "dl1-smollm2_1_7b_instruct-2",
+          "sha256": "87b916edaaab66b3899b9d0dd0752727dff6666686da0504d89ae0a6e055a013",
+          "url": "https://huggingface.co/HuggingFaceTB/SmolLM2-1.7B-Instruct/resolve/31b70e2e869a7173562077fd711b654946d38674/generation_config.json"
+        },
+        {
+          "bytes": 3422777952,
+          "file": "model.safetensors",
+          "local_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/SmolLM2-1.7B-Instruct/model.safetensors",
+          "model_key": "smollm2_1_7b_instruct",
+          "oid_verified": true,
+          "pinned_lfs_oid": "f55217be716b6a997b97b9d8d7eb6fad02e00858f5010ec24f64603c3a98a0e8",
+          "redirects": 1,
+          "reservation_id": "dl1-smollm2_1_7b_instruct-0",
+          "sha256": "f55217be716b6a997b97b9d8d7eb6fad02e00858f5010ec24f64603c3a98a0e8",
+          "url": "https://huggingface.co/HuggingFaceTB/SmolLM2-1.7B-Instruct/resolve/31b70e2e869a7173562077fd711b654946d38674/model.safetensors"
+        },
+        {
+          "bytes": 2104556,
+          "file": "tokenizer.json",
+          "local_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/SmolLM2-1.7B-Instruct/tokenizer.json",
+          "model_key": "smollm2_1_7b_instruct",
+          "oid_verified": false,
+          "pinned_lfs_oid": null,
+          "redirects": 1,
+          "reservation_id": "dl1-smollm2_1_7b_instruct-3",
+          "sha256": "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c",
+          "url": "https://huggingface.co/HuggingFaceTB/SmolLM2-1.7B-Instruct/resolve/31b70e2e869a7173562077fd711b654946d38674/tokenizer.json"
+        },
+        {
+          "bytes": 3764,
+          "file": "tokenizer_config.json",
+          "local_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/SmolLM2-1.7B-Instruct/tokenizer_config.json",
+          "model_key": "smollm2_1_7b_instruct",
+          "oid_verified": false,
+          "pinned_lfs_oid": null,
+          "redirects": 1,
+          "reservation_id": "dl1-smollm2_1_7b_instruct-4",
+          "sha256": "4ec77d44f62efeb38d7e044a1db318f6a939438425312dfa333b8382dbad98df",
+          "url": "https://huggingface.co/HuggingFaceTB/SmolLM2-1.7B-Instruct/resolve/31b70e2e869a7173562077fd711b654946d38674/tokenizer_config.json"
+        }
+      ],
+      "gated": false,
+      "license": "apache-2.0",
+      "local_dir": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/SmolLM2-1.7B-Instruct",
+      "model_key": "smollm2_1_7b_instruct",
+      "repo": "HuggingFaceTB/SmolLM2-1.7B-Instruct",
+      "revision": "31b70e2e869a7173562077fd711b654946d38674",
+      "total_bytes": 3424887312
+    }
+  ]
+}

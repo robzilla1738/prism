@@ -1,0 +1,242 @@
+{
+  "qwen_dense_encode_bytes": 656783788,
+  "qwen_dense_encode_audit": {
+    "command": [
+      "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-rust/release/plw-cli",
+      "encode",
+      "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v4-data/hf_qwen25_05b.safetensors",
+      "/var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/tmp_0r43ts9/qwen_dense.plw",
+      "dense"
+    ],
+    "returncode": 0,
+    "elapsed_s": 17.903771582990885,
+    "poll_samples": 13,
+    "sampled_peak_phys_footprint_bytes": 3801520,
+    "vmmap_peak_phys_footprint_bytes": 3801088,
+    "mapped_weight_files_seen": [],
+    "swap_used_delta_bytes": -193000899,
+    "compressor_delta_bytes": -227196928,
+    "pageins_delta": 178270
+  },
+  "qwen_dense_restore_audit": {
+    "command": [
+      "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-rust/release/plw-cli",
+      "restore",
+      "/var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/tmp_0r43ts9/qwen_dense.plw",
+      "/var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/tmp_0r43ts9/qwen_restored.safetensors"
+    ],
+    "returncode": 0,
+    "elapsed_s": 7.9791837080265395,
+    "poll_samples": 6,
+    "sampled_peak_phys_footprint_bytes": 3064216,
+    "vmmap_peak_phys_footprint_bytes": 3063808,
+    "mapped_weight_files_seen": [],
+    "swap_used_delta_bytes": -16777216,
+    "compressor_delta_bytes": 49152,
+    "pageins_delta": 25153
+  },
+  "qwen_dense_exact": {
+    "archive_passed": true,
+    "weights_passed": true,
+    "ref_sha256": "88c142557820ccad55bb59756bfcfcf891de9cc6202816bd346445188a0ed342",
+    "cand_sha256": "88c142557820ccad55bb59756bfcfcf891de9cc6202816bd346445188a0ed342",
+    "n_tensors": 290,
+    "total_elements": 494032768,
+    "total_bit_diffs": 0
+  },
+  "plw_corruption_resistance": {
+    "dense": {
+      "passed": true,
+      "archive_bytes": 178960586,
+      "cases": {
+        "bitflip_magic": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"bad PLW magic\""
+        },
+        "bitflip_header": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"PLW header CRC32C mismatch\""
+        },
+        "bitflip_stored_hdr": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"PLW stored header CRC32C mismatch\""
+        },
+        "bitflip_tile_mid": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"tile stored CRC32C mismatch\""
+        },
+        "bitflip_dir_start": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"PLW directory CRC32C mismatch\""
+        },
+        "bitflip_footer": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"PLW footer CRC32C mismatch\""
+        },
+        "bitflip_last_byte": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"bad PLW footer magic (truncated or corrupt write)\""
+        },
+        "trunc_0": {
+          "rejected": true,
+          "rc": 1
+        },
+        "trunc_63": {
+          "rejected": true,
+          "rc": 1
+        },
+        "trunc_half": {
+          "rejected": true,
+          "rc": 1
+        },
+        "trunc_m1": {
+          "rejected": true,
+          "rc": 1
+        },
+        "trailing_byte": {
+          "rejected": true,
+          "rc": 1
+        }
+      }
+    },
+    "pex3-tile": {
+      "passed": true,
+      "archive_bytes": 197998602,
+      "cases": {
+        "bitflip_magic": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"bad PLW magic\""
+        },
+        "bitflip_header": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"PLW header CRC32C mismatch\""
+        },
+        "bitflip_stored_hdr": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"PLW stored header CRC32C mismatch\""
+        },
+        "bitflip_tile_mid": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"tile stored CRC32C mismatch\""
+        },
+        "bitflip_dir_start": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"PLW directory CRC32C mismatch\""
+        },
+        "bitflip_footer": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"PLW footer CRC32C mismatch\""
+        },
+        "bitflip_last_byte": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"bad PLW footer magic (truncated or corrupt write)\""
+        },
+        "trunc_0": {
+          "rejected": true,
+          "rc": 1
+        },
+        "trunc_63": {
+          "rejected": true,
+          "rc": 1
+        },
+        "trunc_half": {
+          "rejected": true,
+          "rc": 1
+        },
+        "trunc_m1": {
+          "rejected": true,
+          "rc": 1
+        },
+        "trailing_byte": {
+          "rejected": true,
+          "rc": 1
+        }
+      }
+    },
+    "exp3": {
+      "passed": true,
+      "archive_bytes": 195291402,
+      "cases": {
+        "bitflip_magic": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"bad PLW magic\""
+        },
+        "bitflip_header": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"PLW header CRC32C mismatch\""
+        },
+        "bitflip_stored_hdr": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"PLW stored header CRC32C mismatch\""
+        },
+        "bitflip_tile_mid": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"tile stored CRC32C mismatch\""
+        },
+        "bitflip_dir_start": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"PLW directory CRC32C mismatch\""
+        },
+        "bitflip_footer": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"PLW footer CRC32C mismatch\""
+        },
+        "bitflip_last_byte": {
+          "rejected": true,
+          "rc": 1,
+          "err": "Error: \"bad PLW footer magic (truncated or corrupt write)\""
+        },
+        "trunc_0": {
+          "rejected": true,
+          "rc": 1
+        },
+        "trunc_63": {
+          "rejected": true,
+          "rc": 1
+        },
+        "trunc_half": {
+          "rejected": true,
+          "rc": 1
+        },
+        "trunc_m1": {
+          "rejected": true,
+          "rc": 1
+        },
+        "trailing_byte": {
+          "rejected": true,
+          "rc": 1
+        }
+      }
+    }
+  },
+  "smollm_exec_profiles_exact": {
+    "pex3-tile": {
+      "passed": true,
+      "sha256": "80521b40281d6ce74e35c9282c22539e75aa0ac8578892b2a59955ef78d55da1"
+    },
+    "exp3": {
+      "passed": true,
+      "sha256": "80521b40281d6ce74e35c9282c22539e75aa0ac8578892b2a59955ef78d55da1"
+    }
+  }
+}

@@ -1,0 +1,269 @@
+{
+  "model": "hf_smollm2_135m.safetensors (30L BF16, 269.06 MB, 211/211 2D matrices REX-4 ILV-64)",
+  "lora_config": {
+    "rank": 8,
+    "alpha": 16.0,
+    "targets": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj"
+    ],
+    "backward_slab_rows": 2048,
+    "max_transient_base_slab_bytes": 2359296
+  },
+  "loadavg_before": [
+    7.17529296875,
+    14.58203125,
+    23.79248046875
+  ],
+  "full_width_copy_ledger": {
+    "stage1_encode": "0 full-model buffers (row-streaming 2-pass Rust, ~3.6 MiB RSS)",
+    "stage2_verify": "0 full-model buffers (256 KiB streaming ARM64 CRC32C, ~2.5 MiB RSS)",
+    "stage3_load": "0 full-width base matrices (clean mmap closed immediately after upload)",
+    "stage4_infer_level_b": "0 full-width base matrices (`level-b-sgm` prefill + REX-4 GEMV)",
+    "stage5_lora_train": "0 persistent full-width base matrices; <= 2.36 MB transient slab retired per call during backward VJP",
+    "stage6_delta_ckpt": "0 full-width base matrices (saves only LoRA A/B + FP32 m/v + step + RNG referencing base SHA-256)",
+    "stage7_fresh_resume": "0 full-width base matrices (fresh process, 0 raw .safetensors touched)"
+  },
+  "stages": {
+    "1_initial_checkpoint": {
+      "raw_bytes": 269060552,
+      "raw_sha256": "80521b40281d6ce74e35c9282c22539e75aa0ac8578892b2a59955ef78d55da1",
+      "rex4_plw": {
+        "op": "encode",
+        "profile": "rex4",
+        "tile_bytes": 131072,
+        "orig_bytes": 269060552,
+        "archive_bytes": 202830130,
+        "ratio": 0.753846,
+        "bpw_bf16_equiv": 12.0615,
+        "orig_crc32c": "a5443c1e",
+        "tensors": 272,
+        "tiles": 272,
+        "hdr_bytes": 19423,
+        "dir_bytes": 33026,
+        "pad_bytes": 6165,
+        "secs": 0.4447,
+        "mb_s": 605.09,
+        "peak_rss_mib": 3.53,
+        "codec_counts": [
+          61,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          211
+        ],
+        "codec_stored": [
+          70272,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          202701132
+        ]
+      },
+      "dense_archive_bytes": 178960586,
+      "dense_bpw": 10.6421,
+      "dense_peak_rss_mib": 4.33
+    },
+    "2_verify": {
+      "op": "verify",
+      "ok": true,
+      "tiles": 272,
+      "stored_bytes": 202771404,
+      "secs": 0.0132,
+      "mb_s": 15330.45,
+      "peak_rss_mib": 2.53,
+      "base_plw_sha256": "38361d2899aaba2c296732fd57bfb10e41cc4e5ffe086119acbf96c747d1b1d4"
+    },
+    "3_cold_start": {
+      "load_secs": 0.0669,
+      "rex_matrices": 211,
+      "raw_tensors": 61,
+      "open_weight_mmaps": 0,
+      "mem": {
+        "phys_footprint_mb": 252.45,
+        "malloc_dirty_mb": 32.21,
+        "graphics_dirty_mb": 204.73,
+        "mx_active_mb": 204.26,
+        "mx_peak_mb": 204.26
+      }
+    },
+    "4_pre_update_infer": {
+      "prefill_mode": "level-b-sgm",
+      "secs_incl_compile": 0.0283,
+      "top1_token": 290,
+      "mem": {
+        "phys_footprint_mb": 398.97,
+        "malloc_dirty_mb": 43.91,
+        "graphics_dirty_mb": 339.1,
+        "mx_active_mb": 211.71,
+        "mx_peak_mb": 214.51
+      }
+    },
+    "5_live_lora_update": {
+      "vjp_check_layer0": {
+        "dA_max_abs": 0.0,
+        "dB_max_abs": 0.0,
+        "dx_max_abs": 0.0,
+        "pass": true
+      },
+      "trainable_params": 921600,
+      "trainable_fp32_bytes": 3686400,
+      "adamw_mv_fp32_bytes": 7372800,
+      "losses_steps_1_to_4": [
+        11.320801734924316,
+        11.074769020080566,
+        10.903253555297852,
+        9.954768180847168
+      ],
+      "step_secs": [
+        0.0679,
+        0.0534,
+        0.0543,
+        0.0569
+      ],
+      "post_top1_token": 290,
+      "logits_changed_elems": 21700,
+      "mem_after_step3": {
+        "phys_footprint_mb": 586.7,
+        "malloc_dirty_mb": 62.67,
+        "graphics_dirty_mb": 507.89,
+        "mx_active_mb": 233.03,
+        "mx_peak_mb": 329.16
+      }
+    },
+    "6_second_checkpoint": {
+      "adapter_raw_bytes": 11120952,
+      "adapter_s1_dense_plw": {
+        "op": "encode",
+        "profile": "dense",
+        "tile_bytes": 131072,
+        "orig_bytes": 11120952,
+        "archive_bytes": 4357884,
+        "ratio": 0.391862,
+        "bpw_bf16_equiv": 6.2698,
+        "orig_crc32c": "4391a318",
+        "tensors": 722,
+        "tiles": 722,
+        "hdr_bytes": 38329,
+        "dir_bytes": 73164,
+        "pad_bytes": 28657,
+        "secs": 0.0579,
+        "mb_s": 192.08,
+        "peak_rss_mib": 4.22,
+        "codec_counts": [
+          2,
+          240,
+          0,
+          0,
+          0,
+          480,
+          0,
+          0,
+          0,
+          0
+        ],
+        "codec_stored": [
+          48,
+          240,
+          0,
+          0,
+          0,
+          4217334,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "adapter_s3_ind_dense_bytes": 9269244,
+      "adapter_s3_delta_plw": {
+        "op": "delta",
+        "mode": "auto",
+        "orig_bytes": 11120952,
+        "archive_bytes": 9079964,
+        "ratio": 0.816474,
+        "secs": 0.3254,
+        "mb_s": 34.18,
+        "peak_rss_mib": 4.44,
+        "codec_counts": [
+          2,
+          0,
+          0,
+          0,
+          0,
+          515,
+          2,
+          80,
+          123,
+          0
+        ],
+        "codec_stored": [
+          48,
+          0,
+          0,
+          0,
+          0,
+          6419646,
+          30369,
+          798535,
+          1696942,
+          0
+        ]
+      },
+      "adapter_s3_sha256": "00dd429459f5ad3e9305e2d6fba55d0ae68f6d7f5adb138cd92154f605ca6db7",
+      "crash_truncations": [
+        {
+          "cut": "35pct",
+          "verify_rejected": true,
+          "restore_rejected": true
+        },
+        {
+          "cut": "70pct",
+          "verify_rejected": true,
+          "restore_rejected": true
+        },
+        {
+          "cut": "minus_16B",
+          "verify_rejected": true,
+          "restore_rejected": true
+        }
+      ]
+    },
+    "7_fresh_process_resume": {
+      "open_raw_or_plw_mmaps": 0,
+      "base_verify_mb_s": 15488.68,
+      "base_sha256_exact": true,
+      "adapter_s3_sha256_exact": true,
+      "post_logits_bit_diffs": 0,
+      "post_logits_total": 49152,
+      "logits_changed_vs_pre_update": 21700,
+      "resumed_step4_loss": 9.954768180847168,
+      "step4_loss_exact_match": true,
+      "step4_weights_m_v_bit_identical": true,
+      "mem": {
+        "phys_footprint_mb": 582.55,
+        "malloc_dirty_mb": 55.8,
+        "graphics_dirty_mb": 508.95,
+        "mx_active_mb": 251.29,
+        "mx_peak_mb": 321.65
+      }
+    }
+  },
+  "loadavg_after": [
+    8.5224609375,
+    14.73828125,
+    23.79345703125
+  ]
+}

@@ -1,0 +1,469 @@
+{
+  "model_desc": "Real 6-layer BF16 subset of Qwen2.5-0.5B (layers 0..5 + model.norm.weight, 89.47M trainable params; frozen embed slice [2048,896])",
+  "optimizer": "Explicit FP32 AdamW (m, v stored in exact F32; weights stored in exact BF16; I64 step + U8 RNG state)",
+  "steps": 6,
+  "loadavg_before": [
+    25.97998046875,
+    58.10498046875,
+    41.064453125
+  ],
+  "raw_losses": [
+    52.787235260009766,
+    35.14347839355469,
+    21.43634605407715,
+    14.577917098999023,
+    11.378548622131348,
+    9.301233291625977
+  ],
+  "resumed_losses": [
+    14.577917098999023,
+    11.378548622131348,
+    9.301233291625977
+  ],
+  "per_step": [
+    {
+      "step": 1,
+      "loss": 52.787235260009766,
+      "raw_bytes": 894777128,
+      "independent_plw_dense_bytes": 557174900,
+      "independent_zstd3_bytes": 525837649,
+      "zstd3_enc_secs": 3.0567,
+      "delta_auto_bytes": 486473722,
+      "delta_auto_ratio_vs_raw": 0.543681,
+      "delta_auto_enc_secs": 10.3481,
+      "delta_auto_rss_mib": 5.5,
+      "delta_codec_counts": [
+        26,
+        0,
+        0,
+        0,
+        0,
+        5522,
+        22,
+        2,
+        1393
+      ],
+      "delta_codec_stored": [
+        12328,
+        0,
+        0,
+        0,
+        0,
+        437936330,
+        1457,
+        323,
+        48099841
+      ],
+      "cold_bytes_if_delta_from_step0": 605884334,
+      "cold_bytes_if_independent_dense": 557174900
+    },
+    {
+      "step": 2,
+      "loss": 35.14347839355469,
+      "raw_bytes": 894777128,
+      "independent_plw_dense_bytes": 681401012,
+      "independent_zstd3_bytes": 776665078,
+      "zstd3_enc_secs": 1.6089,
+      "delta_auto_bytes": 600713530,
+      "delta_auto_ratio_vs_raw": 0.671355,
+      "delta_auto_enc_secs": 11.9265,
+      "delta_auto_rss_mib": 5.44,
+      "delta_codec_counts": [
+        26,
+        0,
+        0,
+        0,
+        0,
+        2007,
+        21,
+        779,
+        4132
+      ],
+      "delta_codec_stored": [
+        12328,
+        0,
+        0,
+        0,
+        0,
+        193011758,
+        1096,
+        72357556,
+        334905522
+      ],
+      "cold_bytes_if_delta_from_step0": 1206597864,
+      "cold_bytes_if_independent_dense": 681401012
+    },
+    {
+      "step": 3,
+      "loss": 21.43634605407715,
+      "raw_bytes": 894777128,
+      "independent_plw_dense_bytes": 713764340,
+      "independent_zstd3_bytes": 799977223,
+      "zstd3_enc_secs": 1.0994,
+      "delta_auto_bytes": 598017850,
+      "delta_auto_ratio_vs_raw": 0.668343,
+      "delta_auto_enc_secs": 11.435,
+      "delta_auto_rss_mib": 5.47,
+      "delta_codec_counts": [
+        22,
+        0,
+        0,
+        0,
+        0,
+        17,
+        303,
+        45,
+        6578
+      ],
+      "delta_codec_stored": [
+        10280,
+        0,
+        0,
+        0,
+        0,
+        1873390,
+        30105312,
+        979241,
+        564624278
+      ],
+      "cold_bytes_if_delta_from_step0": 1804615714,
+      "cold_bytes_if_independent_dense": 713764340
+    },
+    {
+      "step": 4,
+      "loss": 14.577917098999023,
+      "raw_bytes": 894777128,
+      "independent_plw_dense_bytes": 714334260,
+      "independent_zstd3_bytes": 800432076,
+      "zstd3_enc_secs": 1.2317,
+      "delta_auto_bytes": 569115770,
+      "delta_auto_ratio_vs_raw": 0.636042,
+      "delta_auto_enc_secs": 11.1688,
+      "delta_auto_rss_mib": 5.58,
+      "delta_codec_counts": [
+        14,
+        0,
+        0,
+        0,
+        0,
+        0,
+        22,
+        21,
+        6908
+      ],
+      "delta_codec_stored": [
+        6184,
+        0,
+        0,
+        0,
+        0,
+        0,
+        37368,
+        322486,
+        568323767
+      ],
+      "cold_bytes_if_delta_from_step0": 2373731484,
+      "cold_bytes_if_independent_dense": 714334260
+    },
+    {
+      "step": 5,
+      "loss": 11.378548622131348,
+      "raw_bytes": 894777128,
+      "independent_plw_dense_bytes": 714134516,
+      "independent_zstd3_bytes": 800401285,
+      "zstd3_enc_secs": 1.1165,
+      "delta_auto_bytes": 541870266,
+      "delta_auto_ratio_vs_raw": 0.605592,
+      "delta_auto_enc_secs": 11.6477,
+      "delta_auto_rss_mib": 5.7,
+      "delta_codec_counts": [
+        13,
+        0,
+        0,
+        0,
+        0,
+        0,
+        30,
+        37,
+        6885
+      ],
+      "delta_codec_stored": [
+        5672,
+        0,
+        0,
+        0,
+        0,
+        0,
+        116880,
+        1598761,
+        539727861
+      ],
+      "cold_bytes_if_delta_from_step0": 2915601750,
+      "cold_bytes_if_independent_dense": 714134516
+    },
+    {
+      "step": 6,
+      "loss": 9.301233291625977,
+      "raw_bytes": 894777128,
+      "independent_plw_dense_bytes": 713934324,
+      "independent_zstd3_bytes": 800260262,
+      "zstd3_enc_secs": 1.17,
+      "delta_auto_bytes": 537272954,
+      "delta_auto_ratio_vs_raw": 0.600455,
+      "delta_auto_enc_secs": 12.2042,
+      "delta_auto_rss_mib": 5.64,
+      "delta_codec_counts": [
+        14,
+        0,
+        0,
+        0,
+        0,
+        0,
+        34,
+        39,
+        6878
+      ],
+      "delta_codec_stored": [
+        6184,
+        0,
+        0,
+        0,
+        0,
+        0,
+        197264,
+        1273052,
+        535372801
+      ],
+      "cold_bytes_if_delta_from_step0": 3452874704,
+      "cold_bytes_if_independent_dense": 713934324
+    }
+  ],
+  "delta_modes_step2_vs_step1": {
+    "auto": {
+      "op": "delta",
+      "mode": "auto",
+      "orig_bytes": 894777128,
+      "archive_bytes": 600713539,
+      "ratio": 0.671355,
+      "secs": 11.8232,
+      "mb_s": 75.68,
+      "peak_rss_mib": 5.45,
+      "codec_counts": [
+        26,
+        0,
+        0,
+        0,
+        0,
+        2007,
+        21,
+        779,
+        4132
+      ],
+      "codec_stored": [
+        12328,
+        0,
+        0,
+        0,
+        0,
+        193011758,
+        1096,
+        72357556,
+        334905522
+      ],
+      "restore": {
+        "op": "delta_restore",
+        "orig_bytes": 894777128,
+        "crc32c": "2469056c",
+        "secs": 1.1448,
+        "mb_s": 781.61,
+        "peak_rss_mib": 3.58,
+        "meta": "step=2,parent=1"
+      },
+      "sha256_exact": true
+    },
+    "xor": {
+      "op": "delta",
+      "mode": "xor",
+      "orig_bytes": 894777128,
+      "archive_bytes": 626696579,
+      "ratio": 0.700394,
+      "secs": 3.0601,
+      "mb_s": 292.4,
+      "peak_rss_mib": 5.28,
+      "codec_counts": [
+        27,
+        0,
+        0,
+        0,
+        0,
+        0,
+        6938,
+        0,
+        0
+      ],
+      "codec_stored": [
+        12584,
+        0,
+        0,
+        0,
+        0,
+        0,
+        626262711,
+        0,
+        0
+      ],
+      "restore": {
+        "op": "delta_restore",
+        "orig_bytes": 894777128,
+        "crc32c": "2469056c",
+        "secs": 0.9192,
+        "mb_s": 973.46,
+        "peak_rss_mib": 3.48,
+        "meta": "step=2,parent=1"
+      },
+      "sha256_exact": true
+    },
+    "int": {
+      "op": "delta",
+      "mode": "int",
+      "orig_bytes": 894777128,
+      "archive_bytes": 612457219,
+      "ratio": 0.68448,
+      "secs": 3.5134,
+      "mb_s": 254.67,
+      "peak_rss_mib": 5.23,
+      "codec_counts": [
+        26,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        6939,
+        0
+      ],
+      "codec_stored": [
+        12328,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        612023358,
+        0
+      ],
+      "restore": {
+        "op": "delta_restore",
+        "orig_bytes": 894777128,
+        "crc32c": "2469056c",
+        "secs": 0.9607,
+        "mb_s": 931.33,
+        "peak_rss_mib": 3.64,
+        "meta": "step=2,parent=1"
+      },
+      "sha256_exact": true
+    },
+    "lane": {
+      "op": "delta",
+      "mode": "lane",
+      "orig_bytes": 894777128,
+      "archive_bytes": 605679811,
+      "ratio": 0.676906,
+      "secs": 3.2079,
+      "mb_s": 278.93,
+      "peak_rss_mib": 5.22,
+      "codec_counts": [
+        26,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        6939
+      ],
+      "codec_stored": [
+        12328,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        605243052
+      ],
+      "restore": {
+        "op": "delta_restore",
+        "orig_bytes": 894777128,
+        "crc32c": "2469056c",
+        "secs": 1.08,
+        "mb_s": 828.46,
+        "peak_rss_mib": 3.59,
+        "meta": "step=2,parent=1"
+      },
+      "sha256_exact": true
+    }
+  },
+  "crash_recovery": {
+    "crash_during_step": 4,
+    "recovered_to_step": 3,
+    "truncations_rejected": [
+      {
+        "cut_label": "35pct",
+        "cut_bytes": 199190519,
+        "rejected": true,
+        "stderr": "Error: \"bad PLW footer magic (truncated or corrupt write)\""
+      },
+      {
+        "cut_label": "70pct",
+        "cut_bytes": 398381039,
+        "rejected": true,
+        "stderr": "Error: \"bad PLW footer magic (truncated or corrupt write)\""
+      },
+      {
+        "cut_label": "minus_16B",
+        "cut_bytes": 569115754,
+        "rejected": true,
+        "stderr": "Error: \"bad PLW footer magic (truncated or corrupt write)\""
+      }
+    ],
+    "chain_replay_0_to_3_secs": 5.7401,
+    "resumed_steps": [
+      4,
+      5,
+      6
+    ],
+    "ref_step6_sha256": "35c0018b7f89e9e9a3aa58c7fa277a2a4f9d641534c2e6233a602d9eb2a47f6e",
+    "resumed_step6_sha256": "35c0018b7f89e9e9a3aa58c7fa277a2a4f9d641534c2e6233a602d9eb2a47f6e",
+    "bit_identical_weights_m_v_rng_losses": true
+  },
+  "chain_accounting": {
+    "num_checkpoints_0_to_6": 7,
+    "total_raw_bytes": 6263439896,
+    "total_independent_plw_dense_bytes": 4214153964,
+    "total_independent_zstd3_bytes": 4643475686,
+    "total_delta_chain_bytes_incl_base0": 3452874704,
+    "base0_plw_dense_bytes": 119410612,
+    "base0_zstd3_bytes": 139902113,
+    "base0_zstd3_enc_secs": 0.2549,
+    "delta_chain_only_bytes": 3333464092,
+    "chain_ratio_vs_raw": 0.551275,
+    "chain_ratio_vs_ind_dense": 0.819352,
+    "chain_ratio_vs_ind_zstd3": 0.743597
+  },
+  "component_bytes": {
+    "weights_bf16_bytes": 178950400,
+    "adamw_m_f32_bytes": 357900800,
+    "adamw_v_f32_bytes": 357900800,
+    "total_safetensors_bytes": 894777128
+  },
+  "loadavg_after": [
+    17.8046875,
+    42.45361328125,
+    37.18994140625
+  ]
+}

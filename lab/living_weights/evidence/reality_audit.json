@@ -1,0 +1,3734 @@
+{
+  "generated_utc": "2026-12-21T03:57:15Z",
+  "git": {
+    "branch": "living-weights",
+    "head": "7449e62814cbc996643c446136405082ecd00993",
+    "head_short": "7449e62",
+    "main_head": "7449e62814cbc996643c446136405082ecd00993",
+    "tags": [
+      "phase10-checkpoint 142df12",
+      "phase11-checkpoint 2bbf7f4",
+      "phase12-checkpoint dfb7823",
+      "phase4-checkpoint b0b624d",
+      "phase5-checkpoint 46a4fdd",
+      "phase6-checkpoint 76578c9",
+      "phase7-checkpoint 2020a12",
+      "phase8-checkpoint 00ae3d2",
+      "phase9-checkpoint 1c2bd7b"
+    ],
+    "tracked_status": "M crates/prism-lzx/src/lib.rs\n M crates/prism-lzx/src/v7/mod.rs"
+  },
+  "hf_cache_files": [
+    {
+      "bytes": 444473596,
+      "dominant_dtype": "F16",
+      "dtype_bytes": {
+        "F16": 440405156,
+        "I64": 3981656
+      },
+      "dtype_tensors": {
+        "F16": 687,
+        "I64": 67
+      },
+      "duplicate_content_extra_bytes": 3815762,
+      "duplicate_content_groups": 3,
+      "exact_aliased_spans": 0,
+      "file": "model.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 86776,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/.cache/huggingface/hub/models--ZhengPeng7--BiRefNet_HR/snapshots/a7a562f6fd16021180f2f4348f4de003a2d3d1e1/model.safetensors",
+      "precision": {
+        "F16": {
+          "elements": 220202578,
+          "inf": 0,
+          "nan": 0,
+          "neg_zero": 75,
+          "pos_zero": 71,
+          "subnormal": 300864,
+          "tensors": 687,
+          "top15_exp_cov": 0.999353,
+          "top7_exp_cov": 0.95429,
+          "unique_exponents": 29
+        }
+      },
+      "sha256": "9d678bafec0b0019fbb073b7fd02f05ede25dc4b15254f23b2fb0be333200c0d",
+      "tensor_count": 754,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 45080576,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 45071600
+      },
+      "dtype_tensors": {
+        "F32": 78
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "model.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 8968,
+      "metadata": {
+        "cls.predictions.decoder.bias": "cls.predictions.bias",
+        "cls.predictions.decoder.weight": "bert.embeddings.word_embeddings.weight",
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/.cache/huggingface/hub/models--google--bert_uncased_L-4_H-256_A-4/snapshots/43ca9bbcdffc2f4220d09f6e4fc48c28bfffeede/model.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 11267900,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 1359,
+          "fp16_exact_frac": 0.000121,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 176,
+          "low16_zero_frac": 1.6e-05,
+          "low8_zero_elems": 43628,
+          "low8_zero_frac": 0.003872,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 256,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.LayerNorm.bias"
+            },
+            {
+              "elements": 256,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.LayerNorm.weight"
+            },
+            {
+              "elements": 131072,
+              "low16_zero_frac": 1.5e-05,
+              "name": "bert.embeddings.position_embeddings.weight"
+            },
+            {
+              "elements": 512,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.token_type_embeddings.weight"
+            },
+            {
+              "elements": 7813632,
+              "low16_zero_frac": 1.6e-05,
+              "name": "bert.embeddings.word_embeddings.weight"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 78,
+          "top15_exp_cov": 0.999341,
+          "top7_exp_cov": 0.967376,
+          "unique_exponents": 30
+        }
+      },
+      "sha256": "a87bf8a95a0de735b9be59e3e00ad3ca365fcd331e0bc0265c8df44e4dbfb98a",
+      "tensor_count": 78,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    }
+  ],
+  "hf_cache_missing_markers": [
+    "/Users/rcourson/.cache/huggingface/hub/models--google--bert_uncased_L-4_H-256_A-4/.no_exist/387825ce42dbb39b87911cdf8e383ee3b25184f8/model.safetensors"
+  ],
+  "holdout_files": [
+    {
+      "bytes": 47372894,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 47369088
+      },
+      "dtype_tensors": {
+        "F32": 31
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_albert_base_v2.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 3798,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v3-data/hf_albert_base_v2.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 120000,
+          "bf16_exact_tensors": 1,
+          "elements": 11842272,
+          "fp16_exact_bytes": 120000,
+          "fp16_exact_elems": 31466,
+          "fp16_exact_frac": 0.002657,
+          "fp16_exact_tensors": 1,
+          "inf": 0,
+          "low16_zero_elems": 30193,
+          "low16_zero_frac": 0.00255,
+          "low8_zero_elems": 76903,
+          "low8_zero_frac": 0.006494,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 128,
+              "low16_zero_frac": 0.0,
+              "name": "albert.embeddings.LayerNorm.bias"
+            },
+            {
+              "elements": 128,
+              "low16_zero_frac": 0.0,
+              "name": "albert.embeddings.LayerNorm.weight"
+            },
+            {
+              "elements": 65536,
+              "low16_zero_frac": 0.0,
+              "name": "albert.embeddings.position_embeddings.weight"
+            },
+            {
+              "elements": 256,
+              "low16_zero_frac": 0.0,
+              "name": "albert.embeddings.token_type_embeddings.weight"
+            },
+            {
+              "elements": 3840000,
+              "low16_zero_frac": 1.5e-05,
+              "name": "albert.embeddings.word_embeddings.weight"
+            }
+          ],
+          "pos_zero": 30000,
+          "subnormal": 0,
+          "tensors": 31,
+          "top15_exp_cov": 0.99736,
+          "top7_exp_cov": 0.961081,
+          "unique_exponents": 32
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase8/holdout_v3/fast_holdout_v3.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v3/manifest.tsv",
+        "provider": "hf-albert",
+        "source_group": "hf-albert",
+        "split": "holdout_v3",
+        "url": "https://huggingface.co/albert/albert-base-v2/resolve/8e2f239c5f8a2c0f253781ca60135db913e5c80c/model.safetensors"
+      },
+      "sha256": "d24c30ec641e40087eed68adf958afe2dab0432790ec3ffa88b31ce773ae33eb",
+      "tensor_count": 31,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 90868376,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 90852864,
+        "I64": 4096
+      },
+      "dtype_tensors": {
+        "F32": 103,
+        "I64": 1
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_all_minilm_l6_v2.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 11408,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v3-data/hf_all_minilm_l6_v2.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 1536,
+          "bf16_exact_tensors": 1,
+          "elements": 22713216,
+          "fp16_exact_bytes": 591360,
+          "fp16_exact_elems": 816395,
+          "fp16_exact_frac": 0.035944,
+          "fp16_exact_tensors": 2,
+          "inf": 0,
+          "low16_zero_elems": 102939,
+          "low16_zero_frac": 0.004532,
+          "low8_zero_elems": 899675,
+          "low8_zero_frac": 0.03961,
+          "nan": 0,
+          "neg_zero": 1,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 384,
+              "low16_zero_frac": 0.0,
+              "name": "embeddings.LayerNorm.bias"
+            },
+            {
+              "elements": 384,
+              "low16_zero_frac": 0.0,
+              "name": "embeddings.LayerNorm.weight"
+            },
+            {
+              "elements": 196608,
+              "low16_zero_frac": 0.094131,
+              "name": "embeddings.position_embeddings.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.054688,
+              "name": "embeddings.token_type_embeddings.weight"
+            },
+            {
+              "elements": 11720448,
+              "low16_zero_frac": 0.005572,
+              "name": "embeddings.word_embeddings.weight"
+            }
+          ],
+          "pos_zero": 386,
+          "subnormal": 0,
+          "tensors": 103,
+          "top15_exp_cov": 0.999516,
+          "top7_exp_cov": 0.966339,
+          "unique_exponents": 35
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase8/holdout_v3/fast_holdout_v3.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v3/manifest.tsv",
+        "provider": "hf-sentence-transformers",
+        "source_group": "hf-minilm",
+        "split": "holdout_v3",
+        "url": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/1110a243fdf4706b3f48f1d95db1a4f5529b4d41/model.safetensors"
+      },
+      "sha256": "53aa51172d142c89d9012cce15ae4d6cc0ca6895895114379cacb4fab128d9db",
+      "tensor_count": 104,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 133466304,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 133440000,
+        "I64": 4096
+      },
+      "dtype_tensors": {
+        "F32": 199,
+        "I64": 1
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_bge_small_en_v15.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 22200,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v3-data/hf_bge_small_en_v15.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 1536,
+          "bf16_exact_tensors": 1,
+          "elements": 33360000,
+          "fp16_exact_bytes": 133440000,
+          "fp16_exact_elems": 33360000,
+          "fp16_exact_frac": 1.0,
+          "fp16_exact_tensors": 199,
+          "inf": 0,
+          "low16_zero_elems": 6177434,
+          "low16_zero_frac": 0.185175,
+          "low8_zero_elems": 33360000,
+          "low8_zero_frac": 1.0,
+          "nan": 0,
+          "neg_zero": 4,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 384,
+              "low16_zero_frac": 0.171875,
+              "name": "embeddings.LayerNorm.bias"
+            },
+            {
+              "elements": 384,
+              "low16_zero_frac": 0.192708,
+              "name": "embeddings.LayerNorm.weight"
+            },
+            {
+              "elements": 196608,
+              "low16_zero_frac": 0.184875,
+              "name": "embeddings.position_embeddings.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.14974,
+              "name": "embeddings.token_type_embeddings.weight"
+            },
+            {
+              "elements": 11720448,
+              "low16_zero_frac": 0.183677,
+              "name": "embeddings.word_embeddings.weight"
+            }
+          ],
+          "pos_zero": 447,
+          "subnormal": 0,
+          "tensors": 199,
+          "top15_exp_cov": 0.999293,
+          "top7_exp_cov": 0.953894,
+          "unique_exponents": 29
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase8/holdout_v3/fast_holdout_v3.csv",
+        "csv_rows": 2,
+        "license": "MIT",
+        "manifest_path": "lab/realworld/holdout-v3/manifest.tsv",
+        "provider": "hf-baai",
+        "source_group": "hf-bge-small",
+        "split": "holdout_v3",
+        "url": "https://huggingface.co/BAAI/bge-small-en-v1.5/resolve/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/model.safetensors"
+      },
+      "sha256": "3c9f31665447c8911517620762200d2245a2518d6e7208acc78cd9db317e21ad",
+      "tensor_count": 200,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 267954768,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 267942120
+      },
+      "dtype_tensors": {
+        "F32": 105
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_distilbert_base_uncased.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 12640,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v3-data/hf_distilbert_base_uncased.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 66985530,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 8216,
+          "fp16_exact_frac": 0.000123,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 1070,
+          "low16_zero_frac": 1.6e-05,
+          "low8_zero_elems": 262831,
+          "low8_zero_frac": 0.003924,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "distilbert.embeddings.LayerNorm.bias"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "distilbert.embeddings.LayerNorm.weight"
+            },
+            {
+              "elements": 393216,
+              "low16_zero_frac": 2.3e-05,
+              "name": "distilbert.embeddings.position_embeddings.weight"
+            },
+            {
+              "elements": 23440896,
+              "low16_zero_frac": 1.5e-05,
+              "name": "distilbert.embeddings.word_embeddings.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "distilbert.transformer.layer.0.attention.k_lin.bias"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 105,
+          "top15_exp_cov": 0.999512,
+          "top7_exp_cov": 0.966377,
+          "unique_exponents": 34
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase8/holdout_v3/fast_holdout_v3.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v3/manifest.tsv",
+        "provider": "hf-distilbert",
+        "source_group": "hf-distilbert",
+        "split": "holdout_v3",
+        "url": "https://huggingface.co/distilbert/distilbert-base-uncased/resolve/12040accade4e8a0f71eabdb258fecc2e7e948be/model.safetensors"
+      },
+      "sha256": "5e3f1108e3cb34ee048634875d8482665b65ac713291a7e32396fb18f6ff0063",
+      "tensor_count": 105,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 10241912,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 10219872,
+        "I64": 272
+      },
+      "dtype_tensors": {
+        "F32": 210,
+        "I64": 34
+      },
+      "duplicate_content_extra_bytes": 264,
+      "duplicate_content_groups": 1,
+      "exact_aliased_spans": 0,
+      "file": "hf_mobilenetv3_small.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 21760,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": null,
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v3-data/hf_mobilenetv3_small.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 2554968,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 359,
+          "fp16_exact_frac": 0.000141,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 49,
+          "low16_zero_frac": 1.9e-05,
+          "low8_zero_elems": 11084,
+          "low8_zero_frac": 0.004338,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 16,
+              "low16_zero_frac": 0.0,
+              "name": "blocks.0.0.bn1.bias"
+            },
+            {
+              "elements": 16,
+              "low16_zero_frac": 0.0,
+              "name": "blocks.0.0.bn1.running_mean"
+            },
+            {
+              "elements": 16,
+              "low16_zero_frac": 0.0,
+              "name": "blocks.0.0.bn1.running_var"
+            },
+            {
+              "elements": 16,
+              "low16_zero_frac": 0.0,
+              "name": "blocks.0.0.bn1.weight"
+            },
+            {
+              "elements": 16,
+              "low16_zero_frac": 0.0,
+              "name": "blocks.0.0.bn2.bias"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 210,
+          "top15_exp_cov": 0.993825,
+          "top7_exp_cov": 0.952395,
+          "unique_exponents": 67
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase8/holdout_v3/fast_holdout_v3.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v3/manifest.tsv",
+        "provider": "hf-timm",
+        "source_group": "hf-mobilenetv3",
+        "split": "holdout_v3",
+        "url": "https://huggingface.co/timm/mobilenetv3_small_100.lamb_in1k/resolve/76b303ec28c466e9df37f4745dfb7aef20ab87ae/model.safetensors"
+      },
+      "sha256": "46d2c063b18125884c48937afa4c49e18128869e52e8db96df48bf0a4d7ff697",
+      "tensor_count": 244,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 166029852,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F16",
+      "dtype_bytes": {
+        "F16": 140853356,
+        "U8": 25165824
+      },
+      "dtype_tensors": {
+        "F16": 88,
+        "U8": 6
+      },
+      "duplicate_content_extra_bytes": 20977754,
+      "duplicate_content_groups": 9,
+      "exact_aliased_spans": 0,
+      "file": "hf_pythia_70m.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 10664,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v3-data/hf_pythia_70m.safetensors",
+      "precision": {
+        "F16": {
+          "elements": 70426678,
+          "inf": 6,
+          "nan": 0,
+          "neg_zero": 108,
+          "pos_zero": 96,
+          "subnormal": 202089,
+          "tensors": 88,
+          "top15_exp_cov": 0.999743,
+          "top7_exp_cov": 0.959669,
+          "unique_exponents": 23
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase8/holdout_v3/fast_holdout_v3.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v3/manifest.tsv",
+        "provider": "hf-eleutherai",
+        "source_group": "hf-pythia70m",
+        "split": "holdout_v3",
+        "url": "https://huggingface.co/EleutherAI/pythia-70m/resolve/a39f36b100fe8a5377810d56c3f4789b9c53ac42/model.safetensors"
+      },
+      "sha256": "ebfa4e2f18696ebd83716a0d39fe2c025f2ff8483f72a83ca59c475692fc9d15",
+      "tensor_count": 94,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 46807446,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 46796448,
+        "I64": 160
+      },
+      "dtype_tensors": {
+        "F32": 102,
+        "I64": 20
+      },
+      "duplicate_content_extra_bytes": 152,
+      "duplicate_content_groups": 1,
+      "exact_aliased_spans": 0,
+      "file": "hf_resnet18_a1.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 10830,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": null,
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v3-data/hf_resnet18_a1.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 11699112,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 1433,
+          "fp16_exact_frac": 0.000122,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 167,
+          "low16_zero_frac": 1.4e-05,
+          "low8_zero_elems": 45624,
+          "low8_zero_frac": 0.0039,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 64,
+              "low16_zero_frac": 0.0,
+              "name": "bn1.bias"
+            },
+            {
+              "elements": 64,
+              "low16_zero_frac": 0.0,
+              "name": "bn1.running_mean"
+            },
+            {
+              "elements": 64,
+              "low16_zero_frac": 0.0,
+              "name": "bn1.running_var"
+            },
+            {
+              "elements": 64,
+              "low16_zero_frac": 0.0,
+              "name": "bn1.weight"
+            },
+            {
+              "elements": 9408,
+              "low16_zero_frac": 0.0,
+              "name": "conv1.weight"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 14,
+          "tensors": 102,
+          "top15_exp_cov": 0.998136,
+          "top7_exp_cov": 0.959748,
+          "unique_exponents": 77
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase8/holdout_v3/fast_holdout_v3.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v3/manifest.tsv",
+        "provider": "hf-timm",
+        "source_group": "hf-resnet18",
+        "split": "holdout_v3",
+        "url": "https://huggingface.co/timm/resnet18.a1_in1k/resolve/491b427b45c94c7fb0e78b5474cc919aff584bbf/model.safetensors"
+      },
+      "sha256": "80c49dee3da4822c009c5a7fe591e9223c5a2cfcf95a4067ca4dfb5a7b89c612",
+      "tensor_count": 122,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 269060552,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "BF16",
+      "dtype_bytes": {
+        "BF16": 269030016
+      },
+      "dtype_tensors": {
+        "BF16": 272
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_smollm2_135m.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 30528,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v3-data/hf_smollm2_135m.safetensors",
+      "precision": {
+        "BF16": {
+          "elements": 134515008,
+          "inf": 0,
+          "nan": 0,
+          "neg_zero": 0,
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 272,
+          "top15_exp_cov": 0.99967,
+          "top7_exp_cov": 0.96618,
+          "unique_exponents": 33
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase8/holdout_v3/fast_holdout_v3.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v3/manifest.tsv",
+        "provider": "hf-huggingfacetb",
+        "source_group": "hf-smollm2",
+        "split": "holdout_v3",
+        "url": "https://huggingface.co/HuggingFaceTB/SmolLM2-135M/resolve/93efa2f097d58c2a74874c7e644dbc9b0cee75a2/model.safetensors"
+      },
+      "sha256": "80521b40281d6ce74e35c9282c22539e75aa0ac8578892b2a59955ef78d55da1",
+      "tensor_count": 272,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 38974140,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 38960460
+      },
+      "dtype_tensors": {
+        "F32": 152
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_vit_tiny_p16.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 13672,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": null,
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v3-data/hf_vit_tiny_p16.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 9740115,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 1249,
+          "fp16_exact_frac": 0.000128,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 158,
+          "low16_zero_frac": 1.6e-05,
+          "low8_zero_elems": 38344,
+          "low8_zero_frac": 0.003937,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 192,
+              "low16_zero_frac": 0.0,
+              "name": "blocks.0.attn.proj.bias"
+            },
+            {
+              "elements": 36864,
+              "low16_zero_frac": 5.4e-05,
+              "name": "blocks.0.attn.proj.weight"
+            },
+            {
+              "elements": 576,
+              "low16_zero_frac": 0.0,
+              "name": "blocks.0.attn.qkv.bias"
+            },
+            {
+              "elements": 110592,
+              "low16_zero_frac": 1.8e-05,
+              "name": "blocks.0.attn.qkv.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "blocks.0.mlp.fc1.bias"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 152,
+          "top15_exp_cov": 0.998107,
+          "top7_exp_cov": 0.965172,
+          "unique_exponents": 31
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase8/holdout_v3/fast_holdout_v3.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v3/manifest.tsv",
+        "provider": "hf-timm",
+        "source_group": "hf-vit-tiny",
+        "split": "holdout_v3",
+        "url": "https://huggingface.co/timm/vit_tiny_patch16_224.augreg_in21k/resolve/3d5f75e2fe58abe541d5651356278a1df3fd3ab3/model.safetensors"
+      },
+      "sha256": "4485270508895e596dbfbc00132c3fc479da57cd15822b8de0a6cba707f6345f",
+      "tensor_count": 152,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 151061672,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 151042560
+      },
+      "dtype_tensors": {
+        "F32": 167
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_whisper_tiny.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 19104,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v3-data/hf_whisper_tiny.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 37760640,
+          "fp16_exact_bytes": 151042560,
+          "fp16_exact_elems": 37760640,
+          "fp16_exact_frac": 1.0,
+          "fp16_exact_tensors": 167,
+          "inf": 0,
+          "low16_zero_elems": 4760810,
+          "low16_zero_frac": 0.126079,
+          "low8_zero_elems": 37760640,
+          "low8_zero_frac": 1.0,
+          "nan": 0,
+          "neg_zero": 18,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 172032,
+              "low16_zero_frac": 0.127732,
+              "name": "model.decoder.embed_positions.weight"
+            },
+            {
+              "elements": 19916160,
+              "low16_zero_frac": 0.125803,
+              "name": "model.decoder.embed_tokens.weight"
+            },
+            {
+              "elements": 384,
+              "low16_zero_frac": 0.140625,
+              "name": "model.decoder.layer_norm.bias"
+            },
+            {
+              "elements": 384,
+              "low16_zero_frac": 0.135417,
+              "name": "model.decoder.layer_norm.weight"
+            },
+            {
+              "elements": 147456,
+              "low16_zero_frac": 0.126512,
+              "name": "model.decoder.layers.0.encoder_attn.k_proj.weight"
+            }
+          ],
+          "pos_zero": 215,
+          "subnormal": 0,
+          "tensors": 167,
+          "top15_exp_cov": 0.997979,
+          "top7_exp_cov": 0.948259,
+          "unique_exponents": 31
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase8/holdout_v3/fast_holdout_v3.csv",
+        "csv_rows": 2,
+        "license": "MIT",
+        "manifest_path": "lab/realworld/holdout-v3/manifest.tsv",
+        "provider": "hf-openai",
+        "source_group": "hf-whisper-tiny",
+        "split": "holdout_v3",
+        "url": "https://huggingface.co/openai/whisper-tiny/resolve/169d4a4341b33bc18d8881c4b69c2e104e1cc0af/model.safetensors"
+      },
+      "sha256": "7ebd0e69e78190ffe1438491fa05cc1f5c1aa3a4c4db3bc1723adbb551ea2395",
+      "tensor_count": 167,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 440449768,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 440425712
+      },
+      "dtype_tensors": {
+        "F32": 206
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_bert_base_uncased.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 24048,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v4-data/hf_bert_base_uncased.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 110106428,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 13590,
+          "fp16_exact_frac": 0.000123,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 1668,
+          "low16_zero_frac": 1.5e-05,
+          "low8_zero_elems": 430844,
+          "low8_zero_frac": 0.003913,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.LayerNorm.beta"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.LayerNorm.gamma"
+            },
+            {
+              "elements": 393216,
+              "low16_zero_frac": 2.3e-05,
+              "name": "bert.embeddings.position_embeddings.weight"
+            },
+            {
+              "elements": 1536,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.token_type_embeddings.weight"
+            },
+            {
+              "elements": 23440896,
+              "low16_zero_frac": 1.5e-05,
+              "name": "bert.embeddings.word_embeddings.weight"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 206,
+          "top15_exp_cov": 0.999509,
+          "top7_exp_cov": 0.973745,
+          "unique_exponents": 35
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase9/holdout_v4/fast_holdout_v4.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v4/manifest.tsv",
+        "provider": "hf-google-bert",
+        "source_group": "hf-bert-base",
+        "split": "holdout_v4",
+        "url": "https://huggingface.co/google-bert/bert-base-uncased/resolve/86b5e0934494bd15c9632b12f734a8a67f723594/model.safetensors"
+      },
+      "sha256": "68d45e234eb4a928074dfd868cead0219ab85354cc53d20e772753c6bb9169d3",
+      "tensor_count": 206,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 133466304,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 133440000,
+        "I64": 4096
+      },
+      "dtype_tensors": {
+        "F32": 199,
+        "I64": 1
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_e5_small_v2.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 22200,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v4-data/hf_e5_small_v2.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 1536,
+          "bf16_exact_tensors": 1,
+          "elements": 33360000,
+          "fp16_exact_bytes": 133440000,
+          "fp16_exact_elems": 33360000,
+          "fp16_exact_frac": 1.0,
+          "fp16_exact_tensors": 199,
+          "inf": 0,
+          "low16_zero_elems": 4190446,
+          "low16_zero_frac": 0.125613,
+          "low8_zero_elems": 33360000,
+          "low8_zero_frac": 1.0,
+          "nan": 0,
+          "neg_zero": 20,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 384,
+              "low16_zero_frac": 0.138021,
+              "name": "embeddings.LayerNorm.bias"
+            },
+            {
+              "elements": 384,
+              "low16_zero_frac": 0.138021,
+              "name": "embeddings.LayerNorm.weight"
+            },
+            {
+              "elements": 196608,
+              "low16_zero_frac": 0.126048,
+              "name": "embeddings.position_embeddings.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.13151,
+              "name": "embeddings.token_type_embeddings.weight"
+            },
+            {
+              "elements": 11720448,
+              "low16_zero_frac": 0.125341,
+              "name": "embeddings.word_embeddings.weight"
+            }
+          ],
+          "pos_zero": 395,
+          "subnormal": 0,
+          "tensors": 199,
+          "top15_exp_cov": 0.999185,
+          "top7_exp_cov": 0.947995,
+          "unique_exponents": 29
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase9/holdout_v4/fast_holdout_v4.csv",
+        "csv_rows": 2,
+        "license": "MIT",
+        "manifest_path": "lab/realworld/holdout-v4/manifest.tsv",
+        "provider": "hf-intfloat",
+        "source_group": "hf-e5-small",
+        "split": "holdout_v4",
+        "url": "https://huggingface.co/intfloat/e5-small-v2/resolve/ffb93f3bd4047442299a41ebb6fa998a38507c52/model.safetensors"
+      },
+      "sha256": "45bfa60070649aae2244fbc9d508537779b93b6f353c17b0f95ceccb1c5116c1",
+      "tensor_count": 200,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 307867048,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 307844608
+      },
+      "dtype_tensors": {
+        "F32": 190
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_flan_t5_small.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 22432,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v4-data/hf_flan_t5_small.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 76961152,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 83019,
+          "fp16_exact_frac": 0.001079,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 74731,
+          "low16_zero_frac": 0.000971,
+          "low8_zero_elems": 374281,
+          "low8_zero_frac": 0.004863,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 196608,
+              "low16_zero_frac": 2e-05,
+              "name": "decoder.block.0.layer.0.SelfAttention.k.weight"
+            },
+            {
+              "elements": 196608,
+              "low16_zero_frac": 5e-06,
+              "name": "decoder.block.0.layer.0.SelfAttention.o.weight"
+            },
+            {
+              "elements": 196608,
+              "low16_zero_frac": 1e-05,
+              "name": "decoder.block.0.layer.0.SelfAttention.q.weight"
+            },
+            {
+              "elements": 192,
+              "low16_zero_frac": 0.0,
+              "name": "decoder.block.0.layer.0.SelfAttention.relative_attention_bias.weight"
+            },
+            {
+              "elements": 196608,
+              "low16_zero_frac": 3.1e-05,
+              "name": "decoder.block.0.layer.0.SelfAttention.v.weight"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 190,
+          "top15_exp_cov": 0.995794,
+          "top7_exp_cov": 0.789599,
+          "unique_exponents": 36
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase9/holdout_v4/fast_holdout_v4.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v4/manifest.tsv",
+        "provider": "hf-google",
+        "source_group": "hf-flan-t5-small",
+        "split": "holdout_v4",
+        "url": "https://huggingface.co/google/flan-t5-small/resolve/0fc9ddf78a1e988dac52e2dac162b0ede4fd74ab/model.safetensors"
+      },
+      "sha256": "495fa51e204676f1a857a9fc13c4c89f3f5ba9f480b898cebca02add25e6d749",
+      "tensor_count": 190,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 66746168,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F16",
+      "dtype_bytes": {
+        "F16": 66720000,
+        "I64": 4096
+      },
+      "dtype_tensors": {
+        "F16": 199,
+        "I64": 1
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_gte_small.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 22064,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v4-data/hf_gte_small.safetensors",
+      "precision": {
+        "F16": {
+          "elements": 33360000,
+          "inf": 0,
+          "nan": 0,
+          "neg_zero": 16,
+          "pos_zero": 396,
+          "subnormal": 50640,
+          "tensors": 199,
+          "top15_exp_cov": 0.999936,
+          "top7_exp_cov": 0.951354,
+          "unique_exponents": 19
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase9/holdout_v4/fast_holdout_v4.csv",
+        "csv_rows": 2,
+        "license": "MIT",
+        "manifest_path": "lab/realworld/holdout-v4/manifest.tsv",
+        "provider": "hf-thenlper",
+        "source_group": "hf-gte-small",
+        "split": "holdout_v4",
+        "url": "https://huggingface.co/thenlper/gte-small/resolve/17e1f347d17fe144873b1201da91788898c639cd/model.safetensors"
+      },
+      "sha256": "9a1eb90bbac323ea08aa5629b624fe6ae75db121b904799c2266a1e2c2de22d2",
+      "tensor_count": 200,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 988097824,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "BF16",
+      "dtype_bytes": {
+        "BF16": 988065536
+      },
+      "dtype_tensors": {
+        "BF16": 290
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_qwen25_05b.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 32280,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v4-data/hf_qwen25_05b.safetensors",
+      "precision": {
+        "BF16": {
+          "elements": 494032768,
+          "inf": 0,
+          "nan": 0,
+          "neg_zero": 0,
+          "pos_zero": 1677,
+          "subnormal": 0,
+          "tensors": 290,
+          "top15_exp_cov": 0.999495,
+          "top7_exp_cov": 0.971279,
+          "unique_exponents": 38
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase9/holdout_v4/fast_holdout_v4.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v4/manifest.tsv",
+        "provider": "hf-qwen",
+        "source_group": "hf-qwen25",
+        "split": "holdout_v4",
+        "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B/resolve/060db6499f32faf8b98477b0a26969ef7d8b9987/model.safetensors"
+      },
+      "sha256": "88c142557820ccad55bb59756bfcfcf891de9cc6202816bd346445188a0ed342",
+      "tensor_count": 290,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 102482854,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 102440608,
+        "I64": 424
+      },
+      "dtype_tensors": {
+        "F32": 267,
+        "I64": 53
+      },
+      "duplicate_content_extra_bytes": 416,
+      "duplicate_content_groups": 1,
+      "exact_aliased_spans": 0,
+      "file": "hf_resnet50.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 41814,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v4-data/hf_resnet50.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 25610152,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 3082,
+          "fp16_exact_frac": 0.00012,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 349,
+          "low16_zero_frac": 1.4e-05,
+          "low8_zero_elems": 99400,
+          "low8_zero_frac": 0.003881,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 1000,
+              "low16_zero_frac": 0.0,
+              "name": "classifier.1.bias"
+            },
+            {
+              "elements": 2048000,
+              "low16_zero_frac": 1.3e-05,
+              "name": "classifier.1.weight"
+            },
+            {
+              "elements": 9408,
+              "low16_zero_frac": 0.0,
+              "name": "resnet.embedder.embedder.convolution.weight"
+            },
+            {
+              "elements": 64,
+              "low16_zero_frac": 0.0,
+              "name": "resnet.embedder.embedder.normalization.bias"
+            },
+            {
+              "elements": 64,
+              "low16_zero_frac": 0.0,
+              "name": "resnet.embedder.embedder.normalization.running_mean"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 292,
+          "tensors": 267,
+          "top15_exp_cov": 0.995754,
+          "top7_exp_cov": 0.957838,
+          "unique_exponents": 88
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase9/holdout_v4/fast_holdout_v4.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v4/manifest.tsv",
+        "provider": "hf-ms-vision",
+        "source_group": "hf-resnet50",
+        "split": "holdout_v4",
+        "url": "https://huggingface.co/microsoft/resnet-50/resolve/34c2154c194f829b11125337b98c8f5f9965ff19/model.safetensors"
+      },
+      "sha256": "9c6061af1f450bb0847e529fd742aa5066017be379c71bbf5546b198e5b13a1e",
+      "tensor_count": 320,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 498818054,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 498789732,
+        "I64": 4112
+      },
+      "dtype_tensors": {
+        "F32": 202,
+        "I64": 1
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_roberta_base.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 24202,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v4-data/hf_roberta_base.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 3072,
+          "bf16_exact_tensors": 1,
+          "elements": 124697433,
+          "fp16_exact_bytes": 498789732,
+          "fp16_exact_elems": 124697433,
+          "fp16_exact_frac": 1.0,
+          "fp16_exact_tensors": 202,
+          "inf": 0,
+          "low16_zero_elems": 15856708,
+          "low16_zero_frac": 0.127161,
+          "low8_zero_elems": 124697433,
+          "low8_zero_frac": 1.0,
+          "nan": 0,
+          "neg_zero": 31,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 589824,
+              "low16_zero_frac": 0.125977,
+              "name": "roberta.encoder.layer.5.attention.self.key.weight"
+            },
+            {
+              "elements": 2359296,
+              "low16_zero_frac": 0.125496,
+              "name": "roberta.encoder.layer.4.intermediate.dense.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.134115,
+              "name": "roberta.encoder.layer.1.attention.output.LayerNorm.bias"
+            },
+            {
+              "elements": 2359296,
+              "low16_zero_frac": 0.125476,
+              "name": "roberta.encoder.layer.11.intermediate.dense.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.152344,
+              "name": "roberta.encoder.layer.9.output.LayerNorm.weight"
+            }
+          ],
+          "pos_zero": 1571,
+          "subnormal": 0,
+          "tensors": 202,
+          "top15_exp_cov": 0.999501,
+          "top7_exp_cov": 0.947807,
+          "unique_exponents": 26
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase9/holdout_v4/fast_holdout_v4.csv",
+        "csv_rows": 2,
+        "license": "MIT",
+        "manifest_path": "lab/realworld/holdout-v4/manifest.tsv",
+        "provider": "hf-facebookai",
+        "source_group": "hf-roberta-base",
+        "split": "holdout_v4",
+        "url": "https://huggingface.co/FacebookAI/roberta-base/resolve/e2da8e2f811d1448a5b465c236feacd80ffbac7b/model.safetensors"
+      },
+      "sha256": "5bde1d28afb363d0103324efeb5afc8b2b397fe5e04beabb9b1ef355255ade81",
+      "tensor_count": 203,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 90272656,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 90261504
+      },
+      "dtype_tensors": {
+        "F32": 101
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_snowflake_arctic_xs.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 11144,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v4-data/hf_snowflake_arctic_xs.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 22565376,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 2750,
+          "fp16_exact_frac": 0.000122,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 333,
+          "low16_zero_frac": 1.5e-05,
+          "low8_zero_elems": 87195,
+          "low8_zero_frac": 0.003864,
+          "nan": 0,
+          "neg_zero": 1,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 384,
+              "low16_zero_frac": 0.002604,
+              "name": "embeddings.LayerNorm.bias"
+            },
+            {
+              "elements": 384,
+              "low16_zero_frac": 0.0,
+              "name": "embeddings.LayerNorm.weight"
+            },
+            {
+              "elements": 196608,
+              "low16_zero_frac": 1.5e-05,
+              "name": "embeddings.position_embeddings.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "embeddings.token_type_embeddings.weight"
+            },
+            {
+              "elements": 11720448,
+              "low16_zero_frac": 1.3e-05,
+              "name": "embeddings.word_embeddings.weight"
+            }
+          ],
+          "pos_zero": 2,
+          "subnormal": 0,
+          "tensors": 101,
+          "top15_exp_cov": 0.999581,
+          "top7_exp_cov": 0.970044,
+          "unique_exponents": 33
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase9/holdout_v4/fast_holdout_v4.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v4/manifest.tsv",
+        "provider": "hf-snowflake",
+        "source_group": "hf-arctic-xs",
+        "split": "holdout_v4",
+        "url": "https://huggingface.co/Snowflake/snowflake-arctic-embed-xs/resolve/d8c86521100d3556476a063fc2342036d45c106f/model.safetensors"
+      },
+      "sha256": "ee789e0b1d6ecbbd5ce37b474af556cc1a1319cee4417d9e3b11f82e90300706",
+      "tensor_count": 101,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 113412768,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 113153416,
+        "I64": 230496
+      },
+      "dtype_tensors": {
+        "F32": 221,
+        "I64": 12
+      },
+      "duplicate_content_extra_bytes": 211288,
+      "duplicate_content_groups": 1,
+      "exact_aliased_spans": 0,
+      "file": "hf_swin_tiny.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 28848,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v4-data/hf_swin_tiny.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 28288354,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 3553,
+          "fp16_exact_frac": 0.000126,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 399,
+          "low16_zero_frac": 1.4e-05,
+          "low8_zero_elems": 109868,
+          "low8_zero_frac": 0.003884,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 1000,
+              "low16_zero_frac": 0.0,
+              "name": "classifier.bias"
+            },
+            {
+              "elements": 768000,
+              "low16_zero_frac": 1.4e-05,
+              "name": "classifier.weight"
+            },
+            {
+              "elements": 96,
+              "low16_zero_frac": 0.0,
+              "name": "swin.embeddings.norm.bias"
+            },
+            {
+              "elements": 96,
+              "low16_zero_frac": 0.0,
+              "name": "swin.embeddings.norm.weight"
+            },
+            {
+              "elements": 96,
+              "low16_zero_frac": 0.0,
+              "name": "swin.embeddings.patch_embeddings.projection.bias"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 221,
+          "top15_exp_cov": 0.999059,
+          "top7_exp_cov": 0.965974,
+          "unique_exponents": 32
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase9/holdout_v4/fast_holdout_v4.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v4/manifest.tsv",
+        "provider": "hf-ms-vision",
+        "source_group": "hf-swin-tiny",
+        "split": "holdout_v4",
+        "url": "https://huggingface.co/microsoft/swin-tiny-patch4-window7-224/resolve/d00d478bfaf1f417d34a1186673ad4b4be264c51/model.safetensors"
+      },
+      "sha256": "a941acf68a76b365d67738d6c6dce4f0db3ea5224b7cff856d3f8f3753502d29",
+      "tensor_count": 233,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 346293852,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 346270624
+      },
+      "dtype_tensors": {
+        "F32": 200
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_vit_base_p16.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 23220,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v4-data/hf_vit_base_p16.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 86567656,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 10679,
+          "fp16_exact_frac": 0.000123,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 1284,
+          "low16_zero_frac": 1.5e-05,
+          "low8_zero_elems": 338383,
+          "low8_zero_frac": 0.003909,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 1000,
+              "low16_zero_frac": 0.0,
+              "name": "classifier.bias"
+            },
+            {
+              "elements": 768000,
+              "low16_zero_frac": 7e-06,
+              "name": "classifier.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "vit.embeddings.cls_token"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "vit.embeddings.patch_embeddings.projection.bias"
+            },
+            {
+              "elements": 589824,
+              "low16_zero_frac": 2.2e-05,
+              "name": "vit.embeddings.patch_embeddings.projection.weight"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 200,
+          "top15_exp_cov": 0.999615,
+          "top7_exp_cov": 0.96964,
+          "unique_exponents": 32
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase9/holdout_v4/fast_holdout_v4.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v4/manifest.tsv",
+        "provider": "hf-google",
+        "source_group": "hf-vit-base",
+        "split": "holdout_v4",
+        "url": "https://huggingface.co/google/vit-base-patch16-224/resolve/3f49326eb077187dfe1c2a2bb15fbd74e6ab91e3/model.safetensors"
+      },
+      "sha256": "1cea07110a4a47edc51420b2dda6f3b8b58e7256e8f44b4ea6aa9696162ccb5d",
+      "tensor_count": 200,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 548105171,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 548090880
+      },
+      "dtype_tensors": {
+        "F32": 160
+      },
+      "duplicate_content_extra_bytes": 46137344,
+      "duplicate_content_groups": 1,
+      "exact_aliased_spans": 0,
+      "file": "hf_gpt2.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 14283,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v5-data/hf_gpt2.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 50331648,
+          "bf16_exact_tensors": 12,
+          "elements": 137022720,
+          "fp16_exact_bytes": 50331648,
+          "fp16_exact_elems": 12598938,
+          "fp16_exact_frac": 0.091948,
+          "fp16_exact_tensors": 12,
+          "inf": 0,
+          "low16_zero_elems": 12584787,
+          "low16_zero_frac": 0.091845,
+          "low8_zero_elems": 13069941,
+          "low8_zero_frac": 0.095385,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "h.3.ln_2.bias"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "h.10.ln_1.weight"
+            },
+            {
+              "elements": 1769472,
+              "low16_zero_frac": 1e-05,
+              "name": "h.2.attn.c_attn.weight"
+            },
+            {
+              "elements": 589824,
+              "low16_zero_frac": 2.9e-05,
+              "name": "h.4.attn.c_proj.weight"
+            },
+            {
+              "elements": 2304,
+              "low16_zero_frac": 0.0,
+              "name": "h.4.attn.c_attn.bias"
+            }
+          ],
+          "pos_zero": 6285312,
+          "subnormal": 0,
+          "tensors": 160,
+          "top15_exp_cov": 0.999081,
+          "top7_exp_cov": 0.898224,
+          "unique_exponents": 36
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase10/holdout_v5/fast_holdout_v5.csv",
+        "csv_rows": 2,
+        "license": "MIT",
+        "manifest_path": "lab/realworld/holdout-v5/manifest.tsv",
+        "provider": "hf-openai-community",
+        "source_group": "hf-gpt2",
+        "split": "holdout_v5",
+        "url": "https://huggingface.co/openai-community/gpt2/resolve/main/model.safetensors"
+      },
+      "sha256": "248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707",
+      "tensor_count": 160,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 249313784,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "BF16",
+      "dtype_bytes": {
+        "BF16": 249291264
+      },
+      "dtype_tensors": {
+        "BF16": 199
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_granite_embed_125m.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 22512,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v5-data/hf_granite_embed_125m.safetensors",
+      "precision": {
+        "BF16": {
+          "elements": 124645632,
+          "inf": 0,
+          "nan": 0,
+          "neg_zero": 0,
+          "pos_zero": 1537,
+          "subnormal": 0,
+          "tensors": 199,
+          "top15_exp_cov": 0.999615,
+          "top7_exp_cov": 0.965438,
+          "unique_exponents": 36
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase10/holdout_v5/fast_holdout_v5.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v5/manifest.tsv",
+        "provider": "hf-ibm-granite",
+        "source_group": "hf-granite-embed-125m",
+        "split": "holdout_v5",
+        "url": "https://huggingface.co/ibm-granite/granite-embedding-125m-english/resolve/main/model.safetensors"
+      },
+      "sha256": "ee70cb80637b769409e4ccfde7d188bb2c564495d1a63cde3ca60741b2a7302d",
+      "tensor_count": 199,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 274757256,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F16",
+      "dtype_bytes": {
+        "F16": 274736640
+      },
+      "dtype_tensors": {
+        "F16": 186
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_jina_embed_v2_base.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 20608,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v5-data/hf_jina_embed_v2_base.safetensors",
+      "precision": {
+        "F16": {
+          "elements": 137368320,
+          "inf": 0,
+          "nan": 0,
+          "neg_zero": 18,
+          "pos_zero": 793,
+          "subnormal": 115796,
+          "tensors": 186,
+          "top15_exp_cov": 0.999991,
+          "top7_exp_cov": 0.971551,
+          "unique_exponents": 18
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase10/holdout_v5/fast_holdout_v5.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v5/manifest.tsv",
+        "provider": "hf-jinaai",
+        "source_group": "hf-jina-embed-v2-base",
+        "split": "holdout_v5",
+        "url": "https://huggingface.co/jinaai/jina-embeddings-v2-base-en/resolve/main/model.safetensors"
+      },
+      "sha256": "6b70f1386f05b9703ea4edf7f1550a8925399f9580e4cc754cc099efc1e736d8",
+      "tensor_count": 186,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 598635032,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 598620928
+      },
+      "dtype_tensors": {
+        "F32": 137
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_modernbert_base.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 14096,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v5-data/hf_modernbert_base.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 149655232,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 22986,
+          "fp16_exact_frac": 0.000154,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 2898,
+          "low16_zero_frac": 1.9e-05,
+          "low8_zero_elems": 738915,
+          "low8_zero_frac": 0.004937,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 50368,
+              "low16_zero_frac": 2e-05,
+              "name": "decoder.bias"
+            },
+            {
+              "elements": 589824,
+              "low16_zero_frac": 2.7e-05,
+              "name": "head.dense.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "head.norm.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "model.embeddings.norm.weight"
+            },
+            {
+              "elements": 38682624,
+              "low16_zero_frac": 2e-05,
+              "name": "model.embeddings.tok_embeddings.weight"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 137,
+          "top15_exp_cov": 0.999709,
+          "top7_exp_cov": 0.966447,
+          "unique_exponents": 36
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase10/holdout_v5/fast_holdout_v5.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v5/manifest.tsv",
+        "provider": "hf-answerdotai",
+        "source_group": "hf-modernbert-base",
+        "split": "holdout_v5",
+        "url": "https://huggingface.co/answerdotai/ModernBERT-base/resolve/main/model.safetensors"
+      },
+      "sha256": "340ac08b74eef0d7bdec2d7981a6a3d4249bf0e6aab60634b72ad02c2b8023a9",
+      "tensor_count": 137,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 133469020,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 133441540,
+        "I64": 4096
+      },
+      "dtype_tensors": {
+        "F32": 201,
+        "I64": 1
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_msmarco_minilm_l12.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 23376,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v5-data/hf_msmarco_minilm_l12.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 4,
+          "bf16_exact_tensors": 1,
+          "elements": 33360385,
+          "fp16_exact_bytes": 4,
+          "fp16_exact_elems": 3998,
+          "fp16_exact_frac": 0.00012,
+          "fp16_exact_tensors": 1,
+          "inf": 0,
+          "low16_zero_elems": 507,
+          "low16_zero_frac": 1.5e-05,
+          "low8_zero_elems": 131785,
+          "low8_zero_frac": 0.00395,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 384,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.LayerNorm.bias"
+            },
+            {
+              "elements": 384,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.LayerNorm.weight"
+            },
+            {
+              "elements": 196608,
+              "low16_zero_frac": 3.6e-05,
+              "name": "bert.embeddings.position_embeddings.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.token_type_embeddings.weight"
+            },
+            {
+              "elements": 11720448,
+              "low16_zero_frac": 1.4e-05,
+              "name": "bert.embeddings.word_embeddings.weight"
+            }
+          ],
+          "pos_zero": 4,
+          "subnormal": 0,
+          "tensors": 201,
+          "top15_exp_cov": 0.999343,
+          "top7_exp_cov": 0.948768,
+          "unique_exponents": 33
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase10/holdout_v5/fast_holdout_v5.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v5/manifest.tsv",
+        "provider": "hf-cross-encoder",
+        "source_group": "hf-msmarco-minilm-l12",
+        "split": "holdout_v5",
+        "url": "https://huggingface.co/cross-encoder/ms-marco-MiniLM-L-12-v2/resolve/main/model.safetensors"
+      },
+      "sha256": "1ed84b90cdf3518f76ec9bb93a16f97887eea7c4e7ee5dfb03cc297e394fbbc3",
+      "tensor_count": 202,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 670328392,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F16",
+      "dtype_bytes": {
+        "F16": 670283776
+      },
+      "dtype_tensors": {
+        "F16": 391
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_mxbai_embed_large.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 44608,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v5-data/hf_mxbai_embed_large.safetensors",
+      "precision": {
+        "F16": {
+          "elements": 335141888,
+          "inf": 0,
+          "nan": 0,
+          "neg_zero": 110,
+          "pos_zero": 130,
+          "subnormal": 487197,
+          "tensors": 391,
+          "top15_exp_cov": 0.99999,
+          "top7_exp_cov": 0.974881,
+          "unique_exponents": 18
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase10/holdout_v5/fast_holdout_v5.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v5/manifest.tsv",
+        "provider": "hf-mixedbread-ai",
+        "source_group": "hf-mxbai-embed-large",
+        "split": "holdout_v5",
+        "url": "https://huggingface.co/mixedbread-ai/mxbai-embed-large-v1/resolve/main/model.safetensors"
+      },
+      "sha256": "36bfa45da00eb762ef9feebe4cff315ec779efadd08da11846bef5ba5b59b8f8",
+      "tensor_count": 391,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 546938168,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 546926592
+      },
+      "dtype_tensors": {
+        "F32": 112
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_nomic_embed_v15.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 11568,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v5-data/hf_nomic_embed_v15.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 136731648,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 16502,
+          "fp16_exact_frac": 0.000121,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 2034,
+          "low16_zero_frac": 1.5e-05,
+          "low8_zero_elems": 536705,
+          "low8_zero_frac": 0.003925,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "emb_ln.bias"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "emb_ln.weight"
+            },
+            {
+              "elements": 1536,
+              "low16_zero_frac": 0.0,
+              "name": "embeddings.token_type_embeddings.weight"
+            },
+            {
+              "elements": 23445504,
+              "low16_zero_frac": 1.4e-05,
+              "name": "embeddings.word_embeddings.weight"
+            },
+            {
+              "elements": 1769472,
+              "low16_zero_frac": 1.9e-05,
+              "name": "encoder.layers.0.attn.Wqkv.weight"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 112,
+          "top15_exp_cov": 0.999602,
+          "top7_exp_cov": 0.965457,
+          "unique_exponents": 33
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase10/holdout_v5/fast_holdout_v5.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v5/manifest.tsv",
+        "provider": "hf-nomic-ai",
+        "source_group": "hf-nomic-embed-v15",
+        "split": "holdout_v5",
+        "url": "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5/resolve/main/model.safetensors"
+      },
+      "sha256": "9e7d262b1fe5ea350782829496efa831901b77486bbde1cea54a4c822d010d5c",
+      "tensor_count": 112,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 377607901,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 377582208
+      },
+      "dtype_tensors": {
+        "F32": 212
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_wav2vec2_base_960h.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 25685,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v5-data/hf_wav2vec2_base_960h.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 94395552,
+          "fp16_exact_bytes": 377582208,
+          "fp16_exact_elems": 94395552,
+          "fp16_exact_frac": 1.0,
+          "fp16_exact_tensors": 212,
+          "inf": 0,
+          "low16_zero_elems": 11826274,
+          "low16_zero_frac": 0.125284,
+          "low8_zero_elems": 94395552,
+          "low8_zero_frac": 1.0,
+          "nan": 0,
+          "neg_zero": 14,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 32,
+              "low16_zero_frac": 0.0625,
+              "name": "lm_head.bias"
+            },
+            {
+              "elements": 24576,
+              "low16_zero_frac": 0.123454,
+              "name": "lm_head.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.125,
+              "name": "wav2vec2.encoder.layer_norm.bias"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.122396,
+              "name": "wav2vec2.encoder.layer_norm.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.109375,
+              "name": "wav2vec2.encoder.layers.0.attention.k_proj.bias"
+            }
+          ],
+          "pos_zero": 12,
+          "subnormal": 0,
+          "tensors": 212,
+          "top15_exp_cov": 0.999587,
+          "top7_exp_cov": 0.963725,
+          "unique_exponents": 30
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase10/holdout_v5/fast_holdout_v5.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v5/manifest.tsv",
+        "provider": "hf-meta-fair-audio",
+        "source_group": "hf-wav2vec2-base-960h",
+        "split": "holdout_v5",
+        "url": "https://huggingface.co/facebook/wav2vec2-base-960h/resolve/main/model.safetensors"
+      },
+      "sha256": "8aa76ab2243c81747a1f832954586bc566090c83a0ac167df6f31f0fa917d74a",
+      "tensor_count": 212,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 557709915,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 557681664
+      },
+      "dtype_tensors": {
+        "F32": 259
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_bart_base.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 28243,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v6-data/hf_bart_base.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 139420416,
+          "fp16_exact_bytes": 557681664,
+          "fp16_exact_elems": 139420416,
+          "fp16_exact_frac": 1.0,
+          "fp16_exact_tensors": 259,
+          "inf": 0,
+          "low16_zero_elems": 17486157,
+          "low16_zero_frac": 0.12542,
+          "low8_zero_elems": 139420416,
+          "low8_zero_frac": 1.0,
+          "nan": 0,
+          "neg_zero": 25,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 787968,
+              "low16_zero_frac": 0.126687,
+              "name": "decoder.embed_positions.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.106771,
+              "name": "decoder.layernorm_embedding.bias"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.13151,
+              "name": "decoder.layernorm_embedding.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.117188,
+              "name": "decoder.layers.0.encoder_attn.k_proj.bias"
+            },
+            {
+              "elements": 589824,
+              "low16_zero_frac": 0.125136,
+              "name": "decoder.layers.0.encoder_attn.k_proj.weight"
+            }
+          ],
+          "pos_zero": 1570,
+          "subnormal": 0,
+          "tensors": 259,
+          "top15_exp_cov": 0.999553,
+          "top7_exp_cov": 0.965959,
+          "unique_exponents": 30
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase11/holdout_v6/fast_holdout_v6.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v6/manifest.tsv",
+        "provider": "hf-meta-bart",
+        "source_group": "hf-bart-base",
+        "split": "holdout_v6",
+        "url": "https://huggingface.co/facebook/bart-base/resolve/main/model.safetensors"
+      },
+      "sha256": "1bd3ac8e5b3ac71c77cf18fbcd8b113e0bfceced94c5cfbbb9a2b4bb4781190b",
+      "tensor_count": 259,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 438349816,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 438322176,
+        "I64": 4096
+      },
+      "dtype_tensors": {
+        "F32": 200,
+        "I64": 1
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_colbert_v2.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 23536,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v6-data/hf_colbert_v2.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 109580544,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 13358,
+          "fp16_exact_frac": 0.000122,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 1674,
+          "low16_zero_frac": 1.5e-05,
+          "low8_zero_elems": 428949,
+          "low8_zero_frac": 0.003914,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.LayerNorm.bias"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.LayerNorm.weight"
+            },
+            {
+              "elements": 393216,
+              "low16_zero_frac": 1.3e-05,
+              "name": "bert.embeddings.position_embeddings.weight"
+            },
+            {
+              "elements": 1536,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.token_type_embeddings.weight"
+            },
+            {
+              "elements": 23440896,
+              "low16_zero_frac": 1.5e-05,
+              "name": "bert.embeddings.word_embeddings.weight"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 200,
+          "top15_exp_cov": 0.99959,
+          "top7_exp_cov": 0.973965,
+          "unique_exponents": 35
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase11/holdout_v6/fast_holdout_v6.csv",
+        "csv_rows": 2,
+        "license": "MIT",
+        "manifest_path": "lab/realworld/holdout-v6/manifest.tsv",
+        "provider": "hf-colbert-ir",
+        "source_group": "hf-colbert-v2",
+        "split": "holdout_v6",
+        "url": "https://huggingface.co/colbert-ir/colbertv2.0/resolve/main/model.safetensors"
+      },
+      "sha256": "3f58890b1dfdfec066ef12ba431fa9d56992da9e30a53489242c4156e37e9017",
+      "tensor_count": 201,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 669464588,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 669441044
+      },
+      "dtype_tensors": {
+        "F32": 201
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_nlptown_mbert.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 23536,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v6-data/hf_nlptown_mbert.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 167360261,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 20463,
+          "fp16_exact_frac": 0.000122,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 2524,
+          "low16_zero_frac": 1.5e-05,
+          "low8_zero_elems": 653047,
+          "low8_zero_frac": 0.003902,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.LayerNorm.bias"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.LayerNorm.weight"
+            },
+            {
+              "elements": 393216,
+              "low16_zero_frac": 1e-05,
+              "name": "bert.embeddings.position_embeddings.weight"
+            },
+            {
+              "elements": 1536,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.token_type_embeddings.weight"
+            },
+            {
+              "elements": 81315072,
+              "low16_zero_frac": 1.5e-05,
+              "name": "bert.embeddings.word_embeddings.weight"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 201,
+          "top15_exp_cov": 0.999678,
+          "top7_exp_cov": 0.972692,
+          "unique_exponents": 35
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase11/holdout_v6/fast_holdout_v6.csv",
+        "csv_rows": 2,
+        "license": "MIT",
+        "manifest_path": "lab/realworld/holdout-v6/manifest.tsv",
+        "provider": "hf-nlptown",
+        "source_group": "hf-nlptown-mbert",
+        "split": "holdout_v6",
+        "url": "https://huggingface.co/nlptown/bert-base-multilingual-uncased-sentiment/resolve/main/model.safetensors"
+      },
+      "sha256": "0435c6c12c80a0a2206137c9fa8f6478fce4f4de88ac3d43d0f0e0da3c8c767b",
+      "tensor_count": 201,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 891646390,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 891615744
+      },
+      "dtype_tensors": {
+        "F32": 258
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_t5_base.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 30638,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v6-data/hf_t5_base.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 891614208,
+          "bf16_exact_tensors": 257,
+          "elements": 222903936,
+          "fp16_exact_bytes": 7268352,
+          "fp16_exact_elems": 222898709,
+          "fp16_exact_frac": 0.999977,
+          "fp16_exact_tensors": 66,
+          "inf": 0,
+          "low16_zero_elems": 222903552,
+          "low16_zero_frac": 0.999998,
+          "low8_zero_elems": 222903552,
+          "low8_zero_frac": 0.999998,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 384,
+              "low16_zero_frac": 0.0,
+              "name": "decoder.block.0.layer.1.EncDecAttention.relative_attention_bias.weight"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 258,
+          "top15_exp_cov": 0.991611,
+          "top7_exp_cov": 0.832115,
+          "unique_exponents": 40
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase11/holdout_v6/fast_holdout_v6.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v6/manifest.tsv",
+        "provider": "hf-google-t5",
+        "source_group": "hf-t5-base",
+        "split": "holdout_v6",
+        "url": "https://huggingface.co/google-t5/t5-base/resolve/main/model.safetensors"
+      },
+      "sha256": "a90903540cc02cbeb7ff9f823f1a80eb778c7e22426a0e620b01c77a5ec8f5b4",
+      "tensor_count": 258,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 242043056,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 242027520
+      },
+      "dtype_tensors": {
+        "F32": 132
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_t5_small.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 15528,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v6-data/hf_t5_small.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 242026496,
+          "bf16_exact_tensors": 131,
+          "elements": 60506880,
+          "fp16_exact_bytes": 10553344,
+          "fp16_exact_elems": 60505934,
+          "fp16_exact_frac": 0.999984,
+          "fp16_exact_tensors": 44,
+          "inf": 0,
+          "low16_zero_elems": 60506624,
+          "low16_zero_frac": 0.999996,
+          "low8_zero_elems": 60506624,
+          "low8_zero_frac": 0.999996,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 256,
+              "low16_zero_frac": 0.0,
+              "name": "decoder.block.0.layer.1.EncDecAttention.relative_attention_bias.weight"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 132,
+          "top15_exp_cov": 0.992626,
+          "top7_exp_cov": 0.755171,
+          "unique_exponents": 38
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase11/holdout_v6/fast_holdout_v6.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v6/manifest.tsv",
+        "provider": "hf-google-t5",
+        "source_group": "hf-t5-small",
+        "split": "holdout_v6",
+        "url": "https://huggingface.co/google-t5/t5-small/resolve/main/model.safetensors"
+      },
+      "sha256": "bd944e5f1b3ad9b70dd9d00010a517059e19265671076b8b0a4a58d9491842bc",
+      "tensor_count": 132,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 25978888,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 25954944
+      },
+      "dtype_tensors": {
+        "F32": 211
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_yolos_tiny.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 23936,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v6-data/hf_yolos_tiny.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 6488736,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 821,
+          "fp16_exact_frac": 0.000127,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 116,
+          "low16_zero_frac": 1.8e-05,
+          "low8_zero_elems": 25574,
+          "low8_zero_frac": 0.003941,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 192,
+              "low16_zero_frac": 0.0,
+              "name": "bbox_predictor.layers.0.bias"
+            },
+            {
+              "elements": 36864,
+              "low16_zero_frac": 0.0,
+              "name": "bbox_predictor.layers.0.weight"
+            },
+            {
+              "elements": 192,
+              "low16_zero_frac": 0.0,
+              "name": "bbox_predictor.layers.1.bias"
+            },
+            {
+              "elements": 36864,
+              "low16_zero_frac": 0.0,
+              "name": "bbox_predictor.layers.1.weight"
+            },
+            {
+              "elements": 4,
+              "low16_zero_frac": 0.0,
+              "name": "bbox_predictor.layers.2.bias"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 211,
+          "top15_exp_cov": 0.998482,
+          "top7_exp_cov": 0.921696,
+          "unique_exponents": 29
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase11/holdout_v6/fast_holdout_v6.csv",
+        "csv_rows": 2,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v6/manifest.tsv",
+        "provider": "hf-hustvl",
+        "source_group": "hf-yolos-tiny",
+        "split": "holdout_v6",
+        "url": "https://huggingface.co/hustvl/yolos-tiny/resolve/main/model.safetensors"
+      },
+      "sha256": "5a6a017a20cb522dd347271fa5bd670467e456176aaccd940090e50985ac6e74",
+      "tensor_count": 211,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 346404948,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 346376252
+      },
+      "dtype_tensors": {
+        "F32": 203
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_ast_audioset.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 28688,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v7-data/hf_ast_audioset.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 86594063,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 12682,
+          "fp16_exact_frac": 0.000146,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 1851,
+          "low16_zero_frac": 2.1e-05,
+          "low8_zero_elems": 437719,
+          "low8_zero_frac": 0.005055,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "audio_spectrogram_transformer.embeddings.cls_token"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "audio_spectrogram_transformer.embeddings.distillation_token"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "audio_spectrogram_transformer.embeddings.patch_embeddings.projection.bias"
+            },
+            {
+              "elements": 196608,
+              "low16_zero_frac": 2e-05,
+              "name": "audio_spectrogram_transformer.embeddings.patch_embeddings.projection.weight"
+            },
+            {
+              "elements": 932352,
+              "low16_zero_frac": 1.8e-05,
+              "name": "audio_spectrogram_transformer.embeddings.position_embeddings"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 4043,
+          "tensors": 203,
+          "top15_exp_cov": 0.96963,
+          "top7_exp_cov": 0.86883,
+          "unique_exponents": 115
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase12/holdout_v7/fast_holdout_v7.csv",
+        "csv_rows": 1,
+        "license": "BSD-3-Clause",
+        "manifest_path": "lab/realworld/holdout-v7/manifest.tsv",
+        "provider": "hf-mit-ast",
+        "source_group": "hf-hf_ast_audioset",
+        "split": "holdout_v7",
+        "url": "https://huggingface.co/MIT/ast-finetuned-audioset-10-10-0.4593/resolve/main/model.safetensors"
+      },
+      "sha256": "ae0c1e2ad4e1381d851fa9bf298ba13ebc9c5a914cdee2dbe427a6583869924d",
+      "tensor_count": 203,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 433292294,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 433268772
+      },
+      "dtype_tensors": {
+        "F32": 201
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_bert_base_ner.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 23514,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v7-data/hf_bert_base_ner.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 108317193,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 13324,
+          "fp16_exact_frac": 0.000123,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 1714,
+          "low16_zero_frac": 1.6e-05,
+          "low8_zero_elems": 424090,
+          "low8_zero_frac": 0.003915,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.LayerNorm.bias"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.LayerNorm.weight"
+            },
+            {
+              "elements": 393216,
+              "low16_zero_frac": 1.5e-05,
+              "name": "bert.embeddings.position_embeddings.weight"
+            },
+            {
+              "elements": 1536,
+              "low16_zero_frac": 0.0,
+              "name": "bert.embeddings.token_type_embeddings.weight"
+            },
+            {
+              "elements": 22268928,
+              "low16_zero_frac": 1.6e-05,
+              "name": "bert.embeddings.word_embeddings.weight"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 201,
+          "top15_exp_cov": 0.999624,
+          "top7_exp_cov": 0.974879,
+          "unique_exponents": 35
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase12/holdout_v7/fast_holdout_v7.csv",
+        "csv_rows": 1,
+        "license": "MIT",
+        "manifest_path": "lab/realworld/holdout-v7/manifest.tsv",
+        "provider": "hf-dslim",
+        "source_group": "hf-hf_bert_base_ner",
+        "split": "holdout_v7",
+        "url": "https://huggingface.co/dslim/bert-base-NER/resolve/main/model.safetensors"
+      },
+      "sha256": "b04492186cfb45a64908487a17a9f8d6ddec3a403ef39db5bca688f0fa702a34",
+      "tensor_count": 201,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 368877646,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F16",
+      "dtype_bytes": {
+        "F16": 368848902,
+        "I64": 4096
+      },
+      "dtype_tensors": {
+        "F16": 202,
+        "I64": 1
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_deberta_v3_mnli.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 24640,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v7-data/hf_deberta_v3_mnli.safetensors",
+      "precision": {
+        "F16": {
+          "elements": 184424451,
+          "inf": 0,
+          "nan": 0,
+          "neg_zero": 23,
+          "pos_zero": 3865,
+          "subnormal": 132929,
+          "tensors": 202,
+          "top15_exp_cov": 0.999992,
+          "top7_exp_cov": 0.961336,
+          "unique_exponents": 21
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase12/holdout_v7/fast_holdout_v7.csv",
+        "csv_rows": 1,
+        "license": "MIT",
+        "manifest_path": "lab/realworld/holdout-v7/manifest.tsv",
+        "provider": "hf-moritzlaurer",
+        "source_group": "hf-hf_deberta_v3_mnli",
+        "split": "holdout_v7",
+        "url": "https://huggingface.co/MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli/resolve/main/model.safetensors"
+      },
+      "sha256": "06d6fd89edd4f97816831626daafbdb0b029cf63bae8edc0bccab1d64e2e7707",
+      "tensor_count": 203,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 343239356,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 343216156
+      },
+      "dtype_tensors": {
+        "F32": 200
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_facial_emotions.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 23192,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v7-data/hf_facial_emotions.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 85804039,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 10406,
+          "fp16_exact_frac": 0.000121,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 1271,
+          "low16_zero_frac": 1.5e-05,
+          "low8_zero_elems": 334374,
+          "low8_zero_frac": 0.003897,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 7,
+              "low16_zero_frac": 0.0,
+              "name": "classifier.bias"
+            },
+            {
+              "elements": 5376,
+              "low16_zero_frac": 0.0,
+              "name": "classifier.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "vit.embeddings.cls_token"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "vit.embeddings.patch_embeddings.projection.bias"
+            },
+            {
+              "elements": 589824,
+              "low16_zero_frac": 8e-06,
+              "name": "vit.embeddings.patch_embeddings.projection.weight"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 200,
+          "top15_exp_cov": 0.99962,
+          "top7_exp_cov": 0.969906,
+          "unique_exponents": 31
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase12/holdout_v7/fast_holdout_v7.csv",
+        "csv_rows": 1,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v7/manifest.tsv",
+        "provider": "hf-dima806",
+        "source_group": "hf-hf_facial_emotions",
+        "split": "holdout_v7",
+        "url": "https://huggingface.co/dima806/facial_emotions_image_detection/resolve/main/model.safetensors"
+      },
+      "sha256": "ffad6b9e5cb20d4857f4b532c2543055d7d0e7e1422ab7469087edaab82f8dd8",
+      "tensor_count": 200,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 343223968,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 343200776
+      },
+      "dtype_tensors": {
+        "F32": 200
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_falconsai_nsfw.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 23184,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v7-data/hf_falconsai_nsfw.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 85800194,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 10521,
+          "fp16_exact_frac": 0.000123,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 1275,
+          "low16_zero_frac": 1.5e-05,
+          "low8_zero_elems": 335216,
+          "low8_zero_frac": 0.003907,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 2,
+              "low16_zero_frac": 0.0,
+              "name": "classifier.bias"
+            },
+            {
+              "elements": 1536,
+              "low16_zero_frac": 0.0,
+              "name": "classifier.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "vit.embeddings.cls_token"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "vit.embeddings.patch_embeddings.projection.bias"
+            },
+            {
+              "elements": 589824,
+              "low16_zero_frac": 2e-05,
+              "name": "vit.embeddings.patch_embeddings.projection.weight"
+            }
+          ],
+          "pos_zero": 0,
+          "subnormal": 0,
+          "tensors": 200,
+          "top15_exp_cov": 0.999619,
+          "top7_exp_cov": 0.969881,
+          "unique_exponents": 34
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase12/holdout_v7/fast_holdout_v7.csv",
+        "csv_rows": 1,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v7/manifest.tsv",
+        "provider": "hf-falconsai",
+        "source_group": "hf-hf_falconsai_nsfw",
+        "split": "holdout_v7",
+        "url": "https://huggingface.co/Falconsai/nsfw_image_detection/resolve/main/model.safetensors"
+      },
+      "sha256": "97b2ce64ec146884b37f98ee7944ca4891aa72f6827dc0cb10684a1cbecd5830",
+      "tensor_count": 200,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 547119128,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 547104768
+      },
+      "dtype_tensors": {
+        "F32": 135
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_gte_base_en_v15.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 14352,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v7-data/hf_gte_base_en_v15.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 136776192,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 65790992,
+          "fp16_exact_frac": 0.481012,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 8473317,
+          "low16_zero_frac": 0.06195,
+          "low8_zero_elems": 136758074,
+          "low8_zero_frac": 0.999868,
+          "nan": 0,
+          "neg_zero": 1,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0625,
+              "name": "embeddings.LayerNorm.bias"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.06901,
+              "name": "embeddings.LayerNorm.weight"
+            },
+            {
+              "elements": 23445504,
+              "low16_zero_frac": 0.064682,
+              "name": "embeddings.word_embeddings.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.06901,
+              "name": "encoder.layer.0.attention.o_proj.bias"
+            },
+            {
+              "elements": 589824,
+              "low16_zero_frac": 0.061276,
+              "name": "encoder.layer.0.attention.o_proj.weight"
+            }
+          ],
+          "pos_zero": 354,
+          "subnormal": 0,
+          "tensors": 135,
+          "top15_exp_cov": 0.999587,
+          "top7_exp_cov": 0.97229,
+          "unique_exponents": 29
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase12/holdout_v7/fast_holdout_v7.csv",
+        "csv_rows": 1,
+        "license": "Apache-2.0",
+        "manifest_path": "lab/realworld/holdout-v7/manifest.tsv",
+        "provider": "hf-alibaba-nlp",
+        "source_group": "hf-hf_gte_base_en_v15",
+        "split": "holdout_v7",
+        "url": "https://huggingface.co/Alibaba-NLP/gte-base-en-v1.5/resolve/main/model.safetensors"
+      },
+      "sha256": "c30d96b914af1a141db13075863e666dee17daa5f844d506e07c88cd9ab12d2b",
+      "tensor_count": 135,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    },
+    {
+      "bytes": 498697004,
+      "csv_bytes_ok": true,
+      "csv_dtype_ok": true,
+      "csv_sha_ok": true,
+      "csv_stored_types_ok": true,
+      "dominant_dtype": "F32",
+      "dtype_bytes": {
+        "F32": 498668656,
+        "I64": 4112
+      },
+      "dtype_tensors": {
+        "F32": 201,
+        "I64": 1
+      },
+      "duplicate_content_extra_bytes": 0,
+      "duplicate_content_groups": 0,
+      "exact_aliased_spans": 0,
+      "file": "hf_roberta_go_emotions.safetensors",
+      "gap_bytes": 0,
+      "gap_nonzero_bytes": 0,
+      "header_bytes": 24228,
+      "manifest_bytes_ok": true,
+      "manifest_sha_ok": true,
+      "metadata": {
+        "format": "pt"
+      },
+      "overlap_spans": 0,
+      "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v7-data/hf_roberta_go_emotions.safetensors",
+      "precision": {
+        "F32": {
+          "bf16_exact_bytes": 0,
+          "bf16_exact_tensors": 0,
+          "elements": 124667164,
+          "fp16_exact_bytes": 0,
+          "fp16_exact_elems": 13738,
+          "fp16_exact_frac": 0.00011,
+          "fp16_exact_tensors": 0,
+          "inf": 0,
+          "low16_zero_elems": 2455,
+          "low16_zero_frac": 2e-05,
+          "low8_zero_elems": 449678,
+          "low8_zero_frac": 0.003607,
+          "nan": 0,
+          "neg_zero": 0,
+          "non_bf16_f32_examples": [
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "classifier.dense.bias"
+            },
+            {
+              "elements": 589824,
+              "low16_zero_frac": 1.9e-05,
+              "name": "classifier.dense.weight"
+            },
+            {
+              "elements": 28,
+              "low16_zero_frac": 0.0,
+              "name": "classifier.out_proj.bias"
+            },
+            {
+              "elements": 21504,
+              "low16_zero_frac": 0.0,
+              "name": "classifier.out_proj.weight"
+            },
+            {
+              "elements": 768,
+              "low16_zero_frac": 0.0,
+              "name": "roberta.embeddings.LayerNorm.bias"
+            }
+          ],
+          "pos_zero": 774,
+          "subnormal": 0,
+          "tensors": 201,
+          "top15_exp_cov": 0.999547,
+          "top7_exp_cov": 0.949422,
+          "unique_exponents": 34
+        }
+      },
+      "provenance": {
+        "csv_evidence": "https://github.com/robzilla1738/prism/blob/7449e62/lab/realworld/v7_bench/evidence/phase12/holdout_v7/fast_holdout_v7.csv",
+        "csv_rows": 1,
+        "license": "MIT",
+        "manifest_path": "lab/realworld/holdout-v7/manifest.tsv",
+        "provider": "hf-samlowe",
+        "source_group": "hf-hf_roberta_go_emotions",
+        "split": "holdout_v7",
+        "url": "https://huggingface.co/SamLowe/roberta-base-go_emotions/resolve/main/model.safetensors"
+      },
+      "sha256": "84d6d338b4cf63f0ed3c990a0ce748d32d1d2965c072f4645accaa71af3888c0",
+      "tensor_count": 202,
+      "trailing_bytes": 0,
+      "trailing_nonzero_bytes": 0
+    }
+  ],
+  "prior_doc_flags": [
+    {
+      "actual": {
+        "hf_bart_base.safetensors": {
+          "bf16_exact_tensors": 0,
+          "low16_zero_frac": 0.12542,
+          "stored_dtypes": {
+            "F32": 557681664
+          },
+          "total_f32_tensors": 259
+        },
+        "hf_t5_base.safetensors": {
+          "bf16_exact_tensors": 257,
+          "low16_zero_frac": 0.999998,
+          "stored_dtypes": {
+            "F32": 891615744
+          },
+          "total_f32_tensors": 258
+        },
+        "hf_t5_small.safetensors": {
+          "bf16_exact_tensors": 131,
+          "low16_zero_frac": 0.999996,
+          "stored_dtypes": {
+            "F32": 242027520
+          },
+          "total_f32_tensors": 132
+        }
+      },
+      "claim": "3 `BF16`/mixed T5+BART models",
+      "doc": "lab/realworld/v7_bench/evidence/phase11/holdout_v6/scorecard.md",
+      "finding": "All three files (hf_t5_small, hf_t5_base, hf_bart_base) are 100% stored as F32 on disk (not BF16 dtype). Specifically: hf_t5_base (257/258 tensors, 99.9998% elements) and hf_t5_small (131/132 tensors, 99.9996% elements) are BF16-in-FP32 (the lone non-BF16 tensor in each is relative_attention_bias.weight); hf_bart_base has 0/259 BF16-exact tensors but 259/259 (100.00%) FP16-exact tensors (FP16-in-FP32, explaining low16==0 = 12.54% ~ 1/8).",
+      "line": 47
+    }
+  ],
+  "ptn_roundtrip": {
+    "child_ru_maxrss_bytes": 1822277632,
+    "compressed_bytes": 189116319,
+    "contains_ptn_magic": false,
+    "dec_mbs": 143.23,
+    "dec_seconds": 1.8785,
+    "enc_mbs": 16.39,
+    "enc_seconds": 16.4158,
+    "magic_hex": "505a5301001780808004edf6e8020112",
+    "model": "hf_smollm2_135m.safetensors",
+    "ok": true,
+    "orig_bytes": 269060552,
+    "orig_sha256": "80521b40281d6ce74e35c9282c22539e75aa0ac8578892b2a59955ef78d55da1",
+    "ptn_offset": null,
+    "restored_sha256": "80521b40281d6ce74e35c9282c22539e75aa0ac8578892b2a59955ef78d55da1",
+    "savings_pct": 29.712,
+    "v7_auto": {
+      "binary": "target/w-inmem/inmem_bench",
+      "codec": "v7:auto",
+      "compressed_bytes": 179388549,
+      "dec_mbs": 2491.89,
+      "enc_mbs": 1517.53,
+      "model": "hf_smollm2_135m.safetensors",
+      "orig_bytes": 269060552,
+      "proc_peak_rss_bytes": 1126907904,
+      "ratio": 1.5,
+      "roundtrip_ok": true,
+      "savings_pct": 33.328
+    }
+  },
+  "summary": {
+    "csv_bytes_matches": 41,
+    "csv_dtype_matches": 41,
+    "csv_sha_matches": 41,
+    "csv_stored_types_matches": 41,
+    "dominant_dtype_counts": {
+      "BF16": 3,
+      "F16": 5,
+      "F32": 33
+    },
+    "files_with_duplicates": 6,
+    "files_with_gaps": 0,
+    "files_with_overlaps": 0,
+    "files_with_trailing": 0,
+    "hf_cache_count": 2,
+    "hf_cache_total_bytes": 489554172,
+    "holdout_count": 41,
+    "holdout_total_bytes": 13414946933,
+    "manifest_bytes_matches": 41,
+    "manifest_sha_matches": 41,
+    "total_duplicate_extra_bytes": 67327218
+  }
+}

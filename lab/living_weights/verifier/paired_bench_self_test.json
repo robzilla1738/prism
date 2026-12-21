@@ -1,0 +1,24 @@
+{
+  "passed": true,
+  "contamination_guard_refused": true,
+  "json_exists": true,
+  "csv_exists": true,
+  "n_rows": 10,
+  "both_orders_observed": true,
+  "ci_brackets_geomean": true,
+  "ci_sample": {
+    "per_pair_ratios_b_over_a": [
+      1.0179995487016529,
+      1.1895289491328642,
+      1.0085495448301665,
+      1.0323034569671088,
+      0.9728269359751358
+    ],
+    "median_ratio": 1.0179995487016529,
+    "geomean_ratio": 1.04167576808256,
+    "ci95_low": 0.9934187338202379,
+    "ci95_high": 1.117696892943773,
+    "n_resamples": 10000,
+    "seed": 20261221
+  }
+}

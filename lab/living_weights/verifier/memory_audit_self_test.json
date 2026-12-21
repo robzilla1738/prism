@@ -1,0 +1,139 @@
+{
+  "passed": true,
+  "cases": {
+    "clean_level_b": {
+      "expected": "PASS",
+      "got": "PASS",
+      "matched": true,
+      "audit": {
+        "verdict": "PASS",
+        "claim_level": "B",
+        "violations": [],
+        "warnings": [],
+        "metrics": {
+          "compressed_weight_bytes": 0,
+          "max_layer_bf16_bytes": 25165824,
+          "model_bf16_bytes": 282066944,
+          "phys_footprint_delta_bytes": 3112960,
+          "phys_footprint_peak_delta_bytes": 3099133,
+          "malloc_dirty_delta_bytes": 1572864,
+          "ru_maxrss_peak_delta_bytes": 950272,
+          "mx_active_delta_bytes": 1048576,
+          "mx_peak_delta_bytes": 1048577,
+          "mx_cache_end_bytes": 1,
+          "effective_peak_extra_bytes": 3099133,
+          "new_raw_safetensors_mmaps": [],
+          "pageins_delta": 5275,
+          "swap_used_delta_bytes": 0,
+          "compressor_delta_bytes": 278528,
+          "ru_inblock_delta": 0
+        },
+        "note": "Never sum phys_footprint and mx_peak; unified-memory IOAccelerator allocations appear in both."
+      }
+    },
+    "hidden_host_copy": {
+      "expected": "VETO",
+      "got": "VETO",
+      "matched": true,
+      "audit": {
+        "verdict": "VETO",
+        "claim_level": "B",
+        "violations": [
+          "hidden host copy detected: malloc_delta=43237376B, host_excess=43237376B",
+          "Level B violated: peak_extra=41975808B > tile_buf+act=20971520B (max_layer=25165824B)"
+        ],
+        "warnings": [],
+        "metrics": {
+          "compressed_weight_bytes": 0,
+          "max_layer_bf16_bytes": 25165824,
+          "model_bf16_bytes": 282066944,
+          "phys_footprint_delta_bytes": -73973736,
+          "phys_footprint_peak_delta_bytes": -40066,
+          "malloc_dirty_delta_bytes": 43237376,
+          "ru_maxrss_peak_delta_bytes": 41975808,
+          "mx_active_delta_bytes": 0,
+          "mx_peak_delta_bytes": 0,
+          "mx_cache_end_bytes": 68,
+          "effective_peak_extra_bytes": 41975808,
+          "new_raw_safetensors_mmaps": [],
+          "pageins_delta": 2059,
+          "swap_used_delta_bytes": 0,
+          "compressor_delta_bytes": 983040,
+          "ru_inblock_delta": 0
+        },
+        "note": "Never sum phys_footprint and mx_peak; unified-memory IOAccelerator allocations appear in both."
+      }
+    },
+    "hidden_mmap": {
+      "expected": "VETO",
+      "got": "VETO",
+      "matched": true,
+      "audit": {
+        "verdict": "VETO",
+        "claim_level": "B",
+        "violations": [
+          "hidden mmap of raw safetensors: ['/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v3-data/hf_smollm2_135m.safetensors']"
+        ],
+        "warnings": [],
+        "metrics": {
+          "compressed_weight_bytes": 0,
+          "max_layer_bf16_bytes": 25165824,
+          "model_bf16_bytes": 282066944,
+          "phys_footprint_delta_bytes": -115851240,
+          "phys_footprint_peak_delta_bytes": 54962,
+          "malloc_dirty_delta_bytes": 1359872,
+          "ru_maxrss_peak_delta_bytes": 851968,
+          "mx_active_delta_bytes": 0,
+          "mx_peak_delta_bytes": 0,
+          "mx_cache_end_bytes": 68,
+          "effective_peak_extra_bytes": 851968,
+          "new_raw_safetensors_mmaps": [
+            {
+              "path": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/holdout-v3-data/hf_smollm2_135m.safetensors",
+              "virtual_bytes": 269064602,
+              "resident_bytes": 32768,
+              "dirty_bytes": 0
+            }
+          ],
+          "pageins_delta": 3333,
+          "swap_used_delta_bytes": -16777216,
+          "compressor_delta_bytes": 4816896,
+          "ru_inblock_delta": 0
+        },
+        "note": "Never sum phys_footprint and mx_peak; unified-memory IOAccelerator allocations appear in both."
+      }
+    },
+    "transient_layer_spike": {
+      "expected": "VETO",
+      "got": "VETO",
+      "matched": true,
+      "audit": {
+        "verdict": "VETO",
+        "claim_level": "B",
+        "violations": [
+          "Level B violated: peak_extra=27121330B > tile_buf+act=20971520B (max_layer=25165824B)"
+        ],
+        "warnings": [],
+        "metrics": {
+          "compressed_weight_bytes": 0,
+          "max_layer_bf16_bytes": 25165824,
+          "model_bf16_bytes": 282066944,
+          "phys_footprint_delta_bytes": 27148288,
+          "phys_footprint_peak_delta_bytes": 27121330,
+          "malloc_dirty_delta_bytes": 1507328,
+          "ru_maxrss_peak_delta_bytes": 212992,
+          "mx_active_delta_bytes": 0,
+          "mx_peak_delta_bytes": 25165826,
+          "mx_cache_end_bytes": 0,
+          "effective_peak_extra_bytes": 27121330,
+          "new_raw_safetensors_mmaps": [],
+          "pageins_delta": 7517,
+          "swap_used_delta_bytes": 0,
+          "compressor_delta_bytes": -81920,
+          "ru_inblock_delta": 0
+        },
+        "note": "Never sum phys_footprint and mx_peak; unified-memory IOAccelerator allocations appear in both."
+      }
+    }
+  }
+}

@@ -2,3 +2,8 @@ target/
 .DS_Store
 __pycache__/
 *.pyc
+*.plw
+*.safetensors
+*.npz
+lab/living_weights/metal/cache/
+

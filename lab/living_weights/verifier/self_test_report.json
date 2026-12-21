@@ -1,0 +1,258 @@
+{
+  "passed": true,
+  "checks": {
+    "weight_1ulp_detected": {
+      "passed": true,
+      "detail": {
+        "passed": false,
+        "verdict": "MISMATCH",
+        "dtype": "BF16",
+        "shape": [
+          4
+        ],
+        "n_elements": 4,
+        "n_bit_diffs": 1,
+        "ref_specials": {
+          "neg_zero": 0,
+          "nan": 1,
+          "pos_inf": 0,
+          "neg_inf": 0,
+          "subnormal": 1
+        },
+        "first_diff": {
+          "flat_index": 0,
+          "ref_hex": "0x3f80",
+          "cand_hex": "0x3f81"
+        },
+        "n_signed_zero_flips": 0,
+        "n_nan_payload_diffs": 0,
+        "n_nan_vs_non_nan": 0,
+        "max_abs_diff": 0.0078125,
+        "max_ulp_diff": 1,
+        "n_inf_mismatches": 0
+      }
+    },
+    "weight_neg_zero_detected": {
+      "passed": true,
+      "detail": {
+        "passed": false,
+        "verdict": "MISMATCH",
+        "dtype": "BF16",
+        "shape": [
+          4
+        ],
+        "n_elements": 4,
+        "n_bit_diffs": 1,
+        "ref_specials": {
+          "neg_zero": 0,
+          "nan": 1,
+          "pos_inf": 0,
+          "neg_inf": 0,
+          "subnormal": 1
+        },
+        "first_diff": {
+          "flat_index": 1,
+          "ref_hex": "0x0",
+          "cand_hex": "0x8000"
+        },
+        "n_signed_zero_flips": 1,
+        "n_nan_payload_diffs": 0,
+        "n_nan_vs_non_nan": 0,
+        "max_abs_diff": 0.0,
+        "max_ulp_diff": 0,
+        "n_inf_mismatches": 0
+      }
+    },
+    "weight_nan_payload_detected": {
+      "passed": true,
+      "detail": {
+        "passed": false,
+        "verdict": "MISMATCH",
+        "dtype": "BF16",
+        "shape": [
+          4
+        ],
+        "n_elements": 4,
+        "n_bit_diffs": 1,
+        "ref_specials": {
+          "neg_zero": 0,
+          "nan": 1,
+          "pos_inf": 0,
+          "neg_inf": 0,
+          "subnormal": 1
+        },
+        "first_diff": {
+          "flat_index": 2,
+          "ref_hex": "0x7fc0",
+          "cand_hex": "0x7fc1"
+        },
+        "n_signed_zero_flips": 0,
+        "n_nan_payload_diffs": 1,
+        "n_nan_vs_non_nan": 0,
+        "max_abs_diff": null,
+        "max_ulp_diff": null,
+        "n_inf_mismatches": 0
+      }
+    },
+    "logit_1bit_in_151936_bf16_caught": {
+      "passed": true,
+      "detail": {
+        "passed_bit_identical": false,
+        "verdict": "LOSSLESS_STORAGE_NON_IDENTICAL_EXECUTION",
+        "dtype": "BF16",
+        "shape": [
+          1,
+          1,
+          151936
+        ],
+        "n_positions": 1,
+        "vocab_size": 151936,
+        "n_bit_diffs": 1,
+        "n_signed_zero_flips": 0,
+        "n_nan_payload_diffs": 0,
+        "n_nan_vs_non_nan": 0,
+        "n_inf_mismatches": 0,
+        "max_abs_diff": 0.00390625,
+        "max_rel_diff": 0.004424778761061947,
+        "max_ulp_diff": 1,
+        "min_cosine_sim": 0.9999999999495063,
+        "top1_agree_rate": 1.0,
+        "top5_agree_rate": 1.0,
+        "greedy_all_match": true,
+        "sampled_all_match": true,
+        "first_diff": {
+          "flat_index": 123456,
+          "ref_hex": "0x3f62",
+          "cand_hex": "0x3f63"
+        }
+      }
+    },
+    "logit_1ulp_in_151936_f32_caught": {
+      "passed": true,
+      "detail": {
+        "passed_bit_identical": false,
+        "verdict": "MISMATCH",
+        "dtype": "F32",
+        "shape": [
+          1,
+          1,
+          151936
+        ],
+        "n_positions": 1,
+        "vocab_size": 151936,
+        "n_bit_diffs": 1,
+        "n_signed_zero_flips": 0,
+        "n_nan_payload_diffs": 0,
+        "n_nan_vs_non_nan": 0,
+        "n_inf_mismatches": 0,
+        "max_abs_diff": 1.4901161193847656e-08,
+        "max_rel_diff": 8.863242211226484e-08,
+        "max_ulp_diff": 1,
+        "min_cosine_sim": 1.0,
+        "top1_agree_rate": 1.0,
+        "top5_agree_rate": 1.0,
+        "greedy_all_match": true,
+        "sampled_all_match": true,
+        "first_diff": {
+          "flat_index": 99999,
+          "ref_hex": "0xbe2c2879",
+          "cand_hex": "0xbe2c2878"
+        }
+      }
+    },
+    "safetensors_exact_self_pass": {
+      "passed": true,
+      "detail": {
+        "sha": "80521b40281d6ce74e35c9282c22539e75aa0ac8578892b2a59955ef78d55da1"
+      }
+    },
+    "safetensors_header_flip_caught": {
+      "passed": true,
+      "detail": 16
+    },
+    "safetensors_payload_flip_caught": {
+      "passed": true,
+      "detail": {
+        "file_diff": 269060551,
+        "weight_diffs": 1
+      }
+    },
+    "corruption_gate_accepts_strict": {
+      "passed": true,
+      "n_cases": 12
+    },
+    "corruption_gate_catches_lax_checksum": {
+      "passed": true,
+      "detail": {
+        "rejected": false,
+        "returned_expected": true,
+        "returned_len": 256
+      }
+    },
+    "qwen_block_1ulp_layernorm_flip_caught": {
+      "passed": true,
+      "detail": {
+        "passed_bit_identical": false,
+        "verdict": "MISMATCH",
+        "dtype": "BF16",
+        "shape": [
+          1,
+          4,
+          896
+        ],
+        "n_positions": 4,
+        "vocab_size": 896,
+        "n_bit_diffs": 337,
+        "n_signed_zero_flips": 0,
+        "n_nan_payload_diffs": 0,
+        "n_nan_vs_non_nan": 0,
+        "n_inf_mismatches": 0,
+        "max_abs_diff": 0.015625,
+        "max_rel_diff": 1.0,
+        "max_ulp_diff": 128,
+        "min_cosine_sim": 0.999999483469157,
+        "top1_agree_rate": 1.0,
+        "top5_agree_rate": 1.0,
+        "greedy_all_match": true,
+        "sampled_all_match": true,
+        "first_diff": {
+          "flat_index": 2,
+          "ref_hex": "0x3d60",
+          "cand_hex": "0x3d5f"
+        }
+      }
+    },
+    "qwen_qproj_1bit_weight_audit_caught": {
+      "passed": true,
+      "detail": {
+        "passed": false,
+        "verdict": "MISMATCH",
+        "dtype": "BF16",
+        "shape": [
+          896,
+          896
+        ],
+        "n_elements": 802816,
+        "n_bit_diffs": 1,
+        "ref_specials": {
+          "neg_zero": 0,
+          "nan": 0,
+          "pos_inf": 0,
+          "neg_inf": 0,
+          "subnormal": 0
+        },
+        "first_diff": {
+          "flat_index": 0,
+          "ref_hex": "0x3b26",
+          "cand_hex": "0x3b27"
+        },
+        "n_signed_zero_flips": 0,
+        "n_nan_payload_diffs": 0,
+        "n_nan_vs_non_nan": 0,
+        "max_abs_diff": 1.52587890625e-05,
+        "max_ulp_diff": 1,
+        "n_inf_mismatches": 0
+      }
+    }
+  }
+}

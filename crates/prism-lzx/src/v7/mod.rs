@@ -13,6 +13,7 @@ pub mod entropy;
 pub mod fast;
 pub mod frame;
 pub mod grammar;
+pub mod living;
 pub mod match_finder;
 pub mod numeric_vec;
 pub mod query;

@@ -1,0 +1,42 @@
+{
+  "smollm17b": {
+    "mxfp4-e1m7": {
+      "bpw": 12.7394,
+      "saved_pct": 20.379,
+      "steps_checked": 8,
+      "total_logits": 393216,
+      "bit_diffs": 0,
+      "max_abs": 0.0,
+      "greedy_exact": true
+    },
+    "bs8": {
+      "bpw": 12.0203,
+      "saved_pct": 24.873,
+      "steps_checked": 8,
+      "total_logits": 393216,
+      "bit_diffs": 0,
+      "max_abs": 0.0,
+      "greedy_exact": true
+    }
+  },
+  "qwen7b": {
+    "mxfp4-e1m7": {
+      "bpw": 13.0072,
+      "saved_pct": 18.705,
+      "steps_checked": 4,
+      "total_logits": 608256,
+      "bit_diffs": 0,
+      "max_abs": 0.0,
+      "greedy_exact": true
+    },
+    "bs8": {
+      "bpw": 12.0519,
+      "saved_pct": 24.675,
+      "steps_checked": 4,
+      "total_logits": 608256,
+      "bit_diffs": 0,
+      "max_abs": 0.0,
+      "greedy_exact": true
+    }
+  }
+}

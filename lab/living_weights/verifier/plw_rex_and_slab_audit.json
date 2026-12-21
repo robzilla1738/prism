@@ -1,0 +1,97 @@
+{
+  "qwen_rex4_cached_prompt_m14": {
+    "passed_bit_identical": true,
+    "verdict": "BIT_IDENTICAL",
+    "dtype": "BF16",
+    "shape": [
+      1,
+      14,
+      151936
+    ],
+    "n_positions": 14,
+    "vocab_size": 151936,
+    "n_bit_diffs": 0,
+    "max_abs_diff": 0.0,
+    "max_rel_diff": 0.0,
+    "max_ulp_diff": 0,
+    "min_cosine_sim": 1.0,
+    "top1_agree_rate": 1.0,
+    "top5_agree_rate": 1.0,
+    "greedy_all_match": true,
+    "sampled_all_match": true
+  },
+  "qwen_rex4_cached_step1_m1": {
+    "passed_bit_identical": false,
+    "verdict": "LOSSLESS_STORAGE_NON_IDENTICAL_EXECUTION",
+    "dtype": "BF16",
+    "shape": [
+      1,
+      1,
+      151936
+    ],
+    "n_positions": 1,
+    "vocab_size": 151936,
+    "n_bit_diffs": 129854,
+    "n_signed_zero_flips": 0,
+    "n_nan_payload_diffs": 0,
+    "n_nan_vs_non_nan": 0,
+    "n_inf_mismatches": 0,
+    "max_abs_diff": 0.203125,
+    "max_rel_diff": 341.0689655172414,
+    "max_ulp_diff": 31496,
+    "min_cosine_sim": 0.9999382960724454,
+    "top1_agree_rate": 1.0,
+    "top5_agree_rate": 1.0,
+    "greedy_all_match": true,
+    "sampled_all_match": true,
+    "first_diff": {
+      "flat_index": 2,
+      "ref_hex": "0x40be",
+      "cand_hex": "0x40bd"
+    }
+  },
+  "plw_rex": {
+    "rex4": {
+      "rust_mid_bitflip_rejected": true,
+      "plw_loader_mid_bitflip_rejected": false,
+      "load_info": {
+        "stats": {
+          "plw_path": "/var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/tmpwjgqito2/qwen_rex4.plw",
+          "file_bytes": 743493300,
+          "orig_tensor_bytes": 988065536,
+          "resident_bytes": 743430941,
+          "rex_matrices": 169,
+          "raw_tensors": 121,
+          "mx_active_bytes": 744885088,
+          "mx_peak_bytes": 744885088
+        },
+        "load_fp": 778716360,
+        "load_malloc": 18120704,
+        "mmaps": []
+      },
+      "plw_bytes": 743493300,
+      "restore_sha256": "88c142557820ccad55bb59756bfcfcf891de9cc6202816bd346445188a0ed342"
+    },
+    "rex3": {
+      "rust_mid_bitflip_rejected": true,
+      "plw_loader_mid_bitflip_rejected": false,
+      "load_info": {
+        "stats": {
+          "plw_path": "/var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/tmpwjgqito2/qwen_rex3.plw",
+          "file_bytes": 695121972,
+          "orig_tensor_bytes": 988065536,
+          "resident_bytes": 695059127,
+          "rex_matrices": 169,
+          "raw_tensors": 121,
+          "mx_active_bytes": 697676996,
+          "mx_peak_bytes": 697676996
+        },
+        "load_fp": 731481288,
+        "load_malloc": 18104320,
+        "mmaps": []
+      },
+      "plw_bytes": 695121972,
+      "restore_sha256": "88c142557820ccad55bb59756bfcfcf891de9cc6202816bd346445188a0ed342"
+    }
+  }
+}

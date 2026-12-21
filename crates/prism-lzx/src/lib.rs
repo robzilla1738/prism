@@ -207,3 +207,4 @@ impl<T: Copy> core::ops::DerefMut for Table<T> {
 
 pub use dec::{decompress, decompress_into, decompress_into_mt, decompress_into_mt_limited};
 pub use enc::{compress, compress_mt, compress_segmented, compress_with, parse_blocks, Params, Seq};
+pub use v7::living;

@@ -1,0 +1,68 @@
+{
+  "ring_512mib": {
+    "mlx_ms": 1.33275002008304,
+    "ctrl_ms": 1.4349169796332717,
+    "kernels": {
+      "rex4_fast": {
+        "ms": 1.0847499943338335,
+        "bits_per_weight": 12.016343832015991,
+        "speedup_vs_mlx": 1.2286241318687523,
+        "speedup_vs_ctrl": 1.3228089302867272,
+        "max_diff_vs_mlx": 0.0,
+        "bits_vs_ctrl": 0
+      },
+      "rex4_fast_tg4": {
+        "ms": 1.147375034634024,
+        "bits_per_weight": 12.016343832015991,
+        "speedup_vs_mlx": 1.161564423011997,
+        "speedup_vs_ctrl": 1.250608507523405,
+        "max_diff_vs_mlx": 0.0,
+        "bits_vs_ctrl": 0
+      },
+      "rex4_ilv": {
+        "ms": 1.0574579937383533,
+        "bits_per_weight": 12.016343832015991,
+        "speedup_vs_mlx": 1.2603337702062918,
+        "speedup_vs_ctrl": 1.3569493900750758,
+        "max_diff_vs_mlx": 0.0,
+        "bits_vs_ctrl": 0
+      },
+      "rex3_sparse": {
+        "ms": 1.790583017282188,
+        "bits_per_weight": 12.015510320663452,
+        "speedup_vs_mlx": 0.7443106559258763,
+        "speedup_vs_ctrl": 0.8013685854181958,
+        "max_diff_vs_mlx": 0.0,
+        "bits_vs_ctrl": 0
+      },
+      "rex3_bp32": {
+        "ms": 1.8222079961560667,
+        "bits_per_weight": 11.259739816188812,
+        "speedup_vs_mlx": 0.7313929161185033,
+        "speedup_vs_ctrl": 0.7874605877376335,
+        "max_diff_vs_mlx": 0.0,
+        "bits_vs_ctrl": 0
+      },
+      "rex3_ilv": {
+        "ms": 1.884667028207332,
+        "bits_per_weight": 11.259739816188812,
+        "speedup_vs_mlx": 0.7071541020966089,
+        "speedup_vs_ctrl": 0.7613636563685968,
+        "max_diff_vs_mlx": 0.0,
+        "bits_vs_ctrl": 0
+      }
+    },
+    "split_16b_ms": 1.5539590385742486
+  },
+  "qwen_24l": {
+    "mlx_ms": 2.0693750120699406,
+    "ctrl_ms": 2.1554999984800816,
+    "rex4_fast_ms": 2.769624989014119,
+    "rex4_fast_tg4_ms": 2.398999989964068,
+    "rex4_bw": 12.036430163261217,
+    "rex3_sparse_ms": 3.4594159806147218,
+    "rex3_sparse_bw": 11.94551764966804,
+    "rex3_bp32_ms": 3.3617920125834644,
+    "rex3_bp32_bw": 11.256800300123054
+  }
+}

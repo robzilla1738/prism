@@ -1,0 +1,208 @@
+{
+  "cap_gib": 12.5,
+  "cap_bytes": 13421772800,
+  "arms": [
+    {
+      "arm": "prism_rex4",
+      "fidelity_class": "LOSSLESS_BF16_EXACT_M1",
+      "mlx_version": "0.33.0",
+      "loadavg_1m_5m_15m": [
+        10.04443359375,
+        8.1015625,
+        11.42041015625
+      ],
+      "cap_gib": 12.5,
+      "cap_bytes": 13421772800,
+      "mlx_memory_limit_enforced": true,
+      "mlx_prev_limit_bytes": 130567005798,
+      "orig_weight_bytes": 15231233024,
+      "resident_weight_bytes": 11472849218,
+      "bits_per_weight": 12.05191905335267,
+      "weight_saving_pct": 24.675505916545816,
+      "load_s": 2.0917796660214663,
+      "warmup_ms": 205.71274997200817,
+      "mlx_active_after_load_bytes": 11474070900,
+      "mlx_peak_after_load_bytes": 11474070900,
+      "mlx_peak_during_run_bytes": 11671596532,
+      "os_footprint_after_load": {
+        "phys_footprint_bytes": 11512439496,
+        "peak_footprint_bytes": 11513719344,
+        "io_accel_dirty_bytes": 212992,
+        "io_accel_gfx_dirty_bytes": 11474386944,
+        "malloc_large_dirty_bytes": 0,
+        "raw_auxiliary": {
+          "phys_footprint_peak": 11513719344,
+          "phys_footprint": 11512439496
+        }
+      },
+      "os_footprint_after_run": {
+        "phys_footprint_bytes": 11945714424,
+        "peak_footprint_bytes": 11945714424,
+        "io_accel_dirty_bytes": 360448,
+        "io_accel_gfx_dirty_bytes": 11746148352,
+        "malloc_large_dirty_bytes": 0,
+        "raw_auxiliary": {
+          "phys_footprint_peak": 11945714424,
+          "phys_footprint": 11945714424
+        }
+      },
+      "fits_phys_footprint_under_cap": true,
+      "fits_mlx_peak_under_cap": true,
+      "fits_strict_under_cap": true,
+      "headroom_gib_after_run": 1.374686487019062,
+      "vm_delta_load": {
+        "compressor_pages": 2,
+        "swapins": 16,
+        "swapouts": 0,
+        "pageouts": 0
+      },
+      "vm_delta_total": {
+        "compressor_pages": 3,
+        "swapins": 20,
+        "swapouts": 0,
+        "pageouts": 0
+      },
+      "prefill_short_ms": 53.77666698768735,
+      "decode_ms": 786.3747089868411,
+      "decode_tok_per_s": 39.42141023322094,
+      "long_prompt_len": 128,
+      "long_prefill_ms": 424.95029099518433,
+      "long_decode_tok_per_s": 12.046360418030488,
+      "greedy_gen_ids": [
+        9707,
+        0,
+        358,
+        2776,
+        1101,
+        264,
+        6366,
+        2025,
+        11,
+        773,
+        358,
+        1513,
+        944,
+        614,
+        15650,
+        476,
+        4345,
+        11449,
+        13,
+        2585,
+        646,
+        358,
+        1492,
+        498,
+        3351,
+        30,
+        151645,
+        198,
+        151643,
+        33975,
+        25,
+        2980
+      ]
+    },
+    {
+      "arm": "prism_rex3",
+      "fidelity_class": "LOSSLESS_BF16_EXACT_M1",
+      "mlx_version": "0.33.0",
+      "loadavg_1m_5m_15m": [
+        9.11474609375,
+        7.9658203125,
+        11.3330078125
+      ],
+      "cap_gib": 12.5,
+      "cap_bytes": 13421772800,
+      "mlx_memory_limit_enforced": true,
+      "mlx_prev_limit_bytes": 130567005798,
+      "orig_weight_bytes": 15231233024,
+      "resident_weight_bytes": 10731629667,
+      "bits_per_weight": 11.273287881646947,
+      "weight_saving_pct": 29.54195073970658,
+      "load_s": 2.045135249965824,
+      "warmup_ms": 203.90716701513156,
+      "mlx_active_after_load_bytes": 10733719880,
+      "mlx_peak_after_load_bytes": 10733719880,
+      "mlx_peak_during_run_bytes": 10931245512,
+      "os_footprint_after_load": {
+        "phys_footprint_bytes": 10771357880,
+        "peak_footprint_bytes": 10772555664,
+        "io_accel_dirty_bytes": 212992,
+        "io_accel_gfx_dirty_bytes": 10733977600,
+        "malloc_large_dirty_bytes": 0,
+        "raw_auxiliary": {
+          "phys_footprint_peak": 10772555664,
+          "phys_footprint": 10771357880
+        }
+      },
+      "os_footprint_after_run": {
+        "phys_footprint_bytes": 11205091560,
+        "peak_footprint_bytes": 11205091560,
+        "io_accel_dirty_bytes": 360448,
+        "io_accel_gfx_dirty_bytes": 11006099456,
+        "malloc_large_dirty_bytes": 0,
+        "raw_auxiliary": {
+          "phys_footprint_peak": 11205091560,
+          "phys_footprint": 11205091560
+        }
+      },
+      "fits_phys_footprint_under_cap": true,
+      "fits_mlx_peak_under_cap": true,
+      "fits_strict_under_cap": true,
+      "headroom_gib_after_run": 2.0644452795386314,
+      "vm_delta_load": {
+        "compressor_pages": 21,
+        "swapins": 24,
+        "swapouts": 0,
+        "pageouts": 0
+      },
+      "vm_delta_total": {
+        "compressor_pages": 18,
+        "swapins": 31,
+        "swapouts": 0,
+        "pageouts": 0
+      },
+      "prefill_short_ms": 52.817124989815056,
+      "decode_ms": 1772.874167014379,
+      "decode_tok_per_s": 17.485730559324335,
+      "long_prompt_len": 128,
+      "long_prefill_ms": 351.85216704849154,
+      "long_decode_tok_per_s": 14.62787153829029,
+      "greedy_gen_ids": [
+        9707,
+        0,
+        358,
+        2776,
+        1101,
+        264,
+        6366,
+        2025,
+        11,
+        773,
+        358,
+        1513,
+        944,
+        614,
+        15650,
+        476,
+        4345,
+        11449,
+        13,
+        2585,
+        646,
+        358,
+        1492,
+        498,
+        3351,
+        30,
+        151645,
+        198,
+        151643,
+        33975,
+        25,
+        2980
+      ]
+    }
+  ]
+}

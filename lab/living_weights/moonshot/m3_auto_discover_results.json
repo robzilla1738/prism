@@ -1,0 +1,563 @@
+{
+  "elapsed_total_s": 28.47837037499994,
+  "domains": [
+    {
+      "domain": "BF16_Qwen7B_qproj",
+      "bit_width": 16,
+      "train_shape": [
+        512,
+        1024
+      ],
+      "val_shape": [
+        512,
+        1024
+      ],
+      "human_baselines": {
+        "raw_u16": {
+          "train_bw": 10.791091695199194,
+          "val_bw": 10.80880431974481,
+          "unseen_bw": 10.765605147638087,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15])"
+        },
+        "byte_split": {
+          "train_bw": 10.779314041137695,
+          "val_bw": 10.817188262939453,
+          "unseen_bw": 10.804420471191406,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7] | [8,9,10,11,12,13,14,15])"
+        },
+        "sign_exp_mant": {
+          "train_bw": 10.718832015991211,
+          "val_bw": 10.742790222167969,
+          "unseen_bw": 10.696699142456055,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6] | [7,8,9,10,11,12,13,14] | [15])"
+        },
+        "exp_hi3_split": {
+          "train_bw": 10.716726303100586,
+          "val_bw": 10.740684509277344,
+          "unseen_bw": 11.694669723510742,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6] | [7,8,9,10,11] | [12,13,14] | [15])"
+        },
+        "sm_exp": {
+          "train_bw": 10.719926834106445,
+          "val_bw": 10.743885040283203,
+          "unseen_bw": 10.697757720947266,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,15] | [7,8,9,10,11,12,13,14])"
+        },
+        "exp_cond_mant": {
+          "train_bw": 10.685872519127251,
+          "val_bw": 10.7107292446059,
+          "unseen_bw": 10.66095136482717,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6] | [7,8,9,10,11,12,13,14] | [15]) cond(1->0)"
+        },
+        "exp_lo5_cond_mant": {
+          "train_bw": 10.683766806236626,
+          "val_bw": 10.708623531715276,
+          "unseen_bw": 11.658921945881858,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6] | [7,8,9,10,11] | [12,13,14] | [15]) cond(1->0)"
+        }
+      },
+      "ea_unseeded": {
+        "elapsed_s": 5.092923957970925,
+        "train_bw": 10.660572052001953,
+        "val_bw": 10.669473648071289,
+        "unseen_bw": 11.654268264770508,
+        "roundtrip_exact": true,
+        "genome": "ops=[id] sp={'mode': 'med_2d', 'lo': 14, 'hi': 16} split=([0,1,2,3,14,15] | [4,5,6,7,8,9,10,11] | [12,13])",
+        "best_human_val_bw": 10.708623531715276,
+        "delta_vs_best_human_val": -0.03914988364398653,
+        "history_first_last": [
+          {
+            "gen": 0,
+            "best_bw": 10.729205883694593,
+            "median_bw": 12.14652655068841
+          },
+          {
+            "gen": 25,
+            "best_bw": 10.67814964586988,
+            "median_bw": 10.707854260666549
+          }
+        ]
+      },
+      "ea_seeded": {
+        "elapsed_s": 6.745171958988067,
+        "train_bw": 10.663415908813477,
+        "val_bw": 10.66948127746582,
+        "unseen_bw": 12.628458023071289,
+        "roundtrip_exact": true,
+        "genome": "ops=[id] sp={'mode': 'med_2d', 'lo': 14, 'hi': 16} split=([0,1,2,4,15] | [3,5,6,7,8,9,10,11] | [12,14] | [13])",
+        "best_human_val_bw": 10.708623531715276,
+        "delta_vs_best_human_val": -0.03914225424945528,
+        "history_tail": [
+          {
+            "gen": 23,
+            "best_bw": 10.679433804777965,
+            "median_bw": 10.725721150616597
+          },
+          {
+            "gen": 24,
+            "best_bw": 10.679433804777965,
+            "median_bw": 10.682294177438239
+          },
+          {
+            "gen": 25,
+            "best_bw": 10.679433804777965,
+            "median_bw": 10.687170020576563
+          }
+        ]
+      },
+      "shuffled_control": {
+        "ea_val_bw": 10.671636581420898,
+        "best_human_val_bw": 10.708623531715276,
+        "delta_val_bw": -0.03698695029437715,
+        "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,13,15] | [4,5,6,7,8,9,10,11,12,14])"
+      }
+    },
+    {
+      "domain": "FP16_mxbai_query",
+      "bit_width": 16,
+      "train_shape": [
+        256,
+        1024
+      ],
+      "val_shape": [
+        256,
+        1024
+      ],
+      "human_baselines": {
+        "raw_u16": {
+          "train_bw": 14.900633145182844,
+          "val_bw": 14.877630914766788,
+          "unseen_bw": 15.327296077729747,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15])"
+        },
+        "sign_exp_mant": {
+          "train_bw": 13.670561782762015,
+          "val_bw": 13.654307361085085,
+          "unseen_bw": 13.704066420824013,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7,8,9] | [10,11,12,13,14] | [15])"
+        },
+        "byte_split": {
+          "train_bw": 13.545944213867188,
+          "val_bw": 13.510360717773438,
+          "unseen_bw": 13.571736653645834,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7] | [8,9,10,11,12,13,14,15])"
+        },
+        "exp_cond_mant_hi": {
+          "train_bw": 13.558676277916446,
+          "val_bw": 13.542536274670631,
+          "unseen_bw": 13.57883376119914,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5] | [6,7,8,9] | [10,11,12,13,14] | [15]) cond(2->1)"
+        }
+      },
+      "ea_unseeded": {
+        "elapsed_s": 2.22152374999132,
+        "train_bw": 13.535533905029297,
+        "val_bw": 13.506465911865234,
+        "unseen_bw": 13.565424601236979,
+        "roundtrip_exact": true,
+        "genome": "ops=[id] sp={'mode': 'col_delta', 'lo': 1, 'hi': 4} split=([0,2,3,4,5,6,15] | [1,7,8,9,10,11,12,13] | [14]) cond(0->1)",
+        "best_human_val_bw": 13.510360717773438,
+        "delta_vs_best_human_val": -0.003894805908203125,
+        "history_first_last": [
+          {
+            "gen": 0,
+            "best_bw": 13.576222795622794,
+            "median_bw": 15.38777044661065
+          },
+          {
+            "gen": 21,
+            "best_bw": 13.553006015211995,
+            "median_bw": 13.582320665726689
+          }
+        ]
+      },
+      "ea_seeded": {
+        "elapsed_s": 2.1141336250002496,
+        "train_bw": 13.536643981933594,
+        "val_bw": 13.507896423339844,
+        "unseen_bw": 13.568730672200521,
+        "roundtrip_exact": true,
+        "genome": "ops=[id] sp={'mode': 'none'} split=([1,2,3,4,5,6,7,15] | [0,8,9,10,11,12,13] | [14])",
+        "best_human_val_bw": 13.510360717773438,
+        "delta_vs_best_human_val": -0.00246429443359375,
+        "history_tail": [
+          {
+            "gen": 19,
+            "best_bw": 13.550632190386377,
+            "median_bw": 13.582753162066062
+          },
+          {
+            "gen": 20,
+            "best_bw": 13.550632190386377,
+            "median_bw": 13.579078839324644
+          },
+          {
+            "gen": 21,
+            "best_bw": 13.550632190386377,
+            "median_bw": 13.55254770825314
+          }
+        ]
+      },
+      "shuffled_control": {
+        "ea_val_bw": 13.509784698486328,
+        "best_human_val_bw": 13.510360717773438,
+        "delta_val_bw": -0.000576019287109375,
+        "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,7,15] | [6,8,9,10,11,12,13,14]) cond(0->1)"
+      }
+    },
+    {
+      "domain": "FP32_bert_interm",
+      "bit_width": 32,
+      "train_shape": [
+        256,
+        512
+      ],
+      "val_shape": [
+        256,
+        512
+      ],
+      "human_baselines": {
+        "byte_split_4x8": {
+          "train_bw": 26.785858154296875,
+          "val_bw": 26.761215209960938,
+          "unseen_bw": 26.813400268554688,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7] | [8,9,10,11,12,13,14,15] | [16,17,18,19,20,21,22,23] | [24,25,26,27,28,29,30,31])"
+        },
+        "sign_exp_mhi_mlo": {
+          "train_bw": 35.337271335792806,
+          "val_bw": 35.30530731968468,
+          "unseen_bw": 35.139681649146496,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15] | [16,17,18,19,20,21,22] | [23,24,25,26,27,28,29,30] | [31])"
+        },
+        "exp_mant23_split": {
+          "train_bw": 26.643402099609375,
+          "val_bw": 26.625625610351562,
+          "unseen_bw": 26.683372497558594,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7] | [8,9,10,11,12,13,14,15] | [16,17,18,19,20,21,22] | [23,24,25,26,27,28,29,30,31])"
+        }
+      },
+      "ea_unseeded": {
+        "elapsed_s": 1.524924750032369,
+        "train_bw": 26.56610107421875,
+        "val_bw": 26.539596557617188,
+        "unseen_bw": 26.604942321777344,
+        "roundtrip_exact": true,
+        "genome": "ops=[{'op': 'rotl', 'k': 1}] sp={'mode': 'none'} split=([0,1,2,3,4,5] | [6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31])",
+        "best_human_val_bw": 26.625625610351562,
+        "delta_vs_best_human_val": -0.086029052734375,
+        "history_first_last": [
+          {
+            "gen": 0,
+            "best_bw": 27.179460366838473,
+            "median_bw": 29.65789348448441
+          },
+          {
+            "gen": 19,
+            "best_bw": 26.6439952424627,
+            "median_bw": 26.681183310138586
+          }
+        ]
+      },
+      "ea_seeded": {
+        "elapsed_s": 2.2511144160525873,
+        "train_bw": 26.561294555664062,
+        "val_bw": 26.53638458251953,
+        "unseen_bw": 26.599838256835938,
+        "roundtrip_exact": true,
+        "genome": "ops=[{'op': 'float_ord'} -> {'op': 'zigzag'}] sp={'mode': 's_lift_row', 'lo': 9, 'hi': 17} split=([0,1,4,6,15] | [2,3,5,7,8,9,10,11,12,13,14,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31]) cond(0->1)",
+        "best_human_val_bw": 26.625625610351562,
+        "delta_vs_best_human_val": -0.08924102783203125,
+        "history_tail": [
+          {
+            "gen": 17,
+            "best_bw": 26.63950660149137,
+            "median_bw": 26.79467269304209
+          },
+          {
+            "gen": 18,
+            "best_bw": 26.63950660149137,
+            "median_bw": 26.675440203201514
+          },
+          {
+            "gen": 19,
+            "best_bw": 26.63945545530945,
+            "median_bw": 26.67544571413626
+          }
+        ]
+      },
+      "shuffled_control": {
+        "ea_val_bw": 26.546798706054688,
+        "best_human_val_bw": 26.625625610351562,
+        "delta_val_bw": -0.078826904296875,
+        "genome": "ops=[{'op': 'rotl', 'k': 19}] sp={'mode': 'row_xor', 'lo': 21, 'hi': 30} split=([0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31])"
+      }
+    },
+    {
+      "domain": "Q4_g64_nibble_pairs_u8",
+      "bit_width": 8,
+      "train_shape": [
+        512,
+        512
+      ],
+      "val_shape": [
+        512,
+        512
+      ],
+      "human_baselines": {
+        "raw_u8_pair": {
+          "train_bw": 7.5348358154296875,
+          "val_bw": 7.481945037841797,
+          "unseen_bw": 7.512493133544922,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7])"
+        },
+        "nib_split": {
+          "train_bw": 7.562847137451172,
+          "val_bw": 7.523075103759766,
+          "unseen_bw": 7.543315887451172,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3] | [4,5,6,7])"
+        },
+        "nib_cond": {
+          "train_bw": 7.562847137451172,
+          "val_bw": 7.510402679443359,
+          "unseen_bw": 7.542545318603516,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3] | [4,5,6,7]) cond(0->1)"
+        }
+      },
+      "ea_unseeded": {
+        "elapsed_s": 1.096831959031988,
+        "train_bw": 7.534397125244141,
+        "val_bw": 7.481967926025391,
+        "unseen_bw": 7.512504577636719,
+        "roundtrip_exact": true,
+        "genome": "ops=[{'op': 'inv_float_ord'}] sp={'mode': 'col_delta', 'lo': 7, 'hi': 8} split=([0,1,2,3,4,5,6,7])",
+        "best_human_val_bw": 7.481945037841797,
+        "delta_vs_best_human_val": 2.288818359375e-05,
+        "history_first_last": [
+          {
+            "gen": 0,
+            "best_bw": 7.621733466340726,
+            "median_bw": 8.071160006061712
+          },
+          {
+            "gen": 19,
+            "best_bw": 7.5319295175765495,
+            "median_bw": 7.578326937849298
+          }
+        ]
+      },
+      "ea_seeded": {
+        "elapsed_s": 0.6187377499882132,
+        "train_bw": 7.5348358154296875,
+        "val_bw": 7.481945037841797,
+        "unseen_bw": 7.512493133544922,
+        "roundtrip_exact": true,
+        "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7])",
+        "best_human_val_bw": 7.481945037841797,
+        "delta_vs_best_human_val": 0.0,
+        "history_tail": [
+          {
+            "gen": 17,
+            "best_bw": 7.532518644244134,
+            "median_bw": 7.571592894617165
+          },
+          {
+            "gen": 18,
+            "best_bw": 7.532518644244134,
+            "median_bw": 7.532579679400384
+          },
+          {
+            "gen": 19,
+            "best_bw": 7.532518644244134,
+            "median_bw": 7.605207846180255
+          }
+        ]
+      },
+      "shuffled_control": {
+        "ea_val_bw": 7.481945037841797,
+        "best_human_val_bw": 7.481945037841797,
+        "delta_val_bw": 0.0,
+        "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7])"
+      }
+    },
+    {
+      "domain": "Q4_g64_scale_bias_u32",
+      "bit_width": 32,
+      "train_shape": [
+        512,
+        16
+      ],
+      "val_shape": [
+        512,
+        16
+      ],
+      "human_baselines": {
+        "raw_4x8": {
+          "train_bw": 18.3458251953125,
+          "val_bw": 19.083740234375,
+          "unseen_bw": 18.611083984375,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7] | [8,9,10,11,12,13,14,15] | [16,17,18,19,20,21,22,23] | [24,25,26,27,28,29,30,31])"
+        },
+        "fields_s_b": {
+          "train_bw": 17.4437255859375,
+          "val_bw": 17.8388671875,
+          "unseen_bw": 17.61279296875,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,15] | [7,8,9,10,11,12,13,14] | [16,17,18,19,20,21,22,31] | [23,24,25,26,27,28,29,30])"
+        },
+        "xor_signs_fields": {
+          "train_bw": 17.4300537109375,
+          "val_bw": 17.8251953125,
+          "unseen_bw": 17.59912109375,
+          "genome": "ops=[{'op': 'xor_bit', 'dst': 31, 'src': 15}] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,15,31] | [7,8,9,10,11,12,13,14] | [16,17,18,19,20,21,22] | [23,24,25,26,27,28,29,30])"
+        },
+        "cond_exp_s_to_b": {
+          "train_bw": 17.4300537109375,
+          "val_bw": 17.748062303002875,
+          "unseen_bw": 17.538672925592127,
+          "genome": "ops=[{'op': 'xor_bit', 'dst': 31, 'src': 15}] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,15,31] | [7,8,9,10,11,12,13,14] | [16,17,18,19,20,21,22] | [23,24,25,26,27,28,29,30]) cond(1->3)"
+        }
+      },
+      "ea_unseeded": {
+        "elapsed_s": 0.3306956670130603,
+        "train_bw": 16.1865234375,
+        "val_bw": 16.88427734375,
+        "unseen_bw": 16.3133544921875,
+        "roundtrip_exact": true,
+        "genome": "ops=[{'op': 'add_const', 'c': 55676}] sp={'mode': 'row_delta', 'lo': 0, 'hi': 11} split=([2,18,30] | [0,1,3,4,11,12,14,16,17,19,20,21,22,23,24,25,26,27,28,29] | [5,6,7,8,9,10,13,15,31])",
+        "best_human_val_bw": 17.748062303002875,
+        "delta_vs_best_human_val": -0.8637849592528752,
+        "history_first_last": [
+          {
+            "gen": 0,
+            "best_bw": 17.216187497667107,
+            "median_bw": 20.234321198325596
+          },
+          {
+            "gen": 25,
+            "best_bw": 16.15661918818391,
+            "median_bw": 17.07023162419066
+          }
+        ]
+      },
+      "ea_seeded": {
+        "elapsed_s": 0.32965783402323723,
+        "train_bw": 15.3873291015625,
+        "val_bw": 16.0025634765625,
+        "unseen_bw": 15.58544921875,
+        "roundtrip_exact": true,
+        "genome": "ops=[id] sp={'mode': 'none'} split=([2,3,5,17,18,31] | [1,11,19,26,29,30] | [0,4,12,15,16,27] | [6,7,8,9,10,13,14,20,21,22,23,24,25,28]) cond(2->3)",
+        "best_human_val_bw": 17.748062303002875,
+        "delta_vs_best_human_val": -1.7454988264403752,
+        "history_tail": [
+          {
+            "gen": 23,
+            "best_bw": 15.507739515178958,
+            "median_bw": 15.640288538392738
+          },
+          {
+            "gen": 24,
+            "best_bw": 15.507739515178958,
+            "median_bw": 15.531177015178958
+          },
+          {
+            "gen": 25,
+            "best_bw": 15.438688217861444,
+            "median_bw": 15.901586238597947
+          }
+        ]
+      },
+      "shuffled_control": {
+        "ea_val_bw": 15.9014892578125,
+        "best_human_val_bw": 17.748062303002875,
+        "delta_val_bw": -1.8465730451903752,
+        "genome": "ops=[{'op': 'zigzag'} -> {'op': 'zigzag'}] sp={'mode': 'none'} split=([1,2,3,4,5,6,15] | [7,8,9,10,11,12,13,14,23,24,25,26,27,28,29,30] | [0,16,17,18,19,20,21,22,31])"
+      }
+    },
+    {
+      "domain": "Q8_g64_bytes_u8",
+      "bit_width": 8,
+      "train_shape": [
+        256,
+        1024
+      ],
+      "val_shape": [
+        256,
+        1024
+      ],
+      "human_baselines": {
+        "raw_u8": {
+          "train_bw": 7.7762298583984375,
+          "val_bw": 7.749370574951172,
+          "unseen_bw": 7.760231018066406,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7])"
+        },
+        "hi4_lo4": {
+          "train_bw": 7.8433990478515625,
+          "val_bw": 7.8185272216796875,
+          "unseen_bw": 7.827198028564453,
+          "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3] | [4,5,6,7])"
+        },
+        "zigzag_u8": {
+          "train_bw": 7.7763519287109375,
+          "val_bw": 7.749492645263672,
+          "unseen_bw": 7.760353088378906,
+          "genome": "ops=[{'op': 'add_const', 'c': 128} -> {'op': 'zigzag'}] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7])"
+        }
+      },
+      "ea_unseeded": {
+        "elapsed_s": 0.6254624999710359,
+        "train_bw": 7.7762298583984375,
+        "val_bw": 7.749370574951172,
+        "unseen_bw": 7.760231018066406,
+        "roundtrip_exact": true,
+        "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7])",
+        "best_human_val_bw": 7.749370574951172,
+        "delta_vs_best_human_val": 0.0,
+        "history_first_last": [
+          {
+            "gen": 0,
+            "best_bw": 7.772138953857675,
+            "median_bw": 8.022509481013147
+          },
+          {
+            "gen": 17,
+            "best_bw": 7.7720779187014255,
+            "median_bw": 7.8164555579079975
+          }
+        ]
+      },
+      "ea_seeded": {
+        "elapsed_s": 0.582069166994188,
+        "train_bw": 7.7762298583984375,
+        "val_bw": 7.749370574951172,
+        "unseen_bw": 7.760231018066406,
+        "roundtrip_exact": true,
+        "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7])",
+        "best_human_val_bw": 7.749370574951172,
+        "delta_vs_best_human_val": 0.0,
+        "history_tail": [
+          {
+            "gen": 15,
+            "best_bw": 7.7720779187014255,
+            "median_bw": 7.839092309387315
+          },
+          {
+            "gen": 16,
+            "best_bw": 7.7720779187014255,
+            "median_bw": 7.818472771134962
+          },
+          {
+            "gen": 17,
+            "best_bw": 7.7720779187014255,
+            "median_bw": 7.7721389538576755
+          }
+        ]
+      },
+      "shuffled_control": {
+        "ea_val_bw": 7.749370574951172,
+        "best_human_val_bw": 7.749370574951172,
+        "delta_val_bw": 0.0,
+        "genome": "ops=[id] sp={'mode': 'none'} split=([0,1,2,3,4,5,6,7])"
+      }
+    }
+  ]
+}

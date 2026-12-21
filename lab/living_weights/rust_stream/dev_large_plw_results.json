@@ -1,0 +1,523 @@
+{
+  "loadavg_before": [
+    12.91259765625,
+    15.15087890625,
+    18.6396484375
+  ],
+  "models": {
+    "smollm2_17b": {
+      "src_dir": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/SmolLM2-1.7B-Instruct",
+      "shard_count": 1,
+      "orig_bytes": 3422777952,
+      "orig_sha256": {
+        "model.safetensors": "f55217be716b6a997b97b9d8d7eb6fad02e00858f5010ec24f64603c3a98a0e8"
+      },
+      "profiles": {
+        "rex4": {
+          "kept_dir": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/SmolLM2-1.7B-Instruct-plw-rex4",
+          "archive_bytes": 2571459202,
+          "ratio": 0.751278,
+          "bpw_bf16_equiv": 12.0205,
+          "mem_saved_pct": 24.872,
+          "enc_secs": 4.697,
+          "enc_mb_s": 728.7,
+          "enc_max_rss_mib": 3.81,
+          "verify_secs": 0.1162,
+          "verify_mb_s": 22129.6,
+          "verify_max_rss_mib": 2.5,
+          "restore_secs": 3.627,
+          "restore_mb_s": 943.7,
+          "restore_max_rss_mib": 338.69,
+          "codec_counts": [
+            49,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            169
+          ],
+          "codec_stored": [
+            200704,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            2571210852
+          ],
+          "all_shards_sha256_exact": true,
+          "shards": [
+            {
+              "shard": "model.safetensors",
+              "orig_bytes": 3422777952,
+              "archive_bytes": 2571459202,
+              "bpw": 12.0205,
+              "enc_secs": 4.6968,
+              "enc_rss_mib": 3.81,
+              "verify_secs": 0.1162,
+              "restore_secs": 3.6269,
+              "restore_rss_mib": 338.69,
+              "sha256_exact": true
+            }
+          ],
+          "fresh_loader_footprint": {
+            "load_secs_incl_crc": 0.4273,
+            "shard_count": 1,
+            "rex_matrices": 169,
+            "raw_tensors": 49,
+            "phys_footprint_mb": 2603.27,
+            "malloc_dirty_mb": 16.04,
+            "graphics_dirty_mb": 2572.85,
+            "mx_active_mb": 2572.42,
+            "mx_peak_mb": 2572.42,
+            "open_weight_mmaps": 0
+          }
+        },
+        "rex3": {
+          "kept_dir": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/SmolLM2-1.7B-Instruct-plw-rex3",
+          "archive_bytes": 2405118722,
+          "ratio": 0.70268,
+          "bpw_bf16_equiv": 11.2429,
+          "mem_saved_pct": 29.732,
+          "enc_secs": 5.846,
+          "enc_mb_s": 585.5,
+          "enc_max_rss_mib": 6.56,
+          "verify_secs": 0.1063,
+          "verify_mb_s": 22625.8,
+          "verify_max_rss_mib": 2.48,
+          "restore_secs": 3.374,
+          "restore_mb_s": 1014.4,
+          "restore_max_rss_mib": 329.02,
+          "codec_counts": [
+            49,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            169
+          ],
+          "codec_stored": [
+            200704,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            2404870176
+          ],
+          "all_shards_sha256_exact": true,
+          "shards": [
+            {
+              "shard": "model.safetensors",
+              "orig_bytes": 3422777952,
+              "archive_bytes": 2405118722,
+              "bpw": 11.2429,
+              "enc_secs": 5.846,
+              "enc_rss_mib": 6.56,
+              "verify_secs": 0.1063,
+              "restore_secs": 3.3742,
+              "restore_rss_mib": 329.02,
+              "sha256_exact": true
+            }
+          ],
+          "fresh_loader_footprint": {
+            "load_secs_incl_crc": 0.4275,
+            "shard_count": 1,
+            "rex_matrices": 169,
+            "raw_tensors": 49,
+            "phys_footprint_mb": 2438.07,
+            "malloc_dirty_mb": 16.11,
+            "graphics_dirty_mb": 2407.66,
+            "mx_active_mb": 2407.26,
+            "mx_peak_mb": 2407.26,
+            "open_weight_mmaps": 0
+          }
+        },
+        "dense": {
+          "kept_dir": null,
+          "archive_bytes": 2266134506,
+          "ratio": 0.662075,
+          "bpw_bf16_equiv": 10.5932,
+          "mem_saved_pct": 33.793,
+          "enc_secs": 9.208,
+          "enc_mb_s": 371.7,
+          "enc_max_rss_mib": 5.39,
+          "verify_secs": 0.1424,
+          "verify_mb_s": 15913.9,
+          "verify_max_rss_mib": 3.47,
+          "restore_secs": 3.305,
+          "restore_mb_s": 1035.6,
+          "restore_max_rss_mib": 3.83,
+          "codec_counts": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            26161,
+            0,
+            0,
+            0,
+            0
+          ],
+          "codec_stored": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            2264645907,
+            0,
+            0,
+            0,
+            0
+          ],
+          "all_shards_sha256_exact": true,
+          "shards": [
+            {
+              "shard": "model.safetensors",
+              "orig_bytes": 3422777952,
+              "archive_bytes": 2266134506,
+              "bpw": 10.5932,
+              "enc_secs": 9.2083,
+              "enc_rss_mib": 5.39,
+              "verify_secs": 0.1424,
+              "restore_secs": 3.305,
+              "restore_rss_mib": 3.83,
+              "sha256_exact": true
+            }
+          ]
+        }
+      }
+    },
+    "qwen25_7b": {
+      "src_dir": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct",
+      "shard_count": 4,
+      "orig_bytes": 15231271888,
+      "orig_sha256": {
+        "model-00001-of-00004.safetensors": "a1333e6293854747c481288ea83b348226af178dd565c49b6f9495ba1966aba7",
+        "model-00002-of-00004.safetensors": "f5d25a2772cb825164a2a2c0fb6d51a87e282abf21e4dd75bc5cfb3cd0ea6185",
+        "model-00003-of-00004.safetensors": "8efdec4c1bc12317ae1a38dc42b595ce777738a64deea3fcb8a0a91381bcdfd5",
+        "model-00004-of-00004.safetensors": "1a72d403cdf0c1ec3cb7f289f17b394a01e64394c2e9b3c0f94dbce3faf879bd"
+      },
+      "profiles": {
+        "rex4": {
+          "kept_dir": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct-plw-rex4",
+          "archive_bytes": 11472924095,
+          "ratio": 0.753248,
+          "bpw_bf16_equiv": 12.052,
+          "mem_saved_pct": 24.675,
+          "enc_secs": 16.315,
+          "enc_mb_s": 933.6,
+          "enc_max_rss_mib": 36.72,
+          "verify_secs": 0.6128,
+          "verify_mb_s": 18722.1,
+          "verify_max_rss_mib": 2.44,
+          "restore_secs": 12.385,
+          "restore_mb_s": 1229.8,
+          "restore_max_rss_mib": 1854.56,
+          "codec_counts": [
+            141,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            198
+          ],
+          "codec_stored": [
+            666624,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            11472184772
+          ],
+          "all_shards_sha256_exact": true,
+          "shards": [
+            {
+              "shard": "model-00001-of-00004.safetensors",
+              "orig_bytes": 3945441440,
+              "archive_bytes": 2998072278,
+              "bpw": 12.1581,
+              "enc_secs": 4.3117,
+              "enc_rss_mib": 36.72,
+              "verify_secs": 0.1595,
+              "restore_secs": 3.1739,
+              "restore_rss_mib": 1854.56,
+              "sha256_exact": true
+            },
+            {
+              "shard": "model-00002-of-00004.safetensors",
+              "orig_bytes": 3864726352,
+              "archive_bytes": 2901991696,
+              "bpw": 12.0143,
+              "enc_secs": 3.9563,
+              "enc_rss_mib": 3.27,
+              "verify_secs": 0.1519,
+              "restore_secs": 2.7122,
+              "restore_rss_mib": 229.11,
+              "sha256_exact": true
+            },
+            {
+              "shard": "model-00003-of-00004.safetensors",
+              "orig_bytes": 3864726424,
+              "archive_bytes": 2902053753,
+              "bpw": 12.0145,
+              "enc_secs": 4.1958,
+              "enc_rss_mib": 3.31,
+              "verify_secs": 0.1683,
+              "restore_secs": 3.5094,
+              "restore_rss_mib": 229.06,
+              "sha256_exact": true
+            },
+            {
+              "shard": "model-00004-of-00004.safetensors",
+              "orig_bytes": 3556377672,
+              "archive_bytes": 2670806368,
+              "bpw": 12.0159,
+              "enc_secs": 3.851,
+              "enc_rss_mib": 5.03,
+              "verify_secs": 0.1331,
+              "restore_secs": 2.9897,
+              "restore_rss_mib": 1822.72,
+              "sha256_exact": true
+            }
+          ],
+          "fresh_loader_footprint": {
+            "load_secs_incl_crc": 1.9714,
+            "shard_count": 4,
+            "rex_matrices": 198,
+            "raw_tensors": 141,
+            "phys_footprint_mb": 11509.44,
+            "malloc_dirty_mb": 16.25,
+            "graphics_dirty_mb": 11474.57,
+            "mx_active_mb": 11474.07,
+            "mx_peak_mb": 11474.07,
+            "open_weight_mmaps": 0
+          }
+        },
+        "rex3": {
+          "kept_dir": "/Users/rcourson/Documents/Vibe/Prism/pzm-review/target/lw-models/Qwen2.5-7B-Instruct-plw-rex3",
+          "archive_bytes": 10731704255,
+          "ratio": 0.704584,
+          "bpw_bf16_equiv": 11.2733,
+          "mem_saved_pct": 29.542,
+          "enc_secs": 22.079,
+          "enc_mb_s": 689.9,
+          "enc_max_rss_mib": 54.48,
+          "verify_secs": 0.5079,
+          "verify_mb_s": 21129.6,
+          "verify_max_rss_mib": 2.42,
+          "restore_secs": 15.444,
+          "restore_mb_s": 986.2,
+          "restore_max_rss_mib": 1783.44,
+          "codec_counts": [
+            141,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            198
+          ],
+          "codec_stored": [
+            666624,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10730965221
+          ],
+          "all_shards_sha256_exact": true,
+          "shards": [
+            {
+              "shard": "model-00001-of-00004.safetensors",
+              "orig_bytes": 3945441440,
+              "archive_bytes": 2818957462,
+              "bpw": 11.4318,
+              "enc_secs": 5.6769,
+              "enc_rss_mib": 54.48,
+              "verify_secs": 0.1384,
+              "restore_secs": 4.2931,
+              "restore_rss_mib": 1783.44,
+              "sha256_exact": true
+            },
+            {
+              "shard": "model-00002-of-00004.safetensors",
+              "orig_bytes": 3864726352,
+              "archive_bytes": 2709013328,
+              "bpw": 11.2153,
+              "enc_secs": 5.258,
+              "enc_rss_mib": 6.45,
+              "verify_secs": 0.132,
+              "restore_secs": 3.817,
+              "restore_rss_mib": 222.7,
+              "sha256_exact": true
+            },
+            {
+              "shard": "model-00003-of-00004.safetensors",
+              "orig_bytes": 3864726424,
+              "archive_bytes": 2709362873,
+              "bpw": 11.2168,
+              "enc_secs": 5.3807,
+              "enc_rss_mib": 6.47,
+              "verify_secs": 0.1225,
+              "restore_secs": 3.872,
+              "restore_rss_mib": 222.62,
+              "sha256_exact": true
+            },
+            {
+              "shard": "model-00004-of-00004.safetensors",
+              "orig_bytes": 3556377672,
+              "archive_bytes": 2494370592,
+              "bpw": 11.2221,
+              "enc_secs": 5.763,
+              "enc_rss_mib": 20.69,
+              "verify_secs": 0.115,
+              "restore_secs": 3.462,
+              "restore_rss_mib": 1772.81,
+              "sha256_exact": true
+            }
+          ],
+          "fresh_loader_footprint": {
+            "load_secs_incl_crc": 1.7875,
+            "shard_count": 4,
+            "rex_matrices": 198,
+            "raw_tensors": 141,
+            "phys_footprint_mb": 10768.69,
+            "malloc_dirty_mb": 16.2,
+            "graphics_dirty_mb": 10734.19,
+            "mx_active_mb": 10733.72,
+            "mx_peak_mb": 10733.72,
+            "open_weight_mmaps": 0
+          }
+        },
+        "dense": {
+          "kept_dir": null,
+          "archive_bytes": 10127918383,
+          "ratio": 0.664942,
+          "bpw_bf16_equiv": 10.6391,
+          "mem_saved_pct": 33.506,
+          "enc_secs": 53.304,
+          "enc_mb_s": 285.7,
+          "enc_max_rss_mib": 5.66,
+          "verify_secs": 0.6829,
+          "verify_mb_s": 14830.7,
+          "verify_max_rss_mib": 3.56,
+          "restore_secs": 17.83,
+          "restore_mb_s": 854.3,
+          "restore_max_rss_mib": 4.02,
+          "codec_counts": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            116341,
+            0,
+            0,
+            0,
+            0
+          ],
+          "codec_stored": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            10121410716,
+            0,
+            0,
+            0,
+            0
+          ],
+          "all_shards_sha256_exact": true,
+          "shards": [
+            {
+              "shard": "model-00001-of-00004.safetensors",
+              "orig_bytes": 3945441440,
+              "archive_bytes": 2646424334,
+              "bpw": 10.7321,
+              "enc_secs": 12.3635,
+              "enc_rss_mib": 5.66,
+              "verify_secs": 0.1462,
+              "restore_secs": 3.6017,
+              "restore_rss_mib": 3.97,
+              "sha256_exact": true
+            },
+            {
+              "shard": "model-00002-of-00004.safetensors",
+              "orig_bytes": 3864726352,
+              "archive_bytes": 2561331864,
+              "bpw": 10.6039,
+              "enc_secs": 10.9094,
+              "enc_rss_mib": 5.44,
+              "verify_secs": 0.1629,
+              "restore_secs": 5.9326,
+              "restore_rss_mib": 4.02,
+              "sha256_exact": true
+            },
+            {
+              "shard": "model-00003-of-00004.safetensors",
+              "orig_bytes": 3864726424,
+              "archive_bytes": 2562681793,
+              "bpw": 10.6095,
+              "enc_secs": 15.2287,
+              "enc_rss_mib": 5.47,
+              "verify_secs": 0.1694,
+              "restore_secs": 4.2388,
+              "restore_rss_mib": 4.0,
+              "sha256_exact": true
+            },
+            {
+              "shard": "model-00004-of-00004.safetensors",
+              "orig_bytes": 3556377672,
+              "archive_bytes": 2357480392,
+              "bpw": 10.6062,
+              "enc_secs": 14.8023,
+              "enc_rss_mib": 5.41,
+              "verify_secs": 0.2044,
+              "restore_secs": 4.0566,
+              "restore_rss_mib": 3.86,
+              "sha256_exact": true
+            }
+          ]
+        }
+      }
+    }
+  },
+  "loadavg_after": [
+    11.8447265625,
+    13.85546875,
+    17.3642578125
+  ]
+}

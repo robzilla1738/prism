@@ -1,0 +1,58 @@
+{
+  "qwen_rex4_m128": {
+    "passed_bit_identical": false,
+    "verdict": "LOSSLESS_STORAGE_NON_IDENTICAL_EXECUTION",
+    "dtype": "BF16",
+    "shape": [
+      1,
+      128,
+      151936
+    ],
+    "n_positions": 128,
+    "vocab_size": 151936,
+    "n_bit_diffs": 16165715,
+    "n_signed_zero_flips": 0,
+    "n_nan_payload_diffs": 0,
+    "n_nan_vs_non_nan": 0,
+    "n_inf_mismatches": 0,
+    "max_abs_diff": 0.4150390625,
+    "max_rel_diff": 835583.0,
+    "max_ulp_diff": 31853,
+    "min_cosine_sim": 0.9991285455187032,
+    "top1_agree_rate": 0.9765625,
+    "top5_agree_rate": 0.7734375,
+    "greedy_all_match": false,
+    "sampled_all_match": false,
+    "first_diff": {
+      "flat_index": 1063552,
+      "ref_hex": "0x40ee",
+      "cand_hex": "0x40ef"
+    }
+  },
+  "granite_rex4": {
+    "seq1": {
+      "verdict": "BIT_IDENTICAL",
+      "diffs": 0,
+      "max_abs": 0.0,
+      "min_cos": 1.0
+    },
+    "seq16": {
+      "verdict": "BIT_IDENTICAL",
+      "diffs": 0,
+      "max_abs": 0.0,
+      "min_cos": 1.0
+    },
+    "seq64": {
+      "verdict": "BIT_IDENTICAL",
+      "diffs": 0,
+      "max_abs": 0.0,
+      "min_cos": 1.0
+    },
+    "seq128": {
+      "verdict": "LOSSLESS_STORAGE_NON_IDENTICAL_EXECUTION",
+      "diffs": 75009,
+      "max_abs": 0.046875,
+      "min_cos": 0.9999389206784907
+    }
+  }
+}

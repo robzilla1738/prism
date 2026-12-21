@@ -1,0 +1,227 @@
+{
+  "passed": true,
+  "checks": {
+    "gpu_energy_live": true,
+    "no_counter_resets": true,
+    "phase_conservation_lt_1uJ": true,
+    "active_vs_idle_gt_5x": true,
+    "linearity_50_over_25_in_1p5_2p5": true,
+    "subprocess_ok": true,
+    "subprocess_samples_ge_2": true,
+    "honest_frozen_rails_none": true
+  },
+  "rail_status": {
+    "gpu_energy": "live",
+    "cpu_energy": "frozen_unprivileged",
+    "dram_energy": "frozen_unprivileged",
+    "ane_energy": "frozen_unprivileged",
+    "gpu0_mj": "frozen_unprivileged",
+    "pcpu_energy": "frozen_unprivileged",
+    "mcpu0_energy": "frozen_unprivileged",
+    "mcpu1_energy": "frozen_unprivileged"
+  },
+  "measurement_scope": "gpu_rail_only_ioreport_nj",
+  "idle_baseline": {
+    "duration_sec": 0.5101917079882696,
+    "gpu_watts": 0.8138753188233845,
+    "cpu_watts": null,
+    "dram_watts": null,
+    "ane_watts": null
+  },
+  "phase_conservation_err_j": 0.0,
+  "active_over_idle_power_ratio": 68.20596282878226,
+  "gemm50_over_gemm25_energy_ratio": 2.2523397530192715,
+  "total": {
+    "duration_sec": 1.2474112919881009,
+    "sample_count": 35,
+    "measurement_scope": "gpu_rail_only_ioreport_nj",
+    "live_rails": [
+      "gpu_energy"
+    ],
+    "rail_status": {
+      "gpu_energy": "live",
+      "cpu_energy": "frozen_unprivileged",
+      "dram_energy": "frozen_unprivileged",
+      "ane_energy": "frozen_unprivileged"
+    },
+    "counter_resets": [],
+    "gpu_energy_j": 20.860106812,
+    "gpu_watts_mean": 16.722717636100242,
+    "gpu_watts_p50": 1.8251589399677388,
+    "gpu_watts_p95": 102.7975998856173,
+    "gpu_watts_max": 103.75060274095605,
+    "cpu_energy_j": null,
+    "cpu_watts_mean": null,
+    "dram_energy_j": null,
+    "dram_watts_mean": null,
+    "ane_energy_j": null,
+    "ane_watts_mean": null,
+    "total_soc_energy_j": null,
+    "total_soc_watts_mean": null,
+    "baseline_gpu_watts": 0.8138753188233845,
+    "gpu_energy_above_idle_j": 19.844869549029298
+  },
+  "phases": {
+    "idle_0p5s": {
+      "duration_sec": 0.5151603749836795,
+      "sample_count": 14,
+      "measurement_scope": "gpu_rail_only_ioreport_nj",
+      "live_rails": [
+        "gpu_energy"
+      ],
+      "rail_status": {
+        "gpu_energy": "live",
+        "cpu_energy": "frozen_unprivileged",
+        "dram_energy": "frozen_unprivileged",
+        "ane_energy": "frozen_unprivileged"
+      },
+      "counter_resets": [],
+      "gpu_energy_j": 0.498187154,
+      "gpu_watts_mean": 0.9670525494430405,
+      "gpu_watts_p50": 0.8675411513074166,
+      "gpu_watts_p95": 1.5962161857391444,
+      "gpu_watts_max": 1.8251589399677388,
+      "cpu_energy_j": null,
+      "cpu_watts_mean": null,
+      "dram_energy_j": null,
+      "dram_watts_mean": null,
+      "ane_energy_j": null,
+      "ane_watts_mean": null,
+      "total_soc_energy_j": null,
+      "total_soc_watts_mean": null,
+      "baseline_gpu_watts": 0.8138753188233845,
+      "gpu_energy_above_idle_j": 0.07891083956498357
+    },
+    "gemm25_4096": {
+      "duration_sec": 0.08566175005398691,
+      "sample_count": 4,
+      "measurement_scope": "gpu_rail_only_ioreport_nj",
+      "live_rails": [
+        "gpu_energy"
+      ],
+      "rail_status": {
+        "gpu_energy": "live",
+        "cpu_energy": "frozen_unprivileged",
+        "dram_energy": "frozen_unprivileged",
+        "ane_energy": "frozen_unprivileged"
+      },
+      "counter_resets": [],
+      "gpu_energy_j": 5.6501419770000005,
+      "gpu_watts_mean": 65.95875024079115,
+      "gpu_watts_p50": 78.47649692726881,
+      "gpu_watts_p95": 81.11831302864863,
+      "gpu_watts_max": 81.11831302864863,
+      "cpu_energy_j": null,
+      "cpu_watts_mean": null,
+      "dram_energy_j": null,
+      "dram_watts_mean": null,
+      "ane_energy_j": null,
+      "ane_watts_mean": null,
+      "total_soc_energy_j": null,
+      "total_soc_watts_mean": null,
+      "baseline_gpu_watts": 0.8138753188233845,
+      "gpu_energy_above_idle_j": 5.580423992863843
+    },
+    "gemm50_4096": {
+      "duration_sec": 0.13029912498313934,
+      "sample_count": 6,
+      "measurement_scope": "gpu_rail_only_ioreport_nj",
+      "live_rails": [
+        "gpu_energy"
+      ],
+      "rail_status": {
+        "gpu_energy": "live",
+        "cpu_energy": "frozen_unprivileged",
+        "dram_energy": "frozen_unprivileged",
+        "ane_energy": "frozen_unprivileged"
+      },
+      "counter_resets": [],
+      "gpu_energy_j": 12.726039385,
+      "gpu_watts_mean": 97.66788062964157,
+      "gpu_watts_p50": 102.7975998856173,
+      "gpu_watts_p95": 103.75060274095605,
+      "gpu_watts_max": 103.75060274095605,
+      "cpu_energy_j": null,
+      "cpu_watts_mean": null,
+      "dram_energy_j": null,
+      "dram_watts_mean": null,
+      "ane_energy_j": null,
+      "ane_watts_mean": null,
+      "total_soc_energy_j": null,
+      "total_soc_watts_mean": null,
+      "baseline_gpu_watts": 0.8138753188233845,
+      "gpu_energy_above_idle_j": 12.61999214311194
+    },
+    "post_idle_0p5s": {
+      "duration_sec": 0.5162900419672951,
+      "sample_count": 14,
+      "measurement_scope": "gpu_rail_only_ioreport_nj",
+      "live_rails": [
+        "gpu_energy"
+      ],
+      "rail_status": {
+        "gpu_energy": "live",
+        "cpu_energy": "frozen_unprivileged",
+        "dram_energy": "frozen_unprivileged",
+        "ane_energy": "frozen_unprivileged"
+      },
+      "counter_resets": [],
+      "gpu_energy_j": 1.985738296,
+      "gpu_watts_mean": 3.8461681120818296,
+      "gpu_watts_p50": 4.790221069017229,
+      "gpu_watts_p95": 6.671444705775403,
+      "gpu_watts_max": 6.685819060472058,
+      "cpu_energy_j": null,
+      "cpu_watts_mean": null,
+      "dram_energy_j": null,
+      "dram_watts_mean": null,
+      "ane_energy_j": null,
+      "ane_watts_mean": null,
+      "total_soc_energy_j": null,
+      "total_soc_watts_mean": null,
+      "baseline_gpu_watts": 0.8138753188233845,
+      "gpu_energy_above_idle_j": 1.5655425734885293
+    }
+  },
+  "subprocess_test": {
+    "duration_sec": 0.21773991599911824,
+    "sample_count": 7,
+    "measurement_scope": "gpu_rail_only_ioreport_nj",
+    "live_rails": [
+      "gpu_energy"
+    ],
+    "rail_status": {
+      "gpu_energy": "live",
+      "cpu_energy": "frozen_unprivileged",
+      "dram_energy": "frozen_unprivileged",
+      "ane_energy": "frozen_unprivileged"
+    },
+    "counter_resets": [],
+    "gpu_energy_j": 1.704243353,
+    "gpu_watts_mean": 7.826967991513791,
+    "gpu_watts_p50": 1.003066365022731,
+    "gpu_watts_p95": 48.28392917906325,
+    "gpu_watts_max": 48.28392917906325,
+    "cpu_energy_j": null,
+    "cpu_watts_mean": null,
+    "dram_energy_j": null,
+    "dram_watts_mean": null,
+    "ane_energy_j": null,
+    "ane_watts_mean": null,
+    "total_soc_energy_j": null,
+    "total_soc_watts_mean": null,
+    "baseline_gpu_watts": 1.0856897610863745,
+    "gpu_energy_above_idle_j": 1.4678453556199502,
+    "generated_tokens": 60,
+    "gpu_j_per_generated_token": 0.028404055883333335,
+    "gpu_j_above_idle_per_generated_token": 0.024464089260332503,
+    "total_soc_j_per_generated_token": null,
+    "cmd": [
+      "/Users/rcourson/Documents/Vibe/Prism/.venv-lw/bin/python",
+      "-c",
+      "import mlx.core as mx; a=mx.random.normal((2048,2048),dtype=mx.bfloat16); b=mx.random.normal((2048,2048),dtype=mx.bfloat16); mx.eval(a,b); [mx.eval(a@b) for _ in range(60)]; mx.synchronize(); print('ok')"
+    ],
+    "returncode": 0,
+    "attribution_note": "IOReport Energy Model counters are system-wide per rail, not per-PID; require quiet-machine runs for clean comparison."
+  }
+}

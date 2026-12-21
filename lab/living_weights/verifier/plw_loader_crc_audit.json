@@ -1,0 +1,103 @@
+{
+  "rex4": {
+    "passed": true,
+    "n_cases": 11,
+    "cases": {
+      "bitflip_magic": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"bad PLW magic\""
+      },
+      "bitflip_header": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"PLW header CRC32C mismatch\""
+      },
+      "bitflip_mid_payload": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"PLW tile 99 stored CRC32C mismatch\""
+      },
+      "bitflip_dir": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"PLW directory CRC32C mismatch\""
+      },
+      "bitflip_footer": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"PLW footer CRC32C mismatch\""
+      },
+      "bitflip_last_byte": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"bad PLW footer magic (truncated or co"
+      },
+      "trunc_0": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"PLW file too small\""
+      },
+      "trunc_63": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"PLW file too small\""
+      },
+      "trunc_half": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"bad PLW footer magic (truncated or co"
+      },
+      "trunc_m1": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"bad PLW footer magic (truncated or co"
+      },
+      "trailing_byte": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"bad PLW footer magic (truncated or co"
+      }
+    }
+  },
+  "rex3": {
+    "passed": true,
+    "n_cases": 11,
+    "cases": {
+      "bitflip_magic": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"bad PLW magic\""
+      },
+      "bitflip_header": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"PLW header CRC32C mismatch\""
+      },
+      "bitflip_mid_payload": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"PLW tile 929 stored CRC32C mismatch\""
+      },
+      "bitflip_dir": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"PLW directory CRC32C mismatch\""
+      },
+      "bitflip_footer": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"PLW footer CRC32C mismatch\""
+      },
+      "bitflip_last_byte": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"bad PLW footer magic (truncated or co"
+      },
+      "trunc_0": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"PLW file too small\""
+      },
+      "trunc_63": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"PLW file too small\""
+      },
+      "trunc_half": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"bad PLW footer magic (truncated or co"
+      },
+      "trunc_m1": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"bad PLW footer magic (truncated or co"
+      },
+      "trailing_byte": {
+        "rejected": true,
+        "err": "ValueError: PLW integrity verification failed: Error: \"bad PLW footer magic (truncated or co"
+      }
+    }
+  },
+  "f64_rejected": true
+}

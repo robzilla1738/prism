@@ -1,0 +1,299 @@
+{
+  "timestamp": "2026-12-21T03:56:25Z",
+  "device_info": {
+    "device_name": "Apple M5 Max",
+    "max_recommended_working_set_size": 115448725504,
+    "memory_size": 137438953472,
+    "architecture": "applegpu_g17s",
+    "max_buffer_length": 86586540032,
+    "resource_limit": 499000
+  },
+  "is_nax_available": true,
+  "mlx_version": "0.33.0",
+  "python_version": "3.12.16",
+  "macos_version": "27.2.1",
+  "n_in_process_repeats": 3,
+  "n_fresh_processes": 3,
+  "cases": [
+    {
+      "mode": "matmul",
+      "shape": "1x896x896",
+      "dtype": "BF16",
+      "output_shape": [
+        1,
+        896
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "bf24481a70c51168d7ad47edd7e8c65e3595aa2755c47633111e6066fa4d2322"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    },
+    {
+      "mode": "matmul",
+      "shape": "1x896x4864",
+      "dtype": "BF16",
+      "output_shape": [
+        1,
+        4864
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "7c20a80d5f2b7e4a2e14e7f9ad67e222e0c05c1b9f799b848060e4c5ffe7f2b6"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    },
+    {
+      "mode": "matmul",
+      "shape": "1x4864x896",
+      "dtype": "BF16",
+      "output_shape": [
+        1,
+        896
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "059097530af062084b17c2db1bcd5547ad62c748c7ad3d06bb8c1f7a3369e87f"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    },
+    {
+      "mode": "matmul",
+      "shape": "1x896x151936",
+      "dtype": "BF16",
+      "output_shape": [
+        1,
+        151936
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "f0bab03dcbe897f32eb9565b7852660474dead48434f8c657eff805b7c906184"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    },
+    {
+      "mode": "matmul",
+      "shape": "4x896x4864",
+      "dtype": "BF16",
+      "output_shape": [
+        4,
+        4864
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "6b87d26b069b895c41ad1e661a8f9d2b802ac1296371878b6fe561b10ac0619d"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    },
+    {
+      "mode": "matmul",
+      "shape": "32x896x4864",
+      "dtype": "BF16",
+      "output_shape": [
+        32,
+        4864
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "4fbfebfbe24d9bb233ecd0b4cef57b0fa2f26ec8c2600e0ca12fcf6b0a9f4e4c"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    },
+    {
+      "mode": "qwen_block",
+      "shape": "1x1",
+      "dtype": "BF16",
+      "output_shape": [
+        1,
+        1,
+        896
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "b633e829e8f7f1ef8f181d24b4107bdf981019fea0a01126a0fe50431d453fe9"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    },
+    {
+      "mode": "qwen_block",
+      "shape": "1x128",
+      "dtype": "BF16",
+      "output_shape": [
+        1,
+        128,
+        896
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "34eaef9bd946005aabd86fa0b4b7ff9a3577eca7bbb2557c7461172d1ae1ba35"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    },
+    {
+      "mode": "qwen_block",
+      "shape": "4x32",
+      "dtype": "BF16",
+      "output_shape": [
+        4,
+        32,
+        896
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "f0cb9ade0e6e27615d2789c3d83ea08dcb364fcd7afea6518d33dbbe177ac931"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    },
+    {
+      "mode": "qwen_model",
+      "shape": "1x1",
+      "dtype": "BF16",
+      "output_shape": [
+        1,
+        1,
+        151936
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "52fa6c2e92d1a3aff2686a622aaf18088ec0b8d7d544730382dfd7b7b12e6332"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    },
+    {
+      "mode": "qwen_model",
+      "shape": "1x16",
+      "dtype": "BF16",
+      "output_shape": [
+        1,
+        16,
+        151936
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "c05531df9a488bf89f5fc9a7dc8e3585a1a994810820c68d4bd3c1f0347fd44d"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    },
+    {
+      "mode": "qwen_model",
+      "shape": "1x128",
+      "dtype": "BF16",
+      "output_shape": [
+        1,
+        128,
+        151936
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "64793804e9a26327e7b6c990bacba03e9387e513b508051f60aa3b5699882a6b"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    },
+    {
+      "mode": "qwen_model",
+      "shape": "2x16",
+      "dtype": "BF16",
+      "output_shape": [
+        2,
+        16,
+        151936
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "8b2a23cf1e3b17df02cb37563440138b5a97259d9db2e2a10459032988a71b39"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    },
+    {
+      "mode": "smollm_model",
+      "shape": "1x16",
+      "dtype": "BF16",
+      "output_shape": [
+        1,
+        16,
+        49152
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "2939f72ae014271f6b239693d8bdf305e4813420782860d04bf9538f5536004d"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    },
+    {
+      "mode": "smollm_model",
+      "shape": "2x16",
+      "dtype": "BF16",
+      "output_shape": [
+        2,
+        16,
+        49152
+      ],
+      "in_process_bit_identical": true,
+      "cross_process_bit_identical": true,
+      "unique_hashes": [
+        "1e249dc474fb1174315f2e956fd1b3c7e0e8975e976022c2ab4f16d57ba63dfb"
+      ],
+      "in_process_diffs": [],
+      "cross_process_diffs": []
+    }
+  ],
+  "batch1_vs_batch32_row0": {
+    "passed": false,
+    "verdict": "MISMATCH",
+    "dtype": "BF16",
+    "shape": [
+      1,
+      4864
+    ],
+    "n_elements": 4864,
+    "n_bit_diffs": 1,
+    "ref_specials": {
+      "neg_zero": 0,
+      "nan": 0,
+      "pos_inf": 0,
+      "neg_inf": 0,
+      "subnormal": 0
+    },
+    "first_diff": {
+      "flat_index": 2941,
+      "ref_hex": "0xbab8",
+      "cand_hex": "0xbab7"
+    },
+    "n_signed_zero_flips": 0,
+    "n_nan_payload_diffs": 0,
+    "n_nan_vs_non_nan": 0,
+    "max_abs_diff": 7.62939453125e-06,
+    "max_ulp_diff": 1,
+    "n_inf_mismatches": 0
+  },
+  "all_in_process_bit_identical": true,
+  "all_cross_process_bit_identical": true
+}

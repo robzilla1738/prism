@@ -1,0 +1,30 @@
+{
+  "findings": {
+    "uncharged_fallback_probe_bytes": {
+      "exploited": false,
+      "severity": "MEDIUM",
+      "detail": "3 rejected 206 Range=0-0 probes actually sent 3 payload bytes, ledger charged 3 B"
+    },
+    "uncertain_released_with_zero_actual_bytes": {
+      "exploited": false,
+      "severity": "HIGH",
+      "detail": "uncertain hold dropped from 8000000 B to 8000000 B via actual_bytes=0 without evidence"
+    },
+    "opaque_url_leak_cli_stdout": {
+      "exploited": false,
+      "ledger_clean": true,
+      "severity": "MEDIUM",
+      "detail": "final_url is omitted from ledger file (good) but printed verbatim in CLI download --json stdout (leaks blind URL to logs)"
+    },
+    "stale_ledger_seal_pair_rollback": {
+      "exploited": true,
+      "severity": "LOW_THREAT_MODEL",
+      "detail": "sentinel does not pin seq; restoring old ledger+seal pair reset spent 16->0 (same-host write adversary only)"
+    },
+    "core_guards_hold": {
+      "overflow_blocked": true,
+      "single_file_tamper_fail_closed": true,
+      "passed": true
+    }
+  }
+}

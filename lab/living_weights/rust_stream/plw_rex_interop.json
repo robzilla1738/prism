@@ -1,0 +1,459 @@
+{
+  "models": {
+    "smollm2_135m": {
+      "orig_bytes": 269060552,
+      "orig_sha256": "80521b40281d6ce74e35c9282c22539e75aa0ac8578892b2a59955ef78d55da1",
+      "profiles": {
+        "rex4": {
+          "op": "encode",
+          "profile": "rex4",
+          "tile_bytes": 131072,
+          "orig_bytes": 269060552,
+          "archive_bytes": 202830130,
+          "ratio": 0.753846,
+          "bpw_bf16_equiv": 12.0615,
+          "orig_crc32c": "a5443c1e",
+          "tensors": 272,
+          "tiles": 272,
+          "hdr_bytes": 19423,
+          "dir_bytes": 33026,
+          "pad_bytes": 6165,
+          "secs": 0.4414,
+          "mb_s": 609.57,
+          "peak_rss_mib": 3.61,
+          "codec_counts": [
+            61,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            211
+          ],
+          "codec_stored": [
+            70272,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            202701132
+          ],
+          "restore": {
+            "op": "restore",
+            "orig_bytes": 269060552,
+            "crc32c": "a5443c1e",
+            "open_ms": 0.226,
+            "secs": 0.1866,
+            "mb_s": 1442.26,
+            "peak_rss_mib": 97.34,
+            "sha256_exact": true
+          },
+          "fresh_loader_footprint": {
+            "phys_footprint_mb_dec": 234.18,
+            "malloc_dirty_mb_dec": 16.19,
+            "graphics_dirty_mb_dec": 204.73,
+            "mx_active_mb_dec": 204.26,
+            "mx_peak_mb_dec": 204.26,
+            "file_mb_dec": 202.83,
+            "rex_matrices": 211,
+            "raw_tensors": 61
+          }
+        },
+        "rex4-128": {
+          "op": "encode",
+          "profile": "rex4-128",
+          "tile_bytes": 131072,
+          "orig_bytes": 269060552,
+          "archive_bytes": 202830130,
+          "ratio": 0.753846,
+          "bpw_bf16_equiv": 12.0615,
+          "orig_crc32c": "a5443c1e",
+          "tensors": 272,
+          "tiles": 272,
+          "hdr_bytes": 19423,
+          "dir_bytes": 33026,
+          "pad_bytes": 6165,
+          "secs": 0.5217,
+          "mb_s": 515.74,
+          "peak_rss_mib": 3.64,
+          "codec_counts": [
+            61,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            211
+          ],
+          "codec_stored": [
+            70272,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            202701132
+          ],
+          "restore": {
+            "op": "restore",
+            "orig_bytes": 269060552,
+            "crc32c": "a5443c1e",
+            "open_ms": 0.241,
+            "secs": 0.2085,
+            "mb_s": 1290.74,
+            "peak_rss_mib": 97.34,
+            "sha256_exact": true
+          },
+          "fresh_loader_footprint": {
+            "phys_footprint_mb_dec": 234.37,
+            "malloc_dirty_mb_dec": 16.42,
+            "graphics_dirty_mb_dec": 204.73,
+            "mx_active_mb_dec": 204.26,
+            "mx_peak_mb_dec": 204.26,
+            "file_mb_dec": 202.83,
+            "rex_matrices": 211,
+            "raw_tensors": 61
+          }
+        },
+        "rex3": {
+          "op": "encode",
+          "profile": "rex3",
+          "tile_bytes": 131072,
+          "orig_bytes": 269060552,
+          "archive_bytes": 253398970,
+          "ratio": 0.941792,
+          "bpw_bf16_equiv": 15.0687,
+          "orig_crc32c": "a5443c1e",
+          "tensors": 272,
+          "tiles": 1843,
+          "hdr_bytes": 19423,
+          "dir_bytes": 70730,
+          "pad_bytes": 900,
+          "secs": 0.1945,
+          "mb_s": 1383.23,
+          "peak_rss_mib": 3.34,
+          "codec_counts": [
+            1813,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            30
+          ],
+          "codec_stored": [
+            215945856,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            37361949
+          ],
+          "restore": {
+            "op": "restore",
+            "orig_bytes": 269060552,
+            "crc32c": "a5443c1e",
+            "open_ms": 0.454,
+            "secs": 0.1461,
+            "mb_s": 1842.05,
+            "peak_rss_mib": 5.88,
+            "sha256_exact": true
+          },
+          "fresh_loader_footprint": {
+            "phys_footprint_mb_dec": 345.61,
+            "malloc_dirty_mb_dec": 76.86,
+            "graphics_dirty_mb_dec": 255.2,
+            "mx_active_mb_dec": 254.86,
+            "mx_peak_mb_dec": 254.86,
+            "file_mb_dec": 253.4,
+            "rex_matrices": 30,
+            "raw_tensors": 242
+          }
+        }
+      }
+    },
+    "qwen25_05b": {
+      "orig_bytes": 988097824,
+      "orig_sha256": "88c142557820ccad55bb59756bfcfcf891de9cc6202816bd346445188a0ed342",
+      "profiles": {
+        "rex4": {
+          "op": "encode",
+          "profile": "rex4",
+          "tile_bytes": 131072,
+          "orig_bytes": 988097824,
+          "archive_bytes": 743493300,
+          "ratio": 0.752449,
+          "bpw_bf16_equiv": 12.0392,
+          "orig_crc32c": "8705bbd7",
+          "tensors": 290,
+          "tiles": 290,
+          "hdr_bytes": 20552,
+          "dir_bytes": 34628,
+          "pad_bytes": 5208,
+          "secs": 1.4616,
+          "mb_s": 676.02,
+          "peak_rss_mib": 4.48,
+          "codec_counts": [
+            121,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            169
+          ],
+          "codec_stored": [
+            143104,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            743289696
+          ],
+          "restore": {
+            "op": "restore",
+            "orig_bytes": 988097824,
+            "crc32c": "8705bbd7",
+            "open_ms": 0.366,
+            "secs": 0.7016,
+            "mb_s": 1408.4,
+            "peak_rss_mib": 457.8,
+            "sha256_exact": true
+          },
+          "fresh_loader_footprint": {
+            "phys_footprint_mb_dec": 774.82,
+            "malloc_dirty_mb_dec": 15.99,
+            "graphics_dirty_mb_dec": 745.34,
+            "mx_active_mb_dec": 744.89,
+            "mx_peak_mb_dec": 744.89,
+            "file_mb_dec": 743.49,
+            "rex_matrices": 169,
+            "raw_tensors": 121
+          }
+        },
+        "rex4-128": {
+          "op": "encode",
+          "profile": "rex4-128",
+          "tile_bytes": 131072,
+          "orig_bytes": 988097824,
+          "archive_bytes": 743493300,
+          "ratio": 0.752449,
+          "bpw_bf16_equiv": 12.0392,
+          "orig_crc32c": "8705bbd7",
+          "tensors": 290,
+          "tiles": 290,
+          "hdr_bytes": 20552,
+          "dir_bytes": 34628,
+          "pad_bytes": 5208,
+          "secs": 1.3848,
+          "mb_s": 713.52,
+          "peak_rss_mib": 4.42,
+          "codec_counts": [
+            121,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            169
+          ],
+          "codec_stored": [
+            143104,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            743289696
+          ],
+          "restore": {
+            "op": "restore",
+            "orig_bytes": 988097824,
+            "crc32c": "8705bbd7",
+            "open_ms": 10.061,
+            "secs": 0.6259,
+            "mb_s": 1578.68,
+            "peak_rss_mib": 457.72,
+            "sha256_exact": true
+          },
+          "fresh_loader_footprint": {
+            "phys_footprint_mb_dec": 774.77,
+            "malloc_dirty_mb_dec": 15.93,
+            "graphics_dirty_mb_dec": 745.34,
+            "mx_active_mb_dec": 744.89,
+            "mx_peak_mb_dec": 744.89,
+            "file_mb_dec": 743.49,
+            "rex_matrices": 169,
+            "raw_tensors": 121
+          }
+        },
+        "rex3": {
+          "op": "encode",
+          "profile": "rex3",
+          "tile_bytes": 131072,
+          "orig_bytes": 988097824,
+          "archive_bytes": 695121972,
+          "ratio": 0.703495,
+          "bpw_bf16_equiv": 11.2559,
+          "orig_crc32c": "8705bbd7",
+          "tensors": 290,
+          "tiles": 290,
+          "hdr_bytes": 20552,
+          "dir_bytes": 34628,
+          "pad_bytes": 5694,
+          "secs": 1.6873,
+          "mb_s": 585.62,
+          "peak_rss_mib": 7.95,
+          "codec_counts": [
+            121,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            169
+          ],
+          "codec_stored": [
+            143104,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            694917882
+          ],
+          "restore": {
+            "op": "restore",
+            "orig_bytes": 988097824,
+            "crc32c": "8705bbd7",
+            "open_ms": 0.378,
+            "secs": 0.8381,
+            "mb_s": 1179.02,
+            "peak_rss_mib": 444.84,
+            "sha256_exact": true
+          },
+          "fresh_loader_footprint": {
+            "phys_footprint_mb_dec": 727.47,
+            "malloc_dirty_mb_dec": 15.91,
+            "graphics_dirty_mb_dec": 698.07,
+            "mx_active_mb_dec": 697.68,
+            "mx_peak_mb_dec": 697.68,
+            "file_mb_dec": 695.12,
+            "rex_matrices": 169,
+            "raw_tensors": 121
+          }
+        }
+      }
+    }
+  },
+  "byte_exact_interop": {
+    "rex4": {
+      "model.layers.0.self_attn.q_proj.weight": {
+        "mode": "rex4_ilv128",
+        "base_exp": 112,
+        "esc_count": 560,
+        "byte_identical_to_python": true,
+        "metal_exec_bit_identical": true
+      },
+      "model.layers.12.self_attn.q_proj.weight": {
+        "mode": "rex4_ilv128",
+        "base_exp": 110,
+        "esc_count": 269,
+        "byte_identical_to_python": true,
+        "metal_exec_bit_identical": true
+      },
+      "model.layers.12.mlp.gate_proj.weight": {
+        "mode": "rex4_ilv128",
+        "base_exp": 110,
+        "esc_count": 1514,
+        "byte_identical_to_python": true,
+        "metal_exec_bit_identical": true
+      },
+      "model.layers.23.mlp.down_proj.weight": {
+        "mode": "rex4_ilv128",
+        "base_exp": 109,
+        "esc_count": 1043,
+        "byte_identical_to_python": true,
+        "metal_exec_bit_identical": true
+      },
+      "model.embed_tokens.weight": {
+        "mode": "rex4_ilv128",
+        "base_exp": 109,
+        "esc_count": 27158,
+        "byte_identical_to_python": true
+      }
+    },
+    "rex3": {
+      "model.layers.0.self_attn.q_proj.weight": {
+        "mode": "rex3_ilv128",
+        "base_exp": 118,
+        "esc_count": 43151,
+        "byte_identical_to_python": true
+      },
+      "model.layers.12.self_attn.q_proj.weight": {
+        "mode": "rex3_ilv128",
+        "base_exp": 116,
+        "esc_count": 30128,
+        "byte_identical_to_python": true
+      },
+      "model.layers.12.mlp.gate_proj.weight": {
+        "mode": "rex3_ilv128",
+        "base_exp": 116,
+        "esc_count": 132307,
+        "byte_identical_to_python": true
+      },
+      "model.layers.23.mlp.down_proj.weight": {
+        "mode": "rex3_ilv128",
+        "base_exp": 116,
+        "esc_count": 112767,
+        "byte_identical_to_python": true
+      },
+      "model.embed_tokens.weight": {
+        "mode": "rex3_ilv128",
+        "base_exp": 116,
+        "esc_count": 3625184,
+        "byte_identical_to_python": true
+      }
+    }
+  },
+  "metal_exec_check": {}
+}

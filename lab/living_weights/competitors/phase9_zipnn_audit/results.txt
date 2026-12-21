@@ -1,0 +1,15 @@
+v7:auto 2151604353 30.322 1477.18 2139.03
+zstd:3 2502696602 18.952 711.03 1514.04
+ZipNN 2153546102 30.259 1951.16 5072.9
+Prism wins vs ZipNN in size, encoding, decoding
+[7, 0, 0]
+hf_bert_base_uncased.safetensors Prism minus ZipNN bytes 11654
+hf_e5_small_v2.safetensors Prism minus ZipNN bytes -31521
+hf_flan_t5_small.safetensors Prism minus ZipNN bytes -266781
+hf_gte_small.safetensors Prism minus ZipNN bytes 201219
+hf_qwen25_05b.safetensors Prism minus ZipNN bytes 175578
+hf_resnet50.safetensors Prism minus ZipNN bytes -303951
+hf_roberta_base.safetensors Prism minus ZipNN bytes -1664648
+hf_snowflake_arctic_xs.safetensors Prism minus ZipNN bytes -7377
+hf_swin_tiny.safetensors Prism minus ZipNN bytes -47639
+hf_vit_base_p16.safetensors Prism minus ZipNN bytes -8283

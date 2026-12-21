@@ -1,0 +1,1 @@
+versions: zstd=10600 zstd_mt=true brotli=0x1002001 lz4=11101 lzma=50080052 zlib=1.2.12 bz2=1.0.8, 13-Jul-2019 lzfse=libcompression v7=true v7_bwt=false v7_mt=true threads=1 mt_dec=false rounds=3 warmup=1 seed=20261402 shuffle_files=true
