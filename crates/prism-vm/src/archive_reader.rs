@@ -1075,6 +1075,10 @@ impl ArchiveIndex {
                 };
                 let sparse = if (mask & 4) != 0 {
                     let logical_sz = read_varint(buf, &mut cur)?;
+                    // Cap single sparse file logical size at 16 GiB against hostile PMX1 bombs.
+                    if logical_sz > 16 * 1024 * 1024 * 1024 {
+                        return Err(IsaError::CorruptStream("PMX1 sparse logical size exceeds 16 GiB cap"));
+                    }
                     let n_ext = checked_count(buf, &mut cur, 2)?;
                     let mut exts = Vec::with_capacity(n_ext.min(65536));
                     let mut prev_end = 0u64;

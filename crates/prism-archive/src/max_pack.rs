@@ -1189,7 +1189,7 @@ fn candidate_routes_for_domain(domain: MaxDomain, raw: &[u8]) -> Vec<RouteDecisi
         routes.push(auto);
     }
     let extras: &[RouteDecision] = match domain {
-        MaxDomain::Audio => &[RouteDecision::Audio, RouteDecision::LzDense],
+        MaxDomain::Audio => &[RouteDecision::Audio, RouteDecision::BwtCm, RouteDecision::LzDense],
         MaxDomain::Raster => &[RouteDecision::RasterV2, RouteDecision::LzDense, RouteDecision::BwtCm],
         MaxDomain::PngPixels { .. } => &[RouteDecision::LzDense, RouteDecision::BwtCm],
         MaxDomain::NumericBinary => &[RouteDecision::NumericVec, RouteDecision::LzDense],
@@ -1634,22 +1634,37 @@ pub fn pack_path_with_max_config(
             }
         }
 
-        // 1c. Phase 2B/2C pure-Rust PZX1 reversible pre-transforms (MDL-gated, strictly monotonic, chaining into CmMax/BwtCm/LzDense).
+        // 1c. Phase 2B/2C/3C-2 pure-Rust PZX1 reversible pre-transforms (MDL-gated, strictly monotonic).
+        if !budget_exceeded(work_used) && matches!(cl.domain, MaxDomain::Audio) && cl.raw.len() <= 32 * 1024 * 1024 {
+            work_used = work_used.saturating_add(1);
+            if let Some(flc) = crate::wav_flac::encode_wav_flac_payload(&cl.raw) {
+                if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_WAV_FLAC, &cl.raw, &flc) {
+                    consider(pzx, None, true);
+                }
+            }
+        }
         if !budget_exceeded(work_used)
             && cfg.enable_ccst
             && matches!(
                 cl.domain,
                 MaxDomain::NumericBinary | MaxDomain::Audio | MaxDomain::Raster | MaxDomain::GenericBinary
             )
-            && cl.raw.len() >= 1024
+            && cl.raw.len() >= 512
             && cl.raw.len() <= 32 * 1024 * 1024
         {
             work_used = work_used.saturating_add(1);
-            let allow_cmx = cfg.enable_cm_max && !matches!(cl.domain, MaxDomain::Audio);
-            for xbuf in crate::ccst::try_encode_ccst_candidates(&cl.raw) {
-                let inner = encode_best_for_xform(&xbuf, cfg.max_ram_mib, allow_cmx);
-                if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_CCST, &cl.raw, &inner) {
+            if let Some(a06) = crate::a06_a12::encode_a06_a12_payload(&cl.raw) {
+                if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_A06_A12, &cl.raw, &a06) {
                     consider(pzx, None, true);
+                }
+            }
+            let allow_cmx = cfg.enable_cm_max && !matches!(cl.domain, MaxDomain::Audio);
+            if cl.raw.len() >= 1024 {
+                for xbuf in crate::ccst::try_encode_ccst_candidates(&cl.raw) {
+                    let inner = encode_best_for_xform(&xbuf, cfg.max_ram_mib, allow_cmx);
+                    if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_CCST, &cl.raw, &inner) {
+                        consider(pzx, None, true);
+                    }
                 }
             }
         }
@@ -1658,6 +1673,11 @@ pub fn pack_path_with_max_config(
             && matches!(cl.domain, MaxDomain::CsvTsv)
         {
             work_used = work_used.saturating_add(1);
+            if let Some(cvn) = crate::cvna_v3::encode_cvna_v3_payload(&cl.raw) {
+                if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_CVNA_V3, &cl.raw, &cvn) {
+                    consider(pzx, None, true);
+                }
+            }
             if let Some(xbuf) = crate::ccst_vl::try_encode_ccst_vl(&cl.raw) {
                 let inner = encode_best_for_xform(&xbuf, cfg.max_ram_mib, cfg.enable_cm_max);
                 if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_CCST_VL, &cl.raw, &inner) {
@@ -1792,6 +1812,54 @@ pub fn pack_path_with_max_config(
 
     // Finalize chunk descriptors; `PZS\x07` clusters are self-describing by their
     // 4-byte cluster frame magic (byte 0 = 0x50), keeping header flags v1-frozen.
+    // Pass 3 (Compact-folder single-cluster merge: eliminates multi-cluster framing bloat on <= 256 KiB folders!).
+    let total_cl_raw: usize = clusters.iter().map(|c| c.raw.len()).sum();
+    if clusters.len() >= 2
+        && total_cl_raw <= 256 * 1024
+        && clusters.iter().all(|c| !c.domain.is_random() && !c.domain.is_dct())
+    {
+        let cur_sum: usize = clusters.iter().map(|c| c.best_frame.len()).sum();
+        let saved_idx = (clusters.len() - 1) * 10; // conservative ClusterDescriptor overhead saved
+        let mut merged_raw = Vec::with_capacity(total_cl_raw);
+        let mut merged_items: Vec<MaxChunkItem> = Vec::new();
+        for cl in &clusters {
+            merged_raw.extend_from_slice(&cl.raw);
+        }
+        let mut cand = v7::compress(&merged_raw, 22);
+        for route in [RouteDecision::BwtCm, RouteDecision::LzDense, RouteDecision::TextV2Lz] {
+            if let Some(c) = compress_with_route(&merged_raw, 22, route, true) {
+                if c.len() < cand.len() {
+                    cand = c;
+                }
+            }
+        }
+        if cfg.enable_cm_max {
+            if let Some(cmx) = crate::xforms::wrap_cmx(&merged_raw, cfg.max_ram_mib) {
+                if cmx.len() < cand.len() {
+                    cand = cmx;
+                }
+            }
+        }
+        if cand.len() < cur_sum.saturating_add(saved_idx) {
+            for cl in clusters.drain(..) {
+                merged_items.extend(cl.items);
+            }
+            let chunk_lens: Vec<usize> = merged_items.iter().map(|i| i.bytes.len()).collect();
+            let dct_hints: Vec<Option<DctHint>> = merged_items.iter().map(|i| i.dct_hint).collect();
+            clusters.push(MaxCluster {
+                cluster_id: 0,
+                domain: MaxDomain::GenericBinary,
+                img_hint: None,
+                items: merged_items,
+                raw: merged_raw,
+                chunk_lens,
+                dct_hints,
+                best_frame: cand,
+                best_winning_v7: None,
+            });
+        }
+    }
+
     engine.assign_chunk_descriptors(&clusters);
 
     let mut flags: u32 = 0;

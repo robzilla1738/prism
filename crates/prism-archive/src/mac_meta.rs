@@ -22,6 +22,7 @@ use prism_isa::Sha256;
 use prism_vm::archive_reader::{ExtDirMeta, ExtFileMeta, ExtMetadataTable, ExtXattr, SparseExtent};
 
 const SPARSE_CHUNK: usize = 4096;
+const MAX_IN_MEM_SPARSE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Convert Unix `(sec, nsec)` (including negative pre-1970 timestamps) to `SystemTime`.
 pub fn unix_ns_to_system_time(sec: i64, nsec: u32) -> SystemTime {
@@ -156,6 +157,9 @@ pub fn expand_sparse_bytes(
     extents: &[SparseExtent],
     packed: &[u8],
 ) -> Result<Vec<u8>, String> {
+    if logical_size > MAX_IN_MEM_SPARSE_BYTES {
+        return Err("sparse logical size exceeds in-memory expansion cap (256 MiB)".to_string());
+    }
     let size_usize = usize::try_from(logical_size).map_err(|_| "sparse logical size overflow")?;
     let mut out = vec![0u8; size_usize];
     let mut src = 0usize;
@@ -233,10 +237,22 @@ pub fn write_sparse_file_with_metadata(
     let mut f = File::create(path).map_err(|e| e.to_string())?;
     let mut src = 0usize;
     for ex in extents {
-        let len = ex.len as usize;
+        let dst_end = ex
+            .offset
+            .checked_add(ex.len)
+            .ok_or("sparse extent offset overflow")?;
+        if dst_end > logical_size {
+            return Err("sparse extent exceeds logical size".to_string());
+        }
+        let len = usize::try_from(ex.len).map_err(|_| "sparse extent length overflow")?;
+        let end = src.checked_add(len).ok_or("sparse packed offset overflow")?;
+        let slice = packed.get(src..end).ok_or("sparse packed data truncated")?;
         f.seek(SeekFrom::Start(ex.offset)).map_err(|e| e.to_string())?;
-        f.write_all(&packed[src..src + len]).map_err(|e| e.to_string())?;
-        src += len;
+        f.write_all(slice).map_err(|e| e.to_string())?;
+        src = end;
+    }
+    if src != packed.len() {
+        return Err("sparse trailing bytes".to_string());
     }
     f.set_len(logical_size).map_err(|e| e.to_string())?;
     if !xattrs.is_empty() {
@@ -288,7 +304,7 @@ pub fn set_symlink_mtime(path: &Path, sec: i64, nsec: u32) {
     let stamp = format!("{year:04}{m:02}{d:02}{hour:02}{minute:02}.{second:02}");
     let _ = std::process::Command::new("/usr/bin/touch")
         .env("TZ", "UTC")
-        .args(["-h", "-t", &stamp])
+        .args(["-h", "-t", &stamp, "--"])
         .arg(path)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -341,14 +357,19 @@ fn is_transient_xattr(name: &str) -> bool {
 /// Scan all xattrs under `root` in a single `/usr/bin/xattr -rs` call (zero per-file subprocesses
 /// when a tree carries no xattrs!), then fetch raw bytes for each discovered `(rel_path, attr_name)`.
 #[cfg(target_os = "macos")]
-pub fn read_tree_xattrs(root: &Path) -> Result<HashMap<String, Vec<ExtXattr>>, String> {
+pub fn read_tree_xattrs(root: &Path, strict: bool) -> Result<HashMap<String, Vec<ExtXattr>>, String> {
     let mut map: HashMap<String, Vec<ExtXattr>> = HashMap::new();
     let out = std::process::Command::new("/usr/bin/xattr")
-        .args(["-r", "-s"])
+        .args(["-r", "-s", "--"])
         .arg(root)
         .output()
         .map_err(|e| format!("failed to run /usr/bin/xattr: {e}"))?;
     if !out.status.success() {
+        let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if strict {
+            return Err(format!("--strict-mac-meta: /usr/bin/xattr failed: {msg}"));
+        }
+        eprintln!("warning: /usr/bin/xattr -rs failed on {}: {msg}", root.display());
         return Ok(map);
     }
     let root_canon = root.to_string_lossy();
@@ -416,6 +437,7 @@ fn read_single_xattr_hex(path: &Path, name: &str, is_symlink: bool) -> Result<Ve
         cmd.arg("-s");
     }
     let out = cmd
+        .arg("--")
         .arg(name)
         .arg(path)
         .output()
@@ -432,7 +454,7 @@ fn read_single_xattr_hex(path: &Path, name: &str, is_symlink: bool) -> Result<Ve
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn read_tree_xattrs(_root: &Path) -> Result<HashMap<String, Vec<ExtXattr>>, String> {
+pub fn read_tree_xattrs(_root: &Path, _strict: bool) -> Result<HashMap<String, Vec<ExtXattr>>, String> {
     Ok(HashMap::new())
 }
 
@@ -460,6 +482,7 @@ pub fn write_xattrs(path: &Path, xattrs: &[ExtXattr], is_symlink: bool) -> Resul
             cmd.arg("-s");
         }
         let out = cmd
+            .arg("--")
             .arg(&xa.name)
             .arg(&hex)
             .arg(path)
@@ -486,7 +509,7 @@ pub fn write_xattrs(_path: &Path, _xattrs: &[ExtXattr], _is_symlink: bool) -> Re
 #[cfg(target_os = "macos")]
 pub fn detect_tree_acls(root: &Path) -> Result<Vec<String>, String> {
     let out = std::process::Command::new("/bin/ls")
-        .args(["-leR"])
+        .args(["-leR", "--"])
         .arg(root)
         .output()
         .map_err(|e| format!("failed to run /bin/ls -leR: {e}"))?;
@@ -605,7 +628,7 @@ impl ExtCollector {
                 ));
             }
         }
-        let xattr_map = read_tree_xattrs(input)?;
+        let xattr_map = read_tree_xattrs(input, strict_mac_meta)?;
         let mut ext_dirs = Vec::new();
         if input.is_dir() {
             collect_non_empty_dirs_sorted(input, input, &xattr_map, &mut ext_dirs)
@@ -686,4 +709,86 @@ pub fn check_strict_mac_meta(input: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sparse_guards_reject_overflow_and_oom() {
+        assert!(expand_sparse_bytes(300 * 1024 * 1024, &[], &[]).is_err());
+        assert!(expand_sparse_bytes(
+            64,
+            &[SparseExtent { offset: 60, len: 8 }],
+            &[0u8; 8]
+        )
+        .is_err());
+        let ok = expand_sparse_bytes(
+            16,
+            &[SparseExtent { offset: 4, len: 3 }],
+            b"abc",
+        )
+        .unwrap();
+        assert_eq!(&ok[4..7], b"abc");
+        assert!(ok[..4].iter().chain(&ok[7..]).all(|&b| b == 0));
+
+        let dir = std::env::temp_dir().join(format!("prism_sparse_guard_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let p = dir.join("bad.bin");
+        assert!(write_sparse_file_with_metadata(
+            &p,
+            16,
+            &[SparseExtent { offset: 1, len: u64::MAX }],
+            b"x",
+            0o644,
+            0,
+            0,
+            &[]
+        )
+        .is_err());
+        assert!(write_sparse_file_with_metadata(
+            &p,
+            16,
+            &[SparseExtent { offset: 12, len: 8 }],
+            b"12345678",
+            0o644,
+            0,
+            0,
+            &[]
+        )
+        .is_err());
+        assert!(write_sparse_file_with_metadata(
+            &p,
+            16,
+            &[SparseExtent { offset: 0, len: 2 }],
+            b"123",
+            0o644,
+            0,
+            0,
+            &[]
+        )
+        .is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn dash_prefixed_xattr_name_roundtrips_safely() {
+        let dir = std::env::temp_dir().join(format!("prism_dash_xa_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("item.txt");
+        fs::write(&file, b"hello").unwrap();
+        let xa = vec![ExtXattr {
+            name: "-r".to_string(),
+            value: b"dash_payload".to_vec(),
+        }];
+        write_xattrs(&file, &xa, false).expect("write dash-prefixed xattr");
+        let scanned = read_tree_xattrs(&dir, true).expect("read dash-prefixed xattr");
+        let got = scanned.get("item.txt").expect("item.txt xattrs present");
+        assert!(got.iter().any(|e| e.name == "-r" && e.value == b"dash_payload"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -23,6 +23,9 @@ pub const XFORM_PAGE_CCST: u8 = 3;
 pub const XFORM_C03_REPLAY: u8 = 4;
 pub const XFORM_BCJ: u8 = 5;
 pub const XFORM_PNG_RASTER_V2: u8 = 7;
+pub const XFORM_A06_A12: u8 = 8;
+pub const XFORM_CVNA_V3: u8 = 9;
+pub const XFORM_WAV_FLAC: u8 = 10;
 
 /// Wrap `orig` in a self-describing `CMX1` frame using `prism-lzx::v7::cm_max`.
 pub fn wrap_cmx(orig: &[u8], max_ram_mib: usize) -> Option<Vec<u8>> {
@@ -188,6 +191,12 @@ pub fn decode_pzx_with(
         crate::c03_replay::decode_c03_frame_with(&frame[PZX_HEADER_LEN..], orig_len, decode_inner)?
     } else if kind == XFORM_PNG_RASTER_V2 {
         decode_png_raster_v2_payload(&frame[PZX_HEADER_LEN..], orig_len)?
+    } else if kind == XFORM_A06_A12 {
+        crate::a06_a12::decode_a06_a12_payload(&frame[PZX_HEADER_LEN..], orig_len)?
+    } else if kind == XFORM_CVNA_V3 {
+        crate::cvna_v3::decode_cvna_v3_payload(&frame[PZX_HEADER_LEN..], orig_len)?
+    } else if kind == XFORM_WAV_FLAC {
+        crate::wav_flac::decode_wav_flac_payload(&frame[PZX_HEADER_LEN..], orig_len)?
     } else {
         let transformed = decode_inner(&frame[PZX_HEADER_LEN..])?;
         match kind {
@@ -215,6 +224,9 @@ pub fn describe_pzx(frame: &[u8]) -> String {
         XFORM_C03_REPLAY => "C03Replay",
         XFORM_BCJ => "BCJ",
         XFORM_PNG_RASTER_V2 => return "PZX1(RasterV2)".to_string(),
+        XFORM_A06_A12 => return "PZX1(A06+A12)".to_string(),
+        XFORM_CVNA_V3 => return "PZX1(CVNAv3)".to_string(),
+        XFORM_WAV_FLAC => return "PZX1(FlacLpc6)".to_string(),
         _ => "Unknown",
     };
     let inner = if frame[4] == XFORM_C03_REPLAY && frame.len() >= PZX_HEADER_LEN + 4 {
@@ -430,5 +442,69 @@ mod tests {
         let pzx = wrap_pzx(XFORM_PNG_RASTER_V2, &rgb, &rv2).unwrap();
         assert_eq!(crate::decode_cluster_frame_any(&pzx).unwrap(), rgb);
         assert_eq!(describe_pzx(&pzx), "PZX1(RasterV2)");
+    }
+
+    #[test]
+    fn phase3c2_a06_cvna_wav_roundtrip_and_reject_corrupt() {
+        // 1. A06+A12 structured 8-byte float-like records
+        let mut sci = Vec::with_capacity(8192);
+        for i in 0u32..1024 {
+            let v = 100.0f64 + (i as f64) * 0.125;
+            sci.extend_from_slice(&v.to_le_bytes());
+        }
+        let a06 = crate::a06_a12::encode_a06_a12_payload(&sci).expect("a06 encodes");
+        let pzx_a06 = wrap_pzx(XFORM_A06_A12, &sci, &a06).unwrap();
+        assert_eq!(crate::decode_cluster_frame_any(&pzx_a06).unwrap(), sci);
+        assert_eq!(describe_pzx(&pzx_a06), "PZX1(A06+A12)");
+        for cut in [0usize, 1, 4, 8, a06.len() / 2, a06.len() - 1] {
+            let _ = crate::a06_a12::decode_a06_a12_payload(&a06[..cut], sci.len());
+        }
+        assert!(crate::a06_a12::decode_a06_a12_payload(&a06, sci.len() + 1).is_err());
+
+        // 2. CVNA v3-fast tabular CSV
+        let mut csv = String::from("id,region,price,qty,total\n");
+        let regions = ["north", "south", "east", "west"];
+        for i in 0..400u32 {
+            let price = 10 + (i % 50);
+            let qty = 1 + (i % 7);
+            csv.push_str(&format!("{},{},{},{},{}\n", i, regions[(i as usize) & 3], price, qty, price * qty));
+        }
+        let cvn = crate::cvna_v3::encode_cvna_v3_payload(csv.as_bytes()).expect("cvna encodes");
+        let pzx_cvn = wrap_pzx(XFORM_CVNA_V3, csv.as_bytes(), &cvn).unwrap();
+        assert_eq!(crate::decode_cluster_frame_any(&pzx_cvn).unwrap(), csv.as_bytes());
+        assert_eq!(describe_pzx(&pzx_cvn), "PZX1(CVNAv3)");
+        for cut in [0usize, 1, 4, 12, cvn.len() / 2, cvn.len() - 1] {
+            let _ = crate::cvna_v3::decode_cvna_v3_payload(&cvn[..cut], csv.len());
+        }
+        assert!(crate::cvna_v3::decode_cvna_v3_payload(&cvn, csv.len() + 1).is_err());
+
+        // 3. FLAC+LPC6 16-bit mono PCM WAV
+        let n_samples = 2048u32;
+        let data_len = n_samples * 2;
+        let mut wav = Vec::with_capacity(44 + data_len as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+        wav.extend_from_slice(&44100u32.to_le_bytes());
+        wav.extend_from_slice(&(44100u32 * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_len.to_le_bytes());
+        for i in 0..n_samples {
+            let s = ((i as f64 * 0.08).sin() * 12000.0) as i16;
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+        let flc = crate::wav_flac::encode_wav_flac_payload(&wav).expect("flc4 encodes");
+        let pzx_flc = wrap_pzx(XFORM_WAV_FLAC, &wav, &flc).unwrap();
+        assert_eq!(crate::decode_cluster_frame_any(&pzx_flc).unwrap(), wav);
+        assert_eq!(describe_pzx(&pzx_flc), "PZX1(FlacLpc6)");
+        for cut in [0usize, 1, 4, 16, flc.len() / 2, flc.len() - 1] {
+            let _ = crate::wav_flac::decode_wav_flac_payload(&flc[..cut], wav.len());
+        }
+        assert!(crate::wav_flac::decode_wav_flac_payload(&flc, wav.len() + 1).is_err());
     }
 }

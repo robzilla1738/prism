@@ -37,9 +37,11 @@ pub const CLUSTER_TARGET_DEEP: usize = 4 * 1024 * 1024;
 /// Bounded LRU cache capacity (`16` clusters) for streaming unpack/mount.
 pub const STREAM_LRU_CLUSTERS: usize = 16;
 
+mod a06_a12;
 mod c03_replay;
 mod ccst;
 mod ccst_vl;
+mod cvna_v3;
 pub mod export;
 pub mod limits;
 pub mod live;
@@ -49,6 +51,7 @@ pub use mac_meta::check_strict_mac_meta;
 mod page_ccst;
 pub mod stream;
 mod unicode_norm;
+mod wav_flac;
 mod xforms;
 pub use export::{
     export_archive_to_path, export_archive_to_tar, export_archive_to_zip, ExportFormat,
@@ -4246,25 +4249,31 @@ fn restore_ext_dirs(
     output_dir: &Path,
     ext_dirs: &[prism_vm::archive_reader::ExtDirMeta],
 ) -> Result<(), String> {
-    for ed in ext_dirs {
+    'dirs: for ed in ext_dirs {
         let rel = validated_rel_path(&ed.path)?;
-        let dir_path = output_dir.join(rel);
-        if !dir_path.is_dir() {
-            continue;
-        }
-        let perms = ed.mode & 0o7777;
-        if perms != 0 {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(&dir_path, fs::Permissions::from_mode(perms));
+        // Never follow leaf or ancestor symlinks when applying directory metadata.
+        let mut dir_path = output_dir.to_path_buf();
+        for comp in rel.components() {
+            dir_path.push(comp);
+            if !fs::symlink_metadata(&dir_path).is_ok_and(|m| m.file_type().is_dir()) {
+                continue 'dirs;
             }
         }
+        // Write xattrs BEFORE applying read-only mode (e.g. 0555) so APFS allows setting them.
         if !ed.xattrs.is_empty() {
             mac_meta::write_xattrs(&dir_path, &ed.xattrs, false)?;
         }
         if let Ok(f) = File::open(&dir_path) {
             mac_meta::stamp_open_file(&f, ed.mode, ed.mtime_sec, ed.mtime_nsec);
+        } else {
+            let perms = ed.mode & 0o7777;
+            if perms != 0 {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&dir_path, fs::Permissions::from_mode(perms));
+                }
+            }
         }
     }
     Ok(())
@@ -5116,5 +5125,73 @@ mod dct_adaptive_tests {
         ];
         let frame = build_dct_cluster_frame(&raw, &[a.len(), b.len()], &hints).unwrap();
         assert_eq!(prism_vm::execute_cluster_frame(&frame).unwrap(), raw);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_ext_dirs_blocks_symlinks_and_writes_xattrs_before_0555() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        use prism_vm::archive_reader::{ExtDirMeta, ExtXattr};
+
+        let root = std::env::temp_dir().join(format!("prism_ext_dir_sec_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let out_dir = root.join("out");
+        let outside = root.join("outside");
+        let outside_sub = outside.join("sub");
+        let ro_dir = out_dir.join("ro_dir");
+        fs::create_dir_all(&outside_sub).unwrap();
+        fs::create_dir_all(&ro_dir).unwrap();
+        fs::set_permissions(&outside, fs::Permissions::from_mode(0o755)).unwrap();
+        symlink(&outside, out_dir.join("escape_link")).unwrap();
+
+        let ext_dirs = vec![
+            // Direct leaf symlink attack: must NOT chmod outside to 0700 or stamp xattrs.
+            ExtDirMeta {
+                path: "escape_link".to_string(),
+                mode: 0o700,
+                mtime_sec: 1_000_000,
+                mtime_nsec: 0,
+                xattrs: vec![ExtXattr {
+                    name: "user.pwn".to_string(),
+                    value: b"nope".to_vec(),
+                }],
+            },
+            // Ancestor symlink attack: must NOT traverse escape_link/sub.
+            ExtDirMeta {
+                path: "escape_link/sub".to_string(),
+                mode: 0o700,
+                mtime_sec: 1_000_000,
+                mtime_nsec: 0,
+                xattrs: vec![],
+            },
+            // Read-only 0555 directory carrying xattr: must write xattr BEFORE chmod 0555.
+            ExtDirMeta {
+                path: "ro_dir".to_string(),
+                mode: 0o555,
+                mtime_sec: 1_700_000_000,
+                mtime_nsec: 123_456_789,
+                xattrs: vec![ExtXattr {
+                    name: "com.example.prism".to_string(),
+                    value: b"ok0555".to_vec(),
+                }],
+            },
+        ];
+
+        restore_ext_dirs(&out_dir, &ext_dirs).expect("restore_ext_dirs succeeds");
+        assert_eq!(fs::metadata(&outside).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(fs::metadata(&outside_sub).unwrap().permissions().mode() & 0o777, 0o755);
+        assert_eq!(fs::metadata(&ro_dir).unwrap().permissions().mode() & 0o777, 0o555);
+        #[cfg(target_os = "macos")]
+        {
+            let got = mac_meta::read_tree_xattrs(&out_dir, true).expect("read ro_dir xattrs");
+            let xa = got.get("ro_dir").expect("ro_dir xattr restored");
+            assert!(xa.iter().any(|e| e.name == "com.example.prism" && e.value == b"ok0555"));
+            let out_xa = mac_meta::read_tree_xattrs(&outside, true).expect("read outside xattrs");
+            assert!(out_xa.is_empty());
+        }
+
+        // Restore write permission so cleanup succeeds cleanly.
+        let _ = fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755));
+        let _ = fs::remove_dir_all(&root);
     }
 }
