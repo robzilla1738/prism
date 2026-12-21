@@ -26,6 +26,7 @@ pub const XFORM_PNG_RASTER_V2: u8 = 7;
 pub const XFORM_A06_A12: u8 = 8;
 pub const XFORM_CVNA_V3: u8 = 9;
 pub const XFORM_WAV_FLAC: u8 = 10;
+pub const XFORM_CVNA_TINY: u8 = 11;
 
 /// Wrap `orig` in a self-describing `CMX1` frame using `prism-lzx::v7::cm_max`.
 pub fn wrap_cmx(orig: &[u8], max_ram_mib: usize) -> Option<Vec<u8>> {
@@ -197,6 +198,8 @@ pub fn decode_pzx_with(
         crate::cvna_v3::decode_cvna_v3_payload(&frame[PZX_HEADER_LEN..], orig_len)?
     } else if kind == XFORM_WAV_FLAC {
         crate::wav_flac::decode_wav_flac_payload(&frame[PZX_HEADER_LEN..], orig_len)?
+    } else if kind == XFORM_CVNA_TINY {
+        crate::cvna_tiny::decode_cvna_tiny_payload(&frame[PZX_HEADER_LEN..], orig_len)?
     } else {
         let transformed = decode_inner(&frame[PZX_HEADER_LEN..])?;
         match kind {
@@ -227,6 +230,7 @@ pub fn describe_pzx(frame: &[u8]) -> String {
         XFORM_A06_A12 => return "PZX1(A06+A12)".to_string(),
         XFORM_CVNA_V3 => return "PZX1(CVNAv3)".to_string(),
         XFORM_WAV_FLAC => return "PZX1(FlacLpc6)".to_string(),
+        XFORM_CVNA_TINY => return "PZX1(CVN3)".to_string(),
         _ => "Unknown",
     };
     let inner = if frame[4] == XFORM_C03_REPLAY && frame.len() >= PZX_HEADER_LEN + 4 {
@@ -506,5 +510,23 @@ mod tests {
             let _ = crate::wav_flac::decode_wav_flac_payload(&flc[..cut], wav.len());
         }
         assert!(crate::wav_flac::decode_wav_flac_payload(&flc, wav.len() + 1).is_err());
+
+        // 4. CVN3 compact bilinear CSV (zero row sorting)
+        let mut bcsv = String::from("a,b,c,d\n");
+        for i in 0..300u32 {
+            let a = 10 + (i % 40);
+            let b = 20 + (i % 30);
+            let c = 30 + (i % 25);
+            let d = (a * (b + c)) / 2;
+            bcsv.push_str(&format!("{a},{b},{c},{d}\n"));
+        }
+        let cvt = crate::cvna_tiny::encode_cvna_tiny_payload(bcsv.as_bytes()).expect("cvn3 encodes");
+        let pzx_cvt = wrap_pzx(XFORM_CVNA_TINY, bcsv.as_bytes(), &cvt).unwrap();
+        assert_eq!(crate::decode_cluster_frame_any(&pzx_cvt).unwrap(), bcsv.as_bytes());
+        assert_eq!(describe_pzx(&pzx_cvt), "PZX1(CVN3)");
+        for cut in [0usize, 1, 4, 12, cvt.len() / 2, cvt.len() - 1] {
+            let _ = crate::cvna_tiny::decode_cvna_tiny_payload(&cvt[..cut], bcsv.len());
+        }
+        assert!(crate::cvna_tiny::decode_cvna_tiny_payload(&cvt, bcsv.len() + 1).is_err());
     }
 }

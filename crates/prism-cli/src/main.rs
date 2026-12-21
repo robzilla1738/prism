@@ -812,7 +812,7 @@ fn main() {
                 let n_cl = reader.index.clusters.len();
                 for cid in 0..n_cl {
                     let cd = reader.index.clusters[cid];
-                    let rec = match reader.inspect_cluster_recipe(cid) {
+                    let (node_count, pipeline) = match reader.inspect_cluster_pipeline(cid) {
                         Ok(r) => r,
                         Err(e) => {
                             eprintln!("inspect failed: {}", e);
@@ -826,8 +826,8 @@ fn main() {
                         cls.name(),
                         cd.uncompressed_len,
                         cd.compressed_len,
-                        rec.nodes.len(),
-                        rec.describe_pipeline()
+                        node_count,
+                        pipeline
                     );
                 }
                 println!("\nFiles:");

@@ -1649,11 +1649,13 @@ pub fn pack_path_with_max_config(
                 cl.domain,
                 MaxDomain::NumericBinary | MaxDomain::Audio | MaxDomain::Raster | MaxDomain::GenericBinary
             )
+            && !cl.raw.starts_with(b"%PDF-")
             && cl.raw.len() >= 512
             && cl.raw.len() <= 32 * 1024 * 1024
         {
             work_used = work_used.saturating_add(1);
-            if let Some(a06) = crate::a06_a12::encode_a06_a12_payload(&cl.raw) {
+            let abs_deadline = deadline.map(|d| start + d);
+            if let Some(a06) = crate::a06_a12::encode_a06_a12_payload_with_deadline(&cl.raw, abs_deadline) {
                 if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_A06_A12, &cl.raw, &a06) {
                     consider(pzx, None, true);
                 }
@@ -1673,6 +1675,13 @@ pub fn pack_path_with_max_config(
             && matches!(cl.domain, MaxDomain::CsvTsv)
         {
             work_used = work_used.saturating_add(1);
+            if cl.raw.len() <= 4 * 1024 * 1024 {
+                if let Some(cvt) = crate::cvna_tiny::encode_cvna_tiny_payload(&cl.raw) {
+                    if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_CVNA_TINY, &cl.raw, &cvt) {
+                        consider(pzx, None, true);
+                    }
+                }
+            }
             if let Some(cvn) = crate::cvna_v3::encode_cvna_v3_payload(&cl.raw) {
                 if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_CVNA_V3, &cl.raw, &cvn) {
                     consider(pzx, None, true);

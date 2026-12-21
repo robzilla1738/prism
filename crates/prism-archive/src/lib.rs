@@ -41,6 +41,7 @@ mod a06_a12;
 mod c03_replay;
 mod ccst;
 mod ccst_vl;
+mod cvna_tiny;
 mod cvna_v3;
 pub mod export;
 pub mod limits;

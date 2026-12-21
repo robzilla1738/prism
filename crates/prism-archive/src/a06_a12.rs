@@ -24,7 +24,6 @@ const MIN_MATCH: usize = 2;
 const MAX_MATCH: usize = 273;
 const WINDOW: usize = 1024 * 1024;
 const HASH_BITS: usize = 19;
-const HASH_SIZE: usize = 1 << HASH_BITS;
 const MAX_CHAIN: usize = 64;
 const MAX_A06_BYTES: usize = 64 * 1024 * 1024;
 
@@ -435,7 +434,9 @@ enum Tok {
 
 fn enc_a12_compact(data: &[u8]) -> Vec<u8> {
     let n = data.len();
-    let mut head4 = vec![u32::MAX; HASH_SIZE];
+    let hbits = (n.max(16).next_power_of_two().trailing_zeros() + 2).clamp(11, HASH_BITS as u32);
+    let hsz = 1usize << hbits;
+    let mut head4 = vec![u32::MAX; hsz];
     let mut prev4 = vec![u32::MAX; n];
     let mut head2 = vec![u32::MAX; 65536];
     let mut offsets = Vec::with_capacity(n + 1);
@@ -457,7 +458,7 @@ fn enc_a12_compact(data: &[u8]) -> Vec<u8> {
         }
         if pos + 4 <= n {
             let v = u32::from_le_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]);
-            let h = (v.wrapping_mul(0x9E37_79B1) >> (32 - HASH_BITS)) as usize;
+            let h = (v.wrapping_mul(0x9E37_79B1) >> (32 - hbits)) as usize;
             let mut c = head4[h];
             prev4[pos] = c;
             head4[h] = pos as u32;
@@ -1220,7 +1221,13 @@ fn blind_stride_and_phase(data: &[u8]) -> (usize, usize) {
     (best_stride, best_ph)
 }
 
-fn encode_with_zmask(data: &[u8], stride: usize, skip: usize, try_zmask: bool) -> Option<Vec<u8>> {
+fn encode_with_zmask(
+    data: &[u8],
+    stride: usize,
+    skip: usize,
+    try_zmask: bool,
+    deadline: Option<std::time::Instant>,
+) -> Option<Vec<u8>> {
     let n_all = (data.len().checked_sub(skip)?) / stride;
     if n_all == 0 {
         return None;
@@ -1241,6 +1248,10 @@ fn encode_with_zmask(data: &[u8], stride: usize, skip: usize, try_zmask: bool) -
         }
     }
     let use_zmask = try_zmask && zcnt * 100 >= n_all;
+    if try_zmask && !use_zmask {
+        // Identical to the try_zmask=false pass; bail out instead of doubling encoder time.
+        return None;
+    }
     let n = if use_zmask { n_all - zcnt } else { n_all };
     if n == 0 {
         return None;
@@ -1276,6 +1287,9 @@ fn encode_with_zmask(data: &[u8], stride: usize, skip: usize, try_zmask: bool) -
     let mut perm: Vec<u32> = (0..n as u32).collect();
     let mut chunks: Vec<(u8, Vec<u8>)> = Vec::with_capacity(stride);
     for (step, &c) in order.iter().enumerate() {
+        if deadline.is_some_and(|dl| std::time::Instant::now() >= dl) {
+            return None;
+        }
         let sc: Vec<u8> = perm.iter().map(|&r| cols[c][r as usize]).collect();
         let d = delta_enc(&sc);
         let mut best = (0u8, rle0_enc(&d));
@@ -1290,7 +1304,11 @@ fn encode_with_zmask(data: &[u8], stride: usize, skip: usize, try_zmask: bool) -
         if sc.len() < best.1.len() {
             best = (3u8, sc.clone());
         }
-        if best.1.len() < (n * 94) / 100 && n >= 256 && best.0 != 3 {
+        if best.1.len() < (n * 94) / 100
+            && n >= 256
+            && best.0 != 3
+            && !deadline.is_some_and(|dl| std::time::Instant::now() >= dl)
+        {
             let a_raw = enc_a12_compact(&sc);
             let a_d = enc_a12_compact(&d);
             if a_d.len() < a_raw.len() && a_d.len() < best.1.len() {
@@ -1332,16 +1350,28 @@ fn encode_with_zmask(data: &[u8], stride: usize, skip: usize, try_zmask: bool) -
 
 /// Blindly encode a structured binary payload (`A6B3`), returning `None` if no stride
 /// beats raw input length (caller retains its existing best frame).
+#[cfg(test)]
 pub fn encode_a06_a12_payload(data: &[u8]) -> Option<Vec<u8>> {
+    encode_a06_a12_payload_with_deadline(data, None)
+}
+
+/// Same as `encode_a06_a12_payload`, aborting cleanly if `deadline` elapses.
+pub fn encode_a06_a12_payload_with_deadline(
+    data: &[u8],
+    deadline: Option<std::time::Instant>,
+) -> Option<Vec<u8>> {
     if data.len() < 512 || data.len() > MAX_A06_BYTES {
+        return None;
+    }
+    if deadline.is_some_and(|dl| std::time::Instant::now() >= dl) {
         return None;
     }
     let (stride, skip) = blind_stride_and_phase(data);
     if stride == 1 {
         return None;
     }
-    let a = encode_with_zmask(data, stride, skip, false)?;
-    let b = encode_with_zmask(data, stride, skip, true);
+    let a = encode_with_zmask(data, stride, skip, false, deadline)?;
+    let b = encode_with_zmask(data, stride, skip, true, deadline);
     let best = match b {
         Some(bv) if bv.len() < a.len() => bv,
         _ => a,
