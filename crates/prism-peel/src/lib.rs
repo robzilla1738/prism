@@ -468,16 +468,16 @@ fn select_best_predictor_profile(
     pred: &mut ReferenceLzPredictor,
 ) -> (u8, usize) {
     let order: &[u8] = match flevel_hint {
-        Some(0) => &[0, 1, 6, 10, 2, 3, 5, 8, 4, 9, 7],
-        Some(1) => &[2, 10, 1, 0, 5, 6, 3, 8, 4, 9, 7],
-        Some(3) => &[4, 9, 3, 8, 7, 5, 2, 10, 6, 1, 0],
-        _ => &[3, 8, 5, 4, 9, 2, 10, 6, 7, 0, 1],
+        Some(0) => &[0, 1, 6, 10, 16, 2, 15, 3, 14, 5, 13, 8, 12, 4, 11, 9, 7, 18, 17, 19, 20, 21],
+        Some(1) => &[16, 2, 10, 15, 1, 0, 14, 5, 6, 3, 13, 8, 4, 12, 11, 9, 7, 18, 19, 20, 21, 17],
+        Some(3) => &[11, 12, 4, 9, 13, 3, 8, 14, 7, 5, 15, 2, 10, 16, 6, 1, 0, 17, 19, 20, 21, 18],
+        _ => &[14, 13, 12, 11, 3, 8, 15, 5, 4, 9, 16, 2, 10, 6, 7, 0, 1, 18, 17, 19, 20, 21],
     };
 
     let mut best_id = order[0];
     let mut best_hits = 0usize;
     let mut best_pct = 0usize;
-    // Tokens actually examined per profile (loop stops at 1536). A profile
+    // Tokens actually examined per profile (loop stops at 4096). A profile
     // whose hits plus all remaining tokens cannot exceed the incumbent best
     // can never replace it (ties keep the earlier profile), so abandoning it
     // early leaves (best_id, best_pct) bit-identical.
@@ -489,7 +489,7 @@ fn select_best_predictor_profile(
             TracedBlockKind::Fixed { tokens } | TracedBlockKind::Dynamic { tokens, .. } => tokens.len(),
         })
         .sum::<usize>()
-        .min(1536);
+        .min(4096);
 
     for &pid in order {
         pred.reset(pid);
@@ -517,7 +517,7 @@ fn select_best_predictor_profile(
                         };
                         pred.advance(&traced.plaintext, step);
                         checked += 1;
-                        if checked >= 1536 {
+                        if checked >= 4096 {
                             break 'outer;
                         }
                         if hits + (probe_total - checked) <= best_hits {
@@ -531,7 +531,7 @@ fn select_best_predictor_profile(
             best_hits = hits;
             best_id = pid;
             best_pct = if checked > 0 { hits * 100 / checked } else { 100 };
-            if best_pct >= 97 {
+            if best_pct >= 99 {
                 break;
             }
         }

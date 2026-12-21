@@ -37,8 +37,11 @@ pub enum DeflateToken {
     },
 }
 
-/// 11 deterministic Reference LZ77 Predictor Profiles covering `zlib`, `miniz_oxide`/`libdeflate`, and `libpng` `Z_FILTERED`.
-pub const PREDICTOR_PROFILES: [(usize, usize, usize, usize, bool, usize); 11] = [
+/// 22 deterministic Reference LZ77 Predictor Profiles covering `zlib` (`-1..-9`),
+/// `miniz_oxide`/`libdeflate`, `libpng` `Z_FILTERED`, and Phase 2B `C03 v2`
+/// cost/distance-aware lazy matching profiles (`17..=21`).
+/// Indices `0..=10` are frozen for v1 archive replay compatibility.
+pub const PREDICTOR_PROFILES: [(usize, usize, usize, usize, bool, usize); 22] = [
     (4, 0, 258, 4, false, 3),
     (8, 0, 258, 6, false, 3),
     (16, 8, 32, 258, false, 3),
@@ -50,6 +53,19 @@ pub const PREDICTOR_PROFILES: [(usize, usize, usize, usize, bool, usize); 11] = 
     (128, 32, 128, 258, false, 6),
     (512, 258, 258, 258, false, 6),
     (16, 8, 32, 258, false, 6),
+    // Profiles 11..=16 (Phase 2B): exact zlib -9..-4 chain/lazy/nice tiers.
+    (4096, 258, 258, 258, false, 3), // 11: zlib -9 (max chain, full lazy)
+    (1024, 128, 258, 258, false, 3), // 12: zlib -8
+    (256, 32, 128, 258, false, 3),   // 13: zlib -7
+    (128, 16, 128, 258, false, 3),   // 14: zlib -6 (default)
+    (32, 16, 128, 258, false, 3),    // 15: zlib -5
+    (16, 4, 16, 258, false, 3),      // 16: zlib -4
+    // Profiles 17..=21 (Phase 2B C03 v2): cost/distance-aware lazy matching.
+    (4096, 258, 258, 258, false, 3), // 17: zlib-9 dist-ratio lazy (2x/4x)
+    (128, 16, 128, 258, false, 3),   // 18: zlib-6 dist-ratio lazy (2x/4x)
+    (256, 258, 258, 258, false, 3),  // 19: dist-ratio lazy, no TOO_FAR
+    (256, 258, 258, 258, false, 3),  // 20: bit-cost lazy, no TOO_FAR
+    (256, 258, 258, 258, false, 3),  // 21: aggressive dist-saving lazy, no TOO_FAR
 ];
 
 /// Generation-tagged `ReferenceLzPredictor` so `reset()` runs in O(1) (zero 128 KiB memsets across
@@ -65,7 +81,60 @@ pub struct ReferenceLzPredictor {
     max_insert_len: usize,
     use_hash4: bool,
     min_accept_len: usize,
+    good_len: usize,
+    prev_len: usize,
+    lazy_rule: u8,
+    use_too_far: bool,
     pos: usize,
+}
+
+#[inline]
+fn profile_good_len(profile_id: u8) -> usize {
+    match profile_id {
+        11 | 12 | 17 | 19 | 20 | 21 => 32,
+        13 | 14 | 15 | 18 => 8,
+        16 => 4,
+        _ => usize::MAX,
+    }
+}
+
+#[inline]
+fn profile_lazy_rule(profile_id: u8) -> u8 {
+    match profile_id {
+        17 | 18 | 19 => 1, // dist-ratio lazy (2x/4x)
+        20 => 2,           // bit-cost lazy
+        21 => 3,           // aggressive dist-saving lazy
+        _ => 0,            // standard length-only lazy
+    }
+}
+
+#[inline]
+fn profile_use_too_far(profile_id: u8) -> bool {
+    !matches!(profile_id, 19..=21)
+}
+
+#[inline]
+fn dist_bit_len(d: u16) -> u32 {
+    if d <= 1 { 0 } else { 16 - (d - 1).leading_zeros() }
+}
+
+#[inline]
+fn lazy_prefers_next(cl: u16, cd: u16, nl: u16, nd: u16, rule: u8) -> bool {
+    match rule {
+        0 => nl > cl,
+        1 => {
+            nl > cl
+                || (nl == cl && (nd as u32) * 2 < (cd as u32))
+                || (nl + 1 == cl && (nd as u32) * 4 < (cd as u32))
+        }
+        2 => {
+            nl > cl
+                || (nl == cl && nd < cd && dist_bit_len(nd) + 1 <= dist_bit_len(cd))
+                || (nl + 1 == cl && (nd as u32) * 4 < (cd as u32))
+        }
+        3 => nl > cl || (nl + 1 >= cl && nd < cd),
+        _ => nl > cl,
+    }
 }
 
 impl ReferenceLzPredictor {
@@ -83,6 +152,10 @@ impl ReferenceLzPredictor {
             max_insert_len,
             use_hash4,
             min_accept_len,
+            good_len: profile_good_len(profile_id),
+            prev_len: 2,
+            lazy_rule: profile_lazy_rule(profile_id),
+            use_too_far: profile_use_too_far(profile_id),
             pos: 0,
         }
     }
@@ -103,6 +176,10 @@ impl ReferenceLzPredictor {
         self.max_insert_len = max_insert_len;
         self.use_hash4 = use_hash4;
         self.min_accept_len = min_accept_len;
+        self.good_len = profile_good_len(profile_id);
+        self.prev_len = 2;
+        self.lazy_rule = profile_lazy_rule(profile_id);
+        self.use_too_far = profile_use_too_far(profile_id);
         self.pos = 0;
     }
 
@@ -171,8 +248,13 @@ impl ReferenceLzPredictor {
         let mut best_len = min_m - 1;
         let mut best_dist = 0usize;
         let mut steps = 0usize;
+        let chain_cap = if self.prev_len >= self.good_len {
+            (self.chain_depth >> 2).max(1)
+        } else {
+            self.chain_depth
+        };
 
-        while cand >= 0 && steps < self.chain_depth {
+        while cand >= 0 && steps < chain_cap {
             let c = cand as usize;
             let dist = p - c;
             if dist == 0 || dist > 32768 {
@@ -205,7 +287,7 @@ impl ReferenceLzPredictor {
 
         if best_len >= self.min_accept_len
             && best_len >= min_m
-            && !(best_len == 3 && best_dist > 4096)
+            && (!self.use_too_far || !(best_len == 3 && best_dist > 4096))
         {
             Some((best_len as u16, best_dist as u16))
         } else {
@@ -273,8 +355,8 @@ impl ReferenceLzPredictor {
         let p = self.pos;
         if let Some((ml, dist)) = self.best_match_at(data, p, block_end) {
             if (ml as usize) < self.lazy_limit && p + 1 < block_end {
-                if let Some((next_ml, _)) = self.best_match_at(data, p + 1, block_end) {
-                    if next_ml > ml {
+                if let Some((next_ml, next_dist)) = self.best_match_at(data, p + 1, block_end) {
+                    if lazy_prefers_next(ml, dist, next_ml, next_dist, self.lazy_rule) {
                         return DeflateToken::Literal(data[p]);
                     }
                 }
@@ -290,6 +372,9 @@ impl ReferenceLzPredictor {
     }
 
     pub fn advance(&mut self, data: &[u8], step_bytes: usize) {
+        if self.good_len != usize::MAX {
+            self.prev_len = step_bytes.min(258);
+        }
         let min_tail = if self.use_hash4 { 3 } else { 2 };
         let limit = data.len().saturating_sub(min_tail);
         if step_bytes > self.max_insert_len {

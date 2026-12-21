@@ -37,12 +37,17 @@ pub const CLUSTER_TARGET_DEEP: usize = 4 * 1024 * 1024;
 /// Bounded LRU cache capacity (`16` clusters) for streaming unpack/mount.
 pub const STREAM_LRU_CLUSTERS: usize = 16;
 
+mod c03_replay;
+mod ccst;
+mod ccst_vl;
 pub mod export;
 pub mod limits;
 pub mod live;
 pub mod max_pack;
+mod page_ccst;
 pub mod stream;
 mod unicode_norm;
+mod xforms;
 pub use export::{
     export_archive_to_path, export_archive_to_tar, export_archive_to_zip, ExportFormat,
     ExportStats,
@@ -2469,6 +2474,9 @@ impl StreamArchiveReader {
             self.disk_bytes_read += probe_len as u64;
             hdr_buf
         };
+        if head.starts_with(&xforms::PZX_MAGIC) {
+            return Ok((1, xforms::describe_pzx(&head)));
+        }
         if head.starts_with(&prism_lzx::v7::MAGIC) {
             let desc = match prism_lzx::v7::frame::parse_header(&head) {
                 Ok(hdr) => {
@@ -2773,13 +2781,22 @@ fn heal_cluster_from_disk(
 
 /// Shared cluster fetch/decode/LRU logic over explicit field borrows.
 /// Each cache miss reads exactly `compressed_len` bytes from disk.
-/// Decode either a v1 `DagRecipe` cluster frame or a v2 `PZS\x07` (`prism-lzx::v7`) frame.
-pub fn decode_cluster_frame_any(frame: &[u8]) -> Result<Vec<u8>, IsaError> {
+fn decode_cluster_frame_no_pzx(frame: &[u8]) -> Result<Vec<u8>, IsaError> {
     if frame.starts_with(&prism_lzx::v7::MAGIC) {
         prism_lzx::v7::decompress_limited(frame, MAX_CLUSTER_UNCOMP_BYTES as usize)
             .map_err(|_| IsaError::CorruptStream("corrupted PZS v7 cluster frame"))
     } else {
         execute_cluster_frame(frame)
+    }
+}
+
+/// Decode a v1 `DagRecipe`, a `PZS\x07` (`prism-lzx::v7`) frame, or a `PZX1` pre-transformed frame.
+/// Nested `PZX1` envelopes are rejected.
+pub fn decode_cluster_frame_any(frame: &[u8]) -> Result<Vec<u8>, IsaError> {
+    if frame.starts_with(&xforms::PZX_MAGIC) {
+        xforms::decode_pzx(frame, decode_cluster_frame_no_pzx)
+    } else {
+        decode_cluster_frame_no_pzx(frame)
     }
 }
 

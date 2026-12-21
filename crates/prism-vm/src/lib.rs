@@ -37,9 +37,9 @@ use crate::transforms::{
 /// Execute a self-describing Prism cluster frame (`[DagRecipe header][raw payload slices]`),
 /// enforcing `<5 µs` zero-trust acyclic and working-set verification before decoding.
 pub fn execute_cluster_frame(frame: &[u8]) -> Result<Vec<u8>, IsaError> {
-    if frame.starts_with(b"PZS\x07") {
+    if frame.starts_with(b"PZS\x07") || frame.starts_with(b"PZX1") {
         return Err(IsaError::CorruptStream(
-            "PZS v7 cluster frame requires prism-archive/prism-lzx decoder",
+            "PZS v7/PZX1 cluster frame requires prism-archive decoder",
         ));
     }
     let mut cur = 0usize;

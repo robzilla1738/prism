@@ -57,6 +57,12 @@ pub struct MaxPackConfig {
     pub time_budget_secs: Option<f64>,
     /// Maximum solid cluster target in MiB (`1..=128`, bounded by decoder cap).
     pub max_ram_mib: usize,
+    /// Phase 2B ablation switches (all enabled by default under `--profile max`).
+    pub enable_c03: bool,
+    pub enable_ccst: bool,
+    pub enable_ccst_vl: bool,
+    pub enable_page_ccst: bool,
+    pub enable_bcj_bwt: bool,
 }
 
 impl Default for MaxPackConfig {
@@ -65,6 +71,11 @@ impl Default for MaxPackConfig {
             work_budget: 128,
             time_budget_secs: None,
             max_ram_mib: DEFAULT_MAX_RAM_MIB,
+            enable_c03: true,
+            enable_ccst: true,
+            enable_ccst_vl: true,
+            enable_page_ccst: true,
+            enable_bcj_bwt: true,
         }
     }
 }
@@ -92,12 +103,15 @@ pub struct MaxHooks<'a> {
 pub enum MaxDomain {
     SourceCode(u8),
     StructuredText(u8),
+    CsvTsv,
+    SqliteDb,
     Audio,
     Raster,
     PngPixels { bpp: u8, stride: u32 },
     NumericBinary,
     Executable,
     JpegDctGrid,
+    DeflateRecipes,
     ReplayResiduals,
     GenericBinary,
     RandomBypass,
@@ -107,12 +121,12 @@ impl MaxDomain {
     fn wire_class(self) -> StreamClass {
         match self {
             Self::SourceCode(_) => StreamClass::ProseAndCode,
-            Self::StructuredText(_) => StreamClass::SemiStructuredText,
+            Self::StructuredText(_) | Self::CsvTsv | Self::SqliteDb => StreamClass::SemiStructuredText,
             Self::Audio | Self::NumericBinary => StreamClass::TypedNumericBinary,
             Self::Raster | Self::PngPixels { .. } => StreamClass::ImagePixels,
             Self::Executable => StreamClass::ExecutableCode,
             Self::JpegDctGrid => StreamClass::JpegDctGrid,
-            Self::ReplayResiduals => StreamClass::ReplayResiduals,
+            Self::DeflateRecipes | Self::ReplayResiduals => StreamClass::ReplayResiduals,
             Self::GenericBinary | Self::RandomBypass => StreamClass::GenericBinary,
         }
     }
@@ -144,7 +158,6 @@ fn source_ext_group(ext: &str) -> Option<u8> {
 
 fn structured_ext_group(ext: &str) -> Option<u8> {
     match ext {
-        "csv" | "tsv" => Some(1),
         "json" | "jsonl" | "ndjson" => Some(2),
         "xml" | "plist" | "xhtml" => Some(3),
         "sql" | "sqlite" | "db" | "sqlite3" => Some(4),
@@ -159,7 +172,10 @@ fn classify_max_domain(data: &[u8], hint_ext: &str, check_random: bool) -> MaxDo
         return MaxDomain::RandomBypass;
     }
     if data.len() >= 16 && data.starts_with(b"SQLite format 3\0") {
-        return MaxDomain::StructuredText(4);
+        return MaxDomain::SqliteDb;
+    }
+    if matches!(hint_ext, "csv" | "tsv") {
+        return MaxDomain::CsvTsv;
     }
     if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WAVE"
         || matches!(hint_ext, "wav" | "aif" | "aiff" | "au" | "pcm")
@@ -234,9 +250,58 @@ fn fast_serialized_len(slice: &[u8], domain: MaxDomain) -> u64 {
     comp.len().min(slice.len() + 12) as u64
 }
 
+fn encode_v7_l22_bwt_or_dense(buf: &[u8]) -> Vec<u8> {
+    let mut best = v7::compress(buf, 3);
+    let id_cap = buf.len() + 12;
+    if best.len() > id_cap {
+        best = encode_raw_identity_frame(buf);
+    }
+    if buf.len() <= 8 * 1024 * 1024 {
+        if let Some(b) = compress_with_route(buf, 22, RouteDecision::BwtCm, true) {
+            if b.len() < best.len() {
+                best = b;
+            }
+        }
+    }
+    if let Some(d) = compress_with_route(buf, 22, RouteDecision::LzDense, true) {
+        if d.len() < best.len() {
+            best = d;
+        }
+    }
+    best
+}
+
+fn estimate_domain_group_l9(domain: MaxDomain, buf: &[u8], l3_len: u64) -> u64 {
+    let raw_cap = (buf.len() + 12) as u64;
+    let mut best = l3_len.min(raw_cap);
+    let cand = match domain {
+        MaxDomain::Executable => compress_with_route(buf, 9, RouteDecision::BcjLz, true)
+            .or_else(|| compress_with_route(buf, 9, RouteDecision::LzDense, true)),
+        MaxDomain::DeflateRecipes
+        | MaxDomain::ReplayResiduals
+        | MaxDomain::SourceCode(_)
+        | MaxDomain::StructuredText(_)
+        | MaxDomain::CsvTsv
+        | MaxDomain::SqliteDb => {
+            if buf.len() <= 8 * 1024 * 1024 {
+                compress_with_route(buf, 9, RouteDecision::BwtCm, true)
+                    .or_else(|| compress_with_route(buf, 9, RouteDecision::LzDense, true))
+            } else {
+                compress_with_route(buf, 9, RouteDecision::LzDense, true)
+            }
+        }
+        _ => Some(v7::compress(buf, 9)),
+    };
+    if let Some(c) = cand {
+        best = best.min(c.len() as u64);
+    }
+    best
+}
+
 fn estimate_parts_serialized(
     dedup_map: &HashMap<[u8; 32], u32>,
     parts: &[(&[u8], MaxDomain)],
+    raw_threshold: Option<u64>,
 ) -> u64 {
     // Group unique chunks by domain before measuring, matching `build_clusters()`
     // so multi-entry containers (ZIP/OOXML/PDF/TAR) credit cross-entry homology
@@ -244,6 +309,7 @@ fn estimate_parts_serialized(
     let mut seen: HashSet<[u8; 32]> = HashSet::new();
     let mut by_domain: Vec<(MaxDomain, Vec<u8>)> = Vec::new();
     let mut dom_pos: HashMap<MaxDomain, usize> = HashMap::new();
+    let mut total_uncomp = 0usize;
     for &(part, domain) in parts {
         if part.is_empty() {
             continue;
@@ -262,19 +328,40 @@ fn estimate_parts_serialized(
                 by_domain.push((domain, Vec::new()));
                 i
             });
+            total_uncomp += sl.len();
             by_domain[idx].1.extend_from_slice(sl);
         }
     }
-    let mut total: u64 = 0;
-    for (domain, buf) in by_domain {
-        if domain.is_random() {
-            total += (buf.len() + 12) as u64;
-            continue;
-        }
-        let comp = v7::compress(&buf, 3);
-        total += comp.len().min(buf.len() + 12) as u64;
+    let mut l3_lens: Vec<u64> = Vec::with_capacity(by_domain.len());
+    let mut total_l3: u64 = 0;
+    for (domain, buf) in &by_domain {
+        let est = if domain.is_random() {
+            (buf.len() + 12) as u64
+        } else {
+            let comp = v7::compress(buf, 3);
+            comp.len().min(buf.len() + 12) as u64
+        };
+        l3_lens.push(est);
+        total_l3 += est;
     }
-    total
+    // Fast path: if L3 already beats raw_threshold, accept without paying L9 probe cost.
+    // Otherwise check real L9 serialized frames (BwtCm / BcjLz / LzDense) so strong
+    // peels (e.g. .tar.gz Go binaries, XML-heavy .xlsx, German .txt.gz) are judged fairly.
+    if let Some(thresh) = raw_threshold {
+        if total_l3 < thresh || total_uncomp > 24 * 1024 * 1024 {
+            return total_l3;
+        }
+        let mut total_l9: u64 = 0;
+        for ((domain, buf), l3_len) in by_domain.iter().zip(l3_lens) {
+            if domain.is_random() {
+                total_l9 += l3_len;
+            } else {
+                total_l9 += estimate_domain_group_l9(*domain, buf, l3_len);
+            }
+        }
+        return total_l9;
+    }
+    total_l3
 }
 
 struct MaxChunkItem {
@@ -305,7 +392,11 @@ struct MaxCluster {
 struct MaxPackEngine {
     cluster_target: usize,
     workers: usize,
+    enable_c03: bool,
+    enable_ccst_vl: bool,
+    enable_page_ccst: bool,
     dedup_map: HashMap<[u8; 32], u32>,
+    c03_recipes: HashMap<u32, crate::c03_replay::C03RecipeTokens>,
     chunk_descriptors: Vec<ChunkDescriptor>,
     next_origin_group: u32,
     pending: Vec<MaxChunkItem>,
@@ -317,7 +408,7 @@ struct MaxPackEngine {
 }
 
 impl MaxPackEngine {
-    fn new(cluster_target: usize) -> Self {
+    fn new(cluster_target: usize, cfg: &MaxPackConfig) -> Self {
         let workers = thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(2)
@@ -325,7 +416,11 @@ impl MaxPackEngine {
         Self {
             cluster_target: cluster_target.clamp(64 * 1024, MAX_CLUSTER_UNCOMP_BYTES as usize),
             workers,
+            enable_c03: cfg.enable_c03,
+            enable_ccst_vl: cfg.enable_ccst_vl,
+            enable_page_ccst: cfg.enable_page_ccst,
             dedup_map: HashMap::new(),
+            c03_recipes: HashMap::new(),
             chunk_descriptors: Vec::new(),
             next_origin_group: 0,
             pending: Vec::new(),
@@ -335,6 +430,16 @@ impl MaxPackEngine {
             pdf_streams_peeled: 0,
             jpegs_peeled: 0,
         }
+    }
+
+    fn intern_deflate_recipe(&mut self, recipe: &[u8], plaintext: &[u8]) -> std::io::Result<u32> {
+        let cid = self.intern_atom(recipe, MaxDomain::DeflateRecipes, None)?;
+        if self.enable_c03 && !self.c03_recipes.contains_key(&cid) {
+            if let Some(tok) = crate::c03_replay::split_recipe_with_plaintext(recipe, plaintext) {
+                self.c03_recipes.insert(cid, tok);
+            }
+        }
+        Ok(cid)
     }
 
     fn alloc_group_id(&mut self) -> u32 {
@@ -497,8 +602,8 @@ impl MaxPackEngine {
 
     fn peel_pays_exact(&self, raw_bytes: &[u8], parts: &[(&[u8], MaxDomain)]) -> bool {
         let raw_domain = classify_max_domain(raw_bytes, "", true);
-        let raw_est = estimate_parts_serialized(&self.dedup_map, &[(raw_bytes, raw_domain)]);
-        let peeled_est = estimate_parts_serialized(&self.dedup_map, parts);
+        let raw_est = estimate_parts_serialized(&self.dedup_map, &[(raw_bytes, raw_domain)], None);
+        let peeled_est = estimate_parts_serialized(&self.dedup_map, parts, Some(raw_est));
         peeled_est < raw_est
     }
 
@@ -534,16 +639,17 @@ impl MaxPackEngine {
             // Check real serialized cost of peeling the deflate stream AND its inner container!
             let flat_est = estimate_parts_serialized(
                 &self.dedup_map,
-                &[(plaintext, plain_dom), (recipe, MaxDomain::ReplayResiduals)],
+                &[(plaintext, plain_dom), (recipe, MaxDomain::DeflateRecipes)],
+                Some(raw_est),
             );
             let inner_pays = match &np {
                 PrePeeledKind::Tar(tar) => {
                     let mut tparts: Vec<(&[u8], MaxDomain)> =
-                        vec![(&tar.gap_blob, MaxDomain::ReplayResiduals), (recipe, MaxDomain::ReplayResiduals)];
+                        vec![(&tar.gap_blob, MaxDomain::ReplayResiduals), (recipe, MaxDomain::DeflateRecipes)];
                     for e in &tar.entries {
                         tparts.push((&e.inner_bytes, classify_max_domain(&e.inner_bytes, &e.hint_ext, true)));
                     }
-                    let nested_est = estimate_parts_serialized(&self.dedup_map, &tparts);
+                    let nested_est = estimate_parts_serialized(&self.dedup_map, &tparts, Some(raw_est.min(flat_est)));
                     nested_est < raw_est && nested_est <= flat_est
                 }
                 _ => flat_est < raw_est,
@@ -551,7 +657,7 @@ impl MaxPackEngine {
             if inner_pays {
                 self.containers_peeled += 1;
                 let inner_formula = Box::new(self.ingest_pre_peeled(plaintext, inner_ext, np, depth + 1)?);
-                let recipe_chunk = self.intern_atom(recipe, MaxDomain::ReplayResiduals, None)?;
+                let recipe_chunk = self.intern_deflate_recipe(recipe, plaintext)?;
                 return Ok(Some(FileFormula::PeeledDeflateNested {
                     inner_formula,
                     recipe_chunk,
@@ -562,11 +668,11 @@ impl MaxPackEngine {
 
         if self.peel_pays_exact(
             raw_bytes,
-            &[(plaintext, plain_dom), (recipe, MaxDomain::ReplayResiduals)],
+            &[(plaintext, plain_dom), (recipe, MaxDomain::DeflateRecipes)],
         ) {
             self.containers_peeled += 1;
             let canonical_chunks = self.intern_fastcdc(plaintext, plain_dom, "", None)?;
-            let recipe_chunk = self.intern_atom(recipe, MaxDomain::ReplayResiduals, None)?;
+            let recipe_chunk = self.intern_deflate_recipe(recipe, plaintext)?;
             return Ok(Some(FileFormula::PeeledDeflate {
                 canonical_chunks,
                 recipe_chunk,
@@ -607,7 +713,22 @@ impl MaxPackEngine {
                     } else {
                         fast_serialized_len(&png.pixels, MaxDomain::Raster)
                     };
-                    f_len + r_len + p_len < raw_bytes.len() as u64
+                    if f_len + r_len + p_len < raw_bytes.len() as u64 {
+                        true
+                    } else {
+                        let f9 = estimate_domain_group_l9(MaxDomain::ReplayResiduals, &png.filters, f_len);
+                        let r9 = estimate_domain_group_l9(MaxDomain::ReplayResiduals, &png.recipe, r_len);
+                        let p9 = if stride > 0 && png.pixels.len() % stride == 0 {
+                            let (pf, pr) = paeth2d_encode(&png.pixels, png.bpp as usize, stride);
+                            let tr = transpose_encode(&pr, png.bpp as usize);
+                            let pf_est = estimate_domain_group_l9(MaxDomain::ReplayResiduals, &pf, fast_serialized_len(&pf, MaxDomain::ReplayResiduals));
+                            let tr_est = estimate_domain_group_l9(MaxDomain::Raster, &tr, fast_serialized_len(&tr, MaxDomain::Raster));
+                            p_len.min(pf_est + tr_est)
+                        } else {
+                            estimate_domain_group_l9(MaxDomain::Raster, &png.pixels, p_len)
+                        };
+                        f9 + r9 + p9 < raw_bytes.len() as u64
+                    }
                 };
                 if profitable {
                     self.containers_peeled += 1;
@@ -708,7 +829,7 @@ impl MaxPackEngine {
                 for e in &z.entries {
                     parts.push((&e.inner_bytes, classify_max_domain(&e.inner_bytes, "", true)));
                     if let Some(rc) = &e.deflate_recipe {
-                        parts.push((rc, MaxDomain::ReplayResiduals));
+                        parts.push((rc, MaxDomain::DeflateRecipes));
                     }
                 }
                 if self.peel_pays_exact(raw_bytes, &parts) {
@@ -720,9 +841,7 @@ impl MaxPackEngine {
                         let inner_formula =
                             Box::new(self.ingest_bytes(&e.inner_bytes, "", depth + 1)?);
                         let deflate_recipe_chunk = match e.deflate_recipe.as_ref() {
-                            Some(rc) => {
-                                Some(self.intern_atom(rc, MaxDomain::ReplayResiduals, None)?)
-                            }
+                            Some(rc) => Some(self.intern_deflate_recipe(rc, &e.inner_bytes)?),
                             None => None,
                         };
                         bindings.push(ZipEntryBinding {
@@ -752,7 +871,7 @@ impl MaxPackEngine {
                         &seg.peeled.plaintext,
                         classify_max_domain(&seg.peeled.plaintext, "", true),
                     ));
-                    parts.push((&seg.peeled.recipe, MaxDomain::ReplayResiduals));
+                    parts.push((&seg.peeled.recipe, MaxDomain::DeflateRecipes));
                 }
                 if self.peel_pays_exact(raw_bytes, &parts) {
                     self.containers_peeled += 1;
@@ -764,11 +883,8 @@ impl MaxPackEngine {
                         let dom = classify_max_domain(&seg.peeled.plaintext, "", true);
                         let canonical_chunks =
                             self.intern_fastcdc(&seg.peeled.plaintext, dom, "", None)?;
-                        let recipe_chunk = self.intern_atom(
-                            &seg.peeled.recipe,
-                            MaxDomain::ReplayResiduals,
-                            None,
-                        )?;
+                        let recipe_chunk =
+                            self.intern_deflate_recipe(&seg.peeled.recipe, &seg.peeled.plaintext)?;
                         seg_bindings.push(SegmentedStreamBinding {
                             prefix_offset: seg.prefix_offset,
                             prefix_len: seg.prefix_len,
@@ -956,9 +1072,11 @@ impl MaxPackEngine {
             } else {
                 self.cluster_target
             };
-            // Keep Audio (WAV/AIFF) and Raster (BMP/PGM/PPM/TIFF) files separate so
-            // container headers remain at offset 0 for `PzsV7(Audio)` / `PzsV7(RasterV2)`.
-            let split_per_file = matches!(it.domain, MaxDomain::Audio | MaxDomain::Raster)
+            // Keep Audio (WAV/AIFF), Raster (BMP/PGM/PPM/TIFF), CSV/TSV (when CCST-VL enabled),
+            // and SQLite DBs (when Page-CCST enabled) per-file so container headers/tables remain clean.
+            let split_per_file = (matches!(it.domain, MaxDomain::Audio | MaxDomain::Raster)
+                || (self.enable_ccst_vl && matches!(it.domain, MaxDomain::CsvTsv))
+                || (self.enable_page_ccst && matches!(it.domain, MaxDomain::SqliteDb)))
                 && cur_origin != Some(it.origin_group);
             let split = cur_domain != Some(it.domain)
                 || split_per_file
@@ -1012,8 +1130,15 @@ fn candidate_routes_for_domain(domain: MaxDomain, raw: &[u8]) -> Vec<RouteDecisi
             RouteDecision::LzDense,
             RouteDecision::TextV2Lz,
         ],
+        MaxDomain::CsvTsv => &[
+            RouteDecision::TableV2,
+            RouteDecision::BwtCm,
+            RouteDecision::LzDense,
+            RouteDecision::Records,
+        ],
+        MaxDomain::SqliteDb => &[RouteDecision::BwtCm, RouteDecision::LzDense, RouteDecision::NumericVec],
         MaxDomain::SourceCode(_) => &[RouteDecision::BwtCm, RouteDecision::TextV2Lz, RouteDecision::LzDense],
-        MaxDomain::ReplayResiduals => &[RouteDecision::BwtCm, RouteDecision::LzDense],
+        MaxDomain::DeflateRecipes | MaxDomain::ReplayResiduals => &[RouteDecision::BwtCm, RouteDecision::LzDense],
         MaxDomain::GenericBinary => &[RouteDecision::LzDense, RouteDecision::BwtCm],
         MaxDomain::JpegDctGrid | MaxDomain::RandomBypass => &[],
     };
@@ -1107,7 +1232,7 @@ pub fn pack_path_with_max_config(
     }
 
     let cluster_target = cfg.max_ram_mib.clamp(1, MAX_ALLOWED_RAM_MIB) * 1024 * 1024;
-    let mut engine = MaxPackEngine::new(cluster_target);
+    let mut engine = MaxPackEngine::new(cluster_target, cfg);
     let workers = engine.workers;
     let mut entries = Vec::with_capacity(paths.len());
     let mut raw_input_bytes: u64 = 0;
@@ -1302,10 +1427,12 @@ pub fn pack_path_with_max_config(
         if cl.domain.is_random() || cl.domain.is_dct() || cl.raw.len() < 32 {
             continue;
         }
-        let mut consider = |cand: Vec<u8>, route: Option<RouteDecision>| {
+        let mut consider = |cand: Vec<u8>, route: Option<RouteDecision>, clear_v7: bool| {
             if cand.len() < cl.best_frame.len() {
                 cl.best_frame = cand;
-                if route.is_some() {
+                if clear_v7 {
+                    cl.best_winning_v7 = None;
+                } else if route.is_some() {
                     cl.best_winning_v7 = route;
                 }
             }
@@ -1318,7 +1445,7 @@ pub fn pack_path_with_max_config(
             }
             work_used = work_used.saturating_add(1);
             if let Some(cand) = compress_with_route(&cl.raw, 22, route, true) {
-                consider(cand, Some(route));
+                consider(cand, Some(route), false);
             }
         }
 
@@ -1328,7 +1455,7 @@ pub fn pack_path_with_max_config(
             if let MaxDomain::PngPixels { .. } = cl.domain {
                 if let Some(hint) = cl.img_hint {
                     if let Some(paeth) = encode_paeth_png_dag(&cl.raw, hint) {
-                        consider(paeth, None);
+                        consider(paeth, None, true);
                     }
                 }
             } else {
@@ -1341,28 +1468,105 @@ pub fn pack_path_with_max_config(
                     9,
                     144,
                 );
-                consider(dag, None);
+                consider(dag, None, true);
             }
         }
 
-        // 1c. Plug-in hooks for Phase 2 inventions (`PreTransformHook`, `ReplayModelHook`).
+        // 1c. Phase 2B pure-Rust PZX1 reversible pre-transforms (MDL-gated, strictly monotonic).
+        if !budget_exceeded(work_used)
+            && cfg.enable_ccst
+            && matches!(
+                cl.domain,
+                MaxDomain::NumericBinary | MaxDomain::Audio | MaxDomain::Raster | MaxDomain::GenericBinary
+            )
+            && cl.raw.len() >= 1024
+            && cl.raw.len() <= 32 * 1024 * 1024
+        {
+            work_used = work_used.saturating_add(1);
+            for xbuf in crate::ccst::try_encode_ccst_candidates(&cl.raw) {
+                let inner = encode_v7_l22_bwt_or_dense(&xbuf);
+                if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_CCST, &cl.raw, &inner) {
+                    consider(pzx, None, true);
+                }
+            }
+        }
+        if !budget_exceeded(work_used)
+            && cfg.enable_ccst_vl
+            && matches!(cl.domain, MaxDomain::CsvTsv)
+        {
+            work_used = work_used.saturating_add(1);
+            if let Some(xbuf) = crate::ccst_vl::try_encode_ccst_vl(&cl.raw) {
+                let inner = encode_v7_l22_bwt_or_dense(&xbuf);
+                if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_CCST_VL, &cl.raw, &inner) {
+                    consider(pzx, None, true);
+                }
+            }
+        }
+        if !budget_exceeded(work_used)
+            && cfg.enable_page_ccst
+            && matches!(cl.domain, MaxDomain::SqliteDb)
+        {
+            work_used = work_used.saturating_add(1);
+            if let Some(xbuf) = crate::page_ccst::try_encode_page_ccst(&cl.raw) {
+                let inner = encode_v7_l22_bwt_or_dense(&xbuf);
+                if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_PAGE_CCST, &cl.raw, &inner) {
+                    consider(pzx, None, true);
+                }
+            }
+        }
+        if !budget_exceeded(work_used)
+            && cfg.enable_bcj_bwt
+            && matches!(cl.domain, MaxDomain::Executable)
+        {
+            work_used = work_used.saturating_add(1);
+            if let Some(xbuf) = crate::xforms::encode_bcj_payload(&cl.raw) {
+                if let Some(inner) = compress_with_route(&xbuf, 22, RouteDecision::BwtCm, true) {
+                    if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_BCJ, &cl.raw, &inner) {
+                        consider(pzx, None, true);
+                    }
+                }
+            }
+        }
+        if !budget_exceeded(work_used)
+            && cfg.enable_c03
+            && matches!(cl.domain, MaxDomain::DeflateRecipes)
+            && cl.items.len() >= 2
+        {
+            let parsed_refs: Option<Vec<&crate::c03_replay::C03RecipeTokens>> = cl
+                .items
+                .iter()
+                .map(|it| engine.c03_recipes.get(&it.chunk_id))
+                .collect();
+            if let Some(refs) = parsed_refs {
+                work_used = work_used.saturating_add(1);
+                if let Some(pzx) = crate::c03_replay::encode_c03_parsed(
+                    &cl.raw,
+                    &refs,
+                    encode_v7_l22_bwt_or_dense,
+                ) {
+                    consider(pzx, None, true);
+                }
+            }
+        }
+
+        // 1d. Plug-in hooks for further experimental transforms.
         for hook in hooks.pre_transforms {
             if budget_exceeded(work_used) {
                 break;
             }
             work_used = work_used.saturating_add(1);
             if let Some(cand) = hook.try_encode(&cl.raw, cl.domain) {
-                consider(cand, None);
+                consider(cand, None, true);
             }
         }
-        if matches!(cl.domain, MaxDomain::ReplayResiduals) {
+        if matches!(cl.domain, MaxDomain::ReplayResiduals | MaxDomain::DeflateRecipes) {
             for hook in hooks.replay_models {
                 if budget_exceeded(work_used) {
                     break;
                 }
                 work_used = work_used.saturating_add(1);
                 if let Some(cand) = hook.try_repack_residuals(&cl.raw) {
-                    consider(cand, None);
+                    consider(cand, None, true);
                 }
             }
         }

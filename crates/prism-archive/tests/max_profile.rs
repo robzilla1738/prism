@@ -67,7 +67,7 @@ fn max_profile_roundtrips_with_v7_aead_parity_and_monotonic_budget() {
         &src,
         &p_b1,
         &opts,
-        &MaxPackConfig { work_budget: 1, time_budget_secs: None, max_ram_mib: 64 },
+        &MaxPackConfig { work_budget: 1, ..MaxPackConfig::default() },
         &MaxHooks::default(),
     )
     .unwrap();
@@ -143,6 +143,99 @@ fn max_profile_recursively_peels_targz_and_roundtrips() {
     unpack_path_with_options(&pzm, &out, None, UnpackOptions::default()).unwrap();
     assert_eq!(fs::read(out.join("bundle.tar.gz")).unwrap(), orig_tgz);
     assert_eq!(fs::read(out.join("loose.c")).unwrap(), c_body);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn max_profile_phase2b_pzx1_transforms_ablate_and_reject_corrupt_frames() {
+    use prism_archive::decode_cluster_frame_any;
+
+    let dir = tmpdir("phase2b");
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+
+    // 1. Fixed-stride structured binary where col1 is a random-looking permutation of col0
+    // (CCST+d1 groups identical col0 together and crushes col1/col2..col7, beating Delta+Transpose).
+    let mut rec_bin = Vec::with_capacity(8 * 16384);
+    let mut seed = 0xD1B5_4A32_D192_ED03u64;
+    let mut prev_by_k = [0u16; 64];
+    for _ in 0..16384 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let k = ((seed >> 58) & 63) as usize;
+        let v = prev_by_k[k].wrapping_add(((seed >> 48) as u16) & 3);
+        prev_by_k[k] = v;
+        let tag = (k as u8).wrapping_mul(73).wrapping_add(19);
+        let extra = ((v >> 1) as u8) ^ tag;
+        rec_bin.push(tag);
+        rec_bin.extend_from_slice(&v.to_le_bytes());
+        rec_bin.push(extra);
+        rec_bin.extend_from_slice(&(v.wrapping_mul(3) as u32).to_le_bytes());
+    }
+    fs::write(src.join("records.npy"), &rec_bin).unwrap();
+
+    // 2. Irregular CRLF CSV with quoted commas and no trailing newline (CCST-VL target).
+    let mut csv = String::from("id,region,note,score\r\n");
+    csv.push_str("# comment irregular row\r\n");
+    for i in 0..400 {
+        let r = ["north", "south", "east", "west"][i % 4];
+        let line = format!("{i},{r},\"alpha, beta {}\",{}\r\n", i % 5, (i % 4) * 100 + (i % 9));
+        csv.push_str(&line);
+    }
+    csv.push_str("999,west,\"last, row\",123"); // no trailing newline
+    fs::write(src.join("events.csv"), csv.as_bytes()).unwrap();
+
+    // 3. Multiple gzipped payloads (C03 cross-stream recipe target).
+    for k in 0..4 {
+        let body = format!(
+            "section {k}\n{}\n",
+            "alpha beta gamma delta epsilon zeta eta theta iota kappa\n".repeat(400)
+        );
+        let plain_path = dir.join(format!("doc_{k}.txt"));
+        fs::write(&plain_path, body.as_bytes()).unwrap();
+        let gz_path = src.join(format!("doc_{k}.txt.gz"));
+        let gz_bytes = std::process::Command::new("gzip")
+            .args(["-6", "-n", "-c", plain_path.to_str().unwrap()])
+            .output()
+            .unwrap()
+            .stdout;
+        fs::write(gz_path, gz_bytes).unwrap();
+    }
+
+    let opts = PackOptions::default();
+    let p_all = dir.join("all.pzm");
+    let st_all = pack_path_with_max_config(&src, &p_all, &opts, &MaxPackConfig::default(), &MaxHooks::default()).unwrap();
+    verify_path_with_passphrase(&p_all, None).unwrap();
+    let out = dir.join("out");
+    unpack_path_with_options(&p_all, &out, None, UnpackOptions::default()).unwrap();
+    assert_eq!(fs::read(out.join("records.npy")).unwrap(), rec_bin);
+    assert_eq!(fs::read(out.join("events.csv")).unwrap(), csv.as_bytes());
+    for k in 0..4 {
+        let fname = format!("doc_{k}.txt.gz");
+        assert_eq!(fs::read(out.join(&fname)).unwrap(), fs::read(src.join(&fname)).unwrap());
+    }
+    let info = inspect_path_json(&p_all).unwrap();
+    assert!(info.contains("PZX1("), "expected PZX1 transform in inspect JSON: {info}");
+
+    // Verify each ablation switch produces valid, bit-exact archives.
+    for cfg in [
+        MaxPackConfig { enable_c03: false, ..MaxPackConfig::default() },
+        MaxPackConfig { enable_ccst: false, ..MaxPackConfig::default() },
+        MaxPackConfig { enable_ccst_vl: false, ..MaxPackConfig::default() },
+        MaxPackConfig { enable_page_ccst: false, ..MaxPackConfig::default() },
+    ] {
+        let p = dir.join("ablate.pzm");
+        let _ = pack_path_with_max_config(&src, &p, &opts, &cfg, &MaxHooks::default()).unwrap();
+        verify_path_with_passphrase(&p, None).unwrap();
+    }
+    assert!(st_all.archive_bytes > 0);
+
+    // prism-vm must reject PZX1 cleanly; nested PZX1 and corrupted PZX1 must fail cleanly.
+    let mut bad = b"PZX1\x01\x04\x00\x00\x00\x00\x00\x00\x00".to_vec();
+    assert!(prism_vm::execute_cluster_frame(&bad).is_err());
+    bad.extend_from_slice(b"PZX1\x01\x00\x00\x00\x00\x00\x00\x00\x00");
+    assert!(decode_cluster_frame_any(&bad).is_err());
+    assert!(decode_cluster_frame_any(b"PZX1\x04\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00").is_err());
 
     let _ = fs::remove_dir_all(&dir);
 }
