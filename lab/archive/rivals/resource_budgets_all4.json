@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "extends": "resource_budgets.json",
+  "frozen_date_utc": "2026-12-21",
+  "directive": "Smaller than all four (7-Zip, ZPAQ, PAQ8PX, cmix), faster to open (<= 0.80 * T7 on exact same archive)",
+  "tiers": {
+    "all4_panel_encode": {
+      "description": "Shared encoder budget for the two disjoint sealed all-four panels (bytes compared under exact-match restoration). cmix runs single-threaded with ~28-32 GiB RAM max; paq8px -8 runs single-threaded ~2.2 GiB RAM.",
+      "encode_wall_timeout_s_per_unit": 1800,
+      "decode_wall_timeout_s_per_unit": 1800,
+      "max_encoder_rss_gib": 36.0,
+      "max_decoder_rss_gib": 36.0,
+      "max_threads_single_thread_track": 1,
+      "max_threads_parallel_track": 18,
+      "external_dictionary": "DISABLED (zero external dicts across all 5 entrants unless explicitly reported as separate ablation)"
+    },
+    "prism_fast_restore_target": {
+      "description": "Shipping/target decoder envelope required on the EXACT SAME Prism artifact used in the size comparison.",
+      "max_decoder_rss_gib": 1.0,
+      "aggregate_restore_vs_7zz_tuned_max": 0.80,
+      "paired_median_speedup_vs_7zz_tuned_min": 1.25,
+      "p95_restore_ratio_vs_7zz_tuned_max": 1.10,
+      "large_file_restore_min_mbps": 250.0,
+      "random_small_member_p95_ms_max": 250.0
+    },
+    "practical_large_desktop": {
+      "description": "Larger folder/file desktop track (7zz, ZPAQ, Prism; PAQ8PX/cmix marked censored_budget if exceeding wall cap).",
+      "encode_wall_timeout_s_per_unit": 1800,
+      "decode_wall_timeout_s_per_unit": 180,
+      "max_encoder_rss_gib": 16.0,
+      "max_decoder_rss_gib": 1.0,
+      "max_threads": 18
+    }
+  },
+  "required_entrants_all_four": [
+    "7zz-solid-256m-extsort-fb273",
+    "zpaq-m5",
+    "paq8px-l8",
+    "cmix-v21",
+    "prism"
+  ],
+  "fast_extract_7zz_rival": "7zz-fast-ms-off",
+  "tracks": {
+    "codec": "Identical raw single file or byte-identical deterministic POSIX ustar TAR stream (tar_stream_sha256 required and matched across all entrants).",
+    "desktop": "Each entrant's best eligible folder representation preserving required metadata (portable manifest or macos metadata), charging ALL wrapper/manifest/sidecar/dict bytes."
+  }
+}

@@ -1,0 +1,535 @@
+{
+  "manifest_sha256": "0b7a35895d46a2a205145813be3be0cf81717f1349b1309af7720147fb954143",
+  "logical_bytes": 4844830,
+  "n_files": 88,
+  "entries": [
+    {
+      "rel": ".github/FUNDING.yml",
+      "type": "file",
+      "size": 21,
+      "sha256": "0c65f392d32a8639ba7986bbb42ca124505b462122382f314c89d84c95dd27f1"
+    },
+    {
+      "rel": ".github/workflows/ci.yml",
+      "type": "file",
+      "size": 4347,
+      "sha256": "9a367e975edaa7dfe83cdeaf3671ca6e0b1d0e75848263365fc63a863027dbed"
+    },
+    {
+      "rel": ".gitignore",
+      "type": "file",
+      "size": 31,
+      "sha256": "17b6df7a4684ecf433f8d0140d29bc4a79cb137fcbb69bb0ca550c36b9525ed9"
+    },
+    {
+      "rel": "AI_POLICY.md",
+      "type": "file",
+      "size": 1878,
+      "sha256": "b9ff6c7a33185f2331e1e333db35d594edc2f142521d8e2c9c40b0405104a12c"
+    },
+    {
+      "rel": "COPYING",
+      "type": "file",
+      "size": 262,
+      "sha256": "68653aaa727a2bfa31b7a751e31701ce33c49d695c12dd291a07d1c54da4c14b"
+    },
+    {
+      "rel": "Cargo.toml",
+      "type": "file",
+      "size": 1953,
+      "sha256": "f0bc3fa986374ebe17b1a061ba580b393e75c4dd949fa4054b733a1ffcb6c63f"
+    },
+    {
+      "rel": "LICENSE-MIT",
+      "type": "file",
+      "size": 1086,
+      "sha256": "6b7374c39a57e57fc2c38eb529c4c88340152b10f51dd5ae2d819dfa67f61715"
+    },
+    {
+      "rel": "README.md",
+      "type": "file",
+      "size": 8669,
+      "sha256": "e3833d78fffa45662201f1d5bc563859ee434d2a77d9959f393c46674866a5ee"
+    },
+    {
+      "rel": "bench/.gitignore",
+      "type": "file",
+      "size": 4,
+      "sha256": "9b75290f6a6359a2a3471022cbba4b724e45105b313ae8f6c103a2f79e82a857"
+    },
+    {
+      "rel": "bench/Cargo.toml",
+      "type": "file",
+      "size": 474,
+      "sha256": "7bbcc5ea8b2fa2dca8b664ee351b648372f0c083243876257520abe4eb767b14"
+    },
+    {
+      "rel": "bench/data/opensubtitles2018-en-huge-ascii.txt",
+      "type": "file",
+      "size": 512000,
+      "sha256": "a6db12cb6ddf6e666eceda98ba47afd1824df9673ec4c3e85737a2461ce0902e"
+    },
+    {
+      "rel": "bench/data/opensubtitles2018-en-small-ascii.txt",
+      "type": "file",
+      "size": 1000,
+      "sha256": "bd96d17628291f8f74cb310477243d52cdef07ae726e004c6382f86b8c0a32fb"
+    },
+    {
+      "rel": "bench/data/opensubtitles2018-en-tiny-ascii.txt",
+      "type": "file",
+      "size": 40,
+      "sha256": "54bc7cca0fd47c0cfbd03c78ce08628199c65bff98068fe5732a8ac091439831"
+    },
+    {
+      "rel": "bench/data/opensubtitles2018-ru-huge-utf8.txt",
+      "type": "file",
+      "size": 512000,
+      "sha256": "bc4dccbb47a11ccd6ef45293295cb529cb22540085c93cf45fa8317cd29a69b2"
+    },
+    {
+      "rel": "bench/data/opensubtitles2018-ru-small-utf8.txt",
+      "type": "file",
+      "size": 1000,
+      "sha256": "33989f2195030dec6651da0cf06d8e14b16473a8375b351d78e54c8841f393e5"
+    },
+    {
+      "rel": "bench/data/opensubtitles2018-ru-tiny-utf8.txt",
+      "type": "file",
+      "size": 40,
+      "sha256": "e4931bbbc8656a8b3f4115122f71449d49ca2cae90e431bac576b995780c21f0"
+    },
+    {
+      "rel": "bench/data/opensubtitles2018-zh-huge-utf8.txt",
+      "type": "file",
+      "size": 512000,
+      "sha256": "0f86227e9bdc80445570af051a26c467ad667dbc225014db9a4a61123fe8cd8d"
+    },
+    {
+      "rel": "bench/data/opensubtitles2018-zh-small-utf8.txt",
+      "type": "file",
+      "size": 924,
+      "sha256": "d1cf7bafec76cf57a256775ba6edd74bab40767b7187c9ec6f7e57d4f4b388c3"
+    },
+    {
+      "rel": "bench/data/opensubtitles2018-zh-tiny-utf8.txt",
+      "type": "file",
+      "size": 40,
+      "sha256": "e63f3a5b5b5da1a515a05c88c14632086a358b3c9cae1f1c8e4bc95020ca221b"
+    },
+    {
+      "rel": "bench/data/repeated-rare-huge",
+      "type": "file",
+      "size": 500100,
+      "sha256": "12d32a7ddc41a70b767aa5bb221997711c32f9a281a4060f5886a389162977ea"
+    },
+    {
+      "rel": "bench/data/repeated-rare-small",
+      "type": "file",
+      "size": 1001,
+      "sha256": "6fd89061b3cad3507a6826d544d11a6d8949a33c880d7bb6d37c9215ea86fdbf"
+    },
+    {
+      "rel": "bench/data/sherlock-holmes-huge-ascii.txt",
+      "type": "file",
+      "size": 594915,
+      "sha256": "a31a2125347e4daf528cc95b73d1776defd0957b2f1e3463a543de3d49266e4d"
+    },
+    {
+      "rel": "bench/data/sherlock-holmes-small-ascii.txt",
+      "type": "file",
+      "size": 664,
+      "sha256": "fe2b5de0d6b031256833bab58dc8766956f3387118a83dfb37333a0a55c7099f"
+    },
+    {
+      "rel": "bench/data/sherlock-holmes-tiny-ascii.txt",
+      "type": "file",
+      "size": 69,
+      "sha256": "d37ce445df03495dffdcbc38d5e13241e1551c4c0fd16b216ca2626ce450702c"
+    },
+    {
+      "rel": "bench/src/bench.rs",
+      "type": "file",
+      "size": 9057,
+      "sha256": "10f1d494e9a6dbeeab03e70066ebd661584b859226ce9fbbebbf161cb4a70752"
+    },
+    {
+      "rel": "bench/src/inputs.rs",
+      "type": "file",
+      "size": 1547,
+      "sha256": "c1f732513d94d34107615a99e8551d07a0350c38cf949726e05909c3274a53d2"
+    },
+    {
+      "rel": "bench/src/lib.rs",
+      "type": "file",
+      "size": 137,
+      "sha256": "45589ac2bab48fd853c808d663604df94a969c7e0c09d4646d37f37e6cced643"
+    },
+    {
+      "rel": "bench/src/search.rs",
+      "type": "file",
+      "size": 10584,
+      "sha256": "30ef5a2a1d36830535d8ec304ca81a60bc6f94bb209a3c6c713ba730b0a3d9b0"
+    },
+    {
+      "rel": "examples/graphemes-std.rs",
+      "type": "file",
+      "size": 670,
+      "sha256": "100264f623ff973be76831fb1d4519e6f371b21972d6577bb49bf7bbff4d0d5e"
+    },
+    {
+      "rel": "examples/graphemes.rs",
+      "type": "file",
+      "size": 568,
+      "sha256": "401c5fac813f78e4029ece9c98bccb3128637c507d8667b73e069bfbc9d7f2f4"
+    },
+    {
+      "rel": "examples/lines-std.rs",
+      "type": "file",
+      "size": 439,
+      "sha256": "094a48bfd483ec01f80f9c937ddfe6f0bdbf09f960ba822215ec8ed9862624df"
+    },
+    {
+      "rel": "examples/lines.rs",
+      "type": "file",
+      "size": 405,
+      "sha256": "65ae4edbdb0ccff8ff40cdc70b4e7a70824f5028daff2e1b2a3247f884589db8"
+    },
+    {
+      "rel": "examples/uppercase-std.rs",
+      "type": "file",
+      "size": 400,
+      "sha256": "33aed88e38483aa303625757304a974594476a3a659d8bdd4877aceb90ff8be3"
+    },
+    {
+      "rel": "examples/uppercase.rs",
+      "type": "file",
+      "size": 444,
+      "sha256": "2cdf7f173cb6a5d4c16a967e3f733bc40331f5167da519c5194ceee187ff814f"
+    },
+    {
+      "rel": "examples/words-std.rs",
+      "type": "file",
+      "size": 424,
+      "sha256": "ffde2fccd361890fab0e0b051915a749d5d51e95b9be700b76fada231d002f00"
+    },
+    {
+      "rel": "examples/words.rs",
+      "type": "file",
+      "size": 332,
+      "sha256": "aa805faa5012714428ef895596947c333417c2b16a7e0155d4a128be7428fc17"
+    },
+    {
+      "rel": "rustfmt.toml",
+      "type": "file",
+      "size": 44,
+      "sha256": "1ca600239a27401c4a43f363cf3f38183a212affc1f31bff3ae93234bbaec228"
+    },
+    {
+      "rel": "scripts/generate-unicode-data",
+      "type": "file",
+      "size": 4327,
+      "sha256": "7a544fc54ebe90d6987676fbdbfb25c454176d734e2796416591e9909cc0bc4e"
+    },
+    {
+      "rel": "scripts/regex/grapheme.sh",
+      "type": "file",
+      "size": 838,
+      "sha256": "df0ac80bfdc84dc664aebc75ca5bfb296956eb80f2133d1cf36ce60798b400bd"
+    },
+    {
+      "rel": "scripts/regex/sentence.sh",
+      "type": "file",
+      "size": 7016,
+      "sha256": "d2a559c5689fec71db2c99e081f2fb3ff7287ab264f138cec61d441ed9193dd0"
+    },
+    {
+      "rel": "scripts/regex/word.sh",
+      "type": "file",
+      "size": 3533,
+      "sha256": "7e83a81469fa8a26cb3b1c30230bfc92bfa0f9e7e4f604f1f7d4f52a0bb5e9be"
+    },
+    {
+      "rel": "src/ascii.rs",
+      "type": "file",
+      "size": 12151,
+      "sha256": "5017f012c9f923a69c41582b0a890f11406619c07d5fe65cd2ecae9c49a49ba6"
+    },
+    {
+      "rel": "src/bstr.rs",
+      "type": "file",
+      "size": 2886,
+      "sha256": "cb1f9cca3ee5daab8c76f1750d77cfc0cfa6801c733d68194f0ab32dff45ecd4"
+    },
+    {
+      "rel": "src/bstring.rs",
+      "type": "file",
+      "size": 3386,
+      "sha256": "25003a62bc5e5478f35a09a3fcc030bffff870736f3fc40149b60ed7c2a668ec"
+    },
+    {
+      "rel": "src/byteset/mod.rs",
+      "type": "file",
+      "size": 3627,
+      "sha256": "da15159403d2dba74b0248f624a63039d0ed318c5948b323970e4e126dda3088"
+    },
+    {
+      "rel": "src/byteset/scalar.rs",
+      "type": "file",
+      "size": 9734,
+      "sha256": "9c2983636e1dc97e13d9402528783ae7e822789ce3f34a167c796ede77afc302"
+    },
+    {
+      "rel": "src/escape_bytes.rs",
+      "type": "file",
+      "size": 16197,
+      "sha256": "a10c8e2afe56a8aa79c2722ace874dd6e1b675355ad3ca4590decb2a4763040b"
+    },
+    {
+      "rel": "src/ext_slice.rs",
+      "type": "file",
+      "size": 125140,
+      "sha256": "6175fc6a686a5737a51a5bdbc22354a149648a42058e2c54dddae82609612534"
+    },
+    {
+      "rel": "src/ext_vec.rs",
+      "type": "file",
+      "size": 37576,
+      "sha256": "be7a6ce88524690d4ac68288200a558c8e8e9966d0a97406cf1bdcaf2ec48c9a"
+    },
+    {
+      "rel": "src/impls.rs",
+      "type": "file",
+      "size": 36961,
+      "sha256": "eacabe264ab591e0dd31413ea36722fc0c5441d243eda02a46202487f239ef8e"
+    },
+    {
+      "rel": "src/io.rs",
+      "type": "file",
+      "size": 17064,
+      "sha256": "f378b203347e1ffaae255322f9e2a705128547dc30512912ef8e3b56f7d78351"
+    },
+    {
+      "rel": "src/lib.rs",
+      "type": "file",
+      "size": 21526,
+      "sha256": "173da2aa56616e3d1dd46493b2d8fdda0f1ce51601d8a240893e240c50d19460"
+    },
+    {
+      "rel": "src/tests.rs",
+      "type": "file",
+      "size": 1451,
+      "sha256": "8adfd1a4a9da91b2a4dff25ffafcf99d914be3f5b7d67d66cdcb40a2d72abd04"
+    },
+    {
+      "rel": "src/unicode/data/GraphemeBreakTest.txt",
+      "type": "file",
+      "size": 83689,
+      "sha256": "ddc7d4d1f3838573b94fc5d83ff7217e63c47b22ae1cd40c5fe1a54efc15589b"
+    },
+    {
+      "rel": "src/unicode/data/LICENSE-UNICODE",
+      "type": "file",
+      "size": 2271,
+      "sha256": "8b9babb256418ec15761d635a49f973424939affba7a0a88de2fc2690e454a23"
+    },
+    {
+      "rel": "src/unicode/data/SentenceBreakTest.txt",
+      "type": "file",
+      "size": 87608,
+      "sha256": "7e42dd749dbb94aa44b13faf9df6319d9a16ce2ea09a3a094fcfbb5962168040"
+    },
+    {
+      "rel": "src/unicode/data/WordBreakTest.txt",
+      "type": "file",
+      "size": 297532,
+      "sha256": "8094b544ec1580c7e41ac0187805cc1aeb330a90301ec7505563e1a59318284e"
+    },
+    {
+      "rel": "src/unicode/fsm/grapheme_break_fwd.bigendian.dfa",
+      "type": "file",
+      "size": 22926,
+      "sha256": "ea260aaff4998aa9f2124f93baf2b413c0bd56fdf073f85f172d2e8e78a2bc5b"
+    },
+    {
+      "rel": "src/unicode/fsm/grapheme_break_fwd.littleendian.dfa",
+      "type": "file",
+      "size": 22926,
+      "sha256": "a07957376110846a82aaac234292d2fa606362d9631421fbf13c94fb81a5af3a"
+    },
+    {
+      "rel": "src/unicode/fsm/grapheme_break_fwd.rs",
+      "type": "file",
+      "size": 775,
+      "sha256": "42219120366715b3a88d4ea63cc35cfaccd9a9a34256c1444d810aa5245cebf0"
+    },
+    {
+      "rel": "src/unicode/fsm/grapheme_break_rev.bigendian.dfa",
+      "type": "file",
+      "size": 93494,
+      "sha256": "22f18d830a9863617bbf9358d2189d387eceb6f5d6855846e34dee764a33b9ae"
+    },
+    {
+      "rel": "src/unicode/fsm/grapheme_break_rev.littleendian.dfa",
+      "type": "file",
+      "size": 93494,
+      "sha256": "f93d63da4ebc7574728a70aa92cf30c5c09ac6622acbb0731a0c726e1b8fccc9"
+    },
+    {
+      "rel": "src/unicode/fsm/grapheme_break_rev.rs",
+      "type": "file",
+      "size": 818,
+      "sha256": "2c5766e8c5b41fdbddda13430b5abe044423acd8cf57524b6d2ede180f0472b0"
+    },
+    {
+      "rel": "src/unicode/fsm/mod.rs",
+      "type": "file",
+      "size": 231,
+      "sha256": "50b8baa692e83f909a0fe62eced9666b712a68b6c7bf42976c8cc37e49dd9b64"
+    },
+    {
+      "rel": "src/unicode/fsm/regional_indicator_rev.bigendian.dfa",
+      "type": "file",
+      "size": 1240,
+      "sha256": "97b61dc64bfbf612d5ff5a17b126b9e3afd303fb36f5aa2f4a199b6f3b7cced5"
+    },
+    {
+      "rel": "src/unicode/fsm/regional_indicator_rev.littleendian.dfa",
+      "type": "file",
+      "size": 1240,
+      "sha256": "5b0e114dc14d7dc46a8398f98018a630df33ccff8b909ddcd44a0da8d2ad20d1"
+    },
+    {
+      "rel": "src/unicode/fsm/regional_indicator_rev.rs",
+      "type": "file",
+      "size": 944,
+      "sha256": "bead78eb04bef17a563a539fa958875911b389a733a4717bd1f5eae4bc83517d"
+    },
+    {
+      "rel": "src/unicode/fsm/sentence_break_fwd.bigendian.dfa",
+      "type": "file",
+      "size": 206703,
+      "sha256": "20f32e836c5a08b521737a67a348fdd8bef812328da5f774ee8a03518877a879"
+    },
+    {
+      "rel": "src/unicode/fsm/sentence_break_fwd.littleendian.dfa",
+      "type": "file",
+      "size": 206703,
+      "sha256": "faedaed358d6dce39cd4916cfd901e55f379326a9e83c5d3c5d859f9213220f4"
+    },
+    {
+      "rel": "src/unicode/fsm/sentence_break_fwd.rs",
+      "type": "file",
+      "size": 775,
+      "sha256": "14579325d30a48828852db48db2b2c53d9f39ab85e873b9dcb75a0b3dd3d3a3c"
+    },
+    {
+      "rel": "src/unicode/fsm/simple_word_fwd.bigendian.dfa",
+      "type": "file",
+      "size": 11428,
+      "sha256": "d871e0db5e365e587b6fe2cc29185a7929c309afd474d87f3d1199db3571f141"
+    },
+    {
+      "rel": "src/unicode/fsm/simple_word_fwd.littleendian.dfa",
+      "type": "file",
+      "size": 11428,
+      "sha256": "a79d6b9e34493570f728093bed0ebdaa537df9b861cb183f3057d163a48f6438"
+    },
+    {
+      "rel": "src/unicode/fsm/simple_word_fwd.rs",
+      "type": "file",
+      "size": 745,
+      "sha256": "a2f2c20e19bde884128e4db8af502b433ea4e2198ae57c06113a7fa39f6b12b0"
+    },
+    {
+      "rel": "src/unicode/fsm/whitespace_anchored_fwd.bigendian.dfa",
+      "type": "file",
+      "size": 2964,
+      "sha256": "9a8886693ceb7616d8838e370e1fe5a2a9aafed50891278f70dd443a5d72e4d4"
+    },
+    {
+      "rel": "src/unicode/fsm/whitespace_anchored_fwd.littleendian.dfa",
+      "type": "file",
+      "size": 2964,
+      "sha256": "661745fc2ca838e2ebb10dba01c8dd5cd72b264ef71b2b343196a0bcf5daaac7"
+    },
+    {
+      "rel": "src/unicode/fsm/whitespace_anchored_fwd.rs",
+      "type": "file",
+      "size": 899,
+      "sha256": "b58628c9f441e10641af12ed6f61182f6a77e93cd7b565a176d2523f25b9c413"
+    },
+    {
+      "rel": "src/unicode/fsm/whitespace_anchored_rev.bigendian.dfa",
+      "type": "file",
+      "size": 3232,
+      "sha256": "cf5f2fb71f3ea6eb2f6349c039f00d9cc72b9fa949910594c1453c5fa8b2f4da"
+    },
+    {
+      "rel": "src/unicode/fsm/whitespace_anchored_rev.littleendian.dfa",
+      "type": "file",
+      "size": 3232,
+      "sha256": "791825312415cbd24aca8b8262ded3e1fabc785e3eba3660f65019296f8e5f58"
+    },
+    {
+      "rel": "src/unicode/fsm/whitespace_anchored_rev.rs",
+      "type": "file",
+      "size": 925,
+      "sha256": "43aaffa9aa37a94785c258656554198714e297786552f9bec41391a3ec62f3c2"
+    },
+    {
+      "rel": "src/unicode/fsm/word_break_fwd.bigendian.dfa",
+      "type": "file",
+      "size": 308038,
+      "sha256": "4e4bec40b289188f0113eda6024cdbab050ab3dd235a8e388f1200b368a57b33"
+    },
+    {
+      "rel": "src/unicode/fsm/word_break_fwd.littleendian.dfa",
+      "type": "file",
+      "size": 308038,
+      "sha256": "0315a264f0c97dfad3b333c7986cb009cc9589baf162de599d6e7dd969085812"
+    },
+    {
+      "rel": "src/unicode/fsm/word_break_fwd.rs",
+      "type": "file",
+      "size": 759,
+      "sha256": "e5284c8e369596a91b6c4daa4dd9d508f7318ea230fd7e0ad8474cb67f91a3da"
+    },
+    {
+      "rel": "src/unicode/grapheme.rs",
+      "type": "file",
+      "size": 13661,
+      "sha256": "9de354e450e4e43e16dd6286b76fafc67bfb25540962d507a1fab029b8eab810"
+    },
+    {
+      "rel": "src/unicode/mod.rs",
+      "type": "file",
+      "size": 318,
+      "sha256": "fc67b0d64e9395398235c8663706b246edc0742e6cfe87057eeabdb1b19ad28d"
+    },
+    {
+      "rel": "src/unicode/sentence.rs",
+      "type": "file",
+      "size": 7268,
+      "sha256": "b94baac981f7e44cdecc08b6d441ce9be964216b17e3d6062fde0db7135c3435"
+    },
+    {
+      "rel": "src/unicode/whitespace.rs",
+      "type": "file",
+      "size": 781,
+      "sha256": "f4961ea2020edb6bb382a56e7ad91ee9b221670842669c5e070f19995840abaa"
+    },
+    {
+      "rel": "src/unicode/word.rs",
+      "type": "file",
+      "size": 14723,
+      "sha256": "8f3ad31c8e8a009dfff1b2fc17c3870ece613d784d3b6149c61da79b4326bbfc"
+    },
+    {
+      "rel": "src/utf8.rs",
+      "type": "file",
+      "size": 47076,
+      "sha256": "2b40260ce316c466b223616fa27210e93d01b18bcb2f7838b88f5e2b759afef5"
+    }
+  ]
+}

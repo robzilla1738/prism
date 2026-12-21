@@ -1,0 +1,721 @@
+[
+  {
+    "label": "ord/seaborn_diamonds.csv",
+    "raw_bytes": 2772143,
+    "sep": ",",
+    "C": 10,
+    "M_regular": 53941,
+    "irreg_lines": 0,
+    "sigma": [
+      1,
+      5,
+      4,
+      2,
+      3,
+      0,
+      9,
+      7,
+      8,
+      6
+    ],
+    "parents": [
+      [],
+      [
+        1
+      ],
+      [
+        1,
+        5
+      ],
+      [],
+      [
+        2
+      ],
+      [],
+      [
+        0,
+        4
+      ],
+      [
+        0,
+        4
+      ],
+      [
+        7,
+        4
+      ],
+      []
+    ],
+    "raw_xz9e": 445336,
+    "ctrl_7zz_fb273": 444760,
+    "ctrl_zpaq_m5": 279018,
+    "ctrl_plain_col_transpose_xz9e": 357772,
+    "c09_vl_xz9e": 290484,
+    "c09_vl_frontcode_xz9e": 343776,
+    "delta_vs_raw_xz_pct": -34.77,
+    "delta_vs_transpose_pct": -18.81,
+    "delta_vs_zpaq_pct": 4.11,
+    "exact_sha256_ok": true,
+    "elapsed_s": 15.27
+  },
+  {
+    "label": "ord/seaborn_taxis.csv",
+    "raw_bytes": 869349,
+    "sep": ",",
+    "C": 14,
+    "M_regular": 6434,
+    "irreg_lines": 0,
+    "sigma": [
+      8,
+      9,
+      5,
+      7,
+      4,
+      13,
+      12,
+      10,
+      11,
+      6,
+      2,
+      3,
+      0,
+      1
+    ],
+    "parents": [
+      [],
+      [],
+      [
+        9
+      ],
+      [
+        5
+      ],
+      [
+        7,
+        9
+      ],
+      [
+        7,
+        4
+      ],
+      [
+        13,
+        4
+      ],
+      [
+        12,
+        4
+      ],
+      [
+        10,
+        4
+      ],
+      [
+        7
+      ],
+      [
+        10
+      ],
+      [
+        7,
+        4
+      ],
+      [],
+      []
+    ],
+    "raw_xz9e": 113384,
+    "ctrl_7zz_fb273": 112535,
+    "ctrl_zpaq_m5": 78040,
+    "ctrl_plain_col_transpose_xz9e": 98844,
+    "c09_vl_xz9e": 93160,
+    "c09_vl_frontcode_xz9e": 105536,
+    "delta_vs_raw_xz_pct": -17.84,
+    "delta_vs_transpose_pct": -5.75,
+    "delta_vs_zpaq_pct": 19.37,
+    "exact_sha256_ok": true,
+    "elapsed_s": 3.78
+  },
+  {
+    "label": "ord/usgs_eq_2025_01.csv",
+    "raw_bytes": 2242947,
+    "sep": ",",
+    "C": 23,
+    "M_regular": 11285,
+    "irreg_lines": 347,
+    "sigma": [
+      20,
+      14,
+      10,
+      21,
+      22,
+      18,
+      5,
+      16,
+      8,
+      7,
+      19,
+      6,
+      9,
+      15,
+      4,
+      13,
+      12,
+      17,
+      3,
+      1,
+      2,
+      0,
+      11
+    ],
+    "parents": [
+      [],
+      [
+        20
+      ],
+      [
+        14,
+        20
+      ],
+      [
+        10
+      ],
+      [
+        10
+      ],
+      [
+        22,
+        14
+      ],
+      [
+        22,
+        14
+      ],
+      [
+        10
+      ],
+      [
+        10,
+        14
+      ],
+      [
+        10,
+        14
+      ],
+      [
+        18,
+        5
+      ],
+      [
+        19,
+        10
+      ],
+      [
+        10,
+        6
+      ],
+      [
+        10,
+        14
+      ],
+      [
+        22,
+        5
+      ],
+      [
+        10,
+        14
+      ],
+      [
+        10,
+        5
+      ],
+      [
+        10,
+        15
+      ],
+      [
+        17,
+        10
+      ],
+      [
+        14,
+        20
+      ],
+      [
+        10
+      ],
+      [],
+      []
+    ],
+    "raw_xz9e": 486992,
+    "ctrl_7zz_fb273": 486220,
+    "ctrl_zpaq_m5": 349719,
+    "ctrl_plain_col_transpose_xz9e": 440680,
+    "c09_vl_xz9e": 389732,
+    "c09_vl_frontcode_xz9e": 426468,
+    "delta_vs_raw_xz_pct": -19.97,
+    "delta_vs_transpose_pct": -11.56,
+    "delta_vs_zpaq_pct": 11.44,
+    "exact_sha256_ok": true,
+    "elapsed_s": 13.36
+  },
+  {
+    "label": "ord/world_cities.csv",
+    "raw_bytes": 1587311,
+    "sep": ",",
+    "C": 5,
+    "M_regular": 32879,
+    "irreg_lines": 1418,
+    "sigma": [
+      1,
+      2,
+      4,
+      0,
+      3
+    ],
+    "parents": [
+      [],
+      [],
+      [],
+      [],
+      []
+    ],
+    "raw_xz9e": 393576,
+    "ctrl_7zz_fb273": 395285,
+    "ctrl_zpaq_m5": 299319,
+    "ctrl_plain_col_transpose_xz9e": 345860,
+    "c09_vl_xz9e": 340836,
+    "c09_vl_frontcode_xz9e": 380024,
+    "delta_vs_raw_xz_pct": -13.4,
+    "delta_vs_transpose_pct": -1.45,
+    "delta_vs_zpaq_pct": 13.87,
+    "exact_sha256_ok": true,
+    "elapsed_s": 9.0
+  },
+  {
+    "label": "ord/f538_police_killings.csv",
+    "raw_bytes": 128942,
+    "sep": ",",
+    "C": 34,
+    "M_regular": 451,
+    "irreg_lines": 17,
+    "sigma": [
+      6,
+      2,
+      3,
+      20,
+      19,
+      4,
+      29,
+      30,
+      5,
+      9,
+      12,
+      18,
+      13,
+      27,
+      16,
+      1,
+      8,
+      23,
+      31,
+      24,
+      22,
+      14,
+      17,
+      21,
+      25,
+      26,
+      33,
+      15,
+      28,
+      32,
+      7,
+      10,
+      11,
+      0
+    ],
+    "parents": [
+      [],
+      [],
+      [
+        2
+      ],
+      [
+        3
+      ],
+      [
+        20
+      ],
+      [
+        19
+      ],
+      [
+        3
+      ],
+      [
+        29
+      ],
+      [],
+      [
+        3
+      ],
+      [
+        9
+      ],
+      [
+        9,
+        3
+      ],
+      [
+        9
+      ],
+      [
+        13,
+        9
+      ],
+      [
+        13,
+        9
+      ],
+      [
+        30
+      ],
+      [
+        13,
+        9
+      ],
+      [],
+      [],
+      [
+        9
+      ],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      []
+    ],
+    "raw_xz9e": 42708,
+    "ctrl_7zz_fb273": 42584,
+    "ctrl_zpaq_m5": 38437,
+    "ctrl_plain_col_transpose_xz9e": 41376,
+    "c09_vl_xz9e": 40088,
+    "c09_vl_frontcode_xz9e": 43596,
+    "delta_vs_raw_xz_pct": -6.13,
+    "delta_vs_transpose_pct": -3.11,
+    "delta_vs_zpaq_pct": 4.3,
+    "exact_sha256_ok": true,
+    "elapsed_s": 1.96
+  },
+  {
+    "label": "ord/loghub_apache_2k.log",
+    "raw_bytes": 171239,
+    "accepted": false,
+    "reason": "no_delim",
+    "raw_xz9e": 6744,
+    "7zz": 6511,
+    "zpaq_m5": 4793
+  },
+  {
+    "label": "ord/loghub_linux_2k.log",
+    "raw_bytes": 216485,
+    "accepted": false,
+    "reason": "no_delim",
+    "raw_xz9e": 10004,
+    "7zz": 10042,
+    "zpaq_m5": 8667
+  },
+  {
+    "label": "ord/loghub_openssh_2k.log",
+    "raw_bytes": 225216,
+    "accepted": false,
+    "reason": "no_delim",
+    "raw_xz9e": 9740,
+    "7zz": 9513,
+    "zpaq_m5": 6637
+  },
+  {
+    "label": "holdout-v1-data/usgs_eq_2024_06.csv",
+    "raw_bytes": 2578170,
+    "sep": ",",
+    "C": 23,
+    "M_regular": 12671,
+    "irreg_lines": 529,
+    "sigma": [
+      20,
+      14,
+      10,
+      21,
+      22,
+      18,
+      5,
+      16,
+      8,
+      13,
+      7,
+      6,
+      19,
+      9,
+      12,
+      15,
+      4,
+      17,
+      3,
+      1,
+      2,
+      0,
+      11
+    ],
+    "parents": [
+      [],
+      [
+        20
+      ],
+      [
+        14,
+        20
+      ],
+      [
+        10
+      ],
+      [
+        10
+      ],
+      [
+        10,
+        14
+      ],
+      [
+        10,
+        14
+      ],
+      [
+        10
+      ],
+      [
+        10,
+        14
+      ],
+      [
+        14,
+        10
+      ],
+      [
+        10
+      ],
+      [
+        10
+      ],
+      [
+        6,
+        10
+      ],
+      [
+        10,
+        20
+      ],
+      [
+        10,
+        5
+      ],
+      [
+        14,
+        10
+      ],
+      [
+        10,
+        5
+      ],
+      [
+        10,
+        15
+      ],
+      [
+        17,
+        9
+      ],
+      [
+        14,
+        20
+      ],
+      [
+        14,
+        9
+      ],
+      [],
+      []
+    ],
+    "raw_xz9e": 552536,
+    "ctrl_7zz_fb273": 551918,
+    "ctrl_zpaq_m5": 396635,
+    "ctrl_plain_col_transpose_xz9e": 499764,
+    "c09_vl_xz9e": 443748,
+    "c09_vl_frontcode_xz9e": 481272,
+    "delta_vs_raw_xz_pct": -19.69,
+    "delta_vs_transpose_pct": -11.21,
+    "delta_vs_zpaq_pct": 11.88,
+    "exact_sha256_ok": true,
+    "elapsed_s": 23.37
+  },
+  {
+    "label": "holdout-v3-data/plotly_1962_2006_walmart_store_openings.csv",
+    "raw_bytes": 317460,
+    "sep": ",",
+    "C": 16,
+    "M_regular": 2983,
+    "irreg_lines": 10,
+    "sigma": [
+      10,
+      2,
+      3,
+      1,
+      14,
+      13,
+      4,
+      8,
+      15,
+      5,
+      7,
+      12,
+      11,
+      9,
+      6,
+      0
+    ],
+    "parents": [
+      [],
+      [
+        10
+      ],
+      [
+        10
+      ],
+      [
+        2
+      ],
+      [
+        1
+      ],
+      [
+        1
+      ],
+      [],
+      [
+        4
+      ],
+      [],
+      [
+        4,
+        10
+      ],
+      [
+        5,
+        4
+      ],
+      [
+        5,
+        4
+      ],
+      [
+        5,
+        4
+      ],
+      [
+        5,
+        4
+      ],
+      [],
+      []
+    ],
+    "raw_xz9e": 99284,
+    "ctrl_7zz_fb273": 99316,
+    "ctrl_zpaq_m5": 78471,
+    "ctrl_plain_col_transpose_xz9e": 88040,
+    "c09_vl_xz9e": 80732,
+    "c09_vl_frontcode_xz9e": 90460,
+    "delta_vs_raw_xz_pct": -18.69,
+    "delta_vs_transpose_pct": -8.3,
+    "delta_vs_zpaq_pct": 2.88,
+    "exact_sha256_ok": true,
+    "elapsed_s": 2.06
+  },
+  {
+    "label": "holdout-v3-data/plotly_2015_06_30_precipitation.csv",
+    "raw_bytes": 397793,
+    "sep": ",",
+    "C": 5,
+    "M_regular": 10001,
+    "irreg_lines": 0,
+    "sigma": [
+      4,
+      1,
+      0,
+      3,
+      2
+    ],
+    "parents": [
+      [],
+      [],
+      [],
+      [],
+      []
+    ],
+    "raw_xz9e": 120448,
+    "ctrl_7zz_fb273": 120804,
+    "ctrl_zpaq_m5": 90033,
+    "ctrl_plain_col_transpose_xz9e": 106116,
+    "c09_vl_xz9e": 105624,
+    "c09_vl_frontcode_xz9e": 115276,
+    "delta_vs_raw_xz_pct": -12.31,
+    "delta_vs_transpose_pct": -0.46,
+    "delta_vs_zpaq_pct": 17.32,
+    "exact_sha256_ok": true,
+    "elapsed_s": 1.71
+  },
+  {
+    "label": "holdout-v3-data/plotly_2016-weather-data-seattle.csv",
+    "raw_bytes": 456160,
+    "sep": ",",
+    "C": 4,
+    "M_regular": 24382,
+    "irreg_lines": 0,
+    "sigma": [
+      3,
+      2,
+      1,
+      0
+    ],
+    "parents": [
+      [],
+      [
+        3
+      ],
+      [
+        2,
+        3
+      ],
+      []
+    ],
+    "raw_xz9e": 76860,
+    "ctrl_7zz_fb273": 76569,
+    "ctrl_zpaq_m5": 38215,
+    "ctrl_plain_col_transpose_xz9e": 48032,
+    "c09_vl_xz9e": 38268,
+    "c09_vl_frontcode_xz9e": 38528,
+    "delta_vs_raw_xz_pct": -50.21,
+    "delta_vs_transpose_pct": -20.33,
+    "delta_vs_zpaq_pct": 0.14,
+    "exact_sha256_ok": true,
+    "elapsed_s": 1.84
+  }
+]

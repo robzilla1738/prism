@@ -1,0 +1,835 @@
+{
+  "manifest_sha256": "aa3c2bb819c27f43f775f451b8dd8d80e23de93195cd4d8a9b7be71a3598fa2e",
+  "logical_bytes": 1674794,
+  "n_files": 138,
+  "entries": [
+    {
+      "rel": ".bazelrc",
+      "type": "file",
+      "size": 689,
+      "sha256": "7092132be21c1b5686b72c97d0f5c792817e03db09c993eee70b8a75d07eb582"
+    },
+    {
+      "rel": ".bcr/metadata.template.json",
+      "type": "file",
+      "size": 311,
+      "sha256": "32a8596d74d95dcedc77e6df3640269f02cfc76b2fc14237b08efe77852cc0f8"
+    },
+    {
+      "rel": ".bcr/presubmit.yml",
+      "type": "file",
+      "size": 1004,
+      "sha256": "4ef75626dda477de4195f85e230daa15e74939f0facc4f81ffd8fc06e768c9fc"
+    },
+    {
+      "rel": ".bcr/source.template.json",
+      "type": "file",
+      "size": 147,
+      "sha256": "eaa63a4d8d48700ec6b1bd69d8096713c394d720a128020141bf9d497a0a4297"
+    },
+    {
+      "rel": ".github/bazel.sh",
+      "type": "file",
+      "size": 504,
+      "sha256": "2b24a7176c0b75acd582aef0e97a91a57dbee08946c558f93ff26ba7011daaf8"
+    },
+    {
+      "rel": ".github/cmake.sh",
+      "type": "file",
+      "size": 294,
+      "sha256": "0536020d068ad98962e8b57f710956b883e4f88a2d1860054bc0c8214b4aa56c"
+    },
+    {
+      "rel": ".github/workflows/ci-bazel.yml",
+      "type": "file",
+      "size": 1123,
+      "sha256": "14e3059ae65c11a3e1c858bbbcabee01cee9f3f5499b103b28d7ac60b145a776"
+    },
+    {
+      "rel": ".github/workflows/ci-cmake.yml",
+      "type": "file",
+      "size": 1801,
+      "sha256": "62786ec146deabacb15cb5978124c00a7658e0f2c9344acc1e8f5d6b182f7ea7"
+    },
+    {
+      "rel": ".github/workflows/ci.yml",
+      "type": "file",
+      "size": 3338,
+      "sha256": "dbd9c0a34dccd3d5bf83612b4b9b84384c8eebc3a6460a93a039ae317dac3dbb"
+    },
+    {
+      "rel": ".github/workflows/pages.yml",
+      "type": "file",
+      "size": 1341,
+      "sha256": "083205130c2815d59b790f37e106145613c8b8775838753c3ea81d5a464c3aea"
+    },
+    {
+      "rel": ".github/workflows/python.yml",
+      "type": "file",
+      "size": 10509,
+      "sha256": "17f236f4411b85bbba01e51020c0b847baf7cb9a926d93860fbac09f68b88716"
+    },
+    {
+      "rel": ".github/workflows/release-bazel.yml",
+      "type": "file",
+      "size": 1540,
+      "sha256": "17338210e325a186a6751f10336f2e092cfccd5b45d76d9678dc294f3cfc3dfb"
+    },
+    {
+      "rel": ".github/workflows/release.yml",
+      "type": "file",
+      "size": 1909,
+      "sha256": "2336a891f737b4df8773a180d7fdda2dc242db3642583a37b49d3cb8eb46f272"
+    },
+    {
+      "rel": ".gitignore",
+      "type": "file",
+      "size": 47,
+      "sha256": "b105a4b1adfc4a36884a1efffb3ecdad9651986e0cf98892a41d03320dfbd788"
+    },
+    {
+      "rel": "BUILD.bazel",
+      "type": "file",
+      "size": 12011,
+      "sha256": "048870628251b8abc10fcfa04b4d453b5fc0914c43eb76b360e46893a012d287"
+    },
+    {
+      "rel": "CMakeLists.txt",
+      "type": "file",
+      "size": 8888,
+      "sha256": "47cbcf956052d3b09051ed5e5de2131ac02578aa29da1be856628699d2223092"
+    },
+    {
+      "rel": "CONTRIBUTING.md",
+      "type": "file",
+      "size": 79,
+      "sha256": "5ce2733d3def95e754d687c28ec616e6e31667a1b77d4d436823d5b9ca8f2e21"
+    },
+    {
+      "rel": "LICENSE",
+      "type": "file",
+      "size": 1558,
+      "sha256": "6040cda75d90b1738292a631d89934c411ef7ffd543c4d6a1b7edfc8edf29449"
+    },
+    {
+      "rel": "MODULE.bazel",
+      "type": "file",
+      "size": 1227,
+      "sha256": "67d1857a0c29eb51daca5f34081c13834114abd6aceaf9315adb3bf0a257c100"
+    },
+    {
+      "rel": "Makefile",
+      "type": "file",
+      "size": 12897,
+      "sha256": "8b511c1c0fbe9111e78f94266a4852e0a0798a7e5619c26e66bd4a0088c7ed93"
+    },
+    {
+      "rel": "README.md",
+      "type": "file",
+      "size": 11420,
+      "sha256": "53b525040a3d69727f9244c3021a54d283d00a09ec955c24dc54c490fda86fa6"
+    },
+    {
+      "rel": "SECURITY.md",
+      "type": "file",
+      "size": 293,
+      "sha256": "043742fd59a78e338c7984033e4dee3e469af5c96faedfc7f05657e5010da585"
+    },
+    {
+      "rel": "WORKSPACE.bazel",
+      "type": "file",
+      "size": 260,
+      "sha256": "9c044a9c1ff406f14c4e1c8833e860823c0080229c5a3827bb45989911b85f0b"
+    },
+    {
+      "rel": "WORKSPACE.bzlmod",
+      "type": "file",
+      "size": 260,
+      "sha256": "9c044a9c1ff406f14c4e1c8833e860823c0080229c5a3827bb45989911b85f0b"
+    },
+    {
+      "rel": "app/BUILD.bazel",
+      "type": "file",
+      "size": 565,
+      "sha256": "83b760ff9985bb63f71dfee44e4dad93a6fd0ef330a76ce4485958eb020f66b5"
+    },
+    {
+      "rel": "app/_re2.cc",
+      "type": "file",
+      "size": 2537,
+      "sha256": "15241b0afca92b03d2558e30abe925c4f4314063b5ce8b99fca1a35ae9fc92a1"
+    },
+    {
+      "rel": "app/_re2.d.ts",
+      "type": "file",
+      "size": 923,
+      "sha256": "88c3dc5630b349c90d56c7d2710fad6782a5d6880abca0f5c5f7439123da54b8"
+    },
+    {
+      "rel": "app/app.ts",
+      "type": "file",
+      "size": 2551,
+      "sha256": "45e17c3d67aac4bdde6d676ddc88d723e59b77fada1db529e1fafcda46956760"
+    },
+    {
+      "rel": "app/build.sh",
+      "type": "file",
+      "size": 776,
+      "sha256": "ff11497c4c9bbaea7f9ecb736d3a5a4be6ada5c75633bc51a6a680edccfec658"
+    },
+    {
+      "rel": "app/index.html",
+      "type": "file",
+      "size": 204,
+      "sha256": "c92a7291e91c5fdb992a2c0d3c0aa0fa39818cc9dcb8481c9c74954ab2f9bfa5"
+    },
+    {
+      "rel": "app/package.json",
+      "type": "file",
+      "size": 291,
+      "sha256": "7f19841ad7523bcb89a3a7654efaa75746c29c9fca399255ef86a4817fb6423b"
+    },
+    {
+      "rel": "app/rollup.config.js",
+      "type": "file",
+      "size": 743,
+      "sha256": "57be16b776d2ae1babe054a809d6611f16a8a9c0241be5f88bead370253a9983"
+    },
+    {
+      "rel": "app/tsconfig.json",
+      "type": "file",
+      "size": 397,
+      "sha256": "b5772f79f026010a8e0e26ce741196761a8dba535688d308435959aaf7157a07"
+    },
+    {
+      "rel": "benchlog/benchlog.c2",
+      "type": "file",
+      "size": 142041,
+      "sha256": "5c46362da66aa278b7ca68d1abeb9e20932801f215a7804ee3554adce2e42ef4"
+    },
+    {
+      "rel": "benchlog/benchlog.mini",
+      "type": "file",
+      "size": 33728,
+      "sha256": "3795701d7955309e7c91b11e6f8b06f87423440c1eb9fc4b4da061a2d6cffeee"
+    },
+    {
+      "rel": "benchlog/benchlog.r70",
+      "type": "file",
+      "size": 93725,
+      "sha256": "46a7a3d62fda5bd47c25ae5ba150e32275bb79f808a16e4a1cbe6cdaa73553b7"
+    },
+    {
+      "rel": "benchlog/benchlog.wreck",
+      "type": "file",
+      "size": 64485,
+      "sha256": "ce645dc051f1762f5c13549a7912a5cbdd493f441b060b7a1ade9ed59c8b7651"
+    },
+    {
+      "rel": "benchlog/benchplot.py",
+      "type": "file",
+      "size": 2726,
+      "sha256": "3b49a38ff66269a2d14cb03ed8dc4fa67b7c4bbdede15dd83cea985121f8c89b"
+    },
+    {
+      "rel": "benchlog/mktable",
+      "type": "file",
+      "size": 3482,
+      "sha256": "4a25d9d55d8b0be72cad84eb42124f58766bdcef57fea3fa4150d2f391cdeef8"
+    },
+    {
+      "rel": "doc/mksyntaxgo",
+      "type": "file",
+      "size": 1223,
+      "sha256": "4e5e5526058177c296edc9b2acd6e62fd1fef0d01a4b4a871bab006988ee6df5"
+    },
+    {
+      "rel": "doc/mksyntaxhtml",
+      "type": "file",
+      "size": 1129,
+      "sha256": "177882f42e86dec91d983e73a32f4a38727e949b0ff9bed8dd4b3aadc47f736e"
+    },
+    {
+      "rel": "doc/mksyntaxwiki",
+      "type": "file",
+      "size": 1052,
+      "sha256": "25c3ef15c5be408ef7fdf206ebafee3abf66f77384d08f8b52a3617c8cf03111"
+    },
+    {
+      "rel": "doc/syntax.html",
+      "type": "file",
+      "size": 32840,
+      "sha256": "64c84686050f08c520456c17179e2165100c12074fea6fd54bd6b89e2b980964"
+    },
+    {
+      "rel": "doc/syntax.txt",
+      "type": "file",
+      "size": 11917,
+      "sha256": "bf9f4e004555a51115861d59a1fd7dd694e5ee69dbb0d90168a2f49c09121b2c"
+    },
+    {
+      "rel": "lib/git/commit-msg.hook",
+      "type": "file",
+      "size": 2329,
+      "sha256": "14c716a6af6126295398dab56b593e04dcb579b1216d2169ea9ad1a5308786dd"
+    },
+    {
+      "rel": "libre2.symbols",
+      "type": "file",
+      "size": 258,
+      "sha256": "3e9a4f47b249effd6924eb311ad616d02609a42ef852b18a686b8ac0827ec77f"
+    },
+    {
+      "rel": "libre2.symbols.darwin",
+      "type": "file",
+      "size": 248,
+      "sha256": "1bd614cc0fd8d83e821abfa8a671a7f1293daa331f702791c93627bd13cab7b0"
+    },
+    {
+      "rel": "python/BUILD.bazel",
+      "type": "file",
+      "size": 1738,
+      "sha256": "28cc7247f38f23199cbec73a3ef89232f10237ed3c8ab8e42e9017868c63f42e"
+    },
+    {
+      "rel": "python/README",
+      "type": "file",
+      "size": 72,
+      "sha256": "af9473f03b50e3d077b435aae04666bdad8a01df0da76a517a6fd951b5c79bed"
+    },
+    {
+      "rel": "python/_re2.cc",
+      "type": "file",
+      "size": 11828,
+      "sha256": "59851eba1e33c9eeba62d9ab33880694dee85d4be2cd758faecdb8e929da838f"
+    },
+    {
+      "rel": "python/re2.py",
+      "type": "file",
+      "size": 17671,
+      "sha256": "1a66085acb062fbb94cf9cca077e65b92933ccd3049c80aca2858e55811c78e5"
+    },
+    {
+      "rel": "python/re2_test.py",
+      "type": "file",
+      "size": 19325,
+      "sha256": "5719d8b7e96334d8fa838e0abbf769bfb82a9d6b58d54a4968cd68c5fcc090e1"
+    },
+    {
+      "rel": "python/setup.py",
+      "type": "file",
+      "size": 5730,
+      "sha256": "05a027f0de42fbc37a26dc188a39fe128deac85a66413c20d68553bce05bfbca"
+    },
+    {
+      "rel": "python/toolchains/generate.py",
+      "type": "file",
+      "size": 2417,
+      "sha256": "5be4dbb0497d2b1c9508cc029613aeee3aeba9be855d8676fe15b7865a6ded20"
+    },
+    {
+      "rel": "re2.pc.in",
+      "type": "file",
+      "size": 275,
+      "sha256": "f9d93e2db0aebd5cad661734f0ea6bacc451b9f00560eb8f1e9ea727e8ed7eff"
+    },
+    {
+      "rel": "re2/bitmap256.cc",
+      "type": "file",
+      "size": 1001,
+      "sha256": "7ea8ae5242a008d336ac89e1359ec857595aeeb66f7e6316ab66ad88dd7de05d"
+    },
+    {
+      "rel": "re2/bitmap256.h",
+      "type": "file",
+      "size": 1911,
+      "sha256": "0aa18f02249394f36a0167d43020c80d2892ab64f32bb2bd85662c9982be8208"
+    },
+    {
+      "rel": "re2/bitstate.cc",
+      "type": "file",
+      "size": 11905,
+      "sha256": "b39e2b5ad73dec7f0b048f81b878c24e3f7a3e7f2366b08946e90390e8950ccd"
+    },
+    {
+      "rel": "re2/compile.cc",
+      "type": "file",
+      "size": 38927,
+      "sha256": "9d020da2b356ace35dd35f8ef4ffd6eca7031270b29282834be4276187eab695"
+    },
+    {
+      "rel": "re2/dfa.cc",
+      "type": "file",
+      "size": 75170,
+      "sha256": "f3fc8a3ce23561a83dd7025a8c83d608e1696d2361e90a6fb4cb4a0fd4a850d7"
+    },
+    {
+      "rel": "re2/filtered_re2.cc",
+      "type": "file",
+      "size": 3987,
+      "sha256": "32e69529117d1725b15bdc22d00af1c99c050f5a1864d3027845280036bf5813"
+    },
+    {
+      "rel": "re2/filtered_re2.h",
+      "type": "file",
+      "size": 4281,
+      "sha256": "1ea210499ecb637cd0c8ebc5f20d0c3be02697e4aa0f614ebc831812709227f5"
+    },
+    {
+      "rel": "re2/fuzzing/re2_fuzzer.cc",
+      "type": "file",
+      "size": 9549,
+      "sha256": "ed1ffc43ab3ceca78c70d63990fabff3b5c2a52b31e4651fab7b8d3984b669e9"
+    },
+    {
+      "rel": "re2/make_perl_groups.pl",
+      "type": "file",
+      "size": 2448,
+      "sha256": "c547e639fcde97d1d1a3481696bb33917be1d2584952de81d30511e18e613f28"
+    },
+    {
+      "rel": "re2/make_unicode_casefold.py",
+      "type": "file",
+      "size": 3741,
+      "sha256": "93d6146e0e96cd8db23eeac37890d0e78f60fafccf76ece32152e4cc2dd3d05d"
+    },
+    {
+      "rel": "re2/make_unicode_groups.py",
+      "type": "file",
+      "size": 3033,
+      "sha256": "c874bf884b440e2a5cd0278251001bbd93cc6f0981a4f2fa78f94db343cbc879"
+    },
+    {
+      "rel": "re2/mimics_pcre.cc",
+      "type": "file",
+      "size": 6319,
+      "sha256": "cb8fe3533243b7f269969f868cb2eb68256bde5b09dad78ec9174a9c65c56582"
+    },
+    {
+      "rel": "re2/nfa.cc",
+      "type": "file",
+      "size": 21063,
+      "sha256": "6c1dfe7f77cb659a9d428e66f302cd06b2193f271744613fe583a0c79c239bb8"
+    },
+    {
+      "rel": "re2/onepass.cc",
+      "type": "file",
+      "size": 23078,
+      "sha256": "6ffb1dad0af0ab1f978c79de8762bedee1f30eedeede638589132f60336e6c87"
+    },
+    {
+      "rel": "re2/parse.cc",
+      "type": "file",
+      "size": 78578,
+      "sha256": "11c28b05ed5563dce8a539f0074f94637e82f7fa12137924a175eeb3bd0ab9d1"
+    },
+    {
+      "rel": "re2/perl_groups.cc",
+      "type": "file",
+      "size": 3087,
+      "sha256": "9202c5d6bcc10e4b134a331ddfddd4dc6a41d51505126aff25c74a1ed032e243"
+    },
+    {
+      "rel": "re2/pod_array.h",
+      "type": "file",
+      "size": 1052,
+      "sha256": "19bbffc561f105f05b82541769930a7146cdb3b07c7100fa9bde2e3321649273"
+    },
+    {
+      "rel": "re2/prefilter.cc",
+      "type": "file",
+      "size": 17725,
+      "sha256": "52332a94ec7f81bbbac0f4ffc7a1477962d2109d7ab6294376123ae0b401df7c"
+    },
+    {
+      "rel": "re2/prefilter.h",
+      "type": "file",
+      "size": 4929,
+      "sha256": "63221d6e4614284eeb7628582e227049e6a3fd6e6acf5e329ea082d11c3c954d"
+    },
+    {
+      "rel": "re2/prefilter_tree.cc",
+      "type": "file",
+      "size": 11920,
+      "sha256": "6d9aa6d052e39d1b165e5e9db940b58ae2f7f2cb671ecadce9a07cb6dcbc5586"
+    },
+    {
+      "rel": "re2/prefilter_tree.h",
+      "type": "file",
+      "size": 5543,
+      "sha256": "7d58024d950c74730145bf8712ebccf8840bf97cbebbc9e15fd9b71da39664fe"
+    },
+    {
+      "rel": "re2/prog.cc",
+      "type": "file",
+      "size": 37837,
+      "sha256": "fe03098ccb1a65f31e14405b22126ebdca0eb0dd6f7a7361f8b529a0f74f2004"
+    },
+    {
+      "rel": "re2/prog.h",
+      "type": "file",
+      "size": 19630,
+      "sha256": "9e0754fceb7e966339ae0a94def0da77fd1d059a16bc4385022cc3ad359ac905"
+    },
+    {
+      "rel": "re2/re2.cc",
+      "type": "file",
+      "size": 40207,
+      "sha256": "b0f3cd7c638c4c38adb5ac806f9efc27d6d8ef871a0d166dd0099338a44a0c7e"
+    },
+    {
+      "rel": "re2/re2.h",
+      "type": "file",
+      "size": 42153,
+      "sha256": "59f4d4b5318fcb6acf0c90f17d17e71903a87ec25d75fcf5d13e738beb29490f"
+    },
+    {
+      "rel": "re2/regexp.cc",
+      "type": "file",
+      "size": 27287,
+      "sha256": "b3faaa2ce5ee67b95ed69304e6bf958d407eb4f440e6f13ecd14c2d8c7603572"
+    },
+    {
+      "rel": "re2/regexp.h",
+      "type": "file",
+      "size": 24342,
+      "sha256": "4e6b57b9e0d9185eb30991c16a172be542bb876f2920346c42b3cd4af2e52cbc"
+    },
+    {
+      "rel": "re2/set.cc",
+      "type": "file",
+      "size": 5082,
+      "sha256": "78fc71fdefa7caaabfe50cd5fd00ae83ab72f07d186fb54579d04eb9aaae2a12"
+    },
+    {
+      "rel": "re2/set.h",
+      "type": "file",
+      "size": 2693,
+      "sha256": "d862a0e44570aad753ab7b68ec1c3e34a95075aaf95e50b208b26b894cefd903"
+    },
+    {
+      "rel": "re2/simplify.cc",
+      "type": "file",
+      "size": 21084,
+      "sha256": "b6e7e6f045792e35680321b0861176d0d5368c6062ec452bc194a3d01b961dd1"
+    },
+    {
+      "rel": "re2/sparse_array.h",
+      "type": "file",
+      "size": 11976,
+      "sha256": "14b097fd21d5fade63f0bbc37c2c0cc396b1e863bd799c169f8d44f7ac26ee19"
+    },
+    {
+      "rel": "re2/sparse_set.h",
+      "type": "file",
+      "size": 7142,
+      "sha256": "a30b5b778353f54b34cc8ce17b790bd2e24fe0c4f436a423580f462eb93f21bf"
+    },
+    {
+      "rel": "re2/stringpiece.h",
+      "type": "file",
+      "size": 504,
+      "sha256": "59c1438095decbdab33a6140f6b358634e3dc31c36408ba9ce3b382ab3fb6c5a"
+    },
+    {
+      "rel": "re2/testing/backtrack.cc",
+      "type": "file",
+      "size": 9372,
+      "sha256": "80bdb6281fc9c676526fa91a2eca1195f957d73cc7fb658af1dbe3bb6ee64f85"
+    },
+    {
+      "rel": "re2/testing/charclass_test.cc",
+      "type": "file",
+      "size": 5959,
+      "sha256": "0806d0c69dbfcab207bcae6ff01e5d31db240654342133cef42dc5ea6b6c46b6"
+    },
+    {
+      "rel": "re2/testing/compile_test.cc",
+      "type": "file",
+      "size": 12018,
+      "sha256": "d5ef537c1af8bbf160bfd5d5656079c8b55e901e58d19fad3ea55e161a791f6b"
+    },
+    {
+      "rel": "re2/testing/dfa_test.cc",
+      "type": "file",
+      "size": 12455,
+      "sha256": "d6a3163abaafdfef6c4293dc4534383b4643b06737ff95fb4a25472e73a0845c"
+    },
+    {
+      "rel": "re2/testing/dump.cc",
+      "type": "file",
+      "size": 4491,
+      "sha256": "d320bd73d52b96b2f41d7fbca03aeff29c0c6bacbf8d4b75cd611128d8ff1bfb"
+    },
+    {
+      "rel": "re2/testing/exhaustive1_test.cc",
+      "type": "file",
+      "size": 1298,
+      "sha256": "a1286198cbd3ff5f161bb79ca774f1fbd2c5861acd2055cc26be088106d91e39"
+    },
+    {
+      "rel": "re2/testing/exhaustive2_test.cc",
+      "type": "file",
+      "size": 2540,
+      "sha256": "209ae91138790e1dcfc957f7fe268656744bf9509fcab8f98d402abac424b6aa"
+    },
+    {
+      "rel": "re2/testing/exhaustive3_test.cc",
+      "type": "file",
+      "size": 3365,
+      "sha256": "327515cbffb32c8820d323ec42774e9017c55b429cb511416d72f6a757964468"
+    },
+    {
+      "rel": "re2/testing/exhaustive_test.cc",
+      "type": "file",
+      "size": 932,
+      "sha256": "cd97b66ce104c496165aa90d05da50c2e63ec9c5ae526989bda019051ce62067"
+    },
+    {
+      "rel": "re2/testing/exhaustive_tester.cc",
+      "type": "file",
+      "size": 6117,
+      "sha256": "632856e61b8b3d5a8673c636f96f91ce841386d2c9adf90e97e2b756e601728a"
+    },
+    {
+      "rel": "re2/testing/exhaustive_tester.h",
+      "type": "file",
+      "size": 3700,
+      "sha256": "a8818b420fbc8d89881706eacb6bb255b2a2a4e2b728c68ed57e8f6454e68a58"
+    },
+    {
+      "rel": "re2/testing/filtered_re2_test.cc",
+      "type": "file",
+      "size": 10363,
+      "sha256": "bcd600b2322135dd74fff15d092fdf56109064d2ea2b12992ef3482c9384bdbd"
+    },
+    {
+      "rel": "re2/testing/mimics_pcre_test.cc",
+      "type": "file",
+      "size": 2087,
+      "sha256": "616874c72be73e13104fd6f5da6f1d93a166f8984dc02a47a78a95240310eee8"
+    },
+    {
+      "rel": "re2/testing/null_walker.cc",
+      "type": "file",
+      "size": 1415,
+      "sha256": "23f2ba1f5ef88d0691de11c8c920c42ccaeb74cd00c0fb945283c24d6011e10d"
+    },
+    {
+      "rel": "re2/testing/parse_test.cc",
+      "type": "file",
+      "size": 21845,
+      "sha256": "d24737b890830eb374ac38e6793e2bd7a2c06c430ad8a7544e8a00bf7563295d"
+    },
+    {
+      "rel": "re2/testing/possible_match_test.cc",
+      "type": "file",
+      "size": 9914,
+      "sha256": "71c47cfaebc08d1b9eb7a7ad1cb1c7c3e6dd6f4a6f39f9942941ff3f2cc676b5"
+    },
+    {
+      "rel": "re2/testing/random_test.cc",
+      "type": "file",
+      "size": 3722,
+      "sha256": "e1111f4995d1e2e318e1ba7562ed56597352901ec61bb6fc9f92b52b1bb9dfce"
+    },
+    {
+      "rel": "re2/testing/re2_arg_test.cc",
+      "type": "file",
+      "size": 6442,
+      "sha256": "ea8efb94514c9aa1117118ba71fc34905458706f5a2874610e4818210756b298"
+    },
+    {
+      "rel": "re2/testing/re2_test.cc",
+      "type": "file",
+      "size": 55196,
+      "sha256": "6b7134049d804ad9f111f5e4f4e86952700ac69d85740904d112ae310b6d5d17"
+    },
+    {
+      "rel": "re2/testing/regexp_benchmark.cc",
+      "type": "file",
+      "size": 62705,
+      "sha256": "312cf7c771a8d77a869ea84bb92cfd2872dc3e37b5c8b80c8a6a04c10820c904"
+    },
+    {
+      "rel": "re2/testing/regexp_generator.cc",
+      "type": "file",
+      "size": 8757,
+      "sha256": "e21528b42e4b079c4884f6925bc49f1dc391eb9216aeddb6aac70cab3fad678c"
+    },
+    {
+      "rel": "re2/testing/regexp_generator.h",
+      "type": "file",
+      "size": 2693,
+      "sha256": "6e1b1e3186a940c826d1cf42018aec781e83e3df6af1528e6705efb14be63927"
+    },
+    {
+      "rel": "re2/testing/regexp_test.cc",
+      "type": "file",
+      "size": 2314,
+      "sha256": "5dd6d1061e4acf4379802d03fff02550182cfe54e6fa501e86cc96c83dcfc6e5"
+    },
+    {
+      "rel": "re2/testing/required_prefix_test.cc",
+      "type": "file",
+      "size": 6072,
+      "sha256": "f9d06817d3deb7231c3d0d074d54ce41f2bce57ac2821ea9c0f63ab58cb924bb"
+    },
+    {
+      "rel": "re2/testing/search_test.cc",
+      "type": "file",
+      "size": 8806,
+      "sha256": "a10a58fbac2d27a6533dfdb7e3383c9e0e637bf9d119052eee4d642876f83f03"
+    },
+    {
+      "rel": "re2/testing/set_test.cc",
+      "type": "file",
+      "size": 6226,
+      "sha256": "aa7183092754a6687976805156bc3f1e8c0a0ac44edf43ca1c99b0222cdc3f28"
+    },
+    {
+      "rel": "re2/testing/simplify_test.cc",
+      "type": "file",
+      "size": 9164,
+      "sha256": "1a9de87638759cf84bf6fdeed21f1cadc7aed70ca27ce0c35791ca2ede7a3d93"
+    },
+    {
+      "rel": "re2/testing/string_generator.cc",
+      "type": "file",
+      "size": 3760,
+      "sha256": "b8a5fd6fde5a0b698745152935529b1b5e6900eed1188acfda06436066d70fb3"
+    },
+    {
+      "rel": "re2/testing/string_generator.h",
+      "type": "file",
+      "size": 2770,
+      "sha256": "a5cc9c94a5c1bf66d937a9d42c61b332f75ebd78d463fdede5239b4dc8eb8822"
+    },
+    {
+      "rel": "re2/testing/string_generator_test.cc",
+      "type": "file",
+      "size": 2719,
+      "sha256": "376b8e39c90c3c2262bf9a4a789a55b910fbd23e0480956544cbc1d97ddb5ddc"
+    },
+    {
+      "rel": "re2/testing/tester.cc",
+      "type": "file",
+      "size": 20898,
+      "sha256": "84875826f58db3b21a05d902adf3e09748f0da42e5271da4daf32d47c5005466"
+    },
+    {
+      "rel": "re2/testing/tester.h",
+      "type": "file",
+      "size": 4074,
+      "sha256": "13bcaca807271806d83d47de7293be54dfb595eb3e2b65a70067b3227d24f7a5"
+    },
+    {
+      "rel": "re2/tostring.cc",
+      "type": "file",
+      "size": 8746,
+      "sha256": "c6d70ac836df66363e0d3433cfeab61faf99cd58a0411350e49b0302c90cb292"
+    },
+    {
+      "rel": "re2/unicode.py",
+      "type": "file",
+      "size": 7746,
+      "sha256": "04e841e7e8bd413a7782530e655ca8c54eb3e5ff7f57768d5f01e3d181a071b3"
+    },
+    {
+      "rel": "re2/unicode_casefold.cc",
+      "type": "file",
+      "size": 13769,
+      "sha256": "e2fcd199b8cee45ac053c26e55a810756c530060e90c2ab267513adb4bfdb707"
+    },
+    {
+      "rel": "re2/unicode_casefold.h",
+      "type": "file",
+      "size": 2539,
+      "sha256": "d256539dd13c70d6947261fa4cd763b80068ef51e9cf3cf53439ad7601ec6a09"
+    },
+    {
+      "rel": "re2/unicode_groups.cc",
+      "type": "file",
+      "size": 126675,
+      "sha256": "e00735cd8ba1f87ea5c0c78c07de7836e9ad02cc84f4ef8cf90e2b0edfd99e68"
+    },
+    {
+      "rel": "re2/unicode_groups.h",
+      "type": "file",
+      "size": 1525,
+      "sha256": "42fd7852174d43570684f904c5ecd6f086bf81acd89d2d7ab97b15358380b9c5"
+    },
+    {
+      "rel": "re2/walker-inl.h",
+      "type": "file",
+      "size": 7841,
+      "sha256": "69b7f9dd551398a86941614b825a7be28fe0f0bf2ef48c0a24c17c67d1fc0c68"
+    },
+    {
+      "rel": "re2Config.cmake.in",
+      "type": "file",
+      "size": 531,
+      "sha256": "5a6388baad3cd697d1836eb5ab4864368314d2f396fcf6c77b908419cd964b1e"
+    },
+    {
+      "rel": "runtests",
+      "type": "file",
+      "size": 646,
+      "sha256": "b4856bbd0150522963dc0c061f92afd83ddc018d4f83bc1ff31ff9e5fd6ba8f6"
+    },
+    {
+      "rel": "testinstall.cc",
+      "type": "file",
+      "size": 621,
+      "sha256": "473fcc7427e7de1dd539f6364be6b0e609b6ceb16a702fb83608b03d19011fd4"
+    },
+    {
+      "rel": "ucs2.diff",
+      "type": "file",
+      "size": 19201,
+      "sha256": "d2f73111457e9c6ab8209172493cb452295a81aabcc19d9b61098505cf09df4a"
+    },
+    {
+      "rel": "util/malloc_counter.h",
+      "type": "file",
+      "size": 505,
+      "sha256": "b9fca69fb28371a2452fe4d981efde13f362be8eaf675dc853888431a3ddc1f1"
+    },
+    {
+      "rel": "util/pcre.cc",
+      "type": "file",
+      "size": 33126,
+      "sha256": "19f8f7d3f59a24c0e58374ae95c585e5c2410ef11482ef40bcfe8ce240a57b09"
+    },
+    {
+      "rel": "util/pcre.h",
+      "type": "file",
+      "size": 27687,
+      "sha256": "34d656ca95c5b631ed1ef37c01cb9ae0a2fb8c8c01cda0c80159aee6763d5934"
+    },
+    {
+      "rel": "util/rune.cc",
+      "type": "file",
+      "size": 4941,
+      "sha256": "81b413e5bc96c1260cab55c8847076d407b84a6533f6916a6638bd59a4b1cbc1"
+    },
+    {
+      "rel": "util/strutil.cc",
+      "type": "file",
+      "size": 791,
+      "sha256": "52055ea13a5341a80b725a515aa1ce76edb02af94f508ce18b42c1992f20c57f"
+    },
+    {
+      "rel": "util/strutil.h",
+      "type": "file",
+      "size": 339,
+      "sha256": "247bb65a55d6c75241befd1dbcf9282a738e17a699ed84ca07d60565a202151c"
+    },
+    {
+      "rel": "util/utf.h",
+      "type": "file",
+      "size": 1516,
+      "sha256": "d0639e3ee3d2d0e902e133e66014f31c0e34b7959952f2de534c937c9960e54b"
+    }
+  ]
+}

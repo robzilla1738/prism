@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "panel_id": "dev_all4_10fam",
+  "generated_utc": "2026-12-21",
+  "offline_only": true,
+  "zero_model_weights": true,
+  "unit_count": 10,
+  "family_count": 10,
+  "total_bytes": 173488,
+  "workloads": [
+    {
+      "name": "01_code_js.js",
+      "family": "code",
+      "bytes": 16384,
+      "sha256": "e083fb6e3e9d6f92bffd5ded9afe27336108256671a3162ce5db029e73002af8",
+      "origin": "starter_v1/echarts.min.js[:16384]"
+    },
+    {
+      "name": "02_json_api.json",
+      "family": "json",
+      "bytes": 16384,
+      "sha256": "b0c8bbf1a11037a23890717cba7f7f178d35f9f443fce04ad6a7f2d19c9b3182",
+      "origin": "starter_v1/k8s_v131_swagger.json[:16384]"
+    },
+    {
+      "name": "03_csv_table.csv",
+      "family": "csv",
+      "bytes": 16384,
+      "sha256": "15c88d3ee0b8ace3ac0d25906b0f34aeb7d5400ac3d03c41efab6e1ff164e7e5",
+      "origin": "starter_v1/seaborn_diamonds.csv[:16384]"
+    },
+    {
+      "name": "04_html_doc.html",
+      "family": "html_xml",
+      "bytes": 16384,
+      "sha256": "a0ac63fe02689344c6b9f11e86efae68de8391f6392ff46eb3a6094310679a48",
+      "origin": "starter_v1/sqlite_lang_select.html[:16384]"
+    },
+    {
+      "name": "05_prose_fr.txt",
+      "family": "prose_multilingual",
+      "bytes": 16384,
+      "sha256": "61f2fb65b204c5efc08c8890649a6c7bef6e603bf2d03c0993725ccce5211bee",
+      "origin": "holdout-v1/pg17489_les_miserables_fr.txt[4096:20480]"
+    },
+    {
+      "name": "06_binary_elf.bin",
+      "family": "binary_elf",
+      "bytes": 16384,
+      "sha256": "6268295941a47742e2f2aab6507b6bbb9d23acf69e441199cdb6d84c39beff84",
+      "origin": "holdout-v1/jq_linux_amd64[65536:81920]"
+    },
+    {
+      "name": "07_sci_f64.bin",
+      "family": "scientific_float",
+      "bytes": 16384,
+      "sha256": "68fbd3c7e9c65163c41a8512e5e3d0624e063123d666ae75ebfcd9d2510839e6",
+      "origin": "starter_v1/blob.bin[80:16464]"
+    },
+    {
+      "name": "08_sqlite_pages.db",
+      "family": "sqlite_db",
+      "bytes": 20480,
+      "sha256": "9a48086b824d499f4fe1dd980c228d63b3e2796a735e3d5f9ac6247869f08aef",
+      "origin": "starter_v1/chinook_sqlite.sqlite[:20480]"
+    },
+    {
+      "name": "09_audio_pcm.wav",
+      "family": "audio_image",
+      "bytes": 16384,
+      "sha256": "4e36f9e3aedb07cc9b5feece69b1d6d4fc735abdf6a256fffdb2a37bf3523918",
+      "origin": "starter_v1/mssnsd_clean_clnsp0.wav[:16384]"
+    },
+    {
+      "name": "10_mixed_folder",
+      "family": "mixed_folder",
+      "files": [
+        {
+          "name": "parser.rs",
+          "family": "mixed_member",
+          "bytes": 5120,
+          "sha256": "e5ac03e245d28b0b4c3214ca52124587ba9bd5b6fbc470504433464d9690c2ac",
+          "origin": "serde_json_de.rs[:5120]"
+        },
+        {
+          "name": "sshd.log",
+          "family": "mixed_member",
+          "bytes": 5120,
+          "sha256": "5f3063fe9b1bda93568c7f46deedf4016343af662ffee574d149363a10a8f0a9",
+          "origin": "loghub_openssh_2k.log[:5120]"
+        },
+        {
+          "name": "diagram.svg",
+          "family": "mixed_member",
+          "bytes": 6684,
+          "sha256": "5a041de70990bf62a9bb30fa163cf20bcb3e9fb01805d5dfe04e94fc2e7f671c",
+          "origin": "diagram_0.svg"
+        },
+        {
+          "name": "font.ttf",
+          "family": "mixed_member",
+          "bytes": 5012,
+          "sha256": "444b55011dd5edf83823c5d64c13bd224cc1f56f4cfe43c0182b731c4cda6c00",
+          "origin": "prism_demo_mono.ttf"
+        }
+      ],
+      "bytes": 21936,
+      "is_dir": true
+    }
+  ]
+}

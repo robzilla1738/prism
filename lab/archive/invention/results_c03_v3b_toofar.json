@@ -1,0 +1,24 @@
+{
+  "real_1661_drop_toofar=False": {
+    "miss": 461210,
+    "tag1": 278475,
+    "tag2": 113898,
+    "tag3": 68837,
+    "rc_B": 212756,
+    "fb_raw_B": 206511,
+    "fb_xz_B": 140444,
+    "TOTAL_B": 353200,
+    "elapsed_s": 104.7
+  },
+  "real_1661_drop_toofar=True": {
+    "miss": 461210,
+    "tag1": 296883,
+    "tag2": 113898,
+    "tag3": 50429,
+    "rc_B": 214685,
+    "fb_raw_B": 151287,
+    "fb_xz_B": 101864,
+    "TOTAL_B": 316549,
+    "elapsed_s": 91.5
+  }
+}

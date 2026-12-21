@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "is_smoke": true,
+  "benchmark_lock_note": "SMOKE ONLY \u2014 not locked headline timing",
+  "timestamp_utc": "2026-12-21T15:19:33Z",
+  "input_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-archive/target/archive-fixtures/starter_v1/already_compressed",
+  "input_is_single_file": false,
+  "input_file_count": 30,
+  "input_logical_bytes": 26794249,
+  "input_allocated_bytes": 26853376,
+  "disk_free_start_gib": 178.56,
+  "pick_member": "office/closedxml_drawing_px.xlsx",
+  "results": [
+    {
+      "rival": "7zz-solid-256m-extsort",
+      "status": "OK",
+      "archive_bytes": 25025833,
+      "archive_allocated_bytes": 25026560,
+      "encode_wall_s": 0.8982120829750784,
+      "decode_wall_s": 0.2188823749893345,
+      "random_extract_wall_s": 0.1917922919965349,
+      "encode_peak_rss_bytes": 318537728,
+      "decode_peak_rss_bytes": 57638912,
+      "scratch_peak_bytes": 0,
+      "restore_verified": true,
+      "restore_detail": "exact match (30 entries)",
+      "load_before": {
+        "load1": 15.56,
+        "load5": 22.681,
+        "load15": 38.58,
+        "contended": true
+      },
+      "load_after": {
+        "load1": 15.56,
+        "load5": 22.681,
+        "load15": 38.58,
+        "contended": true
+      },
+      "command": "7zz a -bd -y -mx=9 -md=256m -ms=on -mqs=on /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_bench_gf61kvn6/enc_7zz-solid-256m-extsort/out.7z .",
+      "tier": "overnight"
+    },
+    {
+      "rival": "preflate-rs-zstd22",
+      "status": "OK",
+      "archive_bytes": 21333332,
+      "archive_allocated_bytes": 21336064,
+      "encode_wall_s": 31.803815333056264,
+      "decode_wall_s": 2.1770923319272697,
+      "random_extract_wall_s": null,
+      "encode_peak_rss_bytes": 1079738368,
+      "decode_peak_rss_bytes": 333103104,
+      "scratch_peak_bytes": 22384640,
+      "restore_verified": true,
+      "restore_detail": "exact match (30 entries)",
+      "load_before": {
+        "load1": 15.56,
+        "load5": 22.681,
+        "load15": 38.58,
+        "contended": true
+      },
+      "load_after": {
+        "load1": 12.058,
+        "load5": 21.048,
+        "load15": 37.345,
+        "contended": true
+      },
+      "command": "preflate-wrap(zstd=22,max_chain=4096) -> 7zz -mx=0 (all headers+manifest charged)",
+      "tier": "overnight"
+    },
+    {
+      "rival": "precomp+7zz-256m",
+      "status": "OK",
+      "archive_bytes": 19848953,
+      "archive_allocated_bytes": 20844544,
+      "encode_wall_s": 18.628927417856175,
+      "decode_wall_s": 5.666010167682543,
+      "random_extract_wall_s": null,
+      "encode_peak_rss_bytes": 2513420288,
+      "decode_peak_rss_bytes": 273596416,
+      "scratch_peak_bytes": 250204160,
+      "restore_verified": true,
+      "restore_detail": "exact match (30 entries)",
+      "load_before": {
+        "load1": 12.058,
+        "load5": 21.048,
+        "load15": 37.345,
+        "contended": true
+      },
+      "load_after": {
+        "load1": 10.471,
+        "load5": 19.938,
+        "load15": 36.471,
+        "contended": true
+      },
+      "command": "precomp -> 7zz -mx=9 -md=256m -mqs=on -ms=on",
+      "tier": "overnight"
+    },
+    {
+      "rival": "cjxl+7zz-256m",
+      "status": "OK",
+      "archive_bytes": 24793941,
+      "archive_allocated_bytes": 24797184,
+      "encode_wall_s": 1.0049771260237321,
+      "decode_wall_s": 0.3346481259795837,
+      "random_extract_wall_s": null,
+      "encode_peak_rss_bytes": 316309504,
+      "decode_peak_rss_bytes": 57065472,
+      "scratch_peak_bytes": 26619904,
+      "restore_verified": true,
+      "restore_detail": "exact match (30 entries)",
+      "load_before": {
+        "load1": 10.471,
+        "load5": 19.938,
+        "load15": 36.471,
+        "contended": true
+      },
+      "load_after": {
+        "load1": 10.033,
+        "load5": 19.69,
+        "load15": 36.287,
+        "contended": true
+      },
+      "command": "cjxl -> 7zz -mx=9 -md=256m -mqs=on -ms=on",
+      "tier": "overnight"
+    }
+  ]
+}

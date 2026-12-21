@@ -1,0 +1,71 @@
+[
+  {
+    "file": "k8s_v131_swagger.json",
+    "raw_bytes": 3277085,
+    "raw_xz9e": 147040,
+    "ctrl_7zz_fb273": 146752,
+    "ctrl_zpaq_m5": 109989,
+    "ctrl_json_col_xz9e": 142912,
+    "b02_json_ccst_xz9e": 142908,
+    "b02_json_ccst_zpaq_m5": 104761,
+    "delta_vs_col_xz": -4,
+    "delta_vs_raw_zpaq": -5228,
+    "exact_zero_patch": true,
+    "patch_bytes": 1,
+    "n_tables": 2
+  },
+  {
+    "file": "spdx_licenses.json",
+    "raw_bytes": 303637,
+    "raw_xz9e": 28712,
+    "ctrl_7zz_fb273": 28717,
+    "ctrl_zpaq_m5": 21292,
+    "ctrl_json_col_xz9e": 26808,
+    "b02_json_ccst_xz9e": 26672,
+    "b02_json_ccst_zpaq_m5": 21314,
+    "delta_vs_col_xz": -136,
+    "delta_vs_raw_zpaq": 22,
+    "exact_zero_patch": false,
+    "patch_bytes": 9573,
+    "n_tables": 1
+  },
+  {
+    "file": "tsconfig_schema.json",
+    "raw_bytes": 148767,
+    "raw_xz9e": 13904,
+    "7zz": 13941,
+    "zpaq_m5": 11768,
+    "info": {
+      "accepted": false,
+      "reason": "no_obj_array"
+    }
+  },
+  {
+    "file": "vega_movies.json",
+    "raw_bytes": 1399981,
+    "raw_xz9e": 121864,
+    "ctrl_7zz_fb273": 122005,
+    "ctrl_zpaq_m5": 82684,
+    "ctrl_json_col_xz9e": 201912,
+    "b02_json_ccst_xz9e": 202880,
+    "b02_json_ccst_zpaq_m5": 135940,
+    "delta_vs_col_xz": 968,
+    "delta_vs_raw_zpaq": 53256,
+    "exact_zero_patch": false,
+    "patch_bytes": 1399998,
+    "n_tables": 1
+  },
+  {
+    "file": "vega_us_10m.json",
+    "raw_bytes": 642361,
+    "raw_xz9e": 147064,
+    "7zz": 146740,
+    "zpaq_m5": 107549,
+    "info": {
+      "accepted": false,
+      "reason": "nonstandard_whitespace_diff",
+      "ops": 1,
+      "lines": 1
+    }
+  }
+]

@@ -1,0 +1,1839 @@
+{
+  "schema_version": 1,
+  "role": "arch-prior-art",
+  "search_date": "2026-12-21",
+  "disclaimer": "Minimum known precedence established via public web search and local repository audit on 2026-12-21. NOT worldwide priority, NOT patent clearance / freedom-to-operate legal advice. Novelty, licensing, patents, implementation originality, and measured superiority are tracked separately.",
+  "internal_prism_prior_art": [
+    {
+      "id": "PRISM-ISA-VM",
+      "name": "prism-isa + prism-vm (21-opcode DAG VM, 0x00..0x14)",
+      "commit_ref": "origin/main 7449e62",
+      "license": "Apache-2.0",
+      "mechanism": "Self-describing acyclic dataflow DAG chaining byte transforms, entropy coders (Rans4x8, ContextRans), FieldLz, and replay opcodes (ReplayDeflate, DctSpatial, DctAdaptive). no_std, forbid(unsafe_code).",
+      "external_precedence": [
+        "Meta OpenZL (2025)",
+        "FreeArc/XTool filter chains",
+        "ZPAQ ZPAQL (2009)"
+      ]
+    },
+    {
+      "id": "PRISM-PEEL",
+      "name": "prism-peel (DEFLATE/zlib/gzip/PNG/ZIP/PDF/TAR/JPEG)",
+      "commit_ref": "origin/main 7449e62",
+      "license": "Apache-2.0",
+      "mechanism": "11-profile ReferenceLzPredictor + residual tags 0-4 + pending-hit runs for bit-exact DEFLATE replay; JPEG SOF0/1/2 DCT extraction; PDF FlateDecode/JPEG scan; TAR framing split.",
+      "external_precedence": [
+        "US 7,502,514 (filed 2005)",
+        "Precomp (2006)",
+        "packJPG (2007-2008)",
+        "Lepton (2016/2017)",
+        "preflate (2018)",
+        "Brunsli/JXL (2019)",
+        "preflate-rs (2024-2025)"
+      ]
+    },
+    {
+      "id": "PRISM-LIFT",
+      "name": "prism-lift (StitchMask 0x0C)",
+      "commit_ref": "origin/main 7449e62",
+      "license": "Apache-2.0",
+      "mechanism": "1-pass lossless skeleton-and-value lifter emitting 7 streams (skeleton, tags, int_deltas, float_scales, float_deltas, dict_ids, dict_blob) preserving exact textual formatting.",
+      "external_precedence": [
+        "Template/value log separation",
+        "Columnar lifting",
+        "OpenZL parsers (2025)"
+      ]
+    },
+    {
+      "id": "PRISM-LZX-V7",
+      "name": "prism-lzx v7 (PZS\\x07)",
+      "commit_ref": "origin/main 7449e62",
+      "license": "Apache-2.0",
+      "mechanism": "Zero-hint single-stream frame codec multiplexing fast, dense, bwt_cm, table_v2, records, col_entropy, numeric_vec, audio, raster_v2, bcj, tensor, text_v2, and grammar (MODE_UTF8_CP + bounded free-byte MODE_REPAIR).",
+      "external_precedence": [
+        "LZ77/FSE/rANS/BWT/CM",
+        "Re-Pair (1999)",
+        "Paeth/MED/LPC/BCJ/ALP"
+      ]
+    },
+    {
+      "id": "PRISM-ARCHIVE",
+      "name": "prism-archive (.pzm v1.0-1.2, .pzs v1)",
+      "commit_ref": "origin/main 7449e62",
+      "license": "Apache-2.0",
+      "mechanism": "Micro-solid cluster archive (2 MiB fast / 4 MiB deep / 256 KiB seekable), optional ChaCha20-Poly1305 + Argon2id/PBKDF2, optional XOR parity (PZMPAR01), extended FS metadata flag 0x04.",
+      "external_precedence": [
+        "7-Zip solid blocks (1999)",
+        "ZPAQ (2009)",
+        "DwarFS (2020)"
+      ]
+    },
+    {
+      "id": "PRISM-VAULT",
+      "name": "prism-vault (PV7P\\x01/\\x02, PVCR\\x01, PVSM\\x01)",
+      "commit_ref": "origin/main 7449e62",
+      "license": "Apache-2.0",
+      "mechanism": "Content-addressed vault with FastCDC chunking, Finesse/Odess-style 3-superfeature Gear similarity index (sim.idx), PVCR\\x01 never-bloat peeling, and PV7P\\x02 (is_delta, ext, path)-sorted solid PZS\\x07 packs.",
+      "external_precedence": [
+        "FastCDC (2016)",
+        "Finesse (2019)",
+        "Odess (2021/2023)",
+        "Precomp/preflate",
+        "7-Zip ext sort"
+      ]
+    }
+  ],
+  "external_prior_art": [
+    {
+      "id": "EXT-7ZIP",
+      "name": "7-Zip / LZMA2",
+      "authors": "Igor Pavlov",
+      "date": "1999-present",
+      "category": "archiver_solid",
+      "url": "https://github.com/ip7z/7zip",
+      "mechanism": "Solid container grouping files by extension (configurable block limits) fed into LZMA2/PPMd/BCJ/Delta pipelines.",
+      "retained": "Full tree, timestamps, attributes; incompressible chunks stored raw.",
+      "assumptions_costs_failures": "Extension sort misses cross-extension matches; large solid blocks hurt random access and corruption blast radius.",
+      "license": "LGPL-2.1 (most code); LZMA SDK public domain",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-RAR",
+      "name": "RAR",
+      "authors": "Eugene Roshal",
+      "date": "1993-present",
+      "category": "archiver_solid",
+      "url": "https://www.rarlab.com/",
+      "mechanism": "Proprietary solid archiver with LZ/PPM/delta/audio/exe filters and recovery records.",
+      "retained": "Full metadata and optional recovery records.",
+      "assumptions_costs_failures": "Closed-source encoder.",
+      "license": "Proprietary / shareware; unRAR restrictive source-available (forbids recreating compressor)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-FREEARC-SREP",
+      "name": "FreeArc & SREP",
+      "authors": "Bulat Ziganshin",
+      "date": "2004-2016+",
+      "category": "archiver_solid",
+      "url": "https://github.com/Bulat-Ziganshin/FA",
+      "mechanism": "Type-grouped solid archiver with pluggable filter chains and SREP global long-range repeat deduplicating preprocessor.",
+      "retained": "File metadata and lossless streams.",
+      "assumptions_costs_failures": "High RAM for global SREP tables; multi-pass tuning; aging build chain.",
+      "license": "GPL-2.0 (core engine; plugins vary)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-ZPAQ",
+      "name": "ZPAQ / libzpaq & zpaqfranz",
+      "authors": "Matt Mahoney (zpaq); Franco Corbelli (zpaqfranz)",
+      "date": "2009-2016-09-21 (v7.15); zpaqfranz active 2026",
+      "category": "archiver_solid",
+      "url": "https://github.com/fcorbelli/zpaqfranz",
+      "mechanism": "Journaling incremental dedup archiver using fragment CDC, context mixing, arithmetic coding, and self-describing ZPAQL bytecode defining decoder model inside archive.",
+      "retained": "History, metadata, fragments, self-describing model bytecode.",
+      "assumptions_costs_failures": "Slow at -m5; high RAM; ZPAQL intentionally bounded.",
+      "license": "MIT / Public Domain (libzpaq); MIT (zpaqfranz)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-LRZIP",
+      "name": "lrzip",
+      "authors": "Con Kolivas",
+      "date": "2006-present",
+      "category": "archiver_solid",
+      "url": "https://github.com/ckolivas/lrzip",
+      "mechanism": "Long-range rzip match finder followed by LZMA/ZPAQ/bzip2/lzo/zstd backend.",
+      "retained": "Single-stream byte-exact (paired with tar for trees).",
+      "assumptions_costs_failures": "High RAM for huge windows; weak random-file extract.",
+      "license": "GPL-2.0-or-later",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-DWARFS",
+      "name": "DwarFS",
+      "authors": "Marcus Holland-Moritz",
+      "date": "2020 (v0.1.0)-2026",
+      "category": "archiver_solid",
+      "url": "https://github.com/mhx/dwarfs",
+      "mechanism": "Read-only deduplicating compressed filesystem with similarity-based file ordering, fragment dedup, compressed metadata, Zstd/LZMA/Brotli blocks.",
+      "retained": "OS filesystem metadata, hardlinks, sparse support, random access.",
+      "assumptions_costs_failures": "Read-only; CPU/RAM cost during tree indexing.",
+      "license": "GPL-3.0",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-MIGRATORY",
+      "name": "Migratory Compression (mzip)",
+      "authors": "Xing Lin et al.",
+      "date": "2014 (USENIX FAST 2014)",
+      "category": "reordering",
+      "url": "https://www.usenix.org/conference/fast14/technical-sessions/presentation/lin",
+      "mechanism": "Chunking + super-feature similarity clustering + physical reordering before standard compressor, paired with restore recipe (inverse permutation).",
+      "retained": "Exact original byte sequence and physical offsets.",
+      "assumptions_costs_failures": "Restore recipe overhead; fails on incompressible or non-matching chunks.",
+      "license": "Academic publication",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-OPENZL",
+      "name": "OpenZL",
+      "authors": "Meta",
+      "date": "2025-10-06",
+      "category": "format_aware_framework",
+      "url": "https://github.com/meta/openzl",
+      "mechanism": "Format-aware lossless compression framework with SDDL schema language and composable compression graphs on a single universal decompressor.",
+      "retained": "Lossless structured payload via stored graph description.",
+      "assumptions_costs_failures": "Needs schema/parser definitions; young ecosystem.",
+      "license": "BSD",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-WIM",
+      "name": "WIM / wimlib",
+      "authors": "Microsoft (2006); Eric Biggers (wimlib)",
+      "date": "2006-present",
+      "category": "archiver_dedup",
+      "url": "https://wimlib.net/",
+      "mechanism": "Single-instance file-deduplicated disk image with solid LZX/XPRESS/LZMS resources.",
+      "retained": "Filesystem metadata, hardlinks, single-instance blobs.",
+      "assumptions_costs_failures": "Solid ESD hurts random access; proprietary Microsoft spec.",
+      "license": "Proprietary spec; wimlib LGPL-3.0 / GPL-3.0",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-GIT-PACK",
+      "name": "Git packfiles",
+      "authors": "Linus Torvalds / Git community",
+      "date": "2005-present",
+      "category": "dedup_delta",
+      "url": "https://git-scm.com/docs/pack-format",
+      "mechanism": "Content-addressed store sorting objects by (type, name suffix, size) and computing windowed binary deltas (ofs_delta/ref_delta) with zlib.",
+      "retained": "Exact Git DAG; bounded delta chain depth.",
+      "assumptions_costs_failures": "Windowed heuristic; zlib backend trails modern codecs; chain depth trades size vs restore time.",
+      "license": "GPL-2.0",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-XDELTA",
+      "name": "xdelta / VCDIFF (RFC 3284)",
+      "authors": "Joshua MacDonald; Korn et al.",
+      "date": "1997 (xdelta); 2002-06 (RFC 3284)",
+      "category": "dedup_delta",
+      "url": "https://github.com/jmacd/xdelta",
+      "mechanism": "Standardized ADD/COPY/RUN binary delta instruction stream with secondary compression.",
+      "retained": "Exact target reconstruction given source.",
+      "assumptions_costs_failures": "Requires external base/reference; no global collection optimizer.",
+      "license": "Apache-2.0 (xdelta3); open RFC",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-BORG-RESTIC",
+      "name": "BorgBackup & restic",
+      "authors": "Borg/Attic team; Alexander Neumann (restic)",
+      "date": "2010/2015-06-11 (Borg); 2014 (restic)",
+      "category": "dedup_backup",
+      "url": "https://github.com/restic/restic",
+      "mechanism": "Encrypted CDC-chunked content-addressed deduplicating backup repositories with per-chunk compression.",
+      "retained": "Snapshot trees, POSIX/xattr metadata, authenticated encryption.",
+      "assumptions_costs_failures": "Per-chunk compression misses cross-chunk similarities without deltas or solid packing.",
+      "license": "BSD-3-Clause (Borg); BSD-2-Clause (restic)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-FASTCDC",
+      "name": "FastCDC",
+      "authors": "Wen Xia et al.",
+      "date": "2016-06 (USENIX ATC 2016)",
+      "category": "chunking",
+      "url": "https://www.usenix.org/conference/atc16/technical-session/presentation/xia",
+      "mechanism": "Gear rolling hash with normalized chunking and cut-point skipping for fast CDC.",
+      "retained": "Exact byte boundaries.",
+      "assumptions_costs_failures": "Handles shifted exact duplicates only, not cross-format or re-encoded equivalence.",
+      "license": "Academic paper; MIT ports",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-FINESSE-ODESS",
+      "name": "Finesse & Odess",
+      "authors": "Yucheng Zhang, Wen Xia, Xiangyu Zou et al.",
+      "date": "2019 (FAST 2019 Finesse); 2021 (ICDE Odess) / 2023 (ACM ToS)",
+      "category": "similarity_delta",
+      "url": "https://www.usenix.org/conference/fast19/presentation/zhang-yucheng",
+      "mechanism": "Super-feature resemblance detection via subchunk max-hash (Finesse) or content-defined sampling + SIMD rolling hashes (Odess) for post-dedup delta compression.",
+      "retained": "Derived index; delta preserves exact bytes.",
+      "assumptions_costs_failures": "Blind to semantic equivalence across different encodings/formats.",
+      "license": "Academic publications",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-BROTLI-ZSTD",
+      "name": "Brotli (RFC 7932) & Zstandard (RFC 8878)",
+      "authors": "Alakuijala et al. (Brotli); Collet et al. (Zstd)",
+      "date": "2016 (Brotli RFC); 2021 (Zstd RFC)",
+      "category": "general_codec",
+      "url": "https://datatracker.ietf.org/doc/html/rfc8878",
+      "mechanism": "LZ77 + entropy coding (Brotli static dict + Huffman; Zstd FSE/tANS + Huffman + optional trained dict/long mode).",
+      "retained": "Byte-exact streams.",
+      "assumptions_costs_failures": "Byte-soup view without external peeling or reordering.",
+      "license": "MIT (Brotli); BSD-3-Clause (Zstd)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-PAQ8PX",
+      "name": "PAQ8PX",
+      "authors": "Matt Mahoney lineage; Jan Ondru\u0161",
+      "date": "2006-present (v218+)",
+      "category": "extreme_cm",
+      "url": "https://github.com/hxim/paq8px",
+      "mechanism": "Context mixing of specialized statistical models (text, exe, image, audio, deflate/zlib) with neural/logistic mixer + SSE + arithmetic coding.",
+      "retained": "Byte-exact.",
+      "assumptions_costs_failures": "Extreme CPU/RAM cost.",
+      "license": "GPL-2.0-or-later",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-CMIX",
+      "name": "cmix",
+      "authors": "Byron Knoll",
+      "date": "2014-2024-09-10 (v21)",
+      "category": "extreme_cm",
+      "url": "https://github.com/byronknoll/cmix",
+      "mechanism": "Thousands of statistical context models + dictionary/text preprocessing + online LSTM mixed into arithmetic coder.",
+      "retained": "Byte-exact.",
+      "assumptions_costs_failures": "Massive RAM and CPU hours.",
+      "license": "GPL-3.0",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-FX2-ZMIX",
+      "name": "fx2-cmix / fx2-cmix-transformer / zmix",
+      "authors": "Kaido Orav, Byron Knoll, Vladimir Ivanov; Frostbyrne (zmix)",
+      "date": "2024-09-03 (fx2-cmix); 2025-2026 variants",
+      "category": "extreme_cm_neural",
+      "url": "https://github.com/Frostbyrne/zmix-public",
+      "mechanism": "Hutter Prize / LTCB enwik9 compressors (~110.79 MB for fx2-cmix) combining text/XML preprocessing, cmix stack, and LSTM or offline-trained Transformer.",
+      "retained": "Byte-exact (LTCB charges executable + weights).",
+      "assumptions_costs_failures": "Over-specialized to Wikipedia/text; offline weights blur unseen-binary generality.",
+      "license": "GPL-3.0-or-later (zmix); verify upstream variants individually",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-NNCP",
+      "name": "nncp (v1/v2)",
+      "authors": "Fabrice Bellard",
+      "date": "2019-03 (v1); 2021-01 (v2 Transformer); updates thru 2024",
+      "category": "neural_compression",
+      "url": "https://bellard.org/nncp/",
+      "mechanism": "Online adaptive neural (LSTM/Transformer) probability model + arithmetic coder with zero external pretrained weights.",
+      "retained": "Byte-exact self-contained stream.",
+      "assumptions_costs_failures": "Extremely slow without GPU; heavy compute per byte.",
+      "license": "MIT",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-TSZIP",
+      "name": "ts_zip",
+      "authors": "Fabrice Bellard",
+      "date": "2024-03-02",
+      "category": "neural_compression",
+      "url": "https://bellard.org/ts_zip/",
+      "mechanism": "Quantized pretrained RWKV-169M v4 LLM + arithmetic coder.",
+      "retained": "Byte-exact given model weights (must charge weights for fair self-contained comparison).",
+      "assumptions_costs_failures": "External pretrained weights disqualify uncharged archive comparisons; text-biased; slow CPU.",
+      "license": "Experimental / non-standard release terms",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-TUFAZIP",
+      "name": "tufazip",
+      "authors": "Tufa Labs (Tommy He)",
+      "date": "2026-09-07 (LTCB submission)",
+      "category": "neural_compression",
+      "url": "https://github.com/Tufalabs/tufazip",
+      "mechanism": "12-layer 163M Transformer (initialized from 34M offline model) as sole predictor on enwik9 (105.39 MB incl. weights + decoder).",
+      "retained": "Byte-exact (weights + decoder charged in LTCB total).",
+      "assumptions_costs_failures": "Massive GPU compute; Wikipedia/text-specialized; decoder-focused public release.",
+      "license": "MIT (includes NNCP/Nayuki components)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-LIBBSC",
+      "name": "libbsc",
+      "authors": "Ilya Grebnov",
+      "date": "2009-2026",
+      "category": "bwt_codec",
+      "url": "https://github.com/IlyaGrebnov/libbsc",
+      "mechanism": "Parallel BWT + ST4/LZP + adaptive QLFC/context entropy coding.",
+      "retained": "Byte-exact.",
+      "assumptions_costs_failures": "Block-size limit vs cross-block redundancy.",
+      "license": "Apache-2.0",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-KANZI",
+      "name": "Kanzi (kanzi-cpp)",
+      "authors": "Frederic Langlet",
+      "date": "2011-2026",
+      "category": "general_codec",
+      "url": "https://github.com/flanglet/kanzi-cpp",
+      "mechanism": "Modular transform + entropy pipelines (BWT/LZ/LZX/ROLZ/EXE/UTF8/TEXT + ANS/Huffman/Range/CM).",
+      "retained": "Byte-exact.",
+      "assumptions_costs_failures": "Fixed preset pipelines; no deep container peeling.",
+      "license": "Apache-2.0",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-GRAMMAR",
+      "name": "Re-Pair & Sequitur",
+      "authors": "Larsson & Moffat (1999); Nevill-Manning & Witten (1997)",
+      "date": "1997 / 1999",
+      "category": "grammar_compression",
+      "url": "https://people.eng.unimelb.edu.au/amoftat/",
+      "mechanism": "SLP context-free grammar inference (most-frequent bigram substitution / digram-uniqueness & rule-utility invariants).",
+      "retained": "Exact expansion from grammar + start string.",
+      "assumptions_costs_failures": "Rule-table overhead; recursion safety requires bounds.",
+      "license": "Academic algorithms",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-SLP-RECOMP-2025",
+      "name": "Engineering Fast and Space-Efficient Recompression from SLP-Compressed Text",
+      "authors": "Ankith Reddy Adudodla, Dominik Kempa",
+      "date": "2025-06 (arXiv:2506.12011)",
+      "category": "grammar_compression",
+      "url": "https://arxiv.org/abs/2506.12011",
+      "mechanism": "Space/time-efficient locally consistent grammar (RLSLP) recompression directly from SLP-compressed text.",
+      "retained": "Exact string equivalence.",
+      "assumptions_costs_failures": "Targets repetitive text/SLP inputs rather than general mixed binary archives.",
+      "license": "Academic preprint",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-RLZ",
+      "name": "Relative Lempel-Ziv (RLZ)",
+      "authors": "Kuruppu, Puglisi, Zobel",
+      "date": "2010 (SPIRE 2010)",
+      "category": "reference_compression",
+      "url": "https://doi.org/10.1007/978-3-642-16321-0_20",
+      "mechanism": "Parses target strings greedily against a fixed or sampled reference sequence.",
+      "retained": "Reference + phrases/literals.",
+      "assumptions_costs_failures": "Fails when collection lacks shared substrings with the chosen reference.",
+      "license": "Academic algorithm",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-RINDEX",
+      "name": "RLBWT / r-index",
+      "authors": "Gagie, Navarro, Prezza",
+      "date": "2018 / 2020 (arXiv:1805.03665)",
+      "category": "compressed_index",
+      "url": "https://github.com/alshai/r-index",
+      "mechanism": "Run-length encoded BWT + run-boundary SA samples achieving O(r)-space full-text self-index.",
+      "retained": "Exact text + pattern search/locate.",
+      "assumptions_costs_failures": "Targets highly repetitive sequences; higher random-access constant factors.",
+      "license": "GPL-3.0 (r-index)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-MDL",
+      "name": "Minimum Description Length (MDL)",
+      "authors": "Jorma Rissanen (1978); Peter Gr\u00fcnwald (2007)",
+      "date": "1978 / 2007",
+      "category": "theory",
+      "url": "https://www.scholarpedia.org/article/Minimum_description_length",
+      "mechanism": "Two-part/refined universal coding minimizing L(H) + L(D|H).",
+      "retained": "Lossless two-part explanation.",
+      "assumptions_costs_failures": "Principle only, not an algorithm; selecting smaller output among known codecs is routine.",
+      "license": "Mathematical principle",
+      "patent_note": "N/A"
+    },
+    {
+      "id": "EXT-ARXIV-2611-22847",
+      "name": "Similarity-Aware Client-Side Reordering for Server-Side Storage Compression",
+      "authors": "Yuanhong Huang, Zicong Chen, Yili Ma, Jinwu Yang, Yulong Chen, Guangming Tan, Dingwen Tao",
+      "date": "2026-11 (arXiv:2611.22847)",
+      "category": "reordering_2026",
+      "url": "https://arxiv.org/abs/2611.22847",
+      "mechanism": "Bounded online reordering window + periodically sampled trial compression to pick physical layout before Zstd/OpenZFS storage compression, with compact window-local inverse map.",
+      "retained": "Exact logical block order via window-local map.",
+      "assumptions_costs_failures": "Bounded window misses long-range cross-file matches outside window.",
+      "license": "Academic preprint",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-ARXIV-2610-09913",
+      "name": "The Case for Synthesized Data Compression",
+      "authors": "Ivan Iachnyk, Mihail Stoian, Luisa Neubauer, Ryan Marcus, Andreas Kipf",
+      "date": "2026-10 (arXiv:2610.09913)",
+      "category": "synthesized_codecs_2026",
+      "url": "https://github.com/utndatasystems/synthesized-data-compression",
+      "mechanism": "Agentically synthesizes custom per-dataset lossless compression programs embedded in self-describing Wasm formats (AnyBlox / F3).",
+      "retained": "Exact dataset via embedded Wasm decoder + payload.",
+      "assumptions_costs_failures": "Synthesis compute cost, Wasm overhead on small inputs, sandboxing requirements.",
+      "license": "Apache-2.0 default (F3/SIMDe MIT)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-PRECOMP",
+      "name": "Precomp",
+      "authors": "Christian Schneider",
+      "date": "2006-present (official v0.4.7)",
+      "category": "nested_recompression",
+      "url": "https://github.com/schnaader/precomp-cpp",
+      "mechanism": "Scans containers (ZIP, PDF, PNG, GIF, JPG, GZIP, etc.) and decodes embedded streams via preflate/packJPG/bZip2 to bit-exact reconstruction stream for outer compressor.",
+      "retained": "Bit-exact original container bytes.",
+      "assumptions_costs_failures": "Slow recursive scan; false positives; relies on outer compressor.",
+      "license": "Apache-2.0",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-PREFLATE",
+      "name": "preflate",
+      "authors": "Dirk Steinke",
+      "date": "2018+",
+      "category": "nested_recompression",
+      "url": "https://github.com/deus-libri/preflate",
+      "mechanism": "Splits DEFLATE into plaintext + compact encoder-decision correction log relative to zlib-like predictor.",
+      "retained": "Bit-exact original DEFLATE stream.",
+      "assumptions_costs_failures": "Non-zlib encoders inflate correction log; decode re-runs predictor.",
+      "license": "Apache-2.0",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-PREFLATE-RS",
+      "name": "preflate-rs",
+      "authors": "Microsoft (Kristof Roomp et al.)",
+      "date": "2024-2025+",
+      "category": "nested_recompression",
+      "url": "https://github.com/microsoft/preflate-rs",
+      "mechanism": "Rust DEFLATE reconstruction modeling zlib, libdeflate, zlib-ng, etc. for Zstd/Brotli recompression of ZIP/DOCX/PDF/PNG.",
+      "retained": "Bit-exact original DEFLATE stream.",
+      "assumptions_costs_failures": "Per-stream independent reconstruction trace; key baseline for Track 2 cross-stream encoder-decision claims.",
+      "license": "Apache-2.0",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-XTOOL",
+      "name": "XTool",
+      "authors": "Razor12911",
+      "date": "2017-present",
+      "category": "nested_recompression",
+      "url": "https://github.com/Razor12911/XTool",
+      "mechanism": "Modular precompression orchestrator wrapping preflate, reflate, packJPG, lz4, zstd, etc.",
+      "retained": "Bit-exact wrapped streams.",
+      "assumptions_costs_failures": "Plugin ecosystem mixes licenses/closed DLLs.",
+      "license": "Check upstream repo / mixed plugins",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-PACKJPG",
+      "name": "packJPG",
+      "authors": "Matthias Stirner",
+      "date": "2007-2008+",
+      "category": "jpeg_recompression",
+      "url": "https://github.com/packjpg/packJPG",
+      "mechanism": "Replaces JPEG Huffman coding with context-adaptive arithmetic coding of quantized DCT coefficients (~20% smaller).",
+      "retained": "Bit-exact original JPEG bytes.",
+      "assumptions_costs_failures": "JPEG-only; slower serial decode.",
+      "license": "LGPL-3.0 (modern releases)",
+      "patent_note": "See US 7,502,514 (awareness only)."
+    },
+    {
+      "id": "EXT-LEPTON",
+      "name": "Lepton",
+      "authors": "Dropbox (Horn, Elson et al.)",
+      "date": "2016 (OSS); 2017 (USENIX NSDI, arXiv:1704.06192)",
+      "category": "jpeg_recompression",
+      "url": "https://arxiv.org/abs/1704.06192",
+      "mechanism": "Parallelized context-adaptive arithmetic coding over quantized DCT coefficients (~22% smaller), streaming memory-bounded.",
+      "retained": "Bit-exact original JPEG bytes.",
+      "assumptions_costs_failures": "Original Dropbox repo archived; JPEG-only.",
+      "license": "Apache-2.0",
+      "patent_note": "See US 7,502,514 (awareness only)."
+    },
+    {
+      "id": "EXT-BRUNSLI-JXL",
+      "name": "Brunsli & JPEG XL (cjxl --lossless_jpeg=1)",
+      "authors": "Google / JPEG Committee (ISO 18181)",
+      "date": "2019 (Brunsli); ISO 18181",
+      "category": "jpeg_recompression",
+      "url": "https://github.com/libjxl/libjxl",
+      "mechanism": "Lossless JPEG DCT transcoding (~22% smaller) integrated as JPEG XL JBRD reconstruction container.",
+      "retained": "Bit-exact original JPEG via djxl.",
+      "assumptions_costs_failures": "JPEG-specific.",
+      "license": "MIT (Brunsli); BSD-3-Clause (libjxl)",
+      "patent_note": "See US 7,502,514 (awareness only)."
+    },
+    {
+      "id": "EXT-SEMANTIC-RECOMP",
+      "name": "Zopfli / oxipng / ECT / PNGOUT / AdvanceCOMP / qpdf / pdfsizeopt / VP8L",
+      "authors": "Google, Josh Holmer, Felix Hanau, Ken Silverman, Jay Berkenbilt, P\u00e9ter Szab\u00f3",
+      "date": "2013 (Zopfli); ongoing",
+      "category": "semantic_recompression",
+      "url": "https://github.com/google/zopfli",
+      "mechanism": "Optimal deflate/PNG/PDF/image re-encoding optimizing payload representation without preserving original container bitstream.",
+      "retained": "Decoded content / pixels only; OMITS original container bytes & SHA-256.",
+      "assumptions_costs_failures": "Ineligible for bit-exact archive restore unless paired with reversible diff/recipe.",
+      "license": "Apache-2.0 (Zopfli, ECT, qpdf); MIT (oxipng); GPL-2+ (AdvanceCOMP); GPL-3+ (pdfsizeopt); BSD-3 (libwebp); Proprietary freeware (PNGOUT)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "PAT-US7502514",
+      "name": "US Patent 7,502,514 B2",
+      "authors": "Yaakov Gringeler, Darryl Lovato (Assignee: Smith Micro Software, Inc.)",
+      "date": "Filed 2005-01-04 (prov. 2004-11-15); Issued 2009-03-10",
+      "category": "patent_anchor",
+      "url": "https://patents.google.com/patent/US7502514B2/en",
+      "mechanism": "System and method for lossless compression of already compressed files (JPEG quantized DCT extraction + context coding for bit-exact reconstruction).",
+      "retained": "Bit-exact already-compressed file reconstruction.",
+      "assumptions_costs_failures": "Cited solely as prior art awareness; NOT a legal status/FTO opinion.",
+      "license": "Patent publication (verify legal status with counsel if relevant)",
+      "patent_note": "Verify PTA/maintenance/expiry legally; not clearance."
+    },
+    {
+      "id": "EXT-SPARTAN",
+      "name": "SPARTAN",
+      "authors": "Shivnath Babu, Minos Garofalakis, Rajeev Rastogi",
+      "date": "2001 (ACM SIGMOD 2001)",
+      "category": "semantic_table_compression",
+      "url": "https://dblp.org/rec/conf/sigmod/BabuGR01.html",
+      "mechanism": "Model-based semantic table compression exploiting inter-column correlations (CaRTs) + residual/error coding (bounded-error/single table).",
+      "retained": "Table attributes within prescribed tolerance.",
+      "assumptions_costs_failures": "Single-table focus; lossy/error-bounded in primary form.",
+      "license": "Academic paper",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-SQUISH",
+      "name": "SQUISH",
+      "authors": "Yihan Gao, Aditya Parameswaran",
+      "date": "2016 (KDD 2016)",
+      "category": "semantic_table_compression",
+      "url": "https://arxiv.org/abs/1602.04256",
+      "mechanism": "Bayesian-network modeling + arithmetic coding capturing multi-attribute correlations in relational tables.",
+      "retained": "Relational table values (near-entropy).",
+      "assumptions_costs_failures": "Single relational table; ignores exact CSV/JSON surface byte quirks.",
+      "license": "Academic paper",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-CHOW-LIU",
+      "name": "Chow-Liu Dependence Trees",
+      "authors": "C. K. Chow, C. N. Liu",
+      "date": "1968 (IEEE Trans. Information Theory)",
+      "category": "probabilistic_graphical_model",
+      "url": "https://doi.org/10.1109/TIT.1968.1054142",
+      "mechanism": "Maximum-weight spanning tree over variables weighted by pairwise mutual information to factorize joint distributions.",
+      "retained": "Exact tree-factorized conditional probabilities.",
+      "assumptions_costs_failures": "Tree (1-parent) limit unless extended to k-parent BN.",
+      "license": "Mathematical algorithm",
+      "patent_note": "N/A"
+    },
+    {
+      "id": "EXT-BUCHSBAUM-2003",
+      "name": "Improving Table Compression with Combinatorial Optimization",
+      "authors": "Adam L. Buchsbaum, Glenn S. Fowler, Krishnan P. Voigt",
+      "date": "2000 (SODA) / 2003 (J. ACM)",
+      "category": "tabular_compression",
+      "url": "https://arxiv.org/abs/cs/0202021",
+      "mechanism": "Partitions and permutes table columns (via ATSP reduction) prior to gzip compression.",
+      "retained": "Exact table with permutation header.",
+      "assumptions_costs_failures": "Permutes columns only; does not stably sort rows per column by parent columns.",
+      "license": "Academic paper",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-SORTCOMP-2022",
+      "name": "SortComp (Sort-and-Compress)",
+      "authors": "Xizhe Cheng, Sian-Jheng Lin, Jie Sun",
+      "date": "2022 (IEEE DCC 2022)",
+      "category": "tabular_compression",
+      "url": "https://sigport.org/",
+      "mechanism": "Independently sorts each table column and separately compresses sorted column table + permutation table (Kendall-tau correlation).",
+      "retained": "Exact 2D table/matrix.",
+      "assumptions_costs_failures": "Explicitly stores permutation table P.",
+      "license": "Academic paper",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-LOGZIP-CLP-LOGGREP",
+      "name": "Logzip / CLP / LogGrep",
+      "authors": "Liu et al. (ASE 2019); Rodrigues, Luo, Yuan (OSDI 2021); Wei et al. (EuroSys 2023)",
+      "date": "2019 / 2021 / 2023",
+      "category": "template_log_compression",
+      "url": "https://www.usenix.org/conference/osdi21/presentation/rodrigues",
+      "mechanism": "Extracts static templates + variable holes/slots and transposes each slot into homogeneous typed columns (supporting lossless restore & search).",
+      "retained": "Lossless original log text.",
+      "assumptions_costs_failures": "Typically line-oriented log framing.",
+      "license": "Academic papers / Apache-2.0 (CLP)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-TREEREPAIR",
+      "name": "TreeRePair & Tree Straight-Line Programs (TSLPs)",
+      "authors": "Markus Lohrey, Sebastian Maneth, Roy Mennicke",
+      "date": "2013 (Information Systems 38(8):1150-1167)",
+      "category": "grammar_compression",
+      "url": "https://doi.org/10.1016/j.is.2013.06.006",
+      "mechanism": "Parameterized straight-line grammar rules with holes/slots extending Re-Pair to ordered trees/XML.",
+      "retained": "Exact ordered tree structure.",
+      "assumptions_costs_failures": "Requires tree structure parsing.",
+      "license": "Academic paper",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-OUYANG-2002",
+      "name": "Cluster-Based Delta Compression of a Collection of Files",
+      "authors": "Zan Ouyang, Nasir Memon, Torsten Suel, Dimitre Trendafilov",
+      "date": "2002 (TR-CIS-2002-05 / WISE 2002)",
+      "category": "delta_graph_optimization",
+      "url": "https://engineering.nyu.edu/~suel/papers/delta.pdf",
+      "mechanism": "Models optimal delta-compression chaining over a collection via maximum-weight branching / spanning tree with clustering.",
+      "retained": "Exact file collection.",
+      "assumptions_costs_failures": "Pairwise file deltas; ignores supermodular shared latent models.",
+      "license": "Academic paper",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-MNIH-HINTON-2007",
+      "name": "Three New Graphical Models for Statistical Language Modelling (LBL)",
+      "authors": "Andriy Mnih, Geoffrey Hinton",
+      "date": "2007 (ICML 2007)",
+      "category": "neural_lm",
+      "url": "https://www.cs.toronto.edu/~amnih/papers/threenew.pdf",
+      "mechanism": "Log-bilinear additive context embedding -> dot product -> softmax probability predictor.",
+      "retained": "N/A (predictive probability model).",
+      "assumptions_costs_failures": "Original paper used floats/offline training; combined with online coding in later neural compressors.",
+      "license": "Academic paper",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-ALP-2023",
+      "name": "ALP (Adaptive Lossless Floating-Point Compression)",
+      "authors": "Azim Afroozeh, Leonardo Kuffo, Peter Boncz",
+      "date": "2024 (ACM SIGMOD 2024, Best Artifact)",
+      "category": "numeric_columnar",
+      "url": "https://ir.cwi.nl/pub/33334/33334.pdf",
+      "mechanism": "Exact float-to-integer PseudoDecimal encoding + bit-packing + FastLanes exceptions.",
+      "retained": "Bit-exact IEEE-754 floats.",
+      "assumptions_costs_failures": "Columnar numeric arrays.",
+      "license": "Academic paper / Apache-2.0 (repo)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-RADIXZIP-2007",
+      "name": "RadixZip: Linear-Time Compression of Token Streams",
+      "authors": "Binh Vo, Gurmeet Singh Manku (Google Inc.)",
+      "date": "2007-09 (VLDB 2007, pp. 1162-1172)",
+      "category": "columnar_sort_transform",
+      "url": "https://research.google/pubs/radixzip-linear-time-compression-of-token-streams/",
+      "mechanism": "Arranges token stream into n x c column matrix; applies sequential column-based stable radix sort using prior column sort orders before MTF/RLE/Huffman.",
+      "retained": "Exact original token stream.",
+      "assumptions_costs_failures": "Fixed sequential token-column order (0..c-1), contiguous prior columns; no blind byte-stride discovery or sparse non-adjacent parent DAG.",
+      "license": "Academic publication (see also PAT-US8010510)",
+      "patent_note": "Paired with US 8,010,510 B1 (Google Inc.); awareness only, NOT legal clearance."
+    },
+    {
+      "id": "PAT-US8010510",
+      "name": "US Patent 8,010,510 B1",
+      "authors": "Binh Vo, Gurmeet Singh Manku (Assignee: Google Inc.)",
+      "date": "Prov. 2007-07-03; Filed 2008-07-02; Issued 2011-08-30",
+      "category": "patent_anchor",
+      "url": "https://patents.google.com/patent/US8010510B1/en",
+      "mechanism": "Method and system for tokenized stream compression: arranges stream into c x n matrix; first column output un-reordered; subsequent columns stably sorted/reordered from previous column sort orders; reversible decompression.",
+      "retained": "Exact original tokenized stream.",
+      "assumptions_costs_failures": "Fixed sequential column order; major patent anchor for C09! Verify legal status/PTA/expiry with counsel before commercial shipping.",
+      "license": "Patent publication",
+      "patent_note": "Google Inc. \u2014 nominal 20y from 2008-07-02 is 2028 (subject to PTA/maintenance/terminal disclaimer); NOT legal advice or FTO."
+    },
+    {
+      "id": "EXT-PBWT-2014",
+      "name": "PBWT (Positional Burrows-Wheeler Transform)",
+      "authors": "Richard Durbin",
+      "date": "2014-01-09 Epub / 2014-05-01 issue (Bioinformatics 30(9):1266-1272)",
+      "category": "columnar_sort_transform",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/24413527/",
+      "mechanism": "Progressive column-by-column stable radix/counting sort maintaining positional prefix array a_k sorting rows by reversed prefixes 0..k-1; RLE-encoded columns; zero stored permutation array; preserves row order inside ties.",
+      "retained": "Exact M x N matrix (DOI: 10.1093/bioinformatics/btu014, PMC3998136).",
+      "assumptions_costs_failures": "Fixed positional order (0..N-1) and full contiguous prefix sort; no blind stride discovery or entropy-ordered sparse parents.",
+      "license": "Academic paper; pbwt GitHub repo open source",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-ONERULER-2026",
+      "name": "One Ruler (Sorted-Conditional Compression Baseline)",
+      "authors": "arXiv:2606.23767",
+      "date": "2026-06 (arXiv:2606.23767)",
+      "category": "causal_mdl_baseline",
+      "url": "https://arxiv.org/abs/2606.23767",
+      "mechanism": "Computes sc(key, val) = |bz2(Delta(val[argsort(key)]))| using stable argsort by key column for bivariate causal direction scoring.",
+      "retained": "Scoring metric (echoes C09-Delta within-tie-group delta).",
+      "assumptions_costs_failures": "Two-column causal metric, not a multi-column archiver transform.",
+      "license": "Academic preprint",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-AQUEOUS",
+      "name": "Aqueous (aqr / aqr-flate)",
+      "authors": "lifthrasiir",
+      "date": "Rolling v0.0.YYYYMMDD releases (active 2024-2026)",
+      "category": "nested_recompression",
+      "url": "https://github.com/lifthrasiir/aqueous",
+      "mechanism": "Lossless-recompression archive format using embedded Wasm formulas, archive-global shared dictionaries/resources, and aqr-flate (crediting preflate; zlib/zopfli/ECT/Brotli/libdeflate models).",
+      "retained": "Bit-exact original container files (ZIP, PNG, PDF, gzip, JPEG, MP3).",
+      "assumptions_costs_failures": "No public documentation of pooled cross-stream theta* clustering + persistent state-conditioned residual RC across unrelated plaintexts.",
+      "license": "Public Domain / MIT-0",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "PAT-US8717204",
+      "name": "US Patent 8,717,204",
+      "authors": "Assignee: Realtime Data LLC",
+      "date": "Patent anchor (verify full prosecution history)",
+      "category": "patent_anchor",
+      "url": "https://patents.google.com/patent/US8717204B2/en",
+      "mechanism": "Methods for encoding and decoding data using optional/shared parameters across encoders/data fields.",
+      "retained": "Broad multi-encoder patent anchor.",
+      "assumptions_costs_failures": "Awareness only \u2014 NOT legal clearance or FTO opinion.",
+      "license": "Patent publication",
+      "patent_note": "Verify legal status with counsel if relevant."
+    },
+    {
+      "id": "EXT-RISSANEN-1983",
+      "name": "Rissanen Context Algorithm",
+      "authors": "Jorma Rissanen",
+      "date": "1983 (IEEE Trans. IT)",
+      "category": "asymmetric_context_tree",
+      "url": "https://en.wikipedia.org/wiki/Variable-order_Markov_model",
+      "mechanism": "Variable-length Markov context tree growing/pruning to match local conditioning order.",
+      "retained": "Lossless source model.",
+      "assumptions_costs_failures": "Theoretical foundation for all pruned/variable-order context trees.",
+      "license": "Mathematical algorithm",
+      "patent_note": "N/A"
+    },
+    {
+      "id": "EXT-DMC-1987",
+      "name": "Dynamic Markov Compression (DMC)",
+      "authors": "Gordon V. Cormack, R. Nigel Horspool",
+      "date": "1987",
+      "category": "context_fsm",
+      "url": "https://en.wikipedia.org/wiki/Dynamic_Markov_compression",
+      "mechanism": "Bit-level probabilistic FSM dynamically cloning states on prediction divergence.",
+      "retained": "Byte-exact.",
+      "assumptions_costs_failures": "Symmetric state cloning is slow/RAM-heavy.",
+      "license": "Academic algorithm",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-CTW-1995",
+      "name": "Context-Tree Weighting (CTW)",
+      "authors": "Frans Willems, Yuri Shtarkov, Tjalling Tjalkens",
+      "date": "1995 (IEEE Trans. IT)",
+      "category": "asymmetric_context_tree",
+      "url": "https://en.wikipedia.org/wiki/Context_tree_weighting",
+      "mechanism": "Recursive Bayesian weighting over bounded-depth context trees; prunable/freezable to static tree.",
+      "retained": "Optimal redundancy bound for tree sources.",
+      "assumptions_costs_failures": "Freezing/pruning CTW is standard static model distillation.",
+      "license": "Academic algorithm",
+      "patent_note": "N/A"
+    },
+    {
+      "id": "EXT-PST-1996",
+      "name": "Probabilistic Suffix Trees (PST)",
+      "authors": "Dana Ron, Yoram Singer, Naftali Tishby",
+      "date": "1996 (Machine Learning)",
+      "category": "asymmetric_context_tree",
+      "url": "https://www.cs.huji.ac.il/~singer/papers/pst.pdf",
+      "mechanism": "Learns pruned variable-order suffix tree retaining only contexts whose conditional distribution differs significantly from parent.",
+      "retained": "Compact static suffix tree enabling O(depth) fast decode.",
+      "assumptions_costs_failures": "Directly kills generic pruned-context-tree fast-decode claims.",
+      "license": "Academic paper",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-BEGLEITER-2004",
+      "name": "On Prediction Using Variable Order Markov Models",
+      "authors": "Ron Begleiter, Ran El-Yaniv, Golan Yona",
+      "date": "2004 (JAIR)",
+      "category": "asymmetric_context_tree",
+      "url": "https://www.jair.org/index.php/jair/article/view/10397",
+      "mechanism": "Unified benchmark & taxonomy comparing PST, CTW, PPM, and VMM variants.",
+      "retained": "Survey/framework.",
+      "assumptions_costs_failures": "N/A",
+      "license": "Academic paper",
+      "patent_note": "N/A"
+    },
+    {
+      "id": "EXT-BZIP2-1996",
+      "name": "bzip2 (50-symbol selector + 6 Huffman tables)",
+      "authors": "Julian Seward",
+      "date": "1996",
+      "category": "asymmetric_entropy_clustering",
+      "url": "https://sourceware.org/bzip2/",
+      "mechanism": "BWT + MTF + RLE + iterative clustering into up to 6 static Huffman tables selected per 50-symbol group.",
+      "retained": "Byte-exact.",
+      "assumptions_costs_failures": "Early precedent for multi-table block-switched entropy coding.",
+      "license": "BSD-style",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-OODLE-2016",
+      "name": "Oodle Data (Kraken 2016, Leviathan 2018)",
+      "authors": "Charles Bloom, Fabian Giesen (RAD Game Tools / Epic Games)",
+      "date": "2016 / 2018",
+      "category": "asymmetric_lz_ans",
+      "url": "https://www.radgametools.com/oodlecompressors.htm",
+      "mechanism": "Multi-pass optimal DP parsing + pluggable Huffman/tANS/multi-stream interleaved entropy backends + LZNA/match-table hybrids.",
+      "retained": "Byte-exact; multi-GB/s decode.",
+      "assumptions_costs_failures": "Proprietary commercial codec; premier industrial asymmetric paradigm.",
+      "license": "Proprietary (Epic Games)",
+      "patent_note": "Proprietary \u2014 do NOT copy; awareness only."
+    },
+    {
+      "id": "EXT-ANS-2013",
+      "name": "ANS (rANS/tANS), ryg_rans & FSE",
+      "authors": "Jarek Duda (2009/2013); Fabian Giesen (2014); Yann Collet (2013)",
+      "date": "2009-2014",
+      "category": "asymmetric_entropy",
+      "url": "https://github.com/rygorous/ryg_rans",
+      "mechanism": "Table/multiply-shift entropy coding with multi-way interleaved states for ILP/SIMD.",
+      "retained": "Byte-exact.",
+      "assumptions_costs_failures": "Standard building block; zero novelty in interleaving ANS alone.",
+      "license": "Public Domain (ryg_rans) / BSD (FSE)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-HTSCODECS",
+      "name": "htscodecs (rans_static)",
+      "authors": "James Bonfield (Wellcome Sanger Institute)",
+      "date": "2019-present",
+      "category": "asymmetric_entropy",
+      "url": "https://github.com/samtools/htscodecs",
+      "mechanism": "Static order-0 and order-1 4-way/32-way SIMD interleaved rANS.",
+      "retained": "Byte-exact; GB/s-class order-1 decode.",
+      "assumptions_costs_failures": "Directly kills generic interleaved static order-1 rANS claims.",
+      "license": "BSD (verify exact clause upstream)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-LZTURBO",
+      "name": "LZTurbo / TurboANX",
+      "authors": "powturbo",
+      "date": "2014-present",
+      "category": "asymmetric_lz_ans",
+      "url": "https://github.com/powturbo/TurboBench",
+      "mechanism": "High-speed optimal-parse LZ77 + scalar/SSE/AVX2 ANS (TurboANX).",
+      "retained": "Byte-exact.",
+      "assumptions_costs_failures": "Fast asymmetric benchmark rival.",
+      "license": "Check upstream repo (mixed/proprietary Turbo*)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-BALZ-BCM",
+      "name": "BALZ & BCM",
+      "authors": "Ilya Muravyov",
+      "date": "2010s-present",
+      "category": "rolz_bwt",
+      "url": "https://encode.su/",
+      "mechanism": "BALZ: ROLZ (context-keyed reduced-offset LZ) + arithmetic coding. BCM: BWT + CM.",
+      "retained": "Byte-exact.",
+      "assumptions_costs_failures": "Kills generic ROLZ claims.",
+      "license": "Public Domain / MIT",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-RAZOR",
+      "name": "RAZOR",
+      "authors": "Christian Martelock",
+      "date": "2017+",
+      "category": "rolz_bwt",
+      "url": "https://encode.su/",
+      "mechanism": "High-ratio ROLZ + context-filtered match selection.",
+      "retained": "Byte-exact.",
+      "assumptions_costs_failures": "Closed/freeware binary.",
+      "license": "Freeware / closed (verify upstream)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-MCM",
+      "name": "MCM",
+      "authors": "Mathieu Chartier",
+      "date": "2013-2014+",
+      "category": "extreme_cm",
+      "url": "https://github.com/mathieuchartier/mcm",
+      "mechanism": "Modular CM compressor with text/dict/exe/delta filters.",
+      "retained": "Byte-exact.",
+      "assumptions_costs_failures": "Symmetric slow CM.",
+      "license": "GPL-3.0-or-later",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-CSC",
+      "name": "CSC (libcsc)",
+      "authors": "Siyuan Fu",
+      "date": "2013+",
+      "category": "asymmetric_lz_ans",
+      "url": "https://github.com/fusiyuan2010/CSC",
+      "mechanism": "LZMA-inspired LZ + range coding + domain filters.",
+      "retained": "Byte-exact.",
+      "assumptions_costs_failures": "Asymmetric LZMA-variant.",
+      "license": "Check upstream repo",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-GLZA",
+      "name": "GLZA",
+      "authors": "Kennon Conrad",
+      "date": "2014-2016+ (active mirrors 2026)",
+      "category": "asymmetric_grammar",
+      "url": "https://github.com/jrmuizel/GLZA",
+      "mechanism": "Slow-encode grammar/CFG compressor (optional MTF) with fast low-RAM decoder.",
+      "retained": "Byte-exact.",
+      "assumptions_costs_failures": "Kills generic slow MDL grammar search -> fast SLP decoder claims.",
+      "license": "Apache-2.0",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-TADOC",
+      "name": "TADOC (Text Analytics Directly on Compression)",
+      "authors": "Feng Zhang, Jidong Zhai, Xipeng Shen et al.",
+      "date": "2020-09 arXiv:2009.09442 / 2021-03 VLDB J.",
+      "category": "asymmetric_grammar",
+      "url": "https://arxiv.org/abs/2009.09442",
+      "mechanism": "Sequitur grammar representation supporting direct computation/traversal without full decompression.",
+      "retained": "Lossless text.",
+      "assumptions_costs_failures": "Grammar-compressed analytics precedent.",
+      "license": "Academic paper (G-TADOC CC BY 4.0)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-FSST-2020",
+      "name": "FSST (Fast Static Symbol Table)",
+      "authors": "Peter Boncz, Thomas Neumann, Viktor Leis",
+      "date": "2020 (PVLDB 2020)",
+      "category": "asymmetric_dict",
+      "url": "https://github.com/cwida/fsst",
+      "mechanism": "Learns compact static 256-entry table (<=8B strings) enabling multi-GB/s random-access byte-aligned string decode.",
+      "retained": "Byte-exact strings.",
+      "assumptions_costs_failures": "Kills generic 256-symbol static substring dict claims.",
+      "license": "MIT",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-BTRBLOCKS-FASTLANES-VORTEX",
+      "name": "BtrBlocks / FastLanes / Vortex",
+      "authors": "Kuschewski et al. (SIGMOD 2023); Afroozeh & Boncz (PVLDB 2023); Linux Foundation",
+      "date": "2023-2025",
+      "category": "asymmetric_columnar",
+      "url": "https://github.com/cwida/FastLanes",
+      "mechanism": "Cascaded columnar encodings (RLE/Dict/FOR/Delta/FSST/ALP/Bitpack) with sample-based selection and SIMD/scalar fast decode.",
+      "retained": "Exact columnar values.",
+      "assumptions_costs_failures": "Kills generic sample-driven cascading columnar fast-decode claims.",
+      "license": "MIT (BtrBlocks, FastLanes); Apache-2.0 (Vortex)",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-NEURALZIP-2026",
+      "name": "NeuralZip: Reusable Setup for Fast Lossless Compression",
+      "authors": "Martin Bravo, Samuel Horvath, Gonzalo Navarro, Andres Abeliuk",
+      "date": "2026-10 (arXiv:2610.09916)",
+      "category": "asymmetric_distillation_2026",
+      "url": "https://arxiv.org/abs/2610.09916",
+      "mechanism": "Decouples setup (clustering FP exponent distributions into shared/packed Huffman codebooks) from encode/decode for reusable fast compression.",
+      "retained": "Bit-exact FP weights.",
+      "assumptions_costs_failures": "Kills generic shared reusable exponent-Huffman clustering claims.",
+      "license": "Academic preprint",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-NNLCB-PAC-TRACE",
+      "name": "NNLCB / PAC / TRACE",
+      "authors": "Universal Neural Lossless Compression Benchmark (2023-2025)",
+      "category": "neural_compression",
+      "date": "2023-2025",
+      "url": "https://github.com/fahaihi/NNLCB",
+      "mechanism": "Benchmark of autoregressive neural lossless compressors (NNCP, PAC, TRACE, DZip, DeepZip) vs BSC/LZMA2/Gzip.",
+      "retained": "Byte-exact.",
+      "assumptions_costs_failures": "Demonstrates severe decode-time bottleneck of symmetric autoregressive neural models.",
+      "license": "Academic benchmark",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-CSSR-2004",
+      "name": "CSSR (Causal-State Splitting Reconstruction)",
+      "authors": "Cosma R. Shalizi, Kristina L. Klinkner",
+      "date": "2004 (UAI 2004)",
+      "category": "automata_learning",
+      "url": "https://bactra.org/research/",
+      "mechanism": "Iteratively splits causal states into a minimal deterministic probabilistic finite automaton (epsilon-machine) from discrete time series.",
+      "retained": "Exact deterministic transition graph + emission distributions.",
+      "assumptions_costs_failures": "Direct precedent for A03 CFSP deterministic Mealy state splitting.",
+      "license": "Academic paper",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-LIAO-RLZ-2016",
+      "name": "Effective Construction of Relative Lempel-Ziv Dictionaries",
+      "authors": "Ke-Wen Liao, Matthias Petri, Alistair Moffat, Anthony Wirth",
+      "date": "2016 (WWW 2016)",
+      "category": "reference_compression",
+      "url": "https://people.eng.unimelb.edu.au/ammoffat/",
+      "mechanism": "Greedy k-mer set-cover construction of compact shared RLZ dictionaries (basis for Zstd COVER training) enabling parallel random-access decoding.",
+      "retained": "Read-only dictionary + independent parsed segments.",
+      "assumptions_costs_failures": "Directly kills A16 RO-Dict-Par novelty claim.",
+      "license": "Academic paper",
+      "patent_note": "No patent clearance asserted."
+    },
+    {
+      "id": "EXT-OODLE-LZNA",
+      "name": "Oodle LZNA & Literal-After-Match (LAM / lolit)",
+      "authors": "Charles Bloom (RAD Game Tools / Epic Games)",
+      "date": "2015-2018 (cbloom rants)",
+      "category": "asymmetric_lz_ans",
+      "url": "https://cbloomrants.blogspot.com/",
+      "mechanism": "LZMA-derived optimal DP parsing + nibble-wise multi-symbol rANS + LAM/lolit (literal at last offset x[pos - last_dist]) context modeling.",
+      "retained": "Byte-exact; fast decode.",
+      "assumptions_costs_failures": "Proprietary codec; kills A11 and narrows A12 to deep distilled DAG/FSM literal model.",
+      "license": "Proprietary (Epic Games)",
+      "patent_note": "Proprietary \u2014 do NOT copy; awareness only."
+    }
+  ],
+  "candidate_kill_matrix": [
+    {
+      "id": "C01",
+      "track": "1_unlike_formats",
+      "non_srcc": false,
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "strongest_prior_art": [
+        "EXT-SPARTAN",
+        "EXT-SQUISH",
+        "EXT-XDELTA",
+        "PRISM-LIFT"
+      ],
+      "generic_equivalence": "Single-table semantic factorization + rational unit conversion + permutation + binary patch extended across unlike formats.",
+      "minimal_interaction_proof": "Beat 7zz -mx=9 -ms=on, per-file table_v2/prism-lift + 7zz, and naive canonicalize-without-units on real/realistic CSV+JSON+SQLite with rounding quirks & negative control."
+    },
+    {
+      "id": "C02",
+      "track": "1_unlike_formats",
+      "non_srcc": false,
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "strongest_prior_art": [
+        "EXT-OPENZL",
+        "EXT-PAQ8PX",
+        "PRISM-LIFT"
+      ],
+      "generic_equivalence": "Radix/encoding canonical integer normalization + global dictionary deduplication + gap-length coding.",
+      "minimal_interaction_proof": "Beat per-encoding normalization + solid coding on uncontrived multi-format data charging exact gap_lengths, fmt_tag, and style_bits; zero regression on random IDs."
+    },
+    {
+      "id": "C03",
+      "track": "2_inside_compression",
+      "non_srcc": false,
+      "verdict": "SURVIVES_PRELIMINARY_REVIEW",
+      "strongest_prior_art": [
+        "EXT-PREFLATE-RS",
+        "EXT-PREFLATE",
+        "EXT-AQUEOUS",
+        "EXT-PRECOMP",
+        "PRISM-PEEL",
+        "PAT-US7502514",
+        "PAT-US8717204"
+      ],
+      "generic_equivalence": "Single-stream peeling/param estimation KILLED by preflate/preflate-rs/prism-peel; narrow surviving delta = cross-stream pooled encoder-parameter cluster inference + persistent state-conditioned residual probabilities across unrelated plaintexts.",
+      "minimal_interaction_proof": "Beat preflate-rs 0.8.0 + solid xz-9e/7zz-fb273 (and compare vs lifthrasiir/aqueous aqr-flate architecture) on >=10-20 unrelated-payload streams + all already_compressed/ DEFLATE streams, charging theta*, c_i, A_i, headers, CRCs, and decode chain-depth cap."
+    },
+    {
+      "id": "C04",
+      "track": "2_inside_compression",
+      "non_srcc": false,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "strongest_prior_art": [
+        "EXT-MDL"
+      ],
+      "generic_equivalence": "Standard two-pass semi-adaptive coding + Bayesian Dirichlet prior warm-start; also flawed on DEFLATE T_b (indexes post-LZ 0..285 tokens, not raw P_b) and 1<<(15-L) bug on L==0.",
+      "minimal_interaction_proof": "N/A \u2014 killed by textbook semi-adaptive coding."
+    },
+    {
+      "id": "C05",
+      "track": "3_reversible_computations",
+      "non_srcc": true,
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "strongest_prior_art": [
+        "EXT-ARXIV-2610-09913",
+        "EXT-ALP-2023"
+      ],
+      "generic_equivalence": "MOD_REC killed by LPC/delta-of-delta/polynomial coding; SHIFT_REC non-linear; narrow surviving slice = blind GF(2)-linear basis extraction + residual coding.",
+      "minimal_interaction_proof": "Demonstrate automatic discovery & net archive byte win on real non-synthetic binaries containing GF(2) lookup tables (with 2-adic/Howell fix & 88 B w=8,k=10 bound)."
+    },
+    {
+      "id": "C06",
+      "track": "3_reversible_computations",
+      "non_srcc": true,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "strongest_prior_art": [
+        "EXT-LOGZIP-CLP-LOGGREP",
+        "EXT-TREEREPAIR",
+        "PRISM-LIFT"
+      ],
+      "generic_equivalence": "Template mining + variable-slot column transposition = Logzip (2019) / CLP (OSDI 2021) / LogGrep (EuroSys 2023) + TSLPs + prism-lift.",
+      "minimal_interaction_proof": "N/A as novel paradigm (delimiter-free binary anchor mining is an engineering extension)."
+    },
+    {
+      "id": "C07",
+      "track": "4_hard_single_files",
+      "non_srcc": true,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "strongest_prior_art": [
+        "EXT-MDL",
+        "EXT-PAQ8PX",
+        "EXT-KANZI",
+        "PRISM-LZX-V7"
+      ],
+      "generic_equivalence": "MDL segmentation + autocorrelation period/stride detection + bit-aligned de-interleaving + DPCM/MED (CCSDS telemetry, JPEG-LS 1996, CALIC 1997).",
+      "minimal_interaction_proof": "N/A as novel algorithm (retain as practical engineering candidate on packed-bit telemetry)."
+    },
+    {
+      "id": "C08",
+      "track": "4_hard_single_files",
+      "non_srcc": true,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "strongest_prior_art": [
+        "EXT-MNIH-HINTON-2007",
+        "EXT-NNCP",
+        "EXT-CMIX"
+      ],
+      "generic_equivalence": "Mnih & Hinton (2007) log-bilinear model + zero-prior online neural arithmetic coding (Bellard nncp 2019; Knoll cmix 2014-2024); int32 overflow on L525.",
+      "minimal_interaction_proof": "N/A \u2014 fixed-point integer conversion is implementation engineering."
+    },
+    {
+      "id": "C09",
+      "track": "4_hard_single_files",
+      "non_srcc": true,
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "strongest_prior_art": [
+        "EXT-RADIXZIP-2007",
+        "PAT-US8010510",
+        "EXT-PBWT-2014",
+        "EXT-CHOW-LIU",
+        "EXT-SQUISH",
+        "EXT-BUCHSBAUM-2003",
+        "EXT-SORTCOMP-2022",
+        "EXT-ONERULER-2026"
+      ],
+      "generic_equivalence": "CORE TRICK (progressive zero-permutation-bit column-by-column stable-sort inversion) KILLED by RadixZip (VLDB 2007) / US 8,010,510 B1 (Google, 2007-2011) and PBWT (Durbin, Bioinformatics 2014). Narrow surviving combination ONLY = blind stride discovery B + greedy conditional-entropy column schedule sigma + sparse non-adjacent parents(s_j) subset.",
+      "minimal_interaction_proof": "MUST beat fixed-order RadixZip/PBWT (both forward sigma=(0..B-1) AND reversed sigma=(B-1..0), full prior-column stable radix sort) + xz-9e/RLE+O0 on blob.bin (<f8!) and noisy-separator struct, plus Chow-Liu parent-conditioned coder. Patent flag: US 8,010,510 B1 requires legal counsel review before commercial shipping.",
+      "core_mechanism_verdict": "KILLED_BY_PRIOR_ART"
+    },
+    {
+      "id": "C10",
+      "track": "5_global_archive",
+      "non_srcc": false,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "strongest_prior_art": [
+        "EXT-OUYANG-2002"
+      ],
+      "generic_equivalence": "Standard 0-1 ILP / branch-and-bound hypergraph cover + bounded-depth delta branching (Ouyang et al., 2002).",
+      "minimal_interaction_proof": "Retain ONLY as scientific greedy-regret diagnostic tool (fixing L645 lower bound & L657 cycle check)."
+    },
+    {
+      "id": "C11",
+      "track": "5_global_archive",
+      "non_srcc": false,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "strongest_prior_art": [
+        "EXT-FASTCDC",
+        "EXT-ZPAQ",
+        "EXT-DWARFS",
+        "EXT-OUYANG-2002"
+      ],
+      "generic_equivalence": "Subsumed by CDC fragment deduplication (FastCDC/ZPAQ/DwarFS/restic/WIM) + Ouyang et al. delta branching; self-refuted vs smallest member root f_1.",
+      "minimal_interaction_proof": "N/A."
+    },
+    {
+      "id": "C12",
+      "track": "6_first_principles",
+      "non_srcc": true,
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "strongest_prior_art": [
+        "EXT-ZPAQ",
+        "EXT-ARXIV-2610-09913",
+        "EXT-MDL"
+      ],
+      "generic_equivalence": "ZPAQL self-describing model bytecode (2009) + automated per-dataset codec synthesis (arXiv:2610.09913, Oct 2026), narrowed to non-LLM combinatorial search over <384 B statically-verified non-Turing causal integer probability DAGs.",
+      "minimal_interaction_proof": "Beat xz -9e, bzip2, zstd -22, AND matched-RAM zpaq -m5/paq8px/cmix on real unseen hard single files (NOT just synthetic even/odd toy), charging full AST & fixing L789 arithmetic/MIX_LOGIT bounds."
+    },
+    {
+      "id": "C13",
+      "track": "6_first_principles",
+      "non_srcc": false,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "strongest_prior_art": [
+        "EXT-MIGRATORY",
+        "EXT-ARXIV-2611-22847",
+        "EXT-DWARFS"
+      ],
+      "generic_equivalence": "Migratory Compression (USENIX FAST 2014) + Similarity-Aware Client-Side Reordering (arXiv:2611.22847, Nov 2026): chunk reordering + inverse permutation map.",
+      "minimal_interaction_proof": "N/A."
+    },
+    {
+      "id": "C14",
+      "track": "6_first_principles",
+      "non_srcc": false,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "strongest_prior_art": [
+        "EXT-PAQ8PX",
+        "EXT-CMIX",
+        "EXT-KANZI"
+      ],
+      "generic_equivalence": "Constant XOR/add bias removal + endian swap + ASCII case-fold/bitmask canonicalization prior to hashing/dedup.",
+      "minimal_interaction_proof": "N/A."
+    }
+  ],
+  "invention_log_sha256": "2dd131c9d7aa7e7081c8050231942b45e3bcc2e190c07ff09467c9d18d65106a",
+  "deep_attack_date": "2026-12-21",
+  "batch3_audit_date": "2026-12-21",
+  "batch2_batch3_addendum": {
+    "C03_v2": {
+      "verdict": "SURVIVES_PRELIMINARY_REVIEW",
+      "novel_scope": "Cross-stream pooled theta* cluster inference + persistent state-conditioned residual RC across unrelated plaintexts ONLY (dist-ratio lazy matching itself is standard prior art).",
+      "ablation_note": "Clears >=5% residual bar by 4x-5x (-19.77% to -24.68% across 3 real corpora incl. fresh sb4_02_nested_pdfs_ooxml); requires standalone v2 decoder verification + Rust --ablate no-c03 check."
+    },
+    "B03_sqlite_page_ccst": {
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "pbwt_control": "PASS (3/3 sweep on chinook_sqlite.sqlite: ccst 160,698 vs none 161,767, pbwt_fwd 163,109, pbwt_rev 164,154; -7,748 B vs zpaq -m5). Core zero-perm sort flagged US 8,010,510 B1."
+    },
+    "B02_json_ccst": {
+      "verdict": "C09_NOVELTY_RETRACTED",
+      "note": "100% of -5.2 KB gain on k8s_v131_swagger.json came from Dremel-style JSON columnarization (none 104,775 vs ccst 104,774)."
+    },
+    "B04a_csv_ccst_vl": {
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "pbwt_control": "PASS (6/6 CSVs vs PBWT fwd/rev; -157,039 B / -15.03% vs zpaq -m5 on 5 ordinary_folder CSVs). Core zero-perm sort flagged US 8,010,510 B1."
+    },
+    "falsified": [
+      "B01 (+70 B)",
+      "E01 (+19.9-54.0 KB vs zpaq)",
+      "E02 (+25-140%)",
+      "E03 (+25-140%)"
+    ]
+  },
+  "asymmetric_dossier_date": "2026-12-21",
+  "asymmetric_kill_matrix": [
+    {
+      "id": "A01",
+      "family": "I",
+      "pure_asym": false,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "closest": [
+        "EXT-RISSANEN-1983",
+        "EXT-PST-1996",
+        "EXT-CTW-1995",
+        "EXT-BROTLI-ZSTD",
+        "EXT-HTSCODECS"
+      ]
+    },
+    {
+      "id": "A02",
+      "family": "I",
+      "pure_asym": false,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "closest": [
+        "EXT-PST-1996",
+        "EXT-BROTLI-ZSTD"
+      ]
+    },
+    {
+      "id": "A03",
+      "family": "I",
+      "pure_asym": false,
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "closest": [
+        "EXT-CSSR-2004",
+        "EXT-DMC-1987",
+        "EXT-PST-1996"
+      ],
+      "pre_prototype_verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "updated_verdict_after_269": "RETIRED_EMPIRICALLY_FALSIFIED",
+      "post_prototype_note_269": "Cycle 2 (#269): Raw-byte Mealy FSM (11,013 B 16K / 39,025 B 64K) lost to A01 (+10.0%/+13.9%) and beat teacher-free CSSR (UAI 2004) by only -2.18%/-1.39% (<5% G7 bar)."
+    },
+    {
+      "id": "A04",
+      "family": "I",
+      "pure_asym": false,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "closest": [
+        "EXT-BZIP2-1996",
+        "EXT-BROTLI-ZSTD",
+        "EXT-OPENZL",
+        "EXT-MDL"
+      ],
+      "pre_prototype_verdict": "KILLED_BY_PRIOR_ART",
+      "updated_verdict_after_269": "KILLED_BY_PRIOR_ART",
+      "post_prototype_note_269": "Cycle 2 (#269): Frozen CM mixer weights also empirically retired (+38.2% 16K / +20.3% 64K worse than online CM for only -4.5% to -12% faster decode)."
+    },
+    {
+      "id": "A05",
+      "family": "II",
+      "pure_asym": false,
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "closest": [
+        "EXT-BZIP2-1996",
+        "EXT-LIBBSC"
+      ]
+    },
+    {
+      "id": "A06",
+      "family": "II",
+      "pure_asym": true,
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "core_sort_verdict": "KILLED_BY_PRIOR_ART",
+      "closest": [
+        "EXT-RADIXZIP-2007",
+        "PAT-US8010510",
+        "EXT-PBWT-2014"
+      ],
+      "pre_prototype_verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "updated_verdict_after_261": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "post_prototype_note_261": "blob.bin A06+A12 hit 1,803,401 B (28.99 ms e2e, 0.48x T7), but lacks PBWT_rev_c0MSB+A12 / RadixZip+A12 ablation; US 8,010,510 B1 counsel flag unchanged.",
+      "updated_verdict_after_269": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "post_prototype_note_269": "Cycle 2 (#269): Blind zero-magic v4 fixed phase bug (blob.bin 1,803,430 B @ 286.3 MB/s, +29 B vs hardcoded PBWT_rev 1,803,401 B; blob_shift3.bin 1,803,433 B; 01_masked_binary.bin 13,900 B @ 109.5 MB/s). Still needs PBWT_rev_c0MSB+A12 ablation; US 8,010,510 B1 counsel awareness flag unchanged (NOT legal FTO)."
+    },
+    {
+      "id": "A07",
+      "family": "II",
+      "pure_asym": true,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "closest": [
+        "EXT-OUYANG-2002"
+      ]
+    },
+    {
+      "id": "A08",
+      "family": "III",
+      "pure_asym": true,
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "closest": [
+        "EXT-GLZA",
+        "EXT-FSST-2020",
+        "EXT-GRAMMAR",
+        "EXT-TADOC",
+        "EXT-LOGZIP-CLP-LOGGREP"
+      ],
+      "pre_prototype_verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "updated_verdict_after_261": "RETIRED_EMPIRICALLY_FALSIFIED",
+      "post_prototype_note_261": "Kraft-safe L=16384 prototype was 1.5x-7x larger than 7zz/A12; 1-byte holes yielded -0.48% to +0.88%. Retired from size-first contenders."
+    },
+    {
+      "id": "A09",
+      "family": "III",
+      "pure_asym": true,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "closest": [
+        "PRISM-LZX-V7",
+        "EXT-ALP-2023"
+      ]
+    },
+    {
+      "id": "A10",
+      "family": "III",
+      "pure_asym": false,
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "closest": [
+        "EXT-SPARTAN",
+        "EXT-SQUISH",
+        "EXT-XDELTA",
+        "PRISM-LIFT"
+      ]
+    },
+    {
+      "id": "A11",
+      "family": "IV",
+      "pure_asym": false,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "closest": [
+        "EXT-OODLE-2016",
+        "EXT-OODLE-LZNA",
+        "EXT-BROTLI-ZSTD",
+        "EXT-LZTURBO"
+      ]
+    },
+    {
+      "id": "A12",
+      "family": "IV",
+      "pure_asym": false,
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "closest": [
+        "EXT-OODLE-LZNA",
+        "EXT-PST-1996",
+        "EXT-BROTLI-ZSTD",
+        "EXT-CSC"
+      ],
+      "pre_prototype_verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "updated_verdict_after_261": "KILLED_BY_PRIOR_ART",
+      "post_prototype_note_261": "Current D<=4 A12_dag vs A12_class (Oodle LZNA/Leviathan LAM+lolit baseline) yielded only -0.77% on echarts.min.js (-1.32% on d6.bin) and regressed on sqlite_html/openssh (<5% G7 bar). Clean-room engineering blueprint only unless deeper FSM/DAG clears >=5%."
+    },
+    {
+      "id": "A13",
+      "family": "IV",
+      "pure_asym": false,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "closest": [
+        "EXT-BALZ-BCM",
+        "EXT-RAZOR",
+        "EXT-LZTURBO"
+      ]
+    },
+    {
+      "id": "A14",
+      "family": "V",
+      "pure_asym": false,
+      "verdict": "SURVIVES_PRELIMINARY_REVIEW",
+      "closest": [
+        "EXT-PREFLATE-RS",
+        "EXT-PREFLATE",
+        "EXT-AQUEOUS",
+        "EXT-PRECOMP",
+        "EXT-HTSCODECS",
+        "PAT-US7502514",
+        "PAT-US8717204"
+      ],
+      "pre_prototype_verdict": "SURVIVES_PRELIMINARY_REVIEW",
+      "updated_verdict_after_261": "SURVIVES_PRELIMINARY_REVIEW",
+      "post_prototype_note_261": "C03 v3 verified 100/100 and 1,661/1,661 exact (real_100 -5.21% vs indep_v3; real_1661 -2.30% vs indep_v3, A_smart rc_pers -81.35% vs rc_reset, -0.59% of ba4ff0b 19.69 MB). Empirical-tree delta + canonical CL-RLE are NOT novel (preflate/aqueous class); novelty strictly pooled theta* + persistent cross-stream state-conditioned residual coding; static tANS replay speed still unmeasured."
+    },
+    {
+      "id": "A15",
+      "family": "V",
+      "pure_asym": false,
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "closest": [
+        "EXT-PREFLATE-RS",
+        "EXT-PREFLATE"
+      ]
+    },
+    {
+      "id": "A16",
+      "family": "VI",
+      "pure_asym": false,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "closest": [
+        "EXT-LIAO-RLZ-2016",
+        "EXT-RLZ",
+        "EXT-BROTLI-ZSTD",
+        "EXT-DWARFS"
+      ]
+    },
+    {
+      "id": "A17",
+      "family": "VI",
+      "pure_asym": false,
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "closest": [
+        "EXT-BROTLI-ZSTD",
+        "EXT-SEMANTIC-RECOMP"
+      ]
+    },
+    {
+      "id": "A18",
+      "family": "VII",
+      "pure_asym": false,
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "closest": [
+        "EXT-OPENZL",
+        "EXT-BTRBLOCKS-FASTLANES-VORTEX",
+        "EXT-ARXIV-2610-09913",
+        "EXT-ZPAQ",
+        "PRISM-ISA-VM"
+      ]
+    }
+  ],
+  "asymmetric_invention_log_sha256": "0f76165ab5dcbeef42ba78b6885653a6e50f075d48e3d1d1b93fa4112739bacb",
+  "post_prototype_evidence_261": {
+    "date": "2026-12-21",
+    "source_report": "lab/archive/invention/first_falsifiable_and_c03v3_report.md",
+    "errata": "lab/archive/invention/asymmetric_invention_errata.md",
+    "pre_check_planned_c9vl_numeric_delta": {
+      "verdict": "NO_NOVELTY_ENGINEERING_ONLY",
+      "prior_art": [
+        "ALP (Afroozeh et al., ACM SIGMOD 2024 Best Artifact, https://ir.cwi.nl/pub/33334/33334.pdf)",
+        "BtrBlocks (SIGMOD 2023)",
+        "FastLanes (PVLDB 2023)",
+        "Parquet DELTA_BINARY_PACKED",
+        "PForDelta"
+      ]
+    },
+    "updated_tally": {
+      "KILLED_BY_PRIOR_ART": 10,
+      "RETIRED_EMPIRICALLY_FALSIFIED": 1,
+      "COMBINATION_REQUIRES_INTERACTION_PROOF": 6,
+      "SURVIVES_PRELIMINARY_REVIEW": 1
+    }
+  },
+  "cycle2_evidence_269": {
+    "date": "2026-12-21",
+    "source_report": "lab/archive/invention/cycle2_asymmetric_report.md",
+    "non_matrix_components": {
+      "wrt_bwt_static_rans": {
+        "novelty": "NO_NOVELTY",
+        "status": "RETIRED_EMPIRICALLY_FALSIFIED",
+        "prior_art": [
+          "Skibinski WRT/xwrt (2004-2008)",
+          "libbsc",
+          "bzip2"
+        ]
+      },
+      "cvna_v3_fast": {
+        "novelty": "NO_NOVELTY_ENGINEERING_ONLY",
+        "prior_art": [
+          "ALP (SIGMOD 2024)",
+          "BtrBlocks (SIGMOD 2023)",
+          "FastLanes (PVLDB 2023)",
+          "Parquet DELTA_BINARY_PACKED",
+          "RadixZip / US 8,010,510 B1 (counsel awareness flag for CSV progressive column sort)"
+        ]
+      },
+      "proto_fast_cm": {
+        "novelty": "NO_NOVELTY_ENGINEERING_ONLY",
+        "prior_art": [
+          "PAQ/ZPAQ/cmix online bit-level CM"
+        ]
+      }
+    },
+    "updated_tally": {
+      "KILLED_BY_PRIOR_ART": 10,
+      "RETIRED_EMPIRICALLY_FALSIFIED": 2,
+      "COMBINATION_REQUIRES_INTERACTION_PROOF": 5,
+      "SURVIVES_PRELIMINARY_REVIEW": 1
+    }
+  },
+  "cycle3_kill_matrix_date": "2026-12-21",
+  "asymmetric_cycle3_log_sha256": "71b1cafef714da5e978baa30e89d5d5e71cdf784d6d06d9dd71bc1345794b8ca",
+  "cycle3_kill_matrix": [
+    {
+      "id": "A19",
+      "name": "multi-edit copy-patch LZ",
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "prior_art": [
+        "VCDIFF / xdelta3 (RFC 3284, 2002)",
+        "bsdiff (Percival 2003)",
+        "Courgette (Google 2009)",
+        "Storer & Szymanski (1982)",
+        "LZMA/Oodle/Zstd rep0+lit+rep0"
+      ],
+      "updated_verdict_after_287": "KILLED_BY_PRIOR_ART",
+      "post_cycle3_note": "Cycle 3 (#287): Also tiny diagnostic (45.3 B 16K, 141.9 B 64K) \u2014 retired."
+    },
+    {
+      "id": "A19-P/ParamSplit",
+      "name": "skeleton placeholder + vars MTF/prev stream",
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "prior_art": [
+        "Baker (STOC 1993) prev encoding",
+        "de Bruijn indices (1972)",
+        "Beal & Adjeroh p-compression (DCC 2013 / TCS 609:129-142, 2016)",
+        "pBWT (Ganguly, Shah & Thankachan, SODA 2017; Kawanami, Iseri & I, IWOCA 2025, arXiv:2503.06970)",
+        "Logzip (ASE 2019)",
+        "CLP (OSDI 2021)",
+        "LogPrism (arXiv:2601.17482, Jan 2026)"
+      ]
+    },
+    {
+      "id": "A19-P/ParamLZ",
+      "name": "unsupervised dynamic pi + match-local bijection-binding coding in optimal-DP LZ + static rANS",
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "prior_art": [
+        "Baker (STOC 1993)",
+        "Beal & Adjeroh (DCC 2013 / TCS 2016)",
+        "pBWT (SODA 2017 / IWOCA 2025)"
+      ],
+      "note": "pLZ77 (Shun & Zhao, DCC 2013) is parallel LZ77, NOT parameterized LZ. Must beat ParamSplit+Baker-prev/MTF+A12 AND plain A12/7zz by >=5% at >=250 MB/s decode.",
+      "updated_verdict_after_287": "RETIRED_EMPIRICALLY_FALSIFIED",
+      "post_cycle3_note": "Cycle 3 (#287): Worse than plain ParamSplit (Baker prev) on 4/4 JS files (+0.41% to +0.50%). Scoped de Bruijn JS and 2-char ParamSplit also worse (+1.2% to +3.3%)."
+    },
+    {
+      "id": "A17-Striped",
+      "name": "16-core striped adaptive model w/ <=2-4 KiB warm-start seed",
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "prior_art": [
+        "Zstd ZDICT (RFC 8878, 2021)",
+        "zlib deflateSetDictionary",
+        "PAQ/ZPAQ warm-up",
+        "pigz/pixz/zstd --rsyncable",
+        "Nacrith (Tacconelli, arXiv:2602.19626, Feb 2026)"
+      ],
+      "updated_verdict_after_287": "KILLED_BY_PRIOR_ART",
+      "post_cycle3_note": "Cycle 3 (#287): Seed saved 0.06% (ckb=128) / 0.24%-0.73% (ckb=64) at 13.6 MB/s."
+    },
+    {
+      "id": "A15",
+      "name": "C03-LUT match-deferral LUT",
+      "verdict": "COMBINATION_REQUIRES_INTERACTION_PROOF",
+      "prior_art": [
+        "preflate (2018)",
+        "preflate-rs (2024-2025)",
+        "C03 v3 / A14"
+      ],
+      "updated_verdict_after_287": "RETIRED_EMPIRICALLY_FALSIFIED",
+      "post_cycle3_note": "Cycle 3 (#287): Diverse real_1661 worsened +1,216 B (+0.34%) in-sample and +5,625 B (+1.59%) 2-fold OOS CV (real_100 was -0.66% CV). Do NOT integrate."
+    },
+    {
+      "id": "A20",
+      "name": "Sparse L2 Predictor Program (#275)",
+      "verdict": "KILLED_BY_PRIOR_ART",
+      "prior_art": [
+        "ZPAQ / ZPAQL (Mahoney 2009)",
+        "kaitz/paq8pxv (config-driven .pxv + JIT)",
+        "OpenZL (Oct 2025)",
+        "Rissanen MDL subset selection (1978)",
+        "StateSMix (Tacconelli, arXiv:2605.02904, 2026)",
+        "10d9e/cm"
+      ],
+      "note": "Strong ENGINEERING_ONLY candidate for beating PAQ8PX/cmix inside <=0.80x T7; keep online updates per selected L2 model.",
+      "updated_verdict_after_287": "KILLED_BY_PRIOR_ART",
+      "post_cycle3_note": "Cycle 3 (#287): ENGINEERING_ONLY win (10/10 vs 7zz/ZPAQ/prism:max, 57,283 B dev_all4_10fam); zero novelty claim."
+    }
+  ],
+  "asymmetric_cycle3_a20_log_sha256": "0a3b5059a0fdaa32c602d4e1e58856214e980f3694fe1ab63d09a24f7f35462c",
+  "cycle3_evidence_287": {
+    "date": "2026-12-21",
+    "source_report": "lab/archive/invention/cycle3_asymmetric_report.md",
+    "non_matrix_components": {
+      "FLAC_LPC6_FLC4": {
+        "novelty": "NO_NOVELTY_ENGINEERING_ONLY",
+        "prior_art": [
+          "FLAC (Josh Coalson, 2001, BSD)"
+        ],
+        "note": "09_audio_pcm.wav 8,516 B @ 244 MB/s, beats PAQ8PX -8 (8,726 B) by -2.41%."
+      },
+      "BCJ_RIP": {
+        "novelty": "NO_NOVELTY_ENGINEERING_ONLY",
+        "prior_art": [
+          "7-Zip BCJ / xz / RAR branch filters"
+        ]
+      },
+      "C03_v3b_drop_toofar_in_cands": {
+        "novelty": "PART_OF_A14_NARROW_SCOPE_ONLY",
+        "note": "Encoder-predictor candidate filter fix: -36,651 B (-10.38% trace, -0.93% c03_v3, -0.188% of 19.45 MB archive), 0 extra header bytes."
+      }
+    },
+    "master_tally_A01_to_A20": {
+      "SURVIVES_PRELIMINARY_REVIEW": 1,
+      "COMBINATION_REQUIRES_INTERACTION_PROOF": 4,
+      "RETIRED_EMPIRICALLY_FALSIFIED": 4,
+      "KILLED_BY_PRIOR_ART": 13,
+      "note": "A01-A20 = 20 IDs with A19-P split into ParamSplit (killed) + ParamLZ (retired) -> 22 rows total; A17-Striped grouped with A17."
+    }
+  },
+  "asymmetric_cycle4_log_sha256": "f94434ba942fd03503c75757e0dd5d3b1fa5a279645c66b8c845a4e9e795a5c2",
+  "cycle4_evidence_293": {
+    "date": "2026-12-21",
+    "source_report": "lab/archive/invention/cycle4_report.md",
+    "phase3c2_commit": "64f68d3",
+    "components": {
+      "proto_cvna_tiny_CVN3": {
+        "novelty": "NO_NOVELTY_ENGINEERING_ONLY",
+        "radixzip_patent_flag": false,
+        "note": "Zero row sorting; bilinear cross-column formula + dicts = SPARTAN/SQUISH/BtrBlocks/ALP class. Beats PAQ8PX -8 on 03_csv_table.csv (1,587 B @ 0.335 ms) & table.csv (737 B), diamonds 221,883 B (-20.49% vs ZPAQ)."
+      },
+      "proto_a20_v2": {
+        "novelty": "NO_NOVELTY_ENGINEERING_ONLY",
+        "note": "Unpruned PAQ/ZPAQ/cmix variant; regressed JS/f64/speed."
+      },
+      "exp_gru_blend_online_GRU": {
+        "novelty": "NO_NOVELTY_ENGINEERING_ONLY",
+        "prior_art": [
+          "nncp (Bellard 2019/2021, MIT)",
+          "cmix (Knoll)",
+          "DeepZip/DZip"
+        ]
+      },
+      "C03_v3b_SB4_02": {
+        "novelty": "PART_OF_A14_NARROW_SCOPE_ONLY",
+        "note": "Pure-zlib PDFs: -9 B (-0.05% trace). Rust find_chain_rank in 64f68d3 already omits TOO_FAR for ranks 0..15."
+      }
+    },
+    "master_tally_unchanged": true
+  },
+  "asymmetric_cycle5_log_sha256": "2524dfd0fbc4c6346af305e682c7e433a91b0c09e28a231cc82af2c65db353c3",
+  "cycle5_g7_audit_301": {
+    "date": "2026-12-21",
+    "source_report": "lab/archive/invention/cycle5_report.md",
+    "g7_json": "lab/archive/invention/results_c03_g7_puredoc.json",
+    "a20_isse_and_v2": {
+      "novelty": "NO_NOVELTY_ENGINEERING_ONLY",
+      "prior_art": [
+        "PAQ8PX",
+        "ZPAQ",
+        "cmix"
+      ]
+    },
+    "A14_C03_v3_g7_status": {
+      "novelty_verdict": "SURVIVES_PRELIMINARY_REVIEW",
+      "g7_full_archive_5pct_at_scale": "NOT_MET",
+      "pure_ooxml_zip_jar_epub": {
+        "v3_vs_indep_B": -15787,
+        "v3_vs_indep_deflate_pct": -0.88,
+        "v3_vs_z7_full_pct": -0.56,
+        "v3b_vs_indep_deflate_pct": -2.9
+      },
+      "sb2_exceljs_877_xlsx": {
+        "v3_vs_indep_B": -1353,
+        "v3_vs_indep_deflate_pct": -2.23,
+        "v3_vs_z7_full_pct": -1.06,
+        "v3b_vs_indep_deflate_pct": -4.37
+      },
+      "sb4_exceljs_huge_xlsx": {
+        "v3_vs_indep_B": -476,
+        "v3_vs_indep_deflate_pct": -8.9,
+        "v3_vs_z7_full_pct": -0.0033,
+        "note": "6,772 B deflate inside 14,241,011 B workbook"
+      },
+      "note": "Strong engineering win vs raw DEFLATE/xz (-15% to -39.6%); novel narrow delta clears 5% only on tiny header-heavy deflate-only sets (real_100 -5.21%, sb4_exceljs deflate-only -8.90%)."
+    }
+  },
+  "final_provenance_report": {
+    "file": "lab/archive/prior_art/FINAL_PROVENANCE_AND_ORIGINALITY.md",
+    "date": "2026-12-21",
+    "repo_commit": "b338510",
+    "baseline_commit": "7449e62",
+    "external_cargo_crates": 0,
+    "workspace_crates": 11,
+    "sole_surviving_novelty_candidate": "A14 / C03 v3 (narrow cross-stream pooled theta* + persistent state-conditioned residual coding ONLY)",
+    "g7_full_archive_5pct_at_scale": "NOT_MET (-0.56% to -1.06% full-file on >=100 KB pure-doc sets; -18.88% DeflateRecipes; -288,890 B vs precomp+cjxl+7zz on already_compressed)",
+    "patent_counsel_flags": [
+      "US 8,010,510 B1 (Google Inc., RadixZip, prov. 2007-07-03, issued 2011-08-30, nominal ~2028) \u2014 applies to A06/CCST/CCST-VL/Page-CCST/CVNA-v3 progressive zero-perm column sorting; NOT CVN3/FLC4/C03/PzsV7",
+      "US 7,502,514 B2 (Smith Micro Software, Inc., issued 2009-03-10) \u2014 precompression awareness only",
+      "US 8,717,204 (Realtime Data LLC) \u2014 broad awareness anchor only"
+    ],
+    "unsafe_audit": {
+      "strictly_forbid_unsafe_8_crates": [
+        "prism-isa",
+        "prism-vm",
+        "prism-lift",
+        "prism-peel",
+        "prism-archive",
+        "prism-cli",
+        "prism-vault",
+        "prism-search"
+      ],
+      "prism_lzx": "all new v7/ research modules forbid(unsafe_code); pre-existing unsafe syntax in bits/dec/enc/huff/lib and v7/{checksum,dense,entropy,fast,match_finder}",
+      "prism_ffi": "thin extern C pointer-validation boundary",
+      "prism_wasm": "no forbid attribute; docstring states zero unsafe pointer deref"
+    },
+    "no_fto_or_priority_claim": true,
+    "release_candidate": "RC2",
+    "rc2_pinned_c03_ablation_max_ram_8": {
+      "full_B": 19450174,
+      "no_c03_B": 19557077,
+      "no_c03_delta_B": -106903,
+      "no_c03_delta_pct": -0.55,
+      "no_c03_tree_B": 19643317,
+      "no_c03_tree_delta_B": -193143,
+      "no_c03_tree_delta_pct": -0.98
+    },
+    "sealed_eval_ref": "lab/archive/verifier/FINAL_EVALUATION_REPORT.md (#337)",
+    "cvna_tiny_integrated": "crates/prism-archive/src/cvna_tiny.rs (forbid(unsafe_code), 0 unsafe syntax, zero row sorting -> no US 8,010,510 B1 flag)"
+  }
+}

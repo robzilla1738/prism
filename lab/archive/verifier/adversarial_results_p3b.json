@@ -1,0 +1,880 @@
+{
+  "prism_bin": "target/release/prism",
+  "total_cases": 55,
+  "passed": 55,
+  "failed": 0,
+  "critical_failures": 0,
+  "findings": [
+    {
+      "group": "truncation",
+      "case": "len=0",
+      "passed": true,
+      "severity": "OK",
+      "detail": "must fail cleanly with non-zero rc",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0062,
+        "stderr": "prism unpack failed: archive too small\n"
+      }
+    },
+    {
+      "group": "truncation",
+      "case": "len=1",
+      "passed": true,
+      "severity": "OK",
+      "detail": "must fail cleanly with non-zero rc",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0061,
+        "stderr": "prism unpack failed: archive too small\n"
+      }
+    },
+    {
+      "group": "truncation",
+      "case": "len=4",
+      "passed": true,
+      "severity": "OK",
+      "detail": "must fail cleanly with non-zero rc",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0085,
+        "stderr": "prism unpack failed: archive too small\n"
+      }
+    },
+    {
+      "group": "truncation",
+      "case": "len=7",
+      "passed": true,
+      "severity": "OK",
+      "detail": "must fail cleanly with non-zero rc",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.007,
+        "stderr": "prism unpack failed: archive too small\n"
+      }
+    },
+    {
+      "group": "truncation",
+      "case": "len=8",
+      "passed": true,
+      "severity": "OK",
+      "detail": "must fail cleanly with non-zero rc",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0079,
+        "stderr": "prism unpack failed: archive too small\n"
+      }
+    },
+    {
+      "group": "truncation",
+      "case": "len=16",
+      "passed": true,
+      "severity": "OK",
+      "detail": "must fail cleanly with non-zero rc",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0072,
+        "stderr": "prism unpack failed: archive too small\n"
+      }
+    },
+    {
+      "group": "truncation",
+      "case": "len=35",
+      "passed": true,
+      "severity": "OK",
+      "detail": "must fail cleanly with non-zero rc",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0066,
+        "stderr": "prism unpack failed: archive too small\n"
+      }
+    },
+    {
+      "group": "truncation",
+      "case": "len=36",
+      "passed": true,
+      "severity": "OK",
+      "detail": "must fail cleanly with non-zero rc",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0067,
+        "stderr": "prism unpack failed: invalid MZP\\x01 footer magic\n"
+      }
+    },
+    {
+      "group": "truncation",
+      "case": "len=151",
+      "passed": true,
+      "severity": "OK",
+      "detail": "must fail cleanly with non-zero rc",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0087,
+        "stderr": "prism unpack failed: invalid MZP\\x01 footer magic\n"
+      }
+    },
+    {
+      "group": "truncation",
+      "case": "len=273",
+      "passed": true,
+      "severity": "OK",
+      "detail": "must fail cleanly with non-zero rc",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0069,
+        "stderr": "prism unpack failed: invalid MZP\\x01 footer magic\n"
+      }
+    },
+    {
+      "group": "truncation",
+      "case": "len=274",
+      "passed": true,
+      "severity": "OK",
+      "detail": "must fail cleanly with non-zero rc",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0077,
+        "stderr": "prism unpack failed: invalid MZP\\x01 footer magic\n"
+      }
+    },
+    {
+      "group": "truncation",
+      "case": "len=301",
+      "passed": true,
+      "severity": "OK",
+      "detail": "must fail cleanly with non-zero rc",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0066,
+        "stderr": "prism unpack failed: invalid MZP\\x01 footer magic\n"
+      }
+    },
+    {
+      "group": "bit_flip",
+      "case": "header_magic",
+      "passed": true,
+      "severity": "OK",
+      "detail": "unpack_rc=1 verify_rc=1 leftover_entries=0",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.008,
+        "stderr": "prism unpack failed: invalid PZM\\x01 header magic\n"
+      }
+    },
+    {
+      "group": "bit_flip",
+      "case": "header_flags_enc_no_pw",
+      "passed": true,
+      "severity": "OK",
+      "detail": "unpack_rc=1 verify_rc=1 leftover_entries=0",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0091,
+        "stderr": "prism unpack failed: archive is encrypted with ChaCha20-Poly1305 (--password required)\n"
+      }
+    },
+    {
+      "group": "bit_flip",
+      "case": "header_flags_unknown_bit4",
+      "passed": true,
+      "severity": "OK",
+      "detail": "unpack_rc=1 verify_rc=1 leftover_entries=0",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0081,
+        "stderr": "prism unpack failed: archive header: CorruptStream(\"unknown archive header flag bits (written by a newer Prism; update Prism to open it)\")\n"
+      }
+    },
+    {
+      "group": "bit_flip",
+      "case": "header_flags_argon_no_enc",
+      "passed": true,
+      "severity": "OK",
+      "detail": "unpack_rc=1 verify_rc=1 leftover_entries=0",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0079,
+        "stderr": "prism unpack failed: archive header: CorruptStream(\"KDF flag set on an unencrypted archive\")\n"
+      }
+    },
+    {
+      "group": "bit_flip",
+      "case": "cluster_start_byte",
+      "passed": true,
+      "severity": "OK",
+      "detail": "unpack_rc=1 verify_rc=1 leftover_entries=0",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0097,
+        "stderr": "prism unpack failed: integrity checksum / SHA-256 mismatch\n"
+      }
+    },
+    {
+      "group": "bit_flip",
+      "case": "cluster_mid_byte",
+      "passed": true,
+      "severity": "OK",
+      "detail": "unpack_rc=1 verify_rc=1 leftover_entries=0",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0096,
+        "stderr": "prism unpack failed: integrity checksum / SHA-256 mismatch\n"
+      }
+    },
+    {
+      "group": "bit_flip",
+      "case": "index_byte0",
+      "passed": true,
+      "severity": "OK",
+      "detail": "unpack_rc=1 verify_rc=1 leftover_entries=0",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0073,
+        "stderr": "prism unpack failed: index frame CRC32 mismatch\n"
+      }
+    },
+    {
+      "group": "bit_flip",
+      "case": "index_mid",
+      "passed": true,
+      "severity": "OK",
+      "detail": "unpack_rc=1 verify_rc=1 leftover_entries=0",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0084,
+        "stderr": "prism unpack failed: index frame CRC32 mismatch\n"
+      }
+    },
+    {
+      "group": "bit_flip",
+      "case": "footer_idx_off",
+      "passed": true,
+      "severity": "OK",
+      "detail": "unpack_rc=1 verify_rc=1 leftover_entries=0",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0075,
+        "stderr": "prism unpack failed: index frame out of bounds\n"
+      }
+    },
+    {
+      "group": "bit_flip",
+      "case": "footer_idx_comp_len",
+      "passed": true,
+      "severity": "OK",
+      "detail": "unpack_rc=1 verify_rc=1 leftover_entries=0",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0071,
+        "stderr": "prism unpack failed: index frame out of bounds\n"
+      }
+    },
+    {
+      "group": "bit_flip",
+      "case": "footer_idx_raw_len",
+      "passed": true,
+      "severity": "OK",
+      "detail": "unpack_rc=1 verify_rc=1 leftover_entries=0",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0086,
+        "stderr": "prism unpack failed: index decoded length mismatch: footer declared 143 B, decoded 142 B\n"
+      }
+    },
+    {
+      "group": "bit_flip",
+      "case": "footer_idx_crc",
+      "passed": true,
+      "severity": "OK",
+      "detail": "unpack_rc=1 verify_rc=1 leftover_entries=0",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0081,
+        "stderr": "prism unpack failed: index frame CRC32 mismatch\n"
+      }
+    },
+    {
+      "group": "bit_flip",
+      "case": "footer_magic",
+      "passed": true,
+      "severity": "OK",
+      "detail": "unpack_rc=1 verify_rc=1 leftover_entries=0",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0076,
+        "stderr": "prism unpack failed: invalid MZP\\x01 footer magic\n"
+      }
+    },
+    {
+      "group": "path_traversal",
+      "case": "dotdot_root",
+      "passed": true,
+      "severity": "OK",
+      "detail": "escaped=False rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0079,
+        "stderr": "prism unpack failed: rejected unsafe archive path \"../escape_root.txt\" (component ParentDir)\n"
+      }
+    },
+    {
+      "group": "path_traversal",
+      "case": "dotdot_nested",
+      "passed": true,
+      "severity": "OK",
+      "detail": "escaped=False rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0088,
+        "stderr": "prism unpack failed: rejected unsafe archive path \"sub/../../escape_nested.txt\" (component ParentDir)\n"
+      }
+    },
+    {
+      "group": "path_traversal",
+      "case": "abs_path",
+      "passed": true,
+      "severity": "OK",
+      "detail": "escaped=False rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.009,
+        "stderr": "prism unpack failed: rejected absolute archive path: /tmp/prism-adv-test/outside_sentinel/escape_abs.txt\n"
+      }
+    },
+    {
+      "group": "path_traversal",
+      "case": "nul_byte",
+      "passed": true,
+      "severity": "OK",
+      "detail": "escaped=False rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.009,
+        "stderr": "prism unpack failed: rejected empty/invalid archive path: \"foo\\0bar.txt\"\n"
+      }
+    },
+    {
+      "group": "path_traversal",
+      "case": "curdir_dotdot",
+      "passed": true,
+      "severity": "OK",
+      "detail": "escaped=False rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0079,
+        "stderr": "prism unpack failed: rejected unsafe archive path \"./../escape_cur.txt\" (component ParentDir)\n"
+      }
+    },
+    {
+      "group": "path_traversal",
+      "case": "backslash_dotdot",
+      "passed": true,
+      "severity": "OK",
+      "detail": "escaped=False rc=0 (POSIX literal backslash note)",
+      "exec": {
+        "rc": 0,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0093,
+        "stderr": ""
+      }
+    },
+    {
+      "group": "symlink_escape",
+      "case": "sym_then_file",
+      "passed": true,
+      "severity": "OK",
+      "detail": "outside_created=[] rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0103,
+        "stderr": "prism unpack failed: refusing to overwrite existing destination (pass --overwrite): /tmp/prism-adv-test/.out_sym_sym_then_file.prism-tmp.6825.0/esc\n"
+      }
+    },
+    {
+      "group": "symlink_escape",
+      "case": "file_then_sym",
+      "passed": true,
+      "severity": "OK",
+      "detail": "outside_created=[] rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0121,
+        "stderr": "prism unpack failed: refusing to overwrite existing destination (pass --overwrite): /tmp/prism-adv-test/.out_sym_file_then_sym.prism-tmp.6826.0/esc\n"
+      }
+    },
+    {
+      "group": "symlink_escape",
+      "case": "case_variant_sym_apfs",
+      "passed": true,
+      "severity": "OK",
+      "detail": "outside_created=[] rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0118,
+        "stderr": "prism unpack failed: refusing to overwrite existing destination (pass --overwrite): /tmp/prism-adv-test/.out_sym_case_variant_sym_apfs.prism-tmp.6827.0/ESC\n"
+      }
+    },
+    {
+      "group": "symlink_escape",
+      "case": "sym_self_loop",
+      "passed": true,
+      "severity": "OK",
+      "detail": "outside_created=[] rc=0",
+      "exec": {
+        "rc": 0,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0099,
+        "stderr": ""
+      }
+    },
+    {
+      "group": "symlink_escape",
+      "case": "preexisting_dest_symlink",
+      "passed": true,
+      "severity": "OK",
+      "detail": "outside_created=[] rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0079,
+        "stderr": "prism unpack failed: refusing to traverse symlink in destination path: /tmp/prism-adv-test/out_sym_preexisting/pre\n"
+      }
+    },
+    {
+      "group": "duplicate_and_collision",
+      "case": "duplicate_member_name",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1 extracted_content=None (if rc==0: silent duplicate overwrite/race!)",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0083,
+        "stderr": "prism unpack failed: refusing to unpack colliding archive member paths: 1 duplicate path(s) (e.g. \"dup.txt\") (pass --allow-collisions to override)\n"
+      }
+    },
+    {
+      "group": "duplicate_and_collision",
+      "case": "file_vs_dir_collision",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0106,
+        "stderr": "prism unpack failed: Is a directory (os error 21)\n"
+      }
+    },
+    {
+      "group": "duplicate_and_collision",
+      "case": "apfs_case_collision",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1 entries_on_disk=0 stderr_has_warn=True",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0089,
+        "stderr": "prism unpack failed: refusing to unpack colliding archive member paths: 1 case collision(s) (e.g. \"Readme.txt\" <-> \"readme.txt\") (pass --allow-collisions to override)\n"
+      }
+    },
+    {
+      "group": "duplicate_and_collision",
+      "case": "apfs_nfc_nfd_collision",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1 entries_on_disk=0 stderr_has_warn=True",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0086,
+        "stderr": "prism unpack failed: refusing to unpack colliding archive member paths: 1 Unicode collision(s) (e.g. \"caf\u00e9.txt\" <-> \"cafe\\u{301}.txt\") (pass --allow-collisions to override)\n"
+      }
+    },
+    {
+      "group": "nesting",
+      "case": "spliced_depth_40",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1 (MAX_FORMULA_DEPTH=32)",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.008,
+        "stderr": "prism unpack failed: corrupt compressed stream: FileFormula nesting depth exceeded\n"
+      }
+    },
+    {
+      "group": "bomb",
+      "case": "rle_200mib_cluster",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1 elapsed=0.0076s",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0076,
+        "stderr": "prism unpack failed: resource limit: cluster 0 uncompressed size 209715200 B exceeds limit 134217728 B\n"
+      }
+    },
+    {
+      "group": "bomb",
+      "case": "declared_total_100gib",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0076,
+        "stderr": "prism unpack failed: resource limit: total uncompressed size 107374182400 B exceeds limit 68719476736 B\n"
+      }
+    },
+    {
+      "group": "bomb",
+      "case": "footer_huge_index_len",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0067,
+        "stderr": "prism unpack failed: resource limit: index frame compressed size 18446744073709551615 B exceeds limit 134217728 B\n"
+      }
+    },
+    {
+      "group": "bomb",
+      "case": "argon2id_2gib_cap",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1 elapsed=0.0078s",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0078,
+        "stderr": "warning: --password is visible in process listings; prefer --password-env or PRISM_PASSPHRASE\nprism unpack failed: archive header: CorruptStream(\"Argon2id parameters out of range\")\n"
+      }
+    },
+    {
+      "group": "bomb",
+      "case": "chunk_amplification_200x",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1 elapsed=0.0102s archive=1048909B written=0B (ratio=0.0x)",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0102,
+        "stderr": "prism unpack failed: resource limit: archive expansion ratio 199.9x (1048909 B -> 209715200 B) exceeds limit 100x (pass --allow-high-expansion to override)\n"
+      }
+    },
+    {
+      "group": "dag_cycle",
+      "case": "self_cycle",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.01,
+        "stderr": "prism unpack failed: DAG node 0 references non-preceding node 0 (cycle rejected)\n"
+      }
+    },
+    {
+      "group": "dag_cycle",
+      "case": "forward_ref",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0099,
+        "stderr": "prism unpack failed: DAG node 0 references non-preceding node 1 (cycle rejected)\n"
+      }
+    },
+    {
+      "group": "dag_cycle",
+      "case": "exceeds_64_nodes",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0101,
+        "stderr": "prism unpack failed: DAG node count 65 exceeds cap 64\n"
+      }
+    },
+    {
+      "group": "transactional",
+      "case": "pack_preserves_existing_on_failure",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1 existing_preserved=True size_after=302",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0095,
+        "stderr": "prism pack failed: Permission denied (os error 13)\n"
+      }
+    },
+    {
+      "group": "transactional",
+      "case": "unpack_rollback_on_late_sha_failure",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1 pre_existing_first_intact=True content=b'ORIGINAL_FIRST'",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0107,
+        "stderr": "prism unpack failed: SHA-256 verification failed on second.txt\n"
+      }
+    },
+    {
+      "group": "transactional",
+      "case": "unpack_into_readonly_dir",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0059,
+        "stderr": "prism unpack failed: Permission denied (os error 13)\n"
+      }
+    },
+    {
+      "group": "transactional",
+      "case": "export_cleans_up_on_failure",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1 output_removed=True",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0097,
+        "stderr": "prism export failed: SHA-256 verification failed on a.txt\n"
+      }
+    },
+    {
+      "group": "transactional",
+      "case": "unpack_no_leftover_dirs_on_failure",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=1 leftover_paths=[]",
+      "exec": {
+        "rc": 1,
+        "killed_by_signal": false,
+        "signal": null,
+        "panicked": false,
+        "timed_out": false,
+        "elapsed_s": 0.0112,
+        "stderr": "prism unpack failed: SHA-256 verification failed on created_dir/deep/file.txt\n"
+      }
+    },
+    {
+      "group": "ram_bound",
+      "case": "unpack_24mib_random_peak_rss",
+      "passed": true,
+      "severity": "OK",
+      "detail": "rc=0 archive_bytes=25168997 peak_rss_bytes=84557824 (80.64 MiB)"
+    }
+  ]
+}

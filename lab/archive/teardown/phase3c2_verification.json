@@ -1,0 +1,505 @@
+{
+  "results": [
+    {
+      "label": "starter_blob_bin",
+      "src": "target/archive-fixtures/starter_v1/hard_single_file/blob.bin",
+      "raw_bytes": 2490992,
+      "pzm_bytes": 1803736,
+      "pzm_sha256": "b3abadecfb44fda8",
+      "pack_ms": null,
+      "decode_ms_med": 27.88,
+      "decode_ms_all": [
+        36.66,
+        27.4,
+        27.88
+      ],
+      "peak_rss_mib": 20.36,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "starter_ordinary_folder",
+      "src": "target/archive-fixtures/starter_v1/ordinary_folder",
+      "raw_bytes": 25028232,
+      "pzm_bytes": 4354834,
+      "pzm_sha256": "4aed0b787ff15139",
+      "pack_ms": null,
+      "decode_ms_med": 162.04,
+      "decode_ms_all": [
+        162.04,
+        157.68,
+        186.74
+      ],
+      "peak_rss_mib": 100.23,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ],
+      "cat_n": 20,
+      "cat_p50_ms": 11.0,
+      "cat_p95_ms": 32.3,
+      "cat_max_ms": 32.3
+    },
+    {
+      "label": "d10_01_code_js.js",
+      "src": "target/archive-fixtures/dev_all4_10fam/01_code_js.js",
+      "raw_bytes": 16384,
+      "pzm_bytes": 5906,
+      "pzm_sha256": "abca7af0965c6674",
+      "pack_ms": 56.2,
+      "decode_ms_med": 10.55,
+      "decode_ms_all": [
+        12.98,
+        10.45,
+        10.55
+      ],
+      "peak_rss_mib": 5.36,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "d10_02_json_api.json",
+      "src": "target/archive-fixtures/dev_all4_10fam/02_json_api.json",
+      "raw_bytes": 16384,
+      "pzm_bytes": 3972,
+      "pzm_sha256": "638129d9b25a2e87",
+      "pack_ms": 47.4,
+      "decode_ms_med": 10.61,
+      "decode_ms_all": [
+        13.8,
+        10.61,
+        10.27
+      ],
+      "peak_rss_mib": 5.77,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "d10_03_csv_table.csv",
+      "src": "target/archive-fixtures/dev_all4_10fam/03_csv_table.csv",
+      "raw_bytes": 16384,
+      "pzm_bytes": 3099,
+      "pzm_sha256": "1facd62a16b5f744",
+      "pack_ms": 138.6,
+      "decode_ms_med": 11.32,
+      "decode_ms_all": [
+        12.94,
+        11.32,
+        10.77
+      ],
+      "peak_rss_mib": 5.62,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "d10_04_html_doc.html",
+      "src": "target/archive-fixtures/dev_all4_10fam/04_html_doc.html",
+      "raw_bytes": 16384,
+      "pzm_bytes": 4027,
+      "pzm_sha256": "7eb4e1a2b33324a7",
+      "pack_ms": 52.0,
+      "decode_ms_med": 10.67,
+      "decode_ms_all": [
+        13.19,
+        10.67,
+        10.31
+      ],
+      "peak_rss_mib": 5.34,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "d10_05_prose_fr.txt",
+      "src": "target/archive-fixtures/dev_all4_10fam/05_prose_fr.txt",
+      "raw_bytes": 16384,
+      "pzm_bytes": 6347,
+      "pzm_sha256": "581a4048efff5a9d",
+      "pack_ms": 42.5,
+      "decode_ms_med": 10.73,
+      "decode_ms_all": [
+        14.14,
+        10.73,
+        10.65
+      ],
+      "peak_rss_mib": 5.41,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "d10_06_binary_elf.bin",
+      "src": "target/archive-fixtures/dev_all4_10fam/06_binary_elf.bin",
+      "raw_bytes": 16384,
+      "pzm_bytes": 7695,
+      "pzm_sha256": "4eb81da4011a9a8e",
+      "pack_ms": 492.0,
+      "decode_ms_med": 10.88,
+      "decode_ms_all": [
+        12.08,
+        10.88,
+        10.68
+      ],
+      "peak_rss_mib": 5.36,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "d10_07_sci_f64.bin",
+      "src": "target/archive-fixtures/dev_all4_10fam/07_sci_f64.bin",
+      "raw_bytes": 16384,
+      "pzm_bytes": 14037,
+      "pzm_sha256": "f7a46bf4f25e6996",
+      "pack_ms": 672.7,
+      "decode_ms_med": 10.73,
+      "decode_ms_all": [
+        12.42,
+        10.48,
+        10.73
+      ],
+      "peak_rss_mib": 5.31,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "d10_08_sqlite_pages.db",
+      "src": "target/archive-fixtures/dev_all4_10fam/08_sqlite_pages.db",
+      "raw_bytes": 20480,
+      "pzm_bytes": 937,
+      "pzm_sha256": "56425047caf27129",
+      "pack_ms": 24.1,
+      "decode_ms_med": 10.88,
+      "decode_ms_all": [
+        12.11,
+        10.47,
+        10.88
+      ],
+      "peak_rss_mib": 5.38,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "d10_09_audio_pcm.wav",
+      "src": "target/archive-fixtures/dev_all4_10fam/09_audio_pcm.wav",
+      "raw_bytes": 16384,
+      "pzm_bytes": 8655,
+      "pzm_sha256": "422de2d4fc7dc0ce",
+      "pack_ms": 619.6,
+      "decode_ms_med": 11.16,
+      "decode_ms_all": [
+        11.5,
+        11.16,
+        10.65
+      ],
+      "peak_rss_mib": 5.2,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "d10_10_mixed_folder",
+      "src": "target/archive-fixtures/dev_all4_10fam/10_mixed_folder",
+      "raw_bytes": 21936,
+      "pzm_bytes": 4906,
+      "pzm_sha256": "d2ff6c386e324e86",
+      "pack_ms": 171.0,
+      "decode_ms_med": 11.35,
+      "decode_ms_all": [
+        12.11,
+        11.35,
+        10.37
+      ],
+      "peak_rss_mib": 7.36,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "calib_01_masked_binary.bin",
+      "src": "target/archive-fixtures/all4_calib_v1/01_masked_binary.bin",
+      "raw_bytes": 16384,
+      "pzm_bytes": 14043,
+      "pzm_sha256": "e4d5f5e37aae6711",
+      "pack_ms": 678.6,
+      "decode_ms_med": 11.09,
+      "decode_ms_all": [
+        13.05,
+        11.09,
+        10.87
+      ],
+      "peak_rss_mib": 5.3,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "calib_02_code_file.js",
+      "src": "target/archive-fixtures/all4_calib_v1/02_code_file.js",
+      "raw_bytes": 16384,
+      "pzm_bytes": 5908,
+      "pzm_sha256": "3a4d6f47d3f6ce22",
+      "pack_ms": 47.5,
+      "decode_ms_med": 11.51,
+      "decode_ms_all": [
+        13.16,
+        10.2,
+        11.51
+      ],
+      "peak_rss_mib": 5.36,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "calib_03_mixed_folder",
+      "src": "target/archive-fixtures/all4_calib_v1/03_mixed_folder",
+      "raw_bytes": 23984,
+      "pzm_bytes": 6050,
+      "pzm_sha256": "eebaf107d98c6bc7",
+      "pack_ms": 188.8,
+      "decode_ms_med": 11.61,
+      "decode_ms_all": [
+        16.19,
+        11.61,
+        11.05
+      ],
+      "peak_rss_mib": 7.34,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "med_01_code_cpp.cpp",
+      "src": "target/archive-fixtures/dev_medium_3rival/01_code_cpp.cpp",
+      "raw_bytes": 464013,
+      "pzm_bytes": 76448,
+      "pzm_sha256": "ad7edfdb8ec160f9",
+      "pack_ms": 809.5,
+      "decode_ms_med": 17.96,
+      "decode_ms_all": [
+        17.96,
+        31.01,
+        14.36
+      ],
+      "peak_rss_mib": 7.33,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "med_03_csv_contracts.csv",
+      "src": "target/archive-fixtures/dev_medium_3rival/03_csv_contracts.csv",
+      "raw_bytes": 883263,
+      "pzm_bytes": 76780,
+      "pzm_sha256": "1fb9cd79cbd5701f",
+      "pack_ms": 3625.4,
+      "decode_ms_med": 19.84,
+      "decode_ms_all": [
+        23.1,
+        19.57,
+        19.84
+      ],
+      "peak_rss_mib": 8.22,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "med_04_html_w3.html",
+      "src": "target/archive-fixtures/dev_medium_3rival/04_html_w3.html",
+      "raw_bytes": 1021461,
+      "pzm_bytes": 95151,
+      "pzm_sha256": "f3db8896dd84bc6c",
+      "pack_ms": 1827.2,
+      "decode_ms_med": 17.74,
+      "decode_ms_all": [
+        19.77,
+        17.74,
+        17.66
+      ],
+      "peak_rss_mib": 8.14,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "med_05_prose_zh.txt",
+      "src": "target/archive-fixtures/dev_medium_3rival/05_prose_zh.txt",
+      "raw_bytes": 284878,
+      "pzm_bytes": 108698,
+      "pzm_sha256": "64b45888750a006a",
+      "pack_ms": 373.6,
+      "decode_ms_med": 14.77,
+      "decode_ms_all": [
+        17.03,
+        14.16,
+        14.77
+      ],
+      "peak_rss_mib": 5.98,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "med_06_wasm_glue.wasm",
+      "src": "target/archive-fixtures/dev_medium_3rival/06_wasm_glue.wasm",
+      "raw_bytes": 271581,
+      "pzm_bytes": 94018,
+      "pzm_sha256": "becba8ae7ca7b8bf",
+      "pack_ms": 5241.9,
+      "decode_ms_med": 13.81,
+      "decode_ms_all": [
+        16.46,
+        13.81,
+        13.76
+      ],
+      "peak_rss_mib": 5.92,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "med_07_sqlite_chinook.sqlite",
+      "src": "target/archive-fixtures/dev_medium_3rival/07_sqlite_chinook.sqlite",
+      "raw_bytes": 1007616,
+      "pzm_bytes": 217955,
+      "pzm_sha256": "aa7ccc10bc13e8f7",
+      "pack_ms": 1551.0,
+      "decode_ms_med": 27.47,
+      "decode_ms_all": [
+        27.43,
+        27.68,
+        27.47
+      ],
+      "peak_rss_mib": 10.88,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "med_08_raster_de.tif",
+      "src": "target/archive-fixtures/dev_medium_3rival/08_raster_de.tif",
+      "raw_bytes": 345513,
+      "pzm_bytes": 16880,
+      "pzm_sha256": "4fc47261efe11324",
+      "pack_ms": 6095.5,
+      "decode_ms_med": 13.73,
+      "decode_ms_all": [
+        15.35,
+        13.42,
+        13.73
+      ],
+      "peak_rss_mib": 6.47,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "med_09_audio_tom.wav",
+      "src": "target/archive-fixtures/dev_medium_3rival/09_audio_tom.wav",
+      "raw_bytes": 293728,
+      "pzm_bytes": 42562,
+      "pzm_sha256": "6369e9e276ef3568",
+      "pack_ms": 8340.9,
+      "decode_ms_med": 12.53,
+      "decode_ms_all": [
+        13.88,
+        12.53,
+        11.8
+      ],
+      "peak_rss_mib": 6.06,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "med_10_log_elastic.log",
+      "src": "target/archive-fixtures/dev_medium_3rival/10_log_elastic.log",
+      "raw_bytes": 797637,
+      "pzm_bytes": 36721,
+      "pzm_sha256": "fec0acd4593a6ef7",
+      "pack_ms": 1294.4,
+      "decode_ms_med": 14.89,
+      "decode_ms_all": [
+        15.92,
+        14.75,
+        14.89
+      ],
+      "peak_rss_mib": 6.88,
+      "exact": true,
+      "clusters": null,
+      "cluster_codecs": [
+        "?"
+      ]
+    },
+    {
+      "label": "med_02_json_slack.json",
+      "src": "target/archive-fixtures/dev_medium_3rival/02_json_slack.json",
+      "raw_bytes": 1039581,
+      "pzm_bytes": 28090,
+      "pzm_sha256": "ac73e430f2f037a6",
+      "pack_ms": 1327.9,
+      "decode_ms_med": 15.33,
+      "peak_rss_mib": 7.36,
+      "exact": true
+    }
+  ],
+  "totals": {
+    "dev_all4_10fam_pzm": 59581,
+    "all4_calib_v1_pzm": 26001,
+    "dev_medium_3rival_pzm": 793303,
+    "dev_medium_3rival_count": 10
+  }
+}

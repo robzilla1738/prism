@@ -1,0 +1,178 @@
+{
+  "schema_version": 1,
+  "protocol_id": "prism-all4-victory-protocol-v1",
+  "owner": "arch-verifier",
+  "status": "PRE_REGISTERED_BEFORE_BLIND_DATA",
+  "frozen_date_utc": "2026-12-21T17:26:08Z",
+  "hygiene": {
+    "hf_hub_offline": true,
+    "zero_ai_model_weight_downloads": true,
+    "sole_benchmark_lock_owner": "arch-verifier",
+    "contended_loadavg1_threshold": 4.0,
+    "disk_free_hard_floor_gib": 40.0,
+    "preserves_untouched": [
+      "lab/archive/verifier/sealed_corpus_spec.md",
+      "lab/archive/rivals/resource_budgets.json"
+    ]
+  },
+  "entrants": {
+    "rivals_primary_four": [
+      "7zz_tuned",
+      "zpaq_m5",
+      "paq8px_8",
+      "cmix_v21"
+    ],
+    "rivals_speed_reference": [
+      "7zz_fast"
+    ],
+    "prism_headline": "prism_auto",
+    "prism_headline_rule": "Single fixed automatic profile across the entire panel; no per-file cherry-picking. Any best-of-prespecified sweep is reported separately as diagnostic only.",
+    "rival_definitions": {
+      "7zz_tuned": "Tuned solid LZMA2 (e.g. 7zz -mx=9 -md=256m -ms=on -myx=9 -mfb=273, ext-sorted / tuned solid ordering; exact pinned CLI frozen in tools manifest).",
+      "7zz_fast": "Separate fast-extraction 7-Zip config reported alongside tuned 7zz for speed and size context; does not replace 7zz_tuned in B.",
+      "zpaq_m5": "zpaq -m5 fresh archive per input.",
+      "paq8px_8": "paq8px -8 with external dictionary disabled unless a separate explicitly labeled ablation is run.",
+      "cmix_v21": "cmix v21 with verified preprocessing/dictionary round-trip; all dict/sidecar bytes charged if any external asset is used."
+    },
+    "engineering_comparator_note": "Symmetric bit-level CM (e.g., cm_max.rs) is strictly an engineering comparator, NOT the shipping fast-restore profile and NOT an originality claim."
+  },
+  "tracks": {
+    "codec_track": {
+      "input": "Identical raw single file OR byte-identical deterministic canonical TAR stream (exact input stream SHA-256 verified identical across all entrants).",
+      "charged_bytes": "Total logical bytes of all output files required to reconstruct the stream (archive + sidecars + dictionaries + headers + CRCs + manifests)."
+    },
+    "desktop_track": {
+      "input": "Real directory tree; two sub-tracks never blended: (a) portable tree manifest track (paths, types, lengths, SHA-256, empty dirs, modes, mtime_sec, symlinks), (b) macOS APFS fidelity side-track (xattrs, resource forks, Finder tags, ACLs, hardlinks, sparse, .app, NFD/NFC, case collisions).",
+      "charged_bytes": "Total logical bytes of all output files required to reconstruct the tree + promised metadata. Allocated disk bytes reported separately."
+    }
+  },
+  "panels": {
+    "blind_all4_panels": {
+      "names": ["panel_a", "panel_b"],
+      "disjoint_from_each_other": true,
+      "disjoint_from": [
+        "starter_v1",
+        "dev_corpus_v1",
+        "holdout-v1..v7-data",
+        "pzm-archive"
+      ],
+      "min_independent_source_units_per_panel": 30,
+      "min_distinct_families_per_panel": 10,
+      "unit_size_cap_bytes": null,
+      "unit_size_cap_status": "TBD_BEFORE_FETCH_FROM_RIVALS_RUNTIME_CURVE (provisional ceiling <= 4000000 B matching resource_budgets.json cmix_v21 cap)",
+      "single_reveal": true,
+      "leakage_gates_reference": "lab/archive/verifier/sealed_corpus_spec.md Section 1 (6 gates)"
+    },
+    "desktop_perf_panel": {
+      "purpose": "Measures local large-file sequential restore throughput, small-file tree restore separately, random small-member access latency, and peak decoder RSS without constraining panel_a/panel_b to cmix speed.",
+      "large_file_min_bytes": 67108864,
+      "random_member_positions": ["begin", "mid", "end"],
+      "min_random_member_queries": 30
+    }
+  },
+  "gates": {
+    "G1_exactness_and_safety": {
+      "veto": true,
+      "fresh_process_restore_exact_required": true,
+      "silent_corruption_allowed": 0,
+      "promised_metadata_loss_allowed": 0,
+      "adversarial_critical_allowed": 0
+    },
+    "G2_consistently_smaller": {
+      "apply_independently_to": ["panel_a", "panel_b"],
+      "ties_count_as_wins": false,
+      "min_win_rate_vs_B": 0.70,
+      "must_beat_every_rival_and_B_on": [
+        "aggregate_total_bytes",
+        "workload_median_savings_pct",
+        "equal_category_mean_savings_pct"
+      ],
+      "require_L1SO_savings_pct_gt": 0.0,
+      "require_L1CO_savings_pct_gt": 0.0
+    },
+    "G3_material_size_gain": {
+      "apply_independently_to": ["panel_a", "panel_b"],
+      "min_aggregate_savings_pct_vs_7zz_tuned": 20.0,
+      "min_aggregate_savings_pct_vs_zpaq_m5": 10.0,
+      "min_aggregate_savings_pct_vs_B": 5.0,
+      "min_aggregate_savings_pct_vs_paq8px_8": 0.0,
+      "min_aggregate_savings_pct_vs_cmix_v21": 0.0,
+      "require_bootstrap_ci_lower_gt_zero": true
+    },
+    "G4_faster_extraction": {
+      "apply_independently_to": ["panel_a", "panel_b"],
+      "timing_basis": "complete_end_to_end_fresh_process_wall_s",
+      "independent_verify_timed_separately": true,
+      "codec_time_diagnostic_only": true,
+      "require_same_artifact_sha256_as_size": true,
+      "report_single_thread_and_parallel_separately": true,
+      "max_sum_T_over_sum_T7": 0.80,
+      "min_paired_median_T7_over_T": 1.25,
+      "max_p95_T_over_T7": 1.10,
+      "p95_interpolation": "linear",
+      "also_report_vs_7zz_fast_and_all_rivals": true,
+      "contended_runs_pass_release_gate": false
+    },
+    "G5_simultaneous_win": {
+      "apply_independently_to": ["panel_a", "panel_b"],
+      "condition": "P_i < B_i AND T_i < T7_i on exact same prism artifact_sha256",
+      "min_rate": 0.60,
+      "stricter_diagnostic": "P_i < B_i AND T_i < min(T_7zz_tuned, T_zpaq_m5, T_paq8px_8, T_cmix_v21) (reported separately)"
+    },
+    "G6_desktop_use": {
+      "min_large_file_restore_mb_per_s": 250.0,
+      "mb_definition": "decimal_1e6_bytes_per_second_and_also_report_MiB_per_s",
+      "small_file_trees_reported_separately": true,
+      "max_random_small_member_p95_ms": 250.0,
+      "max_decoder_peak_rss_bytes": 1073741824,
+      "log_encode_wall_s_and_peak_rss": true
+    },
+    "G7_original_contribution": {
+      "min_ablation_worsening_pct_target_class": 5.0,
+      "require_retuned_remaining_system_without_mechanism": true,
+      "max_restore_time_ratio_vs_ablated": 1.05,
+      "must_beat_retuned_prior_art_control": true,
+      "report_full_corpus_effect_bytes_and_pct": true,
+      "disallowed_prior_art_verdicts": ["KILLED_BY_PRIOR_ART"]
+    }
+  },
+  "statistics": {
+    "bootstrap": {
+      "cluster_unit": "source_id",
+      "resamples": 10000,
+      "seed": 20261221,
+      "nominal_ci_level": 0.95,
+      "simultaneous_ci_level_bonferroni_5": 0.99
+    },
+    "multiple_comparison_policy": {
+      "panels_conjunction": "Intersection-union test: BOTH panel_a AND panel_b must independently pass G1-G5; no panel cherry-picking.",
+      "within_panel_rivals": "Holm-Bonferroni across 5 comparisons (7zz_tuned, zpaq_m5, paq8px_8, cmix_v21, B) at family-wise alpha=0.05; report both nominal 95% CI [q_0.025, q_0.975] and conservative 99% simultaneous CI [q_0.005, q_0.995].",
+      "post_reveal_retuning": "Forbidden on revealed panels; any change invalidates sealed status and requires minting new disjoint panels."
+    },
+    "paired_timing": {
+      "headline_min_pairs": 5,
+      "close_call_pairs": 10,
+      "close_call_band_fraction": 0.10,
+      "order_randomization": "Per-pair AB/BA coin flip seeded deterministically (seed=20261221).",
+      "cache_state": "Document warm vs cold explicitly; never mix warm and cold pairs in one ratio."
+    }
+  },
+  "coverage_and_censoring": {
+    "headline_all4_panels": "100% completion across all 5 entrants (7zz_tuned, zpaq_m5, paq8px_8, cmix_v21, prism_auto) required on every unit. Missing row, TIMEOUT, OOM, OPEN_UNAVAILABLE, ERROR, or exact!=True triggers HARD REJECT.",
+    "separate_overflow_boards": "If a rival exceeds a pre-registered budget on a separate non-All-Four scoreboard, label EXCEEDED_BUDGET in a dedicated coverage table; never impute and never count as a Prism win.",
+    "hard_rejection_gates": [
+      "missing_tool_row",
+      "unverified_restoration",
+      "mismatched_input_manifest_hash",
+      "mismatched_prism_artifact_sha256_size_vs_speed",
+      "mismatched_resource_tier_or_track"
+    ]
+  },
+  "discrepancy_tolerances": {
+    "bytes": 0,
+    "counts": 0,
+    "booleans_and_hashes": "exact",
+    "percentages_and_ratios": 0.0001,
+    "wall_seconds": 0.001
+  }
+}

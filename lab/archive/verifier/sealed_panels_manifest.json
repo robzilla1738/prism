@@ -1,0 +1,1148 @@
+{
+  "schema_version": 1,
+  "sealed_id": "holdout_sealed_all4_v1",
+  "generated_utc": "2026-12-21T19:10:36Z",
+  "zero_ai_model_weights": true,
+  "hf_hub_offline": true,
+  "unit_cap_bytes": 24576,
+  "unit_min_bytes": 8192,
+  "leakage_gates": "6-gate check vs starter_v1, dev_corpus_v1, all4_calib_v1, dev_all4_10fam, dev_medium_3rival, dev_desktop_perf, samples, pzm-review/target/holdout-v*-data, and cross-panel mutual exclusion",
+  "panel_a": [
+    {
+      "workload_id": "a01_csv_datasets_airports.csv",
+      "panel": "panel_a",
+      "source_id": "datasets_airports",
+      "category": "csv",
+      "spdx_license": "ODC-PDDL-1.0",
+      "url": "https://raw.githubusercontent.com/datasets/airport-codes/main/data/airport-codes.csv",
+      "sliced": true,
+      "orig_fetched_bytes": 2097152,
+      "logical_bytes": 20383,
+      "sha256": "82aee1dfb844b675ae738cde30064b75331ddc9d5cae4664cf8f546cfd033d25",
+      "input_manifest_sha256": "ccace63db6c975ce148e2f5fc315f4b06e825afc5f21bf336021dc3399e02d3b",
+      "fetch_utc": "2026-12-21T19:08:43Z"
+    },
+    {
+      "workload_id": "a02_csv_datasets_gdp.csv",
+      "panel": "panel_a",
+      "source_id": "datasets_gdp",
+      "category": "csv",
+      "spdx_license": "ODC-PDDL-1.0",
+      "url": "https://raw.githubusercontent.com/datasets/gdp/main/data/gdp.csv",
+      "sliced": true,
+      "orig_fetched_bytes": 580377,
+      "logical_bytes": 20473,
+      "sha256": "ff7ac3234b0d1428063d8f08b94e83a308b45072f8c3c1e67dd359e74ad67d43",
+      "input_manifest_sha256": "a7a0f9af558065548b1262ee0020d2897a93ee661b6a54b4b60a50f520e812e6",
+      "fetch_utc": "2026-12-21T19:08:43Z"
+    },
+    {
+      "workload_id": "a03_csv_datasets_spx.csv",
+      "panel": "panel_a",
+      "source_id": "datasets_spx",
+      "category": "csv",
+      "spdx_license": "ODC-PDDL-1.0",
+      "url": "https://raw.githubusercontent.com/datasets/s-and-p-500/main/data/data.csv",
+      "sliced": true,
+      "orig_fetched_bytes": 125488,
+      "logical_bytes": 20466,
+      "sha256": "36db543660659aadd162a1374ce7f31ff4261f2f9acc0cc67a62eefad71896b1",
+      "input_manifest_sha256": "7384de6c3a19c828013109fe6d280595e1096ac534e4bff57579e60ae24e4096",
+      "fetch_utc": "2026-12-21T19:08:43Z"
+    },
+    {
+      "workload_id": "a04_html_xml_ietf_rfc_xml_v3.xml",
+      "panel": "panel_a",
+      "source_id": "ietf_rfc_xml_v3",
+      "category": "html_xml",
+      "spdx_license": "IETF-Trust",
+      "url": "https://www.rfc-editor.org/rfc/rfc9110.xml",
+      "sliced": true,
+      "orig_fetched_bytes": 1223686,
+      "logical_bytes": 20471,
+      "sha256": "4a4b6e9c9fcd2b927b90a083b601e1856c0a7d86d8f8188f3eda6d6f78d67456",
+      "input_manifest_sha256": "85851b4c7ceba189bac3c396cb7da5d2b1b562777ee0dc64ac04e492ba9f7520",
+      "fetch_utc": "2026-12-21T19:08:44Z"
+    },
+    {
+      "workload_id": "a05_prose_multi_ietf_rfc_8259_json.txt",
+      "panel": "panel_a",
+      "source_id": "ietf_rfc_8259_json",
+      "category": "prose_multi",
+      "spdx_license": "IETF-Trust",
+      "url": "https://www.rfc-editor.org/rfc/rfc8259.txt",
+      "sliced": true,
+      "orig_fetched_bytes": 28360,
+      "logical_bytes": 20476,
+      "sha256": "a30d8feeef3a8ea0bce61c2a28104bbe2de279ca87c83af219bb5afe272b6a11",
+      "input_manifest_sha256": "712b818cee938ee059b962ea728dbe4cb88559ead5b336b18bca42f1363a771e",
+      "fetch_utc": "2026-12-21T19:08:45Z"
+    },
+    {
+      "workload_id": "a06_prose_multi_udhr_spanish.txt",
+      "panel": "panel_a",
+      "source_id": "udhr_spanish",
+      "category": "prose_multi",
+      "spdx_license": "UN-Public",
+      "url": "https://raw.githubusercontent.com/unicode-org/udhr/main/data/udhr/udhr_spa.xml",
+      "sliced": false,
+      "orig_fetched_bytes": 17293,
+      "logical_bytes": 17293,
+      "sha256": "64d56ed9fe6c5a40183319f5139be106f2f78a097e39d7652f5c59973e25fc04",
+      "input_manifest_sha256": "40a0d9ab91960f5e5501d2293892e54cd8d620f6ead866cb61852cf0ae7190fa",
+      "fetch_utc": "2026-12-21T19:08:45Z"
+    },
+    {
+      "workload_id": "a07_prose_multi_udhr_japanese.txt",
+      "panel": "panel_a",
+      "source_id": "udhr_japanese",
+      "category": "prose_multi",
+      "spdx_license": "UN-Public",
+      "url": "https://raw.githubusercontent.com/unicode-org/udhr/main/data/udhr/udhr_jpn.xml",
+      "sliced": false,
+      "orig_fetched_bytes": 17462,
+      "logical_bytes": 17462,
+      "sha256": "6baad6c56d629abed7c824ffe0d9f6ad168838ccdd348d0053bc9d51431c7ecb",
+      "input_manifest_sha256": "801ad6f97ee63f1f61d57c6a4cc252990861e013ebf1ee77ce5ab3660ac6be3d",
+      "fetch_utc": "2026-12-21T19:08:45Z"
+    },
+    {
+      "workload_id": "a08_binary_exec_msgpack_c_test.c",
+      "panel": "panel_a",
+      "source_id": "msgpack_c_test",
+      "category": "binary_exec",
+      "spdx_license": "BSL-1.0",
+      "url": "https://raw.githubusercontent.com/msgpack/msgpack-c/c_master/src/unpack.c",
+      "sliced": false,
+      "orig_fetched_bytes": 19460,
+      "logical_bytes": 19460,
+      "sha256": "72804ac76c8c95f57c7ee12e9b9c2b0aedd6347a6be48b7ecbb253da3cc2f59e",
+      "input_manifest_sha256": "85c8eb4095de73a39204ae76fe7174ffc824807083174545bb56153299f6b492",
+      "fetch_utc": "2026-12-21T19:08:46Z"
+    },
+    {
+      "workload_id": "a09_sci_numeric_nist_codata_2018.txt",
+      "panel": "panel_a",
+      "source_id": "nist_codata_2018",
+      "category": "sci_numeric",
+      "spdx_license": "PublicDomain",
+      "url": "https://physics.nist.gov/cuu/Constants/Table/allascii.txt",
+      "sliced": true,
+      "orig_fetched_bytes": 40801,
+      "logical_bytes": 20385,
+      "sha256": "4ebc85be65e2b9abc8b9a1096bbff46a01501869624144f882acf3e38302ce2a",
+      "input_manifest_sha256": "4131ec813b64bfe8988f87f7c380f1de0aa80ba8235e1b88ebd40134ec39a9f4",
+      "fetch_utc": "2026-12-21T19:08:47Z"
+    },
+    {
+      "workload_id": "a10_sci_numeric_noaa_co2_weekly.csv",
+      "panel": "panel_a",
+      "source_id": "noaa_co2_weekly",
+      "category": "sci_numeric",
+      "spdx_license": "PublicDomain",
+      "url": "https://gml.noaa.gov/webdata/ccgg/trends/co2/co2_weekly_mlo.csv",
+      "sliced": true,
+      "orig_fetched_bytes": 137783,
+      "logical_bytes": 20462,
+      "sha256": "43f1d2f44a7bb52c8ee6fcb2b9822438bbf83faf580f82e243f6362c59691fe7",
+      "input_manifest_sha256": "bc4d89038d63ce9545930e5c017bc7b2e0d51a874865684be2f46c058b58bf16",
+      "fetch_utc": "2026-12-21T19:08:47Z"
+    },
+    {
+      "workload_id": "a11_sci_numeric_nasa_giss_gistemp.csv",
+      "panel": "panel_a",
+      "source_id": "nasa_giss_gistemp",
+      "category": "sci_numeric",
+      "spdx_license": "PublicDomain",
+      "url": "https://data.giss.nasa.gov/gistemp/tabledata_v4/GLB.Ts+dSST.csv",
+      "sliced": false,
+      "orig_fetched_bytes": 12890,
+      "logical_bytes": 12890,
+      "sha256": "013cf13e48b738c7a15e702c780d85bcc35bb16903e3ad98e88c74850d739b6a",
+      "input_manifest_sha256": "741bce9773b6c4e2ac5ab38428c68c1a1bf227ad385b8cd596a7ace483a4bae7",
+      "fetch_utc": "2026-12-21T19:08:47Z"
+    },
+    {
+      "workload_id": "a12_structured_ansible_schema.yml",
+      "panel": "panel_a",
+      "source_id": "ansible_schema",
+      "category": "structured",
+      "spdx_license": "GPL-3.0",
+      "url": "https://raw.githubusercontent.com/github/linguist/master/lib/linguist/languages.yml",
+      "sliced": true,
+      "orig_fetched_bytes": 171846,
+      "logical_bytes": 20480,
+      "sha256": "0c2850651861f1256acc5c82b6f14be4a9b47ef7e8e4a3fa9d9e693e6f717aa4",
+      "input_manifest_sha256": "8afce280f2578d1e977ce18a866decfc0db3e256b169179fb839dac058284020",
+      "fetch_utc": "2026-12-21T19:08:48Z"
+    },
+    {
+      "workload_id": "a13_structured_iana_media_types.csv",
+      "panel": "panel_a",
+      "source_id": "iana_media_types",
+      "category": "structured",
+      "spdx_license": "PublicDomain",
+      "url": "https://www.iana.org/assignments/media-types/application.csv",
+      "sliced": true,
+      "orig_fetched_bytes": 132451,
+      "logical_bytes": 20450,
+      "sha256": "ae0becf3b023a2ff9a8253967ca3045472c86ab6fd70c2a73300351904f5bd6a",
+      "input_manifest_sha256": "3463bb7c6a0736527bc5e7302c3033393b4edb1f37a61d17da30b9f8f8064cfc",
+      "fetch_utc": "2026-12-21T19:08:49Z"
+    },
+    {
+      "workload_id": "a14_logs_tables_unicode_blocks.txt",
+      "panel": "panel_a",
+      "source_id": "unicode_blocks",
+      "category": "logs_tables",
+      "spdx_license": "Unicode-3.0",
+      "url": "https://www.unicode.org/Public/UCD/latest/ucd/Blocks.txt",
+      "sliced": false,
+      "orig_fetched_bytes": 11906,
+      "logical_bytes": 11906,
+      "sha256": "a58f8d322f3c5e254f9f97b1cbf76a454a7e02de6ac35619a5e4f27aaabfd553",
+      "input_manifest_sha256": "f5e572601a6d523a1ba8bc85041cb8e8e6f2097cfef9c5fd6ea811bf52f8a95e",
+      "fetch_utc": "2026-12-21T19:08:49Z"
+    },
+    {
+      "workload_id": "a15_logs_tables_unicode_scripts.txt",
+      "panel": "panel_a",
+      "source_id": "unicode_scripts",
+      "category": "logs_tables",
+      "spdx_license": "Unicode-3.0",
+      "url": "https://www.unicode.org/Public/UCD/latest/ucd/Scripts.txt",
+      "sliced": true,
+      "orig_fetched_bytes": 196089,
+      "logical_bytes": 20470,
+      "sha256": "68617a116812a4f2c4e6c6b89c15ab8255b5538ec9f58eefef3dbed6f3f4154a",
+      "input_manifest_sha256": "2a8c08646ba6f1d2456c95d4218f2df88a0372124ccbcfb95b244fc7a1b74b18",
+      "fetch_utc": "2026-12-21T19:08:49Z"
+    },
+    {
+      "workload_id": "a16_logs_tables_iana_tzdb_europe.tz",
+      "panel": "panel_a",
+      "source_id": "iana_tzdb_europe",
+      "category": "logs_tables",
+      "spdx_license": "PublicDomain",
+      "url": "https://raw.githubusercontent.com/eggert/tz/main/europe",
+      "sliced": true,
+      "orig_fetched_bytes": 190999,
+      "logical_bytes": 20435,
+      "sha256": "d0eabf757956f8b97e25d73524822de373e4d253b7e7087bb7b390e86000c3ba",
+      "input_manifest_sha256": "a32e47fc2e42b13f0a1ffa343765d7df34cd928a90fe78d76bdeb72b471ae0e2",
+      "fetch_utc": "2026-12-21T19:08:49Z"
+    },
+    {
+      "workload_id": "a17_binary_misc_libpng_test_png.png",
+      "panel": "panel_a",
+      "source_id": "libpng_test_png",
+      "category": "binary_misc",
+      "spdx_license": "Libpng",
+      "url": "https://raw.githubusercontent.com/pnggroup/libpng/libpng16/pngtest.png",
+      "sliced": false,
+      "orig_fetched_bytes": 8831,
+      "logical_bytes": 8831,
+      "sha256": "b7a468324556bf6924058acb0fb477320355da0d864728e614be83ffa6966148",
+      "input_manifest_sha256": "b5334296a0941e83c6d848b94d958c92ed8628202efdc29b61e5080bce521b28",
+      "fetch_utc": "2026-12-21T19:08:50Z"
+    },
+    {
+      "workload_id": "a18_binary_misc_giflib_c.c",
+      "panel": "panel_a",
+      "source_id": "giflib_c",
+      "category": "binary_misc",
+      "spdx_license": "MIT",
+      "url": "https://raw.githubusercontent.com/image-rs/image/main/src/codecs/gif.rs",
+      "sliced": true,
+      "orig_fetched_bytes": 25407,
+      "logical_bytes": 20447,
+      "sha256": "bb6714eaafc6db4e9678515323ca8d97989814b6c82ccebecafaaf9f490e3d52",
+      "input_manifest_sha256": "212219902c9678672b7bc6c059063da40716f792d46f8ad95e1ace61577f1b88",
+      "fetch_utc": "2026-12-21T19:08:51Z"
+    },
+    {
+      "workload_id": "a19_binary_exec_pcre2_match_c.c",
+      "panel": "panel_a",
+      "source_id": "pcre2_match_c",
+      "category": "binary_exec",
+      "spdx_license": "BSD-3-Clause",
+      "url": "https://raw.githubusercontent.com/PCRE2Project/pcre2/master/src/pcre2_match.c",
+      "sliced": true,
+      "orig_fetched_bytes": 271361,
+      "logical_bytes": 20441,
+      "sha256": "2108f6c13965de6a1af61003a88c13f5ba74cd274a2b528892ef2895298e0dcf",
+      "input_manifest_sha256": "cf50117c77ddc760f82597e0903083705910e58618333409cf5e6b03374044f2",
+      "fetch_utc": "2026-12-21T19:08:51Z"
+    },
+    {
+      "workload_id": "a20_binary_misc_brotli_enc_c.c",
+      "panel": "panel_a",
+      "source_id": "brotli_enc_c",
+      "category": "binary_misc",
+      "spdx_license": "MIT",
+      "url": "https://raw.githubusercontent.com/google/brotli/master/c/enc/encode.c",
+      "sliced": true,
+      "orig_fetched_bytes": 79852,
+      "logical_bytes": 20446,
+      "sha256": "6a983fcf75dea3a97d0d9ab0e446040754e52fc720a4e5c53103190a67526e01",
+      "input_manifest_sha256": "4218ed5d93ba3bf7adb796d739ba312f2a5fa3500b92b2cfde04b0616c862f71",
+      "fetch_utc": "2026-12-21T19:08:51Z"
+    },
+    {
+      "workload_id": "a21_structured_iana_uri_schemes.csv",
+      "panel": "panel_a",
+      "source_id": "iana_uri_schemes",
+      "category": "structured",
+      "spdx_license": "PublicDomain",
+      "url": "https://www.iana.org/assignments/uri-schemes/uri-schemes-1.csv",
+      "sliced": true,
+      "orig_fetched_bytes": 36087,
+      "logical_bytes": 20473,
+      "sha256": "eaea60e526e2f4d8baf284a2fd617530bca369e22b40baf662f8cdaf0c205f98",
+      "input_manifest_sha256": "2b7903c3f12b31bfb6eebd7e10f53812edc6e700ccfb4fe00739a14512e96564",
+      "fetch_utc": "2026-12-21T19:08:52Z"
+    },
+    {
+      "workload_id": "a22_code_bzip2_compress.c",
+      "panel": "panel_a",
+      "source_id": "bzip2_compress",
+      "category": "code",
+      "spdx_license": "bzip2-1.0.6",
+      "url": "https://raw.githubusercontent.com/libarchive/bzip2/master/compress.c",
+      "sliced": false,
+      "orig_fetched_bytes": 20537,
+      "logical_bytes": 20537,
+      "sha256": "a405bf478b25c779d8317a94dd3acd705e003172fd960cf666a93f5aa89408a3",
+      "input_manifest_sha256": "e923da1354d96505393800403792a2caf1c08978eaee0fa0bfbe398d3b7a48b8",
+      "fetch_utc": "2026-12-21T19:10:16Z"
+    },
+    {
+      "workload_id": "a23_code_xxhash_header.h",
+      "panel": "panel_a",
+      "source_id": "xxhash_header",
+      "category": "code",
+      "spdx_license": "BSD-2-Clause",
+      "url": "https://raw.githubusercontent.com/Cyan4973/xxHash/dev/xxhash.h",
+      "sliced": true,
+      "orig_fetched_bytes": 186293,
+      "logical_bytes": 20435,
+      "sha256": "2350908be06e45b530b9ea76bfc9a86c74a7bb0242bf0f6f9366d94c59965a31",
+      "input_manifest_sha256": "1eb71604f756065c74faea5467ab707ddaeee8d62786b50cc44a3c08cddd74a6",
+      "fetch_utc": "2026-12-21T19:10:16Z"
+    },
+    {
+      "workload_id": "a24_code_zig_std_sort.zig",
+      "panel": "panel_a",
+      "source_id": "zig_std_sort",
+      "category": "code",
+      "spdx_license": "MIT",
+      "url": "https://raw.githubusercontent.com/ziglang/zig/master/lib/std/sort.zig",
+      "sliced": true,
+      "orig_fetched_bytes": 39694,
+      "logical_bytes": 20431,
+      "sha256": "efb6874f1c466a0b90daf15156eae5fce0236697df70e06c9a2664decbe2f46c",
+      "input_manifest_sha256": "79a9d9b536ddcb8d70dc928d561af9143f291fd2aaa9b67ef954a91c380a28f1",
+      "fetch_utc": "2026-12-21T19:10:16Z"
+    },
+    {
+      "workload_id": "a25_json_npm_package_lock_eslint.json",
+      "panel": "panel_a",
+      "source_id": "npm_package_lock_eslint",
+      "category": "json",
+      "spdx_license": "MIT",
+      "url": "https://raw.githubusercontent.com/prettier/prettier/main/package.json",
+      "sliced": false,
+      "orig_fetched_bytes": 9181,
+      "logical_bytes": 9181,
+      "sha256": "1e31ee431388fada600f6ef523f71332166fa3b582e029b4b93f87050250e030",
+      "input_manifest_sha256": "e114f269c6f64e2574fa5a2b1085a05d5ef82a61915a39a94731a31faebaacc7",
+      "fetch_utc": "2026-12-21T19:10:17Z"
+    },
+    {
+      "workload_id": "a26_json_country_json_samayo.json",
+      "panel": "panel_a",
+      "source_id": "country_json_samayo",
+      "category": "json",
+      "spdx_license": "MIT",
+      "url": "https://raw.githubusercontent.com/samayo/country-json/master/src/country-by-capital-city.json",
+      "sliced": false,
+      "orig_fetched_bytes": 17907,
+      "logical_bytes": 17907,
+      "sha256": "448e7c9be3b58ee5b85bea786e3688c13cb82298f072dcfc1e7bf5d83724ce52",
+      "input_manifest_sha256": "00039cb2d7405dc4263fc3757612b1710dfb94f87ab535beb136d45ba5416f48",
+      "fetch_utc": "2026-12-21T19:10:17Z"
+    },
+    {
+      "workload_id": "a27_json_mime_db_jshttp.json",
+      "panel": "panel_a",
+      "source_id": "mime_db_jshttp",
+      "category": "json",
+      "spdx_license": "MIT",
+      "url": "https://raw.githubusercontent.com/jshttp/mime-db/master/db.json",
+      "sliced": true,
+      "orig_fetched_bytes": 209696,
+      "logical_bytes": 20459,
+      "sha256": "737b1c8b55f82f94d8177611725efdb666b932dbfd03e0d74f67296dd52066cc",
+      "input_manifest_sha256": "ba76ac39b947767af1edaaee2406b1a9eb69f2c911d28d472cf2bb45204ab2c8",
+      "fetch_utc": "2026-12-21T19:10:17Z"
+    },
+    {
+      "workload_id": "a28_json_world_countries_mledoze.json",
+      "panel": "panel_a",
+      "source_id": "world_countries_mledoze",
+      "category": "json",
+      "spdx_license": "ODbL-1.0",
+      "url": "https://raw.githubusercontent.com/mledoze/countries/master/dist/countries-unescaped.json",
+      "sliced": true,
+      "orig_fetched_bytes": 631319,
+      "logical_bytes": 18661,
+      "sha256": "4ad51cf0716fabeade8c0dd262b8d7dd42bd784ef417740e1a89ce457c326e3a",
+      "input_manifest_sha256": "582a4157d4817c9264ba07b9fa195055ec0e95ef7f1ebc5207e4f5b1ff45b4a6",
+      "fetch_utc": "2026-12-21T19:10:17Z"
+    },
+    {
+      "workload_id": "a29_binary_misc_fonttools_ttf.ttf",
+      "panel": "panel_a",
+      "source_id": "fonttools_ttf",
+      "category": "binary_misc",
+      "spdx_license": "MIT",
+      "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf",
+      "sliced": true,
+      "orig_fetched_bytes": 876576,
+      "logical_bytes": 16384,
+      "sha256": "174afdd826560687c550aed43c1923479695dfc7d62528b07964e548b968dc35",
+      "input_manifest_sha256": "90adf3d03f2b6bd6faf2af30fe9e730f5ba9f111564d6e725aab24ec2cf3f93a",
+      "fetch_utc": "2026-12-21T19:10:18Z"
+    },
+    {
+      "workload_id": "a30_binary_misc_vorbis_comment_c.c",
+      "panel": "panel_a",
+      "source_id": "vorbis_comment_c",
+      "category": "binary_misc",
+      "spdx_license": "BSD-3-Clause",
+      "url": "https://raw.githubusercontent.com/xiph/flac/master/src/libFLAC/crc.c",
+      "sliced": true,
+      "orig_fetched_bytes": 24606,
+      "logical_bytes": 20458,
+      "sha256": "ce47daa6a5738e1ea1b3a2e34c3e80580a17a0eafcd2e599c52eeaa17ad41e84",
+      "input_manifest_sha256": "3855170d93ff4134e92480a183d8979b955fc72dd3f0f2cf5917a391ad74837f",
+      "fetch_utc": "2026-12-21T19:10:18Z"
+    }
+  ],
+  "panel_b": [
+    {
+      "workload_id": "b01_code_tinyxml2_leethomason.cpp",
+      "panel": "panel_b",
+      "source_id": "tinyxml2_leethomason",
+      "category": "code",
+      "spdx_license": "Zlib",
+      "url": "https://raw.githubusercontent.com/leethomason/tinyxml2/master/tinyxml2.cpp",
+      "sliced": true,
+      "orig_fetched_bytes": 79136,
+      "logical_bytes": 20471,
+      "sha256": "fd91bedd7b8e5bffb4e5223cb4d8e1bd18f811aef3fd452968c78b69cd19b39f",
+      "input_manifest_sha256": "ca53c2af0b5d9c7e67afe024c1bb3945eb9d2b15f10e006ec099837efa8095bd",
+      "fetch_utc": "2026-12-21T19:08:41Z"
+    },
+    {
+      "workload_id": "b02_code_inih_benhoyt.c",
+      "panel": "panel_b",
+      "source_id": "inih_benhoyt",
+      "category": "code",
+      "spdx_license": "BSD-3-Clause",
+      "url": "https://raw.githubusercontent.com/benhoyt/inih/master/ini.c",
+      "sliced": false,
+      "orig_fetched_bytes": 9647,
+      "logical_bytes": 9647,
+      "sha256": "817eb7cc6c7854dc0e619c6a9c79ec27e46256aeeba1e279f0b7f647d8ca9aba",
+      "input_manifest_sha256": "4cb6752a8261b9c7e9f9fd84aa400899643350780cd9a4b15d217b87f01fb8d6",
+      "fetch_utc": "2026-12-21T19:08:41Z"
+    },
+    {
+      "workload_id": "b03_json_emoji_data_iamcal.json",
+      "panel": "panel_b",
+      "source_id": "emoji_data_iamcal",
+      "category": "json",
+      "spdx_license": "MIT",
+      "url": "https://raw.githubusercontent.com/iamcal/emoji-data/master/emoji_pretty.json",
+      "sliced": true,
+      "orig_fetched_bytes": 2097152,
+      "logical_bytes": 20474,
+      "sha256": "cd92f65b46c96f01281e3528f810e8e8bdecb8bcd1379b7b0777b176ad5f3749",
+      "input_manifest_sha256": "391440888caebc24a500bc8f39babb52187bc533c033bc00492ae21e25911188",
+      "fetch_utc": "2026-12-21T19:08:43Z"
+    },
+    {
+      "workload_id": "b04_json_cve_schema_v5.json",
+      "panel": "panel_b",
+      "source_id": "cve_schema_v5",
+      "category": "json",
+      "spdx_license": "MIT",
+      "url": "https://raw.githubusercontent.com/CVEProject/cve-schema/main/schema/CVE_Record_Format.json",
+      "sliced": true,
+      "orig_fetched_bytes": 72841,
+      "logical_bytes": 20433,
+      "sha256": "9b0281911d36dcd3b8b97022763fb6d2fe1a91fd96b06bd3611ad346ca587e36",
+      "input_manifest_sha256": "8a84cef880459797baa82c9a1bc31bd891d9335978b760c53560dcf823d72ae8",
+      "fetch_utc": "2026-12-21T19:08:43Z"
+    },
+    {
+      "workload_id": "b05_csv_datasets_co2_ppm.csv",
+      "panel": "panel_b",
+      "source_id": "datasets_co2_ppm",
+      "category": "csv",
+      "spdx_license": "ODC-PDDL-1.0",
+      "url": "https://raw.githubusercontent.com/datasets/co2-ppm/main/data/co2-mm-mlo.csv",
+      "sliced": true,
+      "orig_fetched_bytes": 37546,
+      "logical_bytes": 20446,
+      "sha256": "ed6039f3dcff74d5ade2353968d0b2e14aef2f50d1359e60039923088db3e299",
+      "input_manifest_sha256": "da29102eb6d5cbf775be32e9259b668ed40ea54d1a11a80b790079ae8919e552",
+      "fetch_utc": "2026-12-21T19:08:43Z"
+    },
+    {
+      "workload_id": "b06_csv_datasets_population.csv",
+      "panel": "panel_b",
+      "source_id": "datasets_population",
+      "category": "csv",
+      "spdx_license": "ODC-PDDL-1.0",
+      "url": "https://raw.githubusercontent.com/datasets/population/main/data/population.csv",
+      "sliced": true,
+      "orig_fetched_bytes": 561541,
+      "logical_bytes": 20480,
+      "sha256": "eabc87c0b6c02689bb686807febb0067c08f0ca48dafd148b14bb0b87d0a4d22",
+      "input_manifest_sha256": "8835232be5fac46e383866b6281f6a25806aef0a43903140ed4d53e3de5bd42d",
+      "fetch_utc": "2026-12-21T19:08:44Z"
+    },
+    {
+      "workload_id": "b07_csv_datasets_currency.csv",
+      "panel": "panel_b",
+      "source_id": "datasets_currency",
+      "category": "csv",
+      "spdx_license": "ODC-PDDL-1.0",
+      "url": "https://raw.githubusercontent.com/datasets/currency-codes/main/data/codes-all.csv",
+      "sliced": false,
+      "orig_fetched_bytes": 19152,
+      "logical_bytes": 19152,
+      "sha256": "db58fec7e611c012de7abb88e2df93cc53fcbe1a0e77706e46540b11d2a49cbe",
+      "input_manifest_sha256": "a725c4ec012e0147f6dd3520471853b2e90c01ece6985e307e3692479dc7dd1b",
+      "fetch_utc": "2026-12-21T19:08:44Z"
+    },
+    {
+      "workload_id": "b08_csv_openflights_routes.csv",
+      "panel": "panel_b",
+      "source_id": "openflights_routes",
+      "category": "csv",
+      "spdx_license": "ODbL-1.0",
+      "url": "https://raw.githubusercontent.com/jpatokal/openflights/master/data/routes.dat",
+      "sliced": true,
+      "orig_fetched_bytes": 2097152,
+      "logical_bytes": 20455,
+      "sha256": "7a1f899169112a2afaa37c5c0b0d21f78a3cd30c674872d99a2fb21c93c1b125",
+      "input_manifest_sha256": "19e17241360090f6b2b944ea8164c146440abee48fa94aeaaf385eaf620c4510",
+      "fetch_utc": "2026-12-21T19:08:44Z"
+    },
+    {
+      "workload_id": "b09_html_xml_docbook_xml_sample.xml",
+      "panel": "panel_b",
+      "source_id": "docbook_xml_sample",
+      "category": "html_xml",
+      "spdx_license": "MIT",
+      "url": "https://raw.githubusercontent.com/python/peps/main/peps/pep-0008.rst",
+      "sliced": true,
+      "orig_fetched_bytes": 50796,
+      "logical_bytes": 20467,
+      "sha256": "a2fc43b40d29b2d86c3dcc349c3a86da14fbcdd2a4fed0c38f52c2b72d3c03f7",
+      "input_manifest_sha256": "53920e3f2eeee3085b76a71e62e357c82289a4acc4fcb66362ba6c89d978cbc6",
+      "fetch_utc": "2026-12-21T19:08:45Z"
+    },
+    {
+      "workload_id": "b10_html_xml_htmx_index_html.html",
+      "panel": "panel_b",
+      "source_id": "htmx_index_html",
+      "category": "html_xml",
+      "spdx_license": "BSD-2-Clause",
+      "url": "https://raw.githubusercontent.com/bigskysoftware/htmx/master/www/content/docs.md",
+      "sliced": true,
+      "orig_fetched_bytes": 95208,
+      "logical_bytes": 20448,
+      "sha256": "23db0bb250e80069e545245fa8309ae6d3f61b23dffe7756f99eba416c6f3d25",
+      "input_manifest_sha256": "d2258f059d9ac0a937936f476d3a0d9e7f44535024dbd9171f4258dee7e00ef3",
+      "fetch_utc": "2026-12-21T19:08:45Z"
+    },
+    {
+      "workload_id": "b11_html_xml_rss_atom_rfc4287.txt",
+      "panel": "panel_b",
+      "source_id": "rss_atom_rfc4287",
+      "category": "html_xml",
+      "spdx_license": "IETF-Trust",
+      "url": "https://www.rfc-editor.org/rfc/rfc4287.txt",
+      "sliced": true,
+      "orig_fetched_bytes": 81922,
+      "logical_bytes": 20475,
+      "sha256": "48106321c5f145a204a55e12f1eec078336e851110bf29e0d8002ca7da719285",
+      "input_manifest_sha256": "8ea843ecab0cf3ec3b1d0bb0f801b4c3d6809ce39986182895e35496f9aadfe6",
+      "fetch_utc": "2026-12-21T19:08:45Z"
+    },
+    {
+      "workload_id": "b12_binary_exec_goblin_elf_rs.rs",
+      "panel": "panel_b",
+      "source_id": "goblin_elf_rs",
+      "category": "binary_exec",
+      "spdx_license": "MIT",
+      "url": "https://raw.githubusercontent.com/m4b/goblin/master/src/elf/header.rs",
+      "sliced": false,
+      "orig_fetched_bytes": 24372,
+      "logical_bytes": 24372,
+      "sha256": "3391a1fa9b8e3923f7ce74caff0668d8ddb5b34767bf3da309ff497fd81c34c7",
+      "input_manifest_sha256": "06715defdec3a27b309220f5c84cff4801eb2ad60ea1bddcd793d0a308695670",
+      "fetch_utc": "2026-12-21T19:08:47Z"
+    },
+    {
+      "workload_id": "b13_sci_numeric_noaa_ch4_monthly.csv",
+      "panel": "panel_b",
+      "source_id": "noaa_ch4_monthly",
+      "category": "sci_numeric",
+      "spdx_license": "PublicDomain",
+      "url": "https://gml.noaa.gov/webdata/ccgg/trends/ch4/ch4_mm_gl.csv",
+      "sliced": false,
+      "orig_fetched_bytes": 24097,
+      "logical_bytes": 24097,
+      "sha256": "d3c7dd3557720cc08d069b6ee10e223b955a86c741e4cead06bf301d3d775e2c",
+      "input_manifest_sha256": "6ee1144b06e7bcb53f8377ea68652605716c4a6d7d5eeec5dab753d2d70af34d",
+      "fetch_utc": "2026-12-21T19:08:48Z"
+    },
+    {
+      "workload_id": "b14_structured_iana_port_numbers.csv",
+      "panel": "panel_b",
+      "source_id": "iana_port_numbers",
+      "category": "structured",
+      "spdx_license": "PublicDomain",
+      "url": "https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv",
+      "sliced": true,
+      "orig_fetched_bytes": 1159786,
+      "logical_bytes": 20430,
+      "sha256": "17f04c584b715213c0234e1c866087f3da0c6817af9d89d1c050632ef6cdf1ea",
+      "input_manifest_sha256": "264cccb48ce4fd54d2fe111ca2b34af5a2e3d7b2ed47c0b6ce471de088b6a955",
+      "fetch_utc": "2026-12-21T19:08:49Z"
+    },
+    {
+      "workload_id": "b15_logs_tables_unicode_eastasianwidth.txt",
+      "panel": "panel_b",
+      "source_id": "unicode_eastasianwidth",
+      "category": "logs_tables",
+      "spdx_license": "Unicode-3.0",
+      "url": "https://www.unicode.org/Public/UCD/latest/ucd/EastAsianWidth.txt",
+      "sliced": true,
+      "orig_fetched_bytes": 204705,
+      "logical_bytes": 20426,
+      "sha256": "ec64e07c296a19d5ca46ce5eec802b52d170a9b662ad91cffc316c8484007738",
+      "input_manifest_sha256": "fe8d536fe6db1a0ef6798a9e50f93c44a32fb8034a1351fce1c1ed12ada0e0ff",
+      "fetch_utc": "2026-12-21T19:08:50Z"
+    },
+    {
+      "workload_id": "b16_logs_tables_unicode_derivedcore.txt",
+      "panel": "panel_b",
+      "source_id": "unicode_derivedcore",
+      "category": "logs_tables",
+      "spdx_license": "Unicode-3.0",
+      "url": "https://www.unicode.org/Public/UCD/latest/ucd/DerivedCoreProperties.txt",
+      "sliced": true,
+      "orig_fetched_bytes": 1159889,
+      "logical_bytes": 20444,
+      "sha256": "25138ed83f5fbea73b2327d44cc04d61cd56ae3f3177258b46fe0e8a5f181b89",
+      "input_manifest_sha256": "f305f3c477033b193ebdfc883b461b650c6a607053473a3b4139617d8b862193",
+      "fetch_utc": "2026-12-21T19:08:50Z"
+    },
+    {
+      "workload_id": "b17_logs_tables_iana_tzdb_america.tz",
+      "panel": "panel_b",
+      "source_id": "iana_tzdb_america",
+      "category": "logs_tables",
+      "spdx_license": "PublicDomain",
+      "url": "https://raw.githubusercontent.com/eggert/tz/main/northamerica",
+      "sliced": true,
+      "orig_fetched_bytes": 184090,
+      "logical_bytes": 20463,
+      "sha256": "01e90fffb4aa729d52119522914db37caff8a89ede3abf38fa4e639063aeb559",
+      "input_manifest_sha256": "556560fd068361f0ec771e546806ceeb9bdaf83a21d801725b92849dab49e3f0",
+      "fetch_utc": "2026-12-21T19:08:50Z"
+    },
+    {
+      "workload_id": "b18_binary_misc_qoi_header_h.h",
+      "panel": "panel_b",
+      "source_id": "qoi_header_h",
+      "category": "binary_misc",
+      "spdx_license": "MIT",
+      "url": "https://raw.githubusercontent.com/phoboslab/qoi/master/qoi.h",
+      "sliced": false,
+      "orig_fetched_bytes": 18326,
+      "logical_bytes": 18326,
+      "sha256": "7de6fca1a285b1c20d38f2723dec8b774eb9f144edb9710800a95feeea09375a",
+      "input_manifest_sha256": "63d059b5e1348e82f4f242d54bbcf07413f535c45e372743dd03b1f96e31d1de",
+      "fetch_utc": "2026-12-21T19:08:51Z"
+    },
+    {
+      "workload_id": "b19_binary_exec_libarchive_tar_c.c",
+      "panel": "panel_b",
+      "source_id": "libarchive_tar_c",
+      "category": "binary_exec",
+      "spdx_license": "BSD-2-Clause",
+      "url": "https://raw.githubusercontent.com/libarchive/libarchive/master/libarchive/archive_read.c",
+      "sliced": true,
+      "orig_fetched_bytes": 51659,
+      "logical_bytes": 20464,
+      "sha256": "6ad2a08949fa3210e8b3bb33fe0d306692a0c18d402c0e7c776fd62e2a85e90a",
+      "input_manifest_sha256": "006cf0e3667fbb3e82c461b8e87e86dfee1f3a37e0363e38b4f7ac2f860eb154",
+      "fetch_utc": "2026-12-21T19:08:51Z"
+    },
+    {
+      "workload_id": "b20_prose_multi_un_charter_en.md",
+      "panel": "panel_b",
+      "source_id": "un_charter_en",
+      "category": "prose_multi",
+      "spdx_license": "PublicDomain",
+      "url": "https://raw.githubusercontent.com/git/git/master/Documentation/gittutorial.adoc",
+      "sliced": true,
+      "orig_fetched_bytes": 28405,
+      "logical_bytes": 20449,
+      "sha256": "eb99efb5f5712ab65faaaafa48def0a7e746d86d511990d0462f478dd21b2e1c",
+      "input_manifest_sha256": "0ab70d53c7773fdc3694de625c5e78c1194af437640565a26b0ef2d01e1151eb",
+      "fetch_utc": "2026-12-21T19:10:18Z"
+    },
+    {
+      "workload_id": "b21_prose_multi_unicode_tr31.txt",
+      "panel": "panel_b",
+      "source_id": "unicode_tr31",
+      "category": "prose_multi",
+      "spdx_license": "Unicode-3.0",
+      "url": "https://raw.githubusercontent.com/python/peps/main/peps/pep-0484.rst",
+      "sliced": true,
+      "orig_fetched_bytes": 88614,
+      "logical_bytes": 20447,
+      "sha256": "566fcbf4f7e2c89433845dc00e197a8165bbf610643d05e9c70b19717dde7fcd",
+      "input_manifest_sha256": "0c0335edba5051d107d0dcd328d926c2441017c6884384e442e898112266ebac",
+      "fetch_utc": "2026-12-21T19:10:18Z"
+    },
+    {
+      "workload_id": "b22_prose_multi_bsd_freebsd_md.md",
+      "panel": "panel_b",
+      "source_id": "bsd_freebsd_md",
+      "category": "prose_multi",
+      "spdx_license": "MIT",
+      "url": "https://raw.githubusercontent.com/BurntSushi/regex-automata/master/README.md",
+      "sliced": false,
+      "orig_fetched_bytes": 12092,
+      "logical_bytes": 12092,
+      "sha256": "6d45988743d81ca462d7907db504c3698cbdb968c2199d55e8788da4427eda37",
+      "input_manifest_sha256": "4241b78e6e656bc08764da6d157215262428cefd70ae63cd1de0a23a4aaca359",
+      "fetch_utc": "2026-12-21T19:10:34Z"
+    },
+    {
+      "workload_id": "b23_binary_misc_stb_truetype_h.h",
+      "panel": "panel_b",
+      "source_id": "stb_truetype_h",
+      "category": "binary_misc",
+      "spdx_license": "PublicDomain",
+      "url": "https://raw.githubusercontent.com/nothings/stb/master/stb_truetype.h",
+      "sliced": true,
+      "orig_fetched_bytes": 209182,
+      "logical_bytes": 20474,
+      "sha256": "5dfb3edd2b5cb6712b0ffaaaf6d4ee778e01433ed59acf0975d526627085f559",
+      "input_manifest_sha256": "9ecd15a58b96431414321da45ec254c016626ef4a438b841f255400ab474a227",
+      "fetch_utc": "2026-12-21T19:10:34Z"
+    },
+    {
+      "workload_id": "b24_binary_misc_libavif_read_c.c",
+      "panel": "panel_b",
+      "source_id": "libavif_read_c",
+      "category": "binary_misc",
+      "spdx_license": "BSD-2-Clause",
+      "url": "https://raw.githubusercontent.com/AOMediaCodec/libavif/main/src/read.c",
+      "sliced": true,
+      "orig_fetched_bytes": 373449,
+      "logical_bytes": 20445,
+      "sha256": "ae1006f1cef25a342df3d21f5d20a1e6fed0779bd4c4e5508faffa75549fde77",
+      "input_manifest_sha256": "9fe27d7945b0e15597f4421b736234ecf9c71606c086bcca654f9ec36243ce1d",
+      "fetch_utc": "2026-12-21T19:10:34Z"
+    },
+    {
+      "workload_id": "b25_binary_misc_webp_dec_c.c",
+      "panel": "panel_b",
+      "source_id": "webp_dec_c",
+      "category": "binary_misc",
+      "spdx_license": "BSD-3-Clause",
+      "url": "https://raw.githubusercontent.com/webmproject/libwebp/main/src/dec/vp8l_dec.c",
+      "sliced": true,
+      "orig_fetched_bytes": 87040,
+      "logical_bytes": 20466,
+      "sha256": "55a082813b6f04050757d81dbdfcfc3bf08cdfd0c980983f8fbdf0e932f29eee",
+      "input_manifest_sha256": "3c1a0bedf41d03b837f0bed8ce4752c2b043bd0e2d80e98bbb04eee24c696723",
+      "fetch_utc": "2026-12-21T19:10:34Z"
+    },
+    {
+      "workload_id": "b26_code_jq_free_awk.c",
+      "panel": "panel_b",
+      "source_id": "jq_free_awk",
+      "category": "code",
+      "spdx_license": "BSD-3-Clause",
+      "url": "https://raw.githubusercontent.com/onetrueawk/awk/master/run.c",
+      "sliced": true,
+      "orig_fetched_bytes": 59806,
+      "logical_bytes": 20447,
+      "sha256": "455e4d278b581b23d62a6772d99b0d3d2011c0d0a5e4ee8f475e38926fcb8908",
+      "input_manifest_sha256": "045cc52b43d70ed631eee1dff3b4b65fbd6f87ca9d32b0ef40bcb77280479fef",
+      "fetch_utc": "2026-12-21T19:10:35Z"
+    },
+    {
+      "workload_id": "b27_code_redis_dict_c.c",
+      "panel": "panel_b",
+      "source_id": "redis_dict_c",
+      "category": "code",
+      "spdx_license": "BSD-3-Clause",
+      "url": "https://raw.githubusercontent.com/redis/redis/unstable/src/dict.c",
+      "sliced": true,
+      "orig_fetched_bytes": 163122,
+      "logical_bytes": 20431,
+      "sha256": "69702d7b65a6634f221ee2c86267c6b07fe17d61f3dee5dd44e8042b60895cb2",
+      "input_manifest_sha256": "70e52482149e1c3c947ef399a95393fb2ae33a96ddddf0ba61aba54b9a77a339",
+      "fetch_utc": "2026-12-21T19:10:35Z"
+    },
+    {
+      "workload_id": "b28_sci_numeric_daily_min_temps.csv",
+      "panel": "panel_b",
+      "source_id": "daily_min_temps",
+      "category": "sci_numeric",
+      "spdx_license": "PublicDomain",
+      "url": "https://raw.githubusercontent.com/jbrownlee/Datasets/master/daily-min-temperatures.csv",
+      "sliced": true,
+      "orig_fetched_bytes": 67921,
+      "logical_bytes": 20473,
+      "sha256": "f0f6da1964a2fba3da01ed34ec3d9dfc617cb11be9ff2f0089b4e90ab8cb99b8",
+      "input_manifest_sha256": "ea222a1681165c4d61ff503e6c181b1a1ff667a1cfa51a219a4e02379f5d16bd",
+      "fetch_utc": "2026-12-21T19:10:36Z"
+    },
+    {
+      "workload_id": "b29_sci_numeric_shampoo_sales_csv.csv",
+      "panel": "panel_b",
+      "source_id": "shampoo_sales_csv",
+      "category": "sci_numeric",
+      "spdx_license": "PublicDomain",
+      "url": "https://raw.githubusercontent.com/jbrownlee/Datasets/master/pima-indians-diabetes.data.csv",
+      "sliced": false,
+      "orig_fetched_bytes": 23278,
+      "logical_bytes": 23278,
+      "sha256": "6bfe5d0f379d17a0e0819b996407e3c09bf80febd4287f2ed212190dfff154af",
+      "input_manifest_sha256": "7481cc697f301e92b172cdd50b7101825fe8bb438c59c649100e8be064738df0",
+      "fetch_utc": "2026-12-21T19:10:36Z"
+    },
+    {
+      "workload_id": "b30_binary_exec_capstone_mips_c.c",
+      "panel": "panel_b",
+      "source_id": "capstone_mips_c",
+      "category": "binary_exec",
+      "spdx_license": "BSD-3-Clause",
+      "url": "https://raw.githubusercontent.com/capstone-engine/capstone/next/arch/Mips/MipsDisassembler.c",
+      "sliced": true,
+      "orig_fetched_bytes": 104480,
+      "logical_bytes": 20453,
+      "sha256": "a18bfc88efc454b10b3de3f61b74a888d95ee0f6af855f9a065dea9d622b7bbf",
+      "input_manifest_sha256": "c5914817cde8e173171eeca63aad44d2bc7fa6c67ed3237ddfc011eca57600f7",
+      "fetch_utc": "2026-12-21T19:10:36Z"
+    }
+  ],
+  "rejected": [
+    {
+      "source_id": "bzip2_source",
+      "reason": "size_out_of_range:6978->0"
+    },
+    {
+      "source_id": "cjson_davagamble",
+      "reason": "excluded_token:vega"
+    },
+    {
+      "source_id": "xxhash_cyan4973",
+      "reason": "size_out_of_range:1855->0"
+    },
+    {
+      "source_id": "miniz_richgel999",
+      "reason": "shingle_overlap:53/2189"
+    },
+    {
+      "source_id": "sds_antirez",
+      "reason": "shingle_overlap:531/2484"
+    },
+    {
+      "source_id": "github_gitignore_meta",
+      "reason": "shingle_overlap:375/2386"
+    },
+    {
+      "source_id": "composer_schema",
+      "reason": "shingle_overlap:44/2476"
+    },
+    {
+      "source_id": "eslintrc_schemastore",
+      "reason": "shingle_overlap:421/2430"
+    },
+    {
+      "source_id": "spdx_licenses_json",
+      "reason": "shingle_overlap:176/2289"
+    },
+    {
+      "source_id": "cldr_ca_gregorian",
+      "reason": "shingle_overlap:504/2527"
+    },
+    {
+      "source_id": "geojson_us_states",
+      "reason": "line_overlap:1/3"
+    },
+    {
+      "source_id": "w3c_svg_tiger_demo",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "lucide_svg_icons",
+      "reason": "size_out_of_range:851->0"
+    },
+    {
+      "source_id": "iana_tz_xml_mime",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "apache_maven_pom",
+      "reason": "line_overlap:11/130"
+    },
+    {
+      "source_id": "junit_xml_schema",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "openapi_petstore_yaml",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "ietf_rfc_7950_yang",
+      "reason": "line_overlap:25/272"
+    },
+    {
+      "source_id": "udhr_polish",
+      "reason": "shingle_overlap:23/2129"
+    },
+    {
+      "source_id": "udhr_greek",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "wabt_spec_binary",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "bytecodealliance_wasm",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "libelf_test_bin",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "capstone_x86_fixture",
+      "reason": "excluded_token:gin"
+    },
+    {
+      "source_id": "zlib_ng_bin_test",
+      "reason": "size_out_of_range:2841->0"
+    },
+    {
+      "source_id": "wasmtime_obj_sample",
+      "reason": "size_out_of_range:5208->0"
+    },
+    {
+      "source_id": "elfutils_readelf",
+      "reason": "size_out_of_range:2303->0"
+    },
+    {
+      "source_id": "noaa_n2o_monthly",
+      "reason": "line_overlap:27/111"
+    },
+    {
+      "source_id": "nasa_exoplanet_small",
+      "reason": "excluded_token:seaborn"
+    },
+    {
+      "source_id": "nist_atomic_weights",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "usgs_water_sample",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "noaa_sf6_monthly",
+      "reason": "line_overlap:27/29"
+    },
+    {
+      "source_id": "cargo_toml_clap",
+      "reason": "sha256_overlap"
+    },
+    {
+      "source_id": "spdx_exceptions",
+      "reason": "shingle_overlap:33/2349"
+    },
+    {
+      "source_id": "toml_spec_examples",
+      "reason": "size_out_of_range:7313->0"
+    },
+    {
+      "source_id": "harfbuzz_test_otf",
+      "reason": "size_out_of_range:2132->0"
+    },
+    {
+      "source_id": "stb_test_font",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "w3c_css_font_bin",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "openjpeg_test_raw",
+      "reason": "shingle_overlap:26/1560"
+    },
+    {
+      "source_id": "capstone_elf_x64",
+      "reason": "excluded_token:gin"
+    },
+    {
+      "source_id": "lz4_c_cyan",
+      "reason": "line_overlap:11/201"
+    },
+    {
+      "source_id": "zstd_common_c",
+      "reason": "size_out_of_range:1797->0"
+    },
+    {
+      "source_id": "lodepng_test_png",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "libjpeg_turbo_c",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "noaa_coops_xml",
+      "reason": "size_out_of_range:3724->0"
+    },
+    {
+      "source_id": "editorconfig_spec",
+      "reason": "size_out_of_range:334->0"
+    },
+    {
+      "source_id": "w3c_xml_spec_css",
+      "reason": "size_out_of_range:2971->0"
+    },
+    {
+      "source_id": "github_api_openapi_lite",
+      "reason": "shingle_overlap:89/1954"
+    },
+    {
+      "source_id": "cjson_dg",
+      "reason": "line_overlap:14/161"
+    },
+    {
+      "source_id": "sqlite_free_js_yaml",
+      "reason": "excluded_token:sqlite"
+    },
+    {
+      "source_id": "ruby_abbrev_rb",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "vega_free_vega",
+      "reason": "excluded_token:vega"
+    },
+    {
+      "source_id": "moment_tz_latest",
+      "reason": "line_overlap:1/2"
+    },
+    {
+      "source_id": "threejs_pkg",
+      "reason": "size_out_of_range:3818->0"
+    },
+    {
+      "source_id": "open_meteo_schema",
+      "reason": "shingle_overlap:263/2362"
+    },
+    {
+      "source_id": "w3c_libpng_pngsuite_1",
+      "reason": "size_out_of_range:3435->0"
+    },
+    {
+      "source_id": "rfc_6749_oauth",
+      "reason": "excluded_token:curl"
+    },
+    {
+      "source_id": "rust_nomicon_intro",
+      "reason": "size_out_of_range:3368->0"
+    },
+    {
+      "source_id": "postgresql_free_w3",
+      "reason": "size_out_of_range:1274->0"
+    },
+    {
+      "source_id": "gpl_v3_fsf",
+      "reason": "fetch_err:<urlopen error [Errno 65] No route to host>"
+    },
+    {
+      "source_id": "apache_httpd_readme",
+      "reason": "size_out_of_range:5261->0"
+    },
+    {
+      "source_id": "french_text_wikipedia",
+      "reason": "shingle_overlap:134/2546"
+    },
+    {
+      "source_id": "openjpeg_j2k_c",
+      "reason": "shingle_overlap:27/2452"
+    },
+    {
+      "source_id": "libuv_tcp_c",
+      "reason": "line_overlap:8/152"
+    },
+    {
+      "source_id": "babel_eslint_pkg",
+      "reason": "size_out_of_range:7719->0"
+    },
+    {
+      "source_id": "fastify_free_koa",
+      "reason": "size_out_of_range:1792->0"
+    },
+    {
+      "source_id": "lodash_pkg",
+      "reason": "size_out_of_range:1984->0"
+    },
+    {
+      "source_id": "countries_list_annexare",
+      "reason": "fetch_err:HTTP Error 404: Not Found"
+    },
+    {
+      "source_id": "air_passengers_csv",
+      "reason": "size_out_of_range:2180->0"
+    },
+    {
+      "source_id": "ansible_builtin_cfg",
+      "reason": "excluded_token:prometheus"
+    },
+    {
+      "source_id": "traefik_static_yml",
+      "reason": "size_out_of_range:3595->0"
+    },
+    {
+      "source_id": "caddy_free_nginx",
+      "reason": "excluded_token:caddy"
+    },
+    {
+      "source_id": "editor_syntax_xml",
+      "reason": "size_out_of_range:3792->0"
+    }
+  ]
+}

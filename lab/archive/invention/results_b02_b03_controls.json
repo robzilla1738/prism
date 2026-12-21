@@ -1,0 +1,66 @@
+{
+  "b02_k8s_v131_swagger": {
+    "raw": 3277085,
+    "raw_xz9e": 147040,
+    "raw_7zz": 146744,
+    "raw_zpaq": 109988,
+    "none": {
+      "xz9e": 142932,
+      "zpaq_m5": 104775,
+      "exact0": true,
+      "exact_sha256_decode": true,
+      "n_tables": 2
+    },
+    "pbwt_fwd": {
+      "xz9e": 142936,
+      "zpaq_m5": 104778,
+      "exact0": true,
+      "exact_sha256_decode": true,
+      "n_tables": 2
+    },
+    "pbwt_rev": {
+      "xz9e": 142936,
+      "zpaq_m5": 104773,
+      "exact0": true,
+      "exact_sha256_decode": true,
+      "n_tables": 2
+    },
+    "ccst": {
+      "xz9e": 142928,
+      "zpaq_m5": 104774,
+      "exact0": true,
+      "exact_sha256_decode": true,
+      "n_tables": 2
+    }
+  },
+  "b03_chinook_sqlite": {
+    "raw": 1007616,
+    "raw_xz9e": 221324,
+    "raw_7zz": 215961,
+    "raw_zpaq": 168446,
+    "none": {
+      "xz9e": 214848,
+      "7zz": 210352,
+      "zpaq_m5": 161767,
+      "exact_sha256_decode": true
+    },
+    "pbwt_fwd": {
+      "xz9e": 218156,
+      "7zz": 212103,
+      "zpaq_m5": 163109,
+      "exact_sha256_decode": true
+    },
+    "pbwt_rev": {
+      "xz9e": 216652,
+      "7zz": 213907,
+      "zpaq_m5": 164154,
+      "exact_sha256_decode": true
+    },
+    "ccst": {
+      "xz9e": 213372,
+      "7zz": 208975,
+      "zpaq_m5": 160698,
+      "exact_sha256_decode": true
+    }
+  }
+}

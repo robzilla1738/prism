@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "panel_id": "dev_desktop_perf",
+  "generated_utc": "2026-12-21",
+  "offline_only": true,
+  "zero_model_weights": true,
+  "large_single_file": {
+    "path": "large_single_file.bin",
+    "bytes": 69886944,
+    "sha256": "3390fb620374688c33480fc371d190422551e54480413db978ebaa28e2362295",
+    "origin": "pzm-review/target/holdout-v3-data/duckdb_arm64"
+  },
+  "large_folder": {
+    "path": "large_folder",
+    "file_count": 103,
+    "logical_bytes": 75534518,
+    "logical_mib": 72.04,
+    "small_member_pool_count": 74
+  },
+  "random_member_queries_file": "/Users/rcourson/Documents/Vibe/Prism/pzm-archive/target/archive-fixtures/dev_desktop_perf/random_member_queries.json",
+  "random_member_queries": {
+    "seed": 20261221,
+    "begin": [
+      "assets/audio/gcl_4OP-FM_hihat.wav",
+      "assets/fonts/prism_demo_mono.ttf",
+      "assets/images/imazen_david.bmp",
+      "assets/vectors/diagram_0.svg",
+      "assets/vectors/diagram_2.svg",
+      "data/json/tsconfig_schema.json",
+      "docs/apache_license_2.html",
+      "docs/foundation.min.css",
+      "docs/postgres17_select.html",
+      "extra/csv/dspl_country_group_sex_age.csv"
+    ],
+    "middle": [
+      "extra/csv/pd_air_quality_long.csv",
+      "extra/db/pb_auxiliary.db",
+      "extra/geojson/us_cd_AL-3_shape.geojson",
+      "extra/js/ace_1370.js",
+      "extra/js/fflate_082.js",
+      "extra/js/hljs_11100_core.js",
+      "extra/json/de_geo_1_deutschland_4_niedrig.geo.json",
+      "extra/json/superset_ws_lock.json",
+      "extra/md/fastapi_ja_bigger_apps.md",
+      "extra/md/vite_license.md"
+    ],
+    "end": [
+      "logs/elastic_312_state-change.log",
+      "logs/loghub_openssh_2k.log",
+      "src/c/jq_execute.c",
+      "src/go/go_http_server.go",
+      "src/js/d3.min.js",
+      "src/js/handlebars.min.js",
+      "src/python/requests_api.py",
+      "src/rust/rg_printer.rs",
+      "src/rust/tokio_copy.rs",
+      "src/ts/zod_types.ts"
+    ],
+    "all_30": [
+      "assets/audio/gcl_4OP-FM_hihat.wav",
+      "assets/fonts/prism_demo_mono.ttf",
+      "assets/images/imazen_david.bmp",
+      "assets/vectors/diagram_0.svg",
+      "assets/vectors/diagram_2.svg",
+      "data/json/tsconfig_schema.json",
+      "docs/apache_license_2.html",
+      "docs/foundation.min.css",
+      "docs/postgres17_select.html",
+      "extra/csv/dspl_country_group_sex_age.csv",
+      "extra/csv/pd_air_quality_long.csv",
+      "extra/db/pb_auxiliary.db",
+      "extra/geojson/us_cd_AL-3_shape.geojson",
+      "extra/js/ace_1370.js",
+      "extra/js/fflate_082.js",
+      "extra/js/hljs_11100_core.js",
+      "extra/json/de_geo_1_deutschland_4_niedrig.geo.json",
+      "extra/json/superset_ws_lock.json",
+      "extra/md/fastapi_ja_bigger_apps.md",
+      "extra/md/vite_license.md",
+      "logs/elastic_312_state-change.log",
+      "logs/loghub_openssh_2k.log",
+      "src/c/jq_execute.c",
+      "src/go/go_http_server.go",
+      "src/js/d3.min.js",
+      "src/js/handlebars.min.js",
+      "src/python/requests_api.py",
+      "src/rust/rg_printer.rs",
+      "src/rust/tokio_copy.rs",
+      "src/ts/zod_types.ts"
+    ]
+  }
+}

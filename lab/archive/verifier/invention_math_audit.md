@@ -1,0 +1,29 @@
+# Independent Math, Reversibility & Cost-Bound Audit of `invention_log.md`
+
+- **Auditor:** `arch-verifier`
+- **Target:** [invention_log.md](file:///Users/rcourson/Documents/Vibe/Prism/pzm-archive/lab/archive/invention/invention_log.md)
+- **Verified SHA-256:** `2dd131c9d7aa7e7081c8050231942b45e3bcc2e190c07ff09467c9d18d65106a`
+- **Scope:** Reversibility proofs, determinism, integer bounds, toy-example arithmetic, and omitted byte costs ONLY. (Originality / prior-art attack owned by `arch-prior-art`.)
+
+## Summary Table
+
+| ID | Reversibility / Bijection | Math / Toy Arithmetic | Hidden Cost / Bound Defect | Severity |
+| :---: | :--- | :--- | :--- | :---: |
+| `C01` | OK if exact decimal string / trailing-zero quirks go to `delta_k` | `10.00 * 1250/381 = 32.8084 -> 32.81` OK | `L112` `\|c_k\|*8` undercharges multi-byte rational varints (`1250, 381`), omits `extra_k` bitvector & schema hdr; `~910 B` LZ baseline unmeasured | LOW |
+| `C02` | OK with disjoint spans + exact round-trip check | `L154` **omits `gap_lengths`** despite `L158` warning | Add `~log2(mean_gap)` bits/occ (or escape byte + escaping); 2x `u32` across 100 KB costs `~70 b > 64 b` raw (net loss!) | **MEDIUM** |
+| `C03` | OK if `Sim` is pure + teacher-forced | `20*400*1.5 = 12 KB` vs `~150 B` OK if mismatch really drops `8% -> 0.1%` | `L221` omits adaptive-context prior cost & `4*K` vs `4` CRC consistency; **needs hard decode CPU/chain-depth cap** vs DoS | MEDIUM |
+| `C04` | OK (step 1 decodes `T_b` verbatim) | **Chain rule true.** Empirically (2 KB hex -> 2 KB A-Z+space): ideal `1217.3 B`, cont no-reset `1742.2 B` (**`525.0 B` regret**), uniform reset `1344.4 B` (**`127.1 B` regret**), warm prior `1227.0 B` (`9.8 B` regret) | **`L249` bug:** `1 << (15 - L)` assigns **`32768`** to unused `L==0` symbols and creates huge `α = 32768` inertia on 2 KB block! **Mismatch:** DEFLATE `T_b` counts post-LZ `0..285` literal/length symbols, NOT raw `P_b` bytes | **HIGH** |
+| `C05` | OK (causal group/XOR residual) | **IEEE CRC-32 `GF(2)` linearity verified `exact=True`** (`c0=0`, 8×`u32` = `32 B` basis) | **`L296` math bug:** `Z/2^{8w}Z` is **not a field** (even pivots fail Gaussian elimination; needs 2-adic/Howell pivoting). `SHIFT_REC` (`>> s`) is non-linear. `L341` `<=40 B` only fits `w<=4, k<=8` (`w=8, k=10` needs `88 B`) | **MEDIUM** |
+| `C06` | OK (explicit slot boundaries) | Exact `raw=4400 B`; empirical controls: `xz -9e=1388 B`, `bz2=1432 B`, `zlib -9=1631 B`. **`slot1_order0 = 229.8 B`**, NOT `40 B` under a single fixed order-0 coder (`+800 B` hex = `~1050 B` total, still beats `xz -9e` by `~338 B` / 24%) | `L404` omits `Literal`-vs-`RuleRef` skeleton tag bits and DAG edge cost (`max_depth <= 8`) | LOW |
+| `C07` | OK (strong induction, `mod 2^P`) | Exact: `10000*13/8 = 16250.0 B`, `10000*log2(7)/8 = 3509.2 B` (`1.7276` bpb) | `L451` must lane-align residuals (re-packing 13-bit residuals re-misaligns byte coders!). `L476` `3*s B` assumes lag `<=255` (insufficient for `s=512` or `W=1920`) | MEDIUM |
+| `C08` | Conditional on bit-exact softmax spec | `64^2=4096` (`8` obs/pair), `64^3=262144`, RAM `<32 KB` OK | **`L525` `int32` OVERFLOW:** `sum(err*W)` over `V=256` reaches `±3.44e10 > 2^31-1` (must use `int64`!). `L515` `int_lut_softmax_15bit` underspecified (must fix max-subtract, clamp, residual distribution to guarantee `sum==32768, freq[v]>=1`) | **HIGH** |
+| `C09` | **VERIFIED exact bijection, 0 permutation bits** (stable sort on already-decoded `parents[j] ⊆ {sigma[0..j-1]}`) | Consistency note: match `L556` vs `L577` parent ordering via serialized `parents[j]` | `L608` arithmetic slip: for `B=8`, `8+2+8+16+2+4 = 40 B` (not `30 B`); sentinel `0xFF` for empty parent caps `B <= 255` | LOW |
+| `C10` | OK (DAG + topological decode) | Toy: `800 B` indep, `700 B` greedy, `650 B` OPT -> regret `50 B` (`7.14%` of greedy, `7.69%` over OPT) | **`L645` admissibility bug:** `amortized_unpaid_req(e)` must not overcharge shared latent `c_v` (could prune OPT; divide by max remaining users or use `0`). `L657` must handle cycles via not-yet-covered targets; latent nodes need encoding choice vars if multi-option | **MEDIUM** |
+| `C11` | OK | Toy `101.0 KB` excl. headers OK | Self-refuted vs smallest-file root `f_1` (`1.1 KB`): `f_1` directly gives `101.0 KB` total and `2.2 KB` decode (vs `2.1 KB` synthetic root) without synthetic-node overhead | LOW |
+| `C12` | OK (binary range coder, `p ∈ [1..32767]`) | **`L789` arithmetic error:** `even = 32768*log2(3)/8 = 6492.0 B`; `odd` digits10 = `13606.6 B`, upper26 = `19253.0 B`, 50/50 avg = `16429.8 B` -> **total `22921.8 B`**, NOT `11.1 KB`! | `L792` `<=6 B/node` violated by `MIX_LOGIT` (`r=8` refs = `9+ B`). Must specify byte->bit conditional CDF split for `RESID_GAUSS`. Match `64 MiB` RAM cap across rival baselines | **MEDIUM** |
+| `C13` | OK | Toy valid strictly under tight `4 KB` window | Use ZigZag for signed `obj_id_deltas` | LOW |
+| `C14` | OK for `G_xor`, `G_add`, `G_lane4`, `G_aff` (`a` odd mod 256 -> `32768` elements) | `x_1, x_2` XOR toy OK | **`L917` tied-mode bug:** use `x[0]` (`x_i^x_0` or `(x_i-x_0) mod 256`) for `O(L)` unique canonicalizer on `G_xor`/`G_add` (does NOT extend trivially to `G_aff`). `G_case` requires `1 bit/letter` mask for mixed-case base. `L912` omits `canon_id` width and `block_len` | MEDIUM |
+
+## Prototype Acceptance Gate Reminders
+1. Fix `C04` (`L==0` + `α` scaling + post-LZ symbol mismatch), `C08` (`int64` accumulator + exact integer softmax spec), `C05` (2-adic solver), and `C12` (toy baseline + bit-conditional `RESID_GAUSS` + RAM-matched rival) **before** benchmarking any prototype.
+2. Every prototype must output exact serialized bytes including `H_frame + M_params + L(payload) + L(R_resid) + C_chk` and pass `verify_restore.py` byte-exact decode with original input removed/inaccessible.

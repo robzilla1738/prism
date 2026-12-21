@@ -1,0 +1,366 @@
+{
+  "schema_version": 1,
+  "is_smoke": true,
+  "corpus_root": "/Users/rcourson/Documents/Vibe/Prism/pzm-archive/target/archive-fixtures/dev_corpus_v1",
+  "timestamp_utc": "2026-12-21T16:16:49Z",
+  "scoreboards": {
+    "sb5_versions_snapshots": [
+      {
+        "sequence": "01_repo_history",
+        "snapshot_count": 6,
+        "input_logical_bytes": 3283181,
+        "input_allocated_bytes": 3686400,
+        "results": [
+          {
+            "rival": "prism-vault-ultra",
+            "status": "OK",
+            "archive_bytes": 233472,
+            "archive_allocated_bytes": 278528,
+            "encode_wall_s": 0.4689827500260435,
+            "decode_wall_s": 0.8831888330169022,
+            "encode_peak_rss_bytes": 20201472,
+            "decode_peak_rss_bytes": 8257536,
+            "restore_verified": true,
+            "restore_detail": "6 snaps",
+            "load_before": {
+              "load1": 22.589,
+              "load5": 24.545,
+              "load15": 24.058,
+              "contended": true
+            },
+            "load_after": {
+              "load1": 22.589,
+              "load5": 24.545,
+              "load15": 24.058,
+              "contended": true
+            }
+          },
+          {
+            "rival": "borg-zstd22",
+            "status": "OK",
+            "archive_bytes": 271407,
+            "archive_allocated_bytes": 372736,
+            "encode_wall_s": 2.851533792039845,
+            "decode_wall_s": 1.7169347910094075,
+            "encode_peak_rss_bytes": 83853312,
+            "decode_peak_rss_bytes": 76709888,
+            "restore_verified": true,
+            "restore_detail": "6 snaps",
+            "load_before": {
+              "load1": 22.589,
+              "load5": 24.545,
+              "load15": 24.058,
+              "contended": true
+            },
+            "load_after": {
+              "load1": 21.181,
+              "load5": 24.221,
+              "load15": 23.946,
+              "contended": true
+            }
+          },
+          {
+            "rival": "restic-max",
+            "status": "OK",
+            "archive_bytes": 251201,
+            "archive_allocated_bytes": 339968,
+            "encode_wall_s": 7.710483041999396,
+            "decode_wall_s": 4.929129040974658,
+            "encode_peak_rss_bytes": 666353664,
+            "decode_peak_rss_bytes": 69828608,
+            "restore_verified": true,
+            "restore_detail": "6 snaps",
+            "load_before": {
+              "load1": 21.181,
+              "load5": 24.221,
+              "load15": 23.946,
+              "contended": true
+            },
+            "load_after": {
+              "load1": 18.698,
+              "load5": 23.523,
+              "load15": 23.702,
+              "contended": true
+            }
+          },
+          {
+            "rival": "git-gc-aggressive",
+            "status": "OK",
+            "archive_bytes": 241140,
+            "archive_allocated_bytes": 327680,
+            "encode_wall_s": 1.6205430420232005,
+            "decode_wall_s": 0.7852997499867342,
+            "encode_peak_rss_bytes": 11272192,
+            "decode_peak_rss_bytes": 0,
+            "restore_verified": true,
+            "restore_detail": "6 tags",
+            "load_before": {
+              "load1": 18.698,
+              "load5": 23.523,
+              "load15": 23.702,
+              "contended": true
+            },
+            "load_after": {
+              "load1": 18.698,
+              "load5": 23.523,
+              "load15": 23.702,
+              "contended": true
+            }
+          },
+          {
+            "rival": "zpaq-m5",
+            "status": "OK",
+            "archive_bytes": 146107,
+            "archive_allocated_bytes": 147456,
+            "encode_wall_s": 0.8951901249820367,
+            "decode_wall_s": 0.9291574169765227,
+            "random_extract_wall_s": null,
+            "encode_peak_rss_bytes": 92340224,
+            "decode_peak_rss_bytes": 92585984,
+            "scratch_peak_bytes": 0,
+            "restore_verified": true,
+            "restore_detail": "exact match (144 entries)",
+            "load_before": {
+              "load1": 18.698,
+              "load5": 23.523,
+              "load15": 23.702,
+              "contended": true
+            },
+            "load_after": {
+              "load1": 17.681,
+              "load5": 23.232,
+              "load15": 23.598,
+              "contended": true
+            },
+            "command": "zpaq a /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/sb5_01_repo_history_7emi47le/enc_zpaq-m5/out.zpaq . -m5 -threads 4",
+            "tier": "overnight"
+          },
+          {
+            "rival": "7zz-solid-256m-extsort-fb273",
+            "status": "OK",
+            "archive_bytes": 168331,
+            "archive_allocated_bytes": 172032,
+            "encode_wall_s": 0.37713633303064853,
+            "decode_wall_s": 0.058613000030163676,
+            "random_extract_wall_s": null,
+            "encode_peak_rss_bytes": 48955392,
+            "decode_peak_rss_bytes": 7880704,
+            "scratch_peak_bytes": 0,
+            "restore_verified": true,
+            "restore_detail": "exact match (144 entries)",
+            "load_before": {
+              "load1": 17.681,
+              "load5": 23.232,
+              "load15": 23.598,
+              "contended": true
+            },
+            "load_after": {
+              "load1": 17.681,
+              "load5": 23.232,
+              "load15": 23.598,
+              "contended": true
+            },
+            "command": "7zz a -bd -y -mx=9 -md=256m -ms=on -mfb=273 -mqs=on /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/sb5_01_repo_history_7emi47le/enc_7zz-solid-256m-extsort-fb273/out.7z .",
+            "tier": "overnight"
+          }
+        ]
+      },
+      {
+        "sequence": "02_sqlite_json_csv_snapshots",
+        "snapshot_count": 4,
+        "input_logical_bytes": 2878956,
+        "input_allocated_bytes": 2895872,
+        "results": [
+          {
+            "rival": "prism-vault-ultra",
+            "status": "OK",
+            "archive_bytes": 239913,
+            "archive_allocated_bytes": 278528,
+            "encode_wall_s": 0.4945989580010064,
+            "decode_wall_s": 0.16227970801992342,
+            "encode_peak_rss_bytes": 24412160,
+            "decode_peak_rss_bytes": 8503296,
+            "restore_verified": true,
+            "restore_detail": "4 snaps",
+            "load_before": {
+              "load1": 17.681,
+              "load5": 23.232,
+              "load15": 23.598,
+              "contended": true
+            },
+            "load_after": {
+              "load1": 17.681,
+              "load5": 23.232,
+              "load15": 23.598,
+              "contended": true
+            }
+          },
+          {
+            "rival": "borg-zstd22",
+            "status": "OK",
+            "archive_bytes": 620133,
+            "archive_allocated_bytes": 700416,
+            "encode_wall_s": 2.1508581250091083,
+            "decode_wall_s": 0.779594709048979,
+            "encode_peak_rss_bytes": 81756160,
+            "decode_peak_rss_bytes": 76365824,
+            "restore_verified": true,
+            "restore_detail": "4 snaps",
+            "load_before": {
+              "load1": 17.681,
+              "load5": 23.232,
+              "load15": 23.598,
+              "contended": true
+            },
+            "load_after": {
+              "load1": 17.681,
+              "load5": 23.232,
+              "load15": 23.598,
+              "contended": true
+            }
+          },
+          {
+            "rival": "restic-max",
+            "status": "OK",
+            "archive_bytes": 661196,
+            "archive_allocated_bytes": 720896,
+            "encode_wall_s": 6.29091254103696,
+            "decode_wall_s": 3.0600410840124823,
+            "encode_peak_rss_bytes": 215187456,
+            "decode_peak_rss_bytes": 69648384,
+            "restore_verified": true,
+            "restore_detail": "4 snaps",
+            "load_before": {
+              "load1": 17.681,
+              "load5": 23.232,
+              "load15": 23.598,
+              "contended": true
+            },
+            "load_after": {
+              "load1": 17.049,
+              "load5": 22.827,
+              "load15": 23.446,
+              "contended": true
+            }
+          },
+          {
+            "rival": "git-gc-aggressive",
+            "status": "OK",
+            "archive_bytes": 236269,
+            "archive_allocated_bytes": 327680,
+            "encode_wall_s": 0.6318239159882069,
+            "decode_wall_s": 0.11448820901568979,
+            "encode_peak_rss_bytes": 16187392,
+            "decode_peak_rss_bytes": 0,
+            "restore_verified": true,
+            "restore_detail": "4 tags",
+            "load_before": {
+              "load1": 17.049,
+              "load5": 22.827,
+              "load15": 23.446,
+              "contended": true
+            },
+            "load_after": {
+              "load1": 17.049,
+              "load5": 22.827,
+              "load15": 23.446,
+              "contended": true
+            }
+          },
+          {
+            "rival": "zpaq-m5",
+            "status": "OK",
+            "archive_bytes": 95858,
+            "archive_allocated_bytes": 131072,
+            "encode_wall_s": 5.287278250034433,
+            "decode_wall_s": 5.452054416993633,
+            "random_extract_wall_s": null,
+            "encode_peak_rss_bytes": 153731072,
+            "decode_peak_rss_bytes": 154271744,
+            "scratch_peak_bytes": 0,
+            "restore_verified": true,
+            "restore_detail": "exact match (12 entries)",
+            "load_before": {
+              "load1": 17.049,
+              "load5": 22.827,
+              "load15": 23.446,
+              "contended": true
+            },
+            "load_after": {
+              "load1": 15.718,
+              "load5": 22.354,
+              "load15": 23.271,
+              "contended": true
+            },
+            "command": "zpaq a /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/sb5_02_sqlite_json_csv_snapshots_p30mgvw7/enc_zpaq-m5/out.zpaq . -m5 -threads 4",
+            "tier": "overnight"
+          },
+          {
+            "rival": "7zz-solid-256m-extsort-fb273",
+            "status": "OK",
+            "archive_bytes": 132787,
+            "archive_allocated_bytes": 135168,
+            "encode_wall_s": 0.4942046669893898,
+            "decode_wall_s": 0.029430416994728148,
+            "random_extract_wall_s": null,
+            "encode_peak_rss_bytes": 44384256,
+            "decode_peak_rss_bytes": 7012352,
+            "scratch_peak_bytes": 0,
+            "restore_verified": true,
+            "restore_detail": "exact match (12 entries)",
+            "load_before": {
+              "load1": 15.718,
+              "load5": 22.354,
+              "load15": 23.271,
+              "contended": true
+            },
+            "load_after": {
+              "load1": 15.718,
+              "load5": 22.354,
+              "load15": 23.271,
+              "contended": true
+            },
+            "command": "7zz a -bd -y -mx=9 -md=256m -ms=on -mfb=273 -mqs=on /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/sb5_02_sqlite_json_csv_snapshots_p30mgvw7/enc_7zz-solid-256m-extsort-fb273/out.7z .",
+            "tier": "overnight"
+          }
+        ]
+      },
+      {
+        "sequence": "03_versioned_and_cross_arch_pairs",
+        "snapshot_count": 1,
+        "input_logical_bytes": 91227253,
+        "input_allocated_bytes": 91250688,
+        "results": [
+          {
+            "rival": "7zz-solid-256m-extsort-fb273",
+            "status": "OK",
+            "archive_bytes": 9940285,
+            "archive_allocated_bytes": 10653696,
+            "encode_wall_s": 109.34765216702363,
+            "decode_wall_s": 0.4057669580215588,
+            "random_extract_wall_s": null,
+            "encode_peak_rss_bytes": 965230592,
+            "decode_peak_rss_bytes": 105807872,
+            "scratch_peak_bytes": 0,
+            "restore_verified": true,
+            "restore_detail": "exact match (10 entries)",
+            "load_before": {
+              "load1": 15.718,
+              "load5": 22.354,
+              "load15": 23.271,
+              "contended": true
+            },
+            "load_after": {
+              "load1": 26.75,
+              "load5": 24.27,
+              "load15": 23.875,
+              "contended": true
+            },
+            "command": "7zz a -bd -y -mx=9 -md=256m -ms=on -mfb=273 -mqs=on /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/dev_sb_46_ry62_/enc_7zz-solid-256m-extsort-fb273/out.7z .",
+            "tier": "overnight"
+          }
+        ]
+      }
+    ]
+  }
+}

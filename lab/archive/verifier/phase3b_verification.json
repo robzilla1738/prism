@@ -1,0 +1,91 @@
+{
+  "commit": "c872b30",
+  "contended_note": "cmix pid running + loadavg > 4.0; timings provisional only",
+  "archives": [
+    {
+      "dataset": "ordinary_folder",
+      "pzm_bytes": 4447989,
+      "pzm_sha256": "9834d72cac4473bcf033f93efd1034e0e00d7f17d50b6b1d4a9335f9896ca478",
+      "zz_bytes": 4871475,
+      "savings_vs_7zz_pct": 8.69,
+      "exact_pass": true,
+      "prism_unpack_s": 0.0872,
+      "prism_rss_mib": 94.8,
+      "zz_unpack_s": 0.1563,
+      "zz_rss_mib": 30.9,
+      "t_over_t7_contended": 0.558,
+      "load_before": 10.4501953125
+    },
+    {
+      "dataset": "hard_single_file",
+      "pzm_bytes": 1885308,
+      "pzm_sha256": "9fdedaf6d53faa37d6b75f28e1d2b23d59cc5979bde6049c90011032dcab2b41",
+      "zz_bytes": 2003309,
+      "savings_vs_7zz_pct": 5.89,
+      "exact_pass": true,
+      "prism_unpack_s": 0.0285,
+      "prism_rss_mib": 15.5,
+      "zz_unpack_s": 0.0531,
+      "zz_rss_mib": 8.1,
+      "t_over_t7_contended": 0.537,
+      "load_before": 10.4501953125
+    },
+    {
+      "dataset": "already_compressed",
+      "pzm_bytes": 19686220,
+      "pzm_sha256": "7fdea78759b91a91d1380d8e27d44b8e2b661cfc149e94ba04bfe781db812bf8",
+      "zz_bytes": 25023235,
+      "savings_vs_7zz_pct": 21.33,
+      "exact_pass": true,
+      "prism_unpack_s": 0.5615,
+      "prism_rss_mib": 492.4,
+      "zz_unpack_s": 0.2025,
+      "zz_rss_mib": 54.9,
+      "t_over_t7_contended": 2.773,
+      "load_before": 10.333984375
+    }
+  ],
+  "demo_showcase_v1_compat_rc": 0,
+  "cat_checks": {
+    "ordinary_folder": [
+      {
+        "member": "assets/audio/gcl_4OP-FM_hihat.wav",
+        "rc": 0,
+        "ms": 11.4,
+        "rss_mib": 4.4
+      },
+      {
+        "member": "docs/postgres17_select.html",
+        "rc": 0,
+        "ms": 16.4,
+        "rss_mib": 7.2
+      },
+      {
+        "member": "src/ts/zod_types.ts",
+        "rc": 0,
+        "ms": 25.6,
+        "rss_mib": 6.3
+      }
+    ],
+    "already_compressed": [
+      {
+        "member": "control_csprng.bin",
+        "rc": 0,
+        "ms": 15.3,
+        "rss_mib": 8.3
+      },
+      {
+        "member": "office/closedxml_drawing_px.xlsx",
+        "rc": 0,
+        "ms": 311.3,
+        "rss_mib": 128.3
+      },
+      {
+        "member": "zips/service_bundle.jar",
+        "rc": 0,
+        "ms": 209.3,
+        "rss_mib": 114.2
+      }
+    ]
+  }
+}

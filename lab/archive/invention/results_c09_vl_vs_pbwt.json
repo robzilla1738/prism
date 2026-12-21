@@ -1,0 +1,62 @@
+[
+  {
+    "label": "ord/seaborn_diamonds.csv",
+    "C": 10,
+    "transpose": 357772,
+    "pbwt_fwd": 358396,
+    "pbwt_rev": 386360,
+    "c09_vl": 290484,
+    "delta_vs_best_pbwt": -67912,
+    "delta_pct": -18.95
+  },
+  {
+    "label": "ord/seaborn_taxis.csv",
+    "C": 14,
+    "transpose": 98844,
+    "pbwt_fwd": 94232,
+    "pbwt_rev": 96132,
+    "c09_vl": 93160,
+    "delta_vs_best_pbwt": -1072,
+    "delta_pct": -1.14
+  },
+  {
+    "label": "ord/usgs_eq_2025_01.csv",
+    "C": 23,
+    "transpose": 440680,
+    "pbwt_fwd": 400992,
+    "pbwt_rev": 437748,
+    "c09_vl": 389732,
+    "delta_vs_best_pbwt": -11260,
+    "delta_pct": -2.81
+  },
+  {
+    "label": "ord/world_cities.csv",
+    "C": 5,
+    "transpose": 345860,
+    "pbwt_fwd": 395308,
+    "pbwt_rev": 396700,
+    "c09_vl": 340836,
+    "delta_vs_best_pbwt": -54472,
+    "delta_pct": -13.78
+  },
+  {
+    "label": "holdout-v3/seattle_weather.csv",
+    "C": 4,
+    "transpose": 48032,
+    "pbwt_fwd": 42872,
+    "pbwt_rev": 73740,
+    "c09_vl": 38268,
+    "delta_vs_best_pbwt": -4604,
+    "delta_pct": -10.74
+  },
+  {
+    "label": "holdout-v3/walmart.csv",
+    "C": 16,
+    "transpose": 88040,
+    "pbwt_fwd": 87076,
+    "pbwt_rev": 86840,
+    "c09_vl": 80732,
+    "delta_vs_best_pbwt": -6108,
+    "delta_pct": -7.03
+  }
+]

@@ -1,0 +1,168 @@
+{
+  "prev_commit": "ba4ff0b",
+  "loadavg_start": [
+    15.400390625,
+    23.17431640625,
+    27.43798828125
+  ],
+  "targets": {
+    "blob_bin": {
+      "prism_bytes": 1885308,
+      "sevenz_bytes": 2003309,
+      "orig_bytes": 2490992,
+      "before_ms": 33.76,
+      "after_ms": 23.84,
+      "after_min_ms": 23.7,
+      "sevenz_ms": 46.26,
+      "ratio_t_over_t7": 0.515,
+      "speedup_vs_before": 1.42,
+      "end_to_end_mb_s": 99.6,
+      "peak_rss_mib": 15.5,
+      "exact": true,
+      "cat_ms": null,
+      "prism_runs_ms": [
+        27.89,
+        23.84,
+        23.7,
+        23.8,
+        25.12
+      ],
+      "sevenz_runs_ms": [
+        49.67,
+        46.26,
+        46.09,
+        46.2,
+        46.44
+      ]
+    },
+    "echarts_min_js": {
+      "prism_bytes": 266934,
+      "sevenz_bytes": 273136,
+      "orig_bytes": 1030855,
+      "before_ms": 1222.72,
+      "after_ms": 23.79,
+      "after_min_ms": 20.79,
+      "sevenz_ms": 20.95,
+      "ratio_t_over_t7": 1.136,
+      "speedup_vs_before": 51.4,
+      "end_to_end_mb_s": 41.3,
+      "peak_rss_mib": 12.7,
+      "exact": true,
+      "cat_ms": null,
+      "prism_runs_ms": [
+        20.79,
+        25.6,
+        33.16,
+        23.52,
+        23.79
+      ],
+      "sevenz_runs_ms": [
+        20.95,
+        32.42,
+        28.89,
+        20.36,
+        18.53
+      ]
+    },
+    "k8s_swagger_json": {
+      "prism_bytes": 129021,
+      "sevenz_bytes": 146776,
+      "orig_bytes": 3277085,
+      "before_ms": 37.23,
+      "after_ms": 20.16,
+      "after_min_ms": 19.22,
+      "sevenz_ms": 14.17,
+      "ratio_t_over_t7": 1.423,
+      "speedup_vs_before": 1.85,
+      "end_to_end_mb_s": 155.0,
+      "peak_rss_mib": 16.4,
+      "exact": true,
+      "cat_ms": null,
+      "prism_runs_ms": [
+        61.68,
+        20.16,
+        19.88,
+        20.46,
+        19.22
+      ],
+      "sevenz_runs_ms": [
+        18.61,
+        14.3,
+        14.17,
+        13.69,
+        13.96
+      ]
+    },
+    "ordinary_folder": {
+      "prism_bytes": 4447989,
+      "sevenz_bytes": 4871475,
+      "orig_bytes": 25028232,
+      "before_ms": 2211.45,
+      "after_ms": 263.66,
+      "after_min_ms": 159.09,
+      "sevenz_ms": 151.1,
+      "ratio_t_over_t7": 1.745,
+      "speedup_vs_before": 8.39,
+      "end_to_end_mb_s": 90.5,
+      "peak_rss_mib": 85.8,
+      "exact": true,
+      "cat_ms": [
+        8.2,
+        11.51,
+        21.74
+      ],
+      "prism_runs_ms": [
+        232.54,
+        311.91,
+        159.09,
+        263.66,
+        310.67
+      ],
+      "sevenz_runs_ms": [
+        145.74,
+        155.63,
+        151.1,
+        157.94,
+        150.74
+      ]
+    },
+    "already_compressed": {
+      "prism_bytes": 19686220,
+      "sevenz_bytes": 25023235,
+      "orig_bytes": 26794249,
+      "before_ms": 4143.85,
+      "after_ms": 570.78,
+      "after_min_ms": 545.15,
+      "sevenz_ms": 199.82,
+      "ratio_t_over_t7": 2.856,
+      "speedup_vs_before": 7.26,
+      "end_to_end_mb_s": 44.8,
+      "peak_rss_mib": 497.5,
+      "exact": true,
+      "cat_ms": [
+        13.2,
+        322.34,
+        215.17
+      ],
+      "prism_runs_ms": [
+        600.41,
+        575.62,
+        563.72,
+        545.15,
+        570.78
+      ],
+      "sevenz_runs_ms": [
+        212.02,
+        199.82,
+        197.18,
+        196.94,
+        208.36
+      ]
+    }
+  },
+  "loadavg_end": [
+    15.21923828125,
+    22.615234375,
+    27.13671875
+  ]
+}

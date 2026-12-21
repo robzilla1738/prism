@@ -1,0 +1,72 @@
+{
+  "timestamp_utc": "2026-12-21T16:10:57Z",
+  "load_start": [
+    22.87158203125,
+    28.33837890625,
+    25.0234375
+  ],
+  "datasets": [
+    {
+      "dataset": "ordinary_folder",
+      "raw_bytes": 25028232,
+      "max_bytes": 4673186,
+      "ratio_pct": 18.67,
+      "enc_s": 48.015,
+      "dec_s": 3.406,
+      "rnd_cat_s": 0.016,
+      "enc_rss_mib": 563.6,
+      "dec_rss_mib": 94.2,
+      "deterministic_sha256": true,
+      "restore_exact": true,
+      "bitflip_rejected": true,
+      "load_after": [
+        15.40283203125,
+        23.93212890625,
+        23.68994140625
+      ]
+    },
+    {
+      "dataset": "hard_single_file",
+      "raw_bytes": 2490992,
+      "max_bytes": 1941704,
+      "ratio_pct": 77.95,
+      "enc_s": 2.208,
+      "dec_s": 0.032,
+      "rnd_cat_s": null,
+      "enc_rss_mib": 160.8,
+      "dec_rss_mib": 12.2,
+      "deterministic_sha256": true,
+      "restore_exact": true,
+      "bitflip_rejected": true,
+      "load_after": [
+        15.9306640625,
+        23.89990234375,
+        23.6796875
+      ]
+    },
+    {
+      "dataset": "already_compressed",
+      "raw_bytes": 26794249,
+      "max_bytes": 22812196,
+      "ratio_pct": 85.14,
+      "enc_s": 99.554,
+      "dec_s": 2.051,
+      "rnd_cat_s": 0.573,
+      "enc_rss_mib": 893.2,
+      "dec_rss_mib": 267.8,
+      "deterministic_sha256": true,
+      "restore_exact": true,
+      "bitflip_rejected": true,
+      "load_after": [
+        26.48095703125,
+        25.50390625,
+        24.3525390625
+      ]
+    }
+  ],
+  "load_end": [
+    26.48095703125,
+    25.50390625,
+    24.3525390625
+  ]
+}

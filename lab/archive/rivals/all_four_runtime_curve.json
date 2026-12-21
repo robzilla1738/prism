@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "measured_utc": "2026-12-21",
+  "host": "Apple M5 Max arm64, 18 cores, 128 GiB RAM",
+  "rows": [
+    {"kind": "js_code", "bytes": 16384, "paq8px_8_bytes": 4165, "paq8px_8_wall_s": 1.68, "paq8px_8_rss_mib": 1706, "cmix_c_bytes": 4243, "cmix_c_wall_s": 170.23, "cmix_c_rss_mib": 13920},
+    {"kind": "js_code", "bytes": 65536, "paq8px_8_bytes": 14134, "paq8px_8_wall_s": 5.02, "paq8px_8_rss_mib": 1797, "cmix_c_bytes": null, "cmix_c_wall_s": null, "cmix_c_status": "TIMEOUT_GT_300S"},
+    {"kind": "js_code", "bytes": 262144, "paq8px_8_bytes": 48420, "paq8px_8_wall_s": 22.74, "paq8px_8_rss_mib": 1880, "cmix_c_bytes": null, "cmix_c_proj_s": 2700},
+    {"kind": "js_code", "bytes": 524288, "paq8px_8_bytes": 91372, "paq8px_8_wall_s": 47.58, "paq8px_8_rss_mib": 1947, "cmix_c_bytes": null, "cmix_c_proj_s": 5400},
+    {"kind": "js_code", "bytes": 1048576, "paq8px_8_bytes": 162297, "paq8px_8_wall_s": 84.40, "paq8px_8_rss_mib": 1987, "cmix_c_bytes": null, "cmix_c_proj_s": 10900},
+    {"kind": "bin_f64", "bytes": 16384, "paq8px_8_bytes": 13676, "paq8px_8_wall_s": 2.84, "paq8px_8_rss_mib": 2002, "cmix_c_bytes": 13809, "cmix_c_wall_s": 181.18, "cmix_c_rss_mib": 16399},
+    {"kind": "bin_f64", "bytes": 65536, "paq8px_8_bytes": 54294, "paq8px_8_wall_s": 11.25, "paq8px_8_rss_mib": 2040, "cmix_c_bytes": null, "cmix_c_wall_s": null, "cmix_c_status": "TIMEOUT_GT_300S"},
+    {"kind": "bin_f64", "bytes": 262144, "paq8px_8_bytes": 215647, "paq8px_8_wall_s": 44.41, "paq8px_8_rss_mib": 2113, "cmix_c_bytes": null, "cmix_c_proj_s": 2900},
+    {"kind": "bin_f64", "bytes": 524288, "paq8px_8_bytes": 428396, "paq8px_8_wall_s": 84.98, "paq8px_8_rss_mib": 2179, "cmix_c_bytes": null, "cmix_c_proj_s": 5800},
+    {"kind": "bin_f64", "bytes": 1048576, "paq8px_8_bytes": 843384, "paq8px_8_wall_s": 179.41, "paq8px_8_rss_mib": 2222, "cmix_c_bytes": null, "cmix_c_proj_s": 11600}
+  ],
+  "recommended_panel_unit_cap_bytes": 24576,
+  "recommended_paq8px_only_panel_unit_cap_bytes": 1048576
+}

@@ -1,0 +1,526 @@
+{
+  "c05_real_binary_scan": {
+    "files_scanned": 28,
+    "total_bytes_scanned": 60132428,
+    "files_with_gf2_tables": 4,
+    "total_gf2_table_bytes": 27648,
+    "total_basis_bytes": 972,
+    "hits": [
+      {
+        "file": "ord/chinook_sqlite.sqlite",
+        "file_bytes": 1007616,
+        "tables": [
+          {
+            "offset": 651272,
+            "width": 2,
+            "endian": "LE",
+            "raw_bytes": 512,
+            "basis_bytes": 18,
+            "unique_entries": 256,
+            "first_3": [
+              "0xf80f",
+              "0xf00f",
+              "0xe80f"
+            ]
+          },
+          {
+            "offset": 688136,
+            "width": 2,
+            "endian": "LE",
+            "raw_bytes": 512,
+            "basis_bytes": 18,
+            "unique_entries": 256,
+            "first_3": [
+              "0xf80f",
+              "0xf00f",
+              "0xe80f"
+            ]
+          },
+          {
+            "offset": 708616,
+            "width": 2,
+            "endian": "LE",
+            "raw_bytes": 512,
+            "basis_bytes": 18,
+            "unique_entries": 256,
+            "first_3": [
+              "0xf80f",
+              "0xf00f",
+              "0xe80f"
+            ]
+          },
+          {
+            "offset": 725000,
+            "width": 2,
+            "endian": "LE",
+            "raw_bytes": 512,
+            "basis_bytes": 18,
+            "unique_entries": 256,
+            "first_3": [
+              "0xf80f",
+              "0xf00f",
+              "0xe80f"
+            ]
+          },
+          {
+            "offset": 733192,
+            "width": 2,
+            "endian": "LE",
+            "raw_bytes": 512,
+            "basis_bytes": 18,
+            "unique_entries": 256,
+            "first_3": [
+              "0xf80f",
+              "0xf00f",
+              "0xe80f"
+            ]
+          },
+          {
+            "offset": 917580,
+            "width": 2,
+            "endian": "LE",
+            "raw_bytes": 512,
+            "basis_bytes": 18,
+            "unique_entries": 256,
+            "first_3": [
+              "0xf80f",
+              "0xf00f",
+              "0xe80f"
+            ]
+          }
+        ]
+      },
+      {
+        "file": "holdout-v1-data/jq_linux_amd64",
+        "file_bytes": 2319424,
+        "tables": [
+          {
+            "offset": 2084736,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x0",
+              "0x2",
+              "0x4"
+            ]
+          },
+          {
+            "offset": 2085760,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x200",
+              "0x202",
+              "0x204"
+            ]
+          },
+          {
+            "offset": 2086784,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x400",
+              "0x402",
+              "0x404"
+            ]
+          },
+          {
+            "offset": 2087808,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x600",
+              "0x602",
+              "0x604"
+            ]
+          },
+          {
+            "offset": 2088832,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x800",
+              "0x802",
+              "0x804"
+            ]
+          },
+          {
+            "offset": 2089856,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0xa00",
+              "0xa02",
+              "0xa04"
+            ]
+          },
+          {
+            "offset": 2093468,
+            "width": 4,
+            "endian": "BE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x0",
+              "0x1000000",
+              "0x2000000"
+            ]
+          }
+        ]
+      },
+      {
+        "file": "holdout-v2-data/bat_x86_64_linux",
+        "file_bytes": 5770456,
+        "tables": [
+          {
+            "offset": 4543644,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x0",
+              "0x80000000",
+              "0x40000000"
+            ]
+          },
+          {
+            "offset": 4544668,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x800000",
+              "0x80800000",
+              "0x40800000"
+            ]
+          },
+          {
+            "offset": 4545692,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x400000",
+              "0x80400000",
+              "0x40400000"
+            ]
+          },
+          {
+            "offset": 4546716,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0xc00000",
+              "0x80c00000",
+              "0x40c00000"
+            ]
+          },
+          {
+            "offset": 4839296,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x0",
+              "0x7eb5200d",
+              "0x5633f4cb"
+            ]
+          },
+          {
+            "offset": 4840320,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x0",
+              "0xab59b4d1",
+              "0x56b369a2"
+            ]
+          },
+          {
+            "offset": 4861376,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x0",
+              "0x77073096",
+              "0xee0e612c"
+            ]
+          },
+          {
+            "offset": 4862400,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x0",
+              "0x191b3141",
+              "0x32366282"
+            ]
+          },
+          {
+            "offset": 4863424,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x0",
+              "0x1c26a37",
+              "0x384d46e"
+            ]
+          },
+          {
+            "offset": 4864448,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x0",
+              "0xb8bc6765",
+              "0xaa09c88b"
+            ]
+          },
+          {
+            "offset": 4865472,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x0",
+              "0x96300777",
+              "0x2c610eee"
+            ]
+          },
+          {
+            "offset": 4866496,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x0",
+              "0x41311b19",
+              "0x82623632"
+            ]
+          },
+          {
+            "offset": 4867520,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x0",
+              "0x376ac201",
+              "0x6ed48403"
+            ]
+          },
+          {
+            "offset": 4868544,
+            "width": 4,
+            "endian": "LE",
+            "raw_bytes": 1024,
+            "basis_bytes": 36,
+            "unique_entries": 256,
+            "first_3": [
+              "0x0",
+              "0x6567bcb8",
+              "0x8bc809aa"
+            ]
+          }
+        ]
+      },
+      {
+        "file": "holdout-v3-data/chinook_sqlite.sqlite",
+        "file_bytes": 1007616,
+        "tables": [
+          {
+            "offset": 651272,
+            "width": 2,
+            "endian": "LE",
+            "raw_bytes": 512,
+            "basis_bytes": 18,
+            "unique_entries": 256,
+            "first_3": [
+              "0xf80f",
+              "0xf00f",
+              "0xe80f"
+            ]
+          },
+          {
+            "offset": 688136,
+            "width": 2,
+            "endian": "LE",
+            "raw_bytes": 512,
+            "basis_bytes": 18,
+            "unique_entries": 256,
+            "first_3": [
+              "0xf80f",
+              "0xf00f",
+              "0xe80f"
+            ]
+          },
+          {
+            "offset": 708616,
+            "width": 2,
+            "endian": "LE",
+            "raw_bytes": 512,
+            "basis_bytes": 18,
+            "unique_entries": 256,
+            "first_3": [
+              "0xf80f",
+              "0xf00f",
+              "0xe80f"
+            ]
+          },
+          {
+            "offset": 725000,
+            "width": 2,
+            "endian": "LE",
+            "raw_bytes": 512,
+            "basis_bytes": 18,
+            "unique_entries": 256,
+            "first_3": [
+              "0xf80f",
+              "0xf00f",
+              "0xe80f"
+            ]
+          },
+          {
+            "offset": 733192,
+            "width": 2,
+            "endian": "LE",
+            "raw_bytes": 512,
+            "basis_bytes": 18,
+            "unique_entries": 256,
+            "first_3": [
+              "0xf80f",
+              "0xf00f",
+              "0xe80f"
+            ]
+          },
+          {
+            "offset": 917580,
+            "width": 2,
+            "endian": "LE",
+            "raw_bytes": 512,
+            "basis_bytes": 18,
+            "unique_entries": 256,
+            "first_3": [
+              "0xf80f",
+              "0xf00f",
+              "0xe80f"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "c12_headroom_probe_blob_bin": {
+    "raw_bytes": 2490992,
+    "raw_xz9e": 2000176,
+    "lag_stats": {
+      "1": {
+        "exact_pct": 8.99,
+        "near_lt_0.005_pct": 51.41
+      },
+      "2": {
+        "exact_pct": 8.29,
+        "near_lt_0.005_pct": 43.88
+      },
+      "3": {
+        "exact_pct": 7.69,
+        "near_lt_0.005_pct": 39.83
+      },
+      "4": {
+        "exact_pct": 7.39,
+        "near_lt_0.005_pct": 38.15
+      },
+      "8": {
+        "exact_pct": 7.39,
+        "near_lt_0.005_pct": 46.78
+      },
+      "9": {
+        "exact_pct": 7.4,
+        "near_lt_0.005_pct": 48.06
+      },
+      "18": {
+        "exact_pct": 7.08,
+        "near_lt_0.005_pct": 46.08
+      },
+      "27": {
+        "exact_pct": 7.71,
+        "near_lt_0.005_pct": 48.97
+      },
+      "36": {
+        "exact_pct": 6.91,
+        "near_lt_0.005_pct": 45.88
+      },
+      "72": {
+        "exact_pct": 10.56,
+        "near_lt_0.005_pct": 63.29
+      },
+      "144": {
+        "exact_pct": 8.09,
+        "near_lt_0.005_pct": 49.72
+      },
+      "288": {
+        "exact_pct": 5.37,
+        "near_lt_0.005_pct": 40.08
+      },
+      "576": {
+        "exact_pct": 4.05,
+        "near_lt_0.005_pct": 37.11
+      }
+    },
+    "u64_sub_lag72_xz9e": 1994296,
+    "u64_sub_lag72_transpose_xz9e": 1933092,
+    "u64_sub_lag1_transpose_xz9e": 1907912,
+    "delta_lag72_tr_vs_raw_xz9e": -67084
+  }
+}

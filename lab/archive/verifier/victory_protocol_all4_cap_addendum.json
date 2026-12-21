@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "addendum_id": "prism-all4-victory-protocol-v1-cap-addendum",
+  "parent_protocol_id": "prism-all4-victory-protocol-v1",
+  "parent_protocol_json_sha256": "6d7085d9a81da6d068ece84d85451374137d33deecd80be545b21b98e7c0d794",
+  "frozen_date_utc": "2026-12-21T18:13:00Z",
+  "owner": "arch-verifier",
+  "status": "PRE_REGISTERED_BEFORE_BLIND_DATA",
+  "basis": "Measured M5 Max arm64 runtime curve in lab/archive/rivals/all_four_runtime_curve.md (cmix -c: 16 KiB = 170.2-181.2s / 13.9-16.4 GiB RSS; 23.98 KiB = 283.8-302.1s / 14.7 GiB; 64 KiB = TIMEOUT >300s, ~11 min proj.).",
+  "all4_blind_panels_unit_cap": {
+    "panels": ["panel_a", "panel_b"],
+    "unit_size_cap_bytes": 24576,
+    "unit_size_min_bytes": 8192,
+    "expected_cmix_wall_s_per_unit_range": [130, 320],
+    "per_unit_cmix_timeout_s": 900,
+    "expected_cmix_panel_wall_h_for_30_units": [1.1, 2.5],
+    "max_concurrent_cmix_jobs": 1,
+    "peak_cmix_rss_gib_observed": 16.4,
+    "uncensored_all_four_required": true,
+    "small_file_timing_caveat": "At 8-24 KiB, fresh-process spawn overhead (~10-20 ms) dominates end-to-end decode wall time; therefore G4/G6 throughput & real-world desktop speed MUST ALSO pass on the companion medium/large panel below."
+  },
+  "companion_panels_recommended": {
+    "medium_3rival_panel": {
+      "entrants": ["7zz_tuned", "7zz_fast", "zpaq_m5", "paq8px_8", "prism_auto"],
+      "note": "No cmix (exceeds practical budget at >24 KiB). Sizes 256 KiB - 1 MiB per unit (PAQ8PX -8 observed 84-179s / 2.0-2.2 GiB RSS at 1 MiB). Prevents gaming victory exclusively on tiny 16-24 KiB headers."
+    },
+    "desktop_perf_panel": {
+      "entrants": ["7zz_tuned", "7zz_fast", "zpaq_m5", "prism_auto"],
+      "note": "Large files >= 64 MiB for G6 >= 250 MB/s restore throughput, plus multi-file trees for small-file throughput and >= 30 random small-member begin/mid/end queries (p95 < 250 ms)."
+    }
+  }
+}

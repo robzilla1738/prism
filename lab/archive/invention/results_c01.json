@@ -1,0 +1,165 @@
+[
+  {
+    "fixture": "cross_format_units_400rows",
+    "raw_total_bytes": 98719,
+    "exact_round_trip": true,
+    "enc_s": 15.639,
+    "dec_s": 0.008,
+    "c01_accepted": true,
+    "c01_total_bytes": 3654,
+    "c01_details": {
+      "accepted": true,
+      "matched_views": [
+        "metrics.json",
+        "records.sql",
+        "report.html",
+        "survey.csv"
+      ],
+      "total_bytes": 3654,
+      "baseline_xz_bundle_bytes": 13630,
+      "uncompressed_c01_body_bytes": 12054,
+      "uncompressed_patch_bytes_total": 235,
+      "col_maps_summary": {
+        "metrics.json": [
+          {
+            "src": 1,
+            "mode": "affine",
+            "p": 1250,
+            "q": 381,
+            "bn": 0,
+            "bd": 1,
+            "scale": 2,
+            "rid": 0,
+            "hits": 399
+          },
+          {
+            "src": 2,
+            "mode": "affine",
+            "p": 9,
+            "q": 5,
+            "bn": 32,
+            "bd": 1,
+            "scale": 1,
+            "rid": 0,
+            "hits": 400
+          },
+          {
+            "src": 0,
+            "mode": "id"
+          },
+          {
+            "src": 3,
+            "mode": "eq"
+          }
+        ],
+        "records.sql": [
+          {
+            "src": 0,
+            "mode": "id"
+          },
+          {
+            "src": 1,
+            "mode": "affine",
+            "p": 100,
+            "q": 1,
+            "bn": 0,
+            "bd": 1,
+            "scale": 0,
+            "rid": 0,
+            "hits": 400
+          },
+          {
+            "src": 2,
+            "mode": "eq"
+          },
+          {
+            "src": 3,
+            "mode": "eq"
+          }
+        ],
+        "report.html": [
+          {
+            "src": 0,
+            "mode": "id"
+          },
+          {
+            "src": 1,
+            "mode": "affine",
+            "p": 32874,
+            "q": 835,
+            "bn": 0,
+            "bd": 1,
+            "scale": 1,
+            "rid": 0,
+            "hits": 362
+          },
+          {
+            "src": 2,
+            "mode": "affine",
+            "p": 9,
+            "q": 5,
+            "bn": 32,
+            "bd": 1,
+            "scale": 1,
+            "rid": 0,
+            "hits": 400
+          }
+        ],
+        "survey.csv": [
+          {
+            "src": 0,
+            "mode": "id"
+          },
+          {
+            "src": 1,
+            "mode": "eq"
+          },
+          {
+            "src": 2,
+            "mode": "eq"
+          },
+          {
+            "src": 3,
+            "mode": "eq"
+          }
+        ]
+      }
+    },
+    "ctrl_per_file_xz9e": 13844,
+    "ctrl_solid_raw_xz9e": 13716,
+    "ctrl_7zz_solid_max": 13239
+  },
+  {
+    "fixture": "cross_format_neg_control_400rows",
+    "raw_total_bytes": 98705,
+    "exact_round_trip": true,
+    "enc_s": 0.747,
+    "dec_s": 0.001,
+    "c01_accepted": false,
+    "c01_total_bytes": 13494,
+    "c01_details": {
+      "accepted": false,
+      "reason": "no_shared_relation",
+      "total_bytes": 13494
+    },
+    "ctrl_per_file_xz9e": 13796,
+    "ctrl_solid_raw_xz9e": 13464,
+    "ctrl_7zz_solid_max": 13178
+  },
+  {
+    "fixture": "ordinary_folder_csv_json_probe",
+    "files_checked": [
+      "f538_police_killings.csv",
+      "seaborn_diamonds.csv",
+      "seaborn_taxis.csv",
+      "spdx_licenses.json",
+      "usgs_eq_2025_01.csv",
+      "vega_movies.json",
+      "world_cities.csv"
+    ],
+    "raw_total_bytes": 9304310,
+    "c01_accepted": false,
+    "c01_reason": "no_unique_key",
+    "c01_total_bytes": 1630910
+  }
+]

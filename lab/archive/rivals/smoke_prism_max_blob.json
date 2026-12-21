@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "is_smoke": true,
+  "benchmark_lock_note": "SMOKE ONLY \u2014 not locked headline timing",
+  "timestamp_utc": "2026-12-21T16:16:49Z",
+  "input_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-archive/target/archive-fixtures/starter_v1/hard_single_file/blob.bin",
+  "input_is_single_file": true,
+  "input_file_count": 1,
+  "input_logical_bytes": 2490992,
+  "input_allocated_bytes": 2494464,
+  "disk_free_start_gib": 1101.82,
+  "pick_member": null,
+  "results": [
+    {
+      "rival": "prism:max",
+      "status": "OK",
+      "archive_bytes": 1941704,
+      "archive_allocated_bytes": 1945600,
+      "encode_wall_s": 1.8034267909824848,
+      "decode_wall_s": 0.02662508300272748,
+      "random_extract_wall_s": null,
+      "encode_peak_rss_bytes": 168689664,
+      "decode_peak_rss_bytes": 12795904,
+      "scratch_peak_bytes": 0,
+      "restore_verified": true,
+      "restore_detail": "exact single-file byte match",
+      "load_before": {
+        "load1": 23.25,
+        "load5": 24.707,
+        "load15": 24.112,
+        "contended": true
+      },
+      "load_after": {
+        "load1": 22.589,
+        "load5": 24.545,
+        "load15": 24.058,
+        "contended": true
+      },
+      "command": "/Users/rcourson/Documents/Vibe/Prism/pzm-archive/target/release/prism pack /Users/rcourson/Documents/Vibe/Prism/pzm-archive/target/archive-fixtures/starter_v1/hard_single_file/blob.bin /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_bench_lpmwtkkt/enc_prism:max/out.pzm --profile max",
+      "tier": "overnight"
+    }
+  ]
+}

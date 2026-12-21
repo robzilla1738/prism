@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "frozen_date_utc": "2026-12-21",
+  "host_hardware": {
+    "cpu": "Apple M5 Max",
+    "logical_cores": 18,
+    "physical_ram_bytes": 137438953472,
+    "physical_ram_gib": 128,
+    "os": "macOS (arm64, /System/Volumes/Data APFS)",
+    "disk_free_at_freeze_gib": 180.0,
+    "disk_free_hard_floor_gib": 40.0
+  },
+  "lock_and_hygiene": {
+    "sole_lock_owner": "arch-verifier",
+    "max_concurrent_timed_suites": 1,
+    "flag_contended_if_loadavg1_gt": 4.0,
+    "hf_hub_offline": true,
+    "zero_model_weight_downloads": true,
+    "fresh_process_restore_verification_required": true,
+    "charge_all_sidecars_headers_dicts_bytes": true,
+    "no_weak_rival_defaults": true
+  },
+  "tiers": {
+    "practical": {
+      "description": "Everyday interactive desktop archiving on a single workstation.",
+      "encode_wall_timeout_s_per_dataset": 120,
+      "decode_wall_timeout_s_per_dataset": 60,
+      "max_encoder_rss_gib": 4.0,
+      "max_decoder_rss_gib": 1.0,
+      "max_threads": 18,
+      "max_single_thread_fair_threads": 1,
+      "max_dict_bytes": 67108864,
+      "max_scratch_disk_gib": 4.0,
+      "max_dataset_size_mb": 250,
+      "representative_rivals": [
+        "zip",
+        "zip-9",
+        "7zz-ms-off",
+        "7zz-solid-64m",
+        "7zz-solid-64m-extsort",
+        "tar+zstd-19",
+        "tar+xz-6",
+        "tar+bzip2-9",
+        "tar+lz4-9",
+        "dwarfs-l9",
+        "borg-zstd22",
+        "restic-max"
+      ]
+    },
+    "overnight": {
+      "description": "Archival/cold-backup packing where encode minutes-to-hours buy smaller trustworthy copies, while decode remains practical.",
+      "encode_wall_timeout_s_per_dataset": 1800,
+      "decode_wall_timeout_s_per_dataset": 180,
+      "max_encoder_rss_gib": 16.0,
+      "max_decoder_rss_gib": 2.0,
+      "max_threads": 18,
+      "max_dict_bytes": 268435456,
+      "max_scratch_disk_gib": 16.0,
+      "max_dataset_size_mb": 500,
+      "representative_rivals": [
+        "7zz-solid-256m",
+        "7zz-solid-256m-extsort",
+        "7zz-solid-256m-sizesort",
+        "tar+xz-9e",
+        "tar+zstd-ultra22-long31",
+        "tar+brotli-11",
+        "lrzip-z",
+        "zpaq-m5",
+        "precomp+7zz-solid-256m",
+        "preflate-rs+7zz-solid-256m",
+        "cjxl-lossless-jpeg+7zz"
+      ]
+    },
+    "extreme_research": {
+      "description": "Upper-bound entropy exploration on small/stratified subsets; used to measure headroom and never falsely compared against a weaker budget.",
+      "encode_wall_timeout_s_per_dataset": 7200,
+      "decode_wall_timeout_s_per_dataset": 7200,
+      "max_encoder_rss_gib": 32.0,
+      "max_decoder_rss_gib": 32.0,
+      "max_threads": 1,
+      "max_dict_bytes": 536870912,
+      "max_scratch_disk_gib": 16.0,
+      "max_dataset_size_mb": 32,
+      "representative_rivals": [
+        "paq8px-l8",
+        "paq8px-l5",
+        "cmix-v21",
+        "zpaq-m5-1t"
+      ]
+    }
+  },
+  "specialist_subset_rules": {
+    "rationale": "Extreme context-mixing compressors (paq8px, cmix) run at ~5-100 KB/s single-threaded; comparing them on 500 MB folders would blow budgets without adding insight. Run them on the full Starter Trio (each <= 27 MB) only under size-stratified caps, and always report exact input slice SHA-256 and whether full-dataset or stratified.",
+    "cmix_v21": {
+      "full_dataset_cap_bytes": 4000000,
+      "starter_trio_policy": {
+        "hard_single_file": "FULL (2.49 MB, single-threaded, ~10-25 min ceiling=3600s)",
+        "ordinary_folder": "STRATIFIED_2MB_CANONICAL_TAR (deterministic representative slice across all file types, SHA-256 frozen) unless fast probe confirms full 25 MB <= 3600s",
+        "already_compressed": "STRATIFIED_2MB_CANONICAL_TAR (or FULL skipped with explicit status if dominated by incompressible bytes / >3600s)"
+      },
+      "default_timeout_s": 3600,
+      "expected_rss_gib": 32.0,
+      "note": "cmix v21 uses ~28-32 GiB RAM peak; run alone with zero parallel jobs on 128 GiB host."
+    },
+    "paq8px_v218": {
+      "level_fast_smoke": "-5 (~800 MB RAM)",
+      "level_strong_research": "-8 (~2.2 GB RAM, no external dictionary unless explicitly labeled)",
+      "full_dataset_cap_bytes": 28000000,
+      "starter_trio_policy": {
+        "hard_single_file": "FULL (2.49 MB at -8)",
+        "ordinary_folder": "FULL_OR_STRATIFIED_4MB_CANONICAL_TAR depending on measured probe throughput against 1800s cap",
+        "already_compressed": "FULL_OR_STRATIFIED_4MB_CANONICAL_TAR depending on measured probe throughput against 1800s cap"
+      },
+      "external_dict_policy": "DISABLED by default (fair zero-external-dict comparison); report explicitly if ever enabled in a separate ablation."
+    },
+    "zpaq_m5": {
+      "full_dataset_cap_bytes": 100000000,
+      "threads": 4,
+      "default_timeout_s": 1800,
+      "note": "Runs natively on directory trees preserving metadata, plus optional canonical-tar mode."
+    },
+    "precomp_0_4_7": {
+      "license_note": "Free for non-commercial use (alpha); research benchmark rival only, never bundled or copied.",
+      "full_dataset_cap_bytes": 100000000,
+      "default_timeout_s": 600,
+      "note": "Runs per-file inside staging dir (emitting .pcf only when smaller or feeding re-pack), then repacked with 7zz -mx=9 -md=256m -ms=on; total bytes include ALL .pcf headers/patches + metadata."
+    },
+    "preflate_rs_0_8_0": {
+      "license_note": "Apache-2.0; external rival binary only in .archive-rivals/, never copied into Prism crates.",
+      "full_dataset_cap_bytes": 100000000,
+      "default_timeout_s": 600,
+      "note": "Runs container transform on each file (zstd level 19 inside preflate-container, or raw preflate stream + 7zz -mx=9 when wrapper enabled); total bytes include full container headers/corrections + restore manifest."
+    }
+  },
+  "same_resource_envelope_comparison_rule": "Headline Prism-vs-rival deltas MUST compare under matching tier budgets (practical vs practical, overnight vs overnight, extreme vs extreme). Cross-tier runs are informative context only and must be labeled with their tier, wall time, threads, and peak RSS."
+}

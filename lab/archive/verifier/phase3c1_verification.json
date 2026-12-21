@@ -1,0 +1,47 @@
+{
+  "commit": "4f38933",
+  "rows": [
+    {
+      "file": "ac_v2_ctrl.pzm",
+      "bytes": 19686220,
+      "sha": "7fdea78759b9",
+      "exact": true,
+      "extract_s_contended": 0.635
+    },
+    {
+      "file": "ac_v3_4m.pzm",
+      "bytes": 19557995,
+      "sha": "504dbe48beee",
+      "exact": true,
+      "extract_s_contended": 0.6052
+    },
+    {
+      "file": "ac_v3_64m.pzm",
+      "bytes": 19493115,
+      "sha": "d026620b00d9",
+      "exact": true,
+      "extract_s_contended": 0.6618
+    },
+    {
+      "file": "ac_v3_8m.pzm",
+      "bytes": 19450174,
+      "sha": "5d1d7711cd89",
+      "exact": true,
+      "extract_s_contended": 0.6185
+    },
+    {
+      "file": "blob_bin.pzm",
+      "bytes": 1885308,
+      "sha": "9fdedaf6d53f",
+      "exact": true,
+      "extract_s_contended": 0.029
+    },
+    {
+      "file": "ordinary_folder.pzm",
+      "bytes": 4448196,
+      "sha": "0e483bd2c81e",
+      "exact": true,
+      "extract_s_contended": 0.1051
+    }
+  ]
+}

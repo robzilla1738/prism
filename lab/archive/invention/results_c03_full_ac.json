@@ -1,0 +1,103 @@
+{
+  "extraction": {
+    "accepted_by_kind": {
+      "gz": 1,
+      "zip": 497,
+      "png": 3,
+      "pdf": 1160
+    },
+    "skipped": {
+      "gz_gt_cap": 2,
+      "zip_gt_cap": 3,
+      "zip_tiny": 2,
+      "png_gt_cap": 2,
+      "pdf_EOFError": 4,
+      "pdf_ValueError": 140
+    }
+  },
+  "stream_count": 1661,
+  "total_tokens": 4397278,
+  "raw_streams_bytes": 5905541,
+  "raw_streams_xz9e_bytes": 5460224,
+  "shared_payload_P_raw": 135894725,
+  "shared_payload_P_xz9e": 3591852,
+  "shared_block_hdr_A_xz9e": 135928,
+  "ctrl_indep_default_theta0": {
+    "misses": 911917,
+    "miss_rate_pct": 20.74,
+    "trace_solid_xz9e_bytes": 527472,
+    "total_bytes": 4255276
+  },
+  "ctrl_indep_per_stream_theta_reset": {
+    "misses": 876037,
+    "theta_bytes": 13288,
+    "rc_bytes": 220109,
+    "fb_xz_bytes": 201780,
+    "total_bytes": 4162973
+  },
+  "ctrl_indep_per_stream_theta_solid_xz9e": {
+    "theta_bytes": 13288,
+    "trace_solid_xz9e_bytes": 499300,
+    "total_bytes": 4240384
+  },
+  "c03_pooled_persistent": {
+    "G": 4,
+    "chosen_theta_ids": [
+      0,
+      4,
+      1,
+      11
+    ],
+    "cluster_counts": {
+      "0": 1397,
+      "3": 68,
+      "1": 131,
+      "2": 65
+    },
+    "theta_pool_bytes": 32,
+    "cluster_id_bytes": 416,
+    "rc_bytes": 214246,
+    "fb_raw_bytes": 1552047,
+    "fb_xz_bytes": 208996,
+    "trace_bytes": 423242,
+    "total_bytes": 4151486,
+    "misses": 876470,
+    "miss_rate_pct": 19.93,
+    "delta_vs_indep_default_solid_xz9e": -103790,
+    "delta_vs_indep_best_reset": -11487,
+    "delta_vs_indep_best_solid_xz9e": -88898,
+    "delta_vs_raw_xz9e": -1308738
+  },
+  "interaction_c03_x_c09": {
+    "fallback_B3_raw_bytes": 1552047,
+    "fallback_xz9e_bytes": 208684,
+    "fallback_c09_B3_bytes": 200840,
+    "fallback_c09_delta_B3_bytes": 207947,
+    "fallback_c09_gain_bytes": -7844,
+    "png_payloads": [
+      {
+        "label": "images/png/block_heatmap.png",
+        "payload_bytes": 1180160,
+        "B": 1,
+        "xz9e": 20416,
+        "c09_xz9e": 20416
+      },
+      {
+        "label": "images/png/doc_media_photo.png",
+        "payload_bytes": 96514,
+        "B": 1,
+        "xz9e": 57780,
+        "c09_xz9e": 57780
+      },
+      {
+        "label": "images/png/ui_dashboard.png",
+        "payload_bytes": 2765520,
+        "B": 1,
+        "xz9e": 6748,
+        "c09_xz9e": 6748
+      }
+    ]
+  },
+  "exact_bit_for_bit_verified": true,
+  "elapsed_s": 520.32
+}

@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "panel_id": "dev_medium_3rival",
+  "generated_utc": "2026-12-21",
+  "offline_only": true,
+  "zero_model_weights": true,
+  "unit_count": 10,
+  "family_count": 10,
+  "total_bytes": 6409271,
+  "workloads": [
+    {
+      "name": "01_code_cpp.cpp",
+      "family": "code",
+      "bytes": 464013,
+      "sha256": "51cbc6feeb16cdc8f37d757161526983409b4a82f96463f886e65528a2eff39b",
+      "origin": "pzm-review/target/holdout-v6-data/catch2_amalgamated.cpp"
+    },
+    {
+      "name": "02_json_slack.json",
+      "family": "json",
+      "bytes": 1039581,
+      "sha256": "8b92da26a3c5b11d20042a9f36d81f1fa6fc9382c5ddc471babb68b91936bc3a",
+      "origin": "pzm-review/target/holdout-v3-data/slack_web_no_examples.json"
+    },
+    {
+      "name": "03_csv_contracts.csv",
+      "family": "csv",
+      "bytes": 883263,
+      "sha256": "20cde29f2d261c1bad268b510cf7b2542cc642701280c8982945d3495e140176",
+      "origin": "pzm-review/target/holdout-v7-data/or_government_contracts.csv"
+    },
+    {
+      "name": "04_html_w3.html",
+      "family": "html_xml",
+      "bytes": 1021461,
+      "sha256": "9e2c9972d0f60bc744e975731643a9a63d410afc6b682eb8898ad2720e452866",
+      "origin": "pzm-review/target/holdout-v5-data/w3_jsonld11.html"
+    },
+    {
+      "name": "05_prose_zh.txt",
+      "family": "prose_multilingual",
+      "bytes": 284878,
+      "sha256": "dd964c3a12d6a75f5996fe35696abc4cfd59b22474ad2c10698cb36f2341844d",
+      "origin": "pzm-review/target/holdout-v2-data/pg25328_zh_three_kingdoms_1.txt"
+    },
+    {
+      "name": "06_wasm_glue.wasm",
+      "family": "wasm_binary",
+      "bytes": 271581,
+      "sha256": "95f3f19ddb740125883bc41d5ec670cd0828e7b58c8bdad385323cbff497b55c",
+      "origin": "pzm-review/target/holdout-v7-data/wasmoon_glue.wasm"
+    },
+    {
+      "name": "07_sqlite_chinook.sqlite",
+      "family": "sqlite_db",
+      "bytes": 1007616,
+      "sha256": "7651ba378ac2fcd0dfc3c66fb101f7a7eed3ba39a612ec642b96e20702061f15",
+      "origin": "pzm-review/target/holdout-v3-data/chinook_sqlite.sqlite"
+    },
+    {
+      "name": "08_raster_de.tif",
+      "family": "raster_image",
+      "bytes": 345513,
+      "sha256": "b4b0548f07338e18de477a55b005b34665409f391a4c10a80c757468029e9559",
+      "origin": "pzm-review/target/holdout-v6-data/ol_de_bw.tif"
+    },
+    {
+      "name": "09_audio_tom.wav",
+      "family": "audio_pcm",
+      "bytes": 293728,
+      "sha256": "596dae27353d622554df940099d5bda415c890f9a631d3264ecb65212b05342e",
+      "origin": "pzm-review/target/holdout-v3-data/gcl_4OP-FM_tom3.wav"
+    },
+    {
+      "name": "10_log_elastic.log",
+      "family": "logs",
+      "bytes": 797637,
+      "sha256": "978a7cd44a8dfac823922093bc0409fe0404073dd9e27a7d22e796c0d5f38a2c",
+      "origin": "pzm-review/target/holdout-v3-data/elastic_auth.log"
+    }
+  ]
+}

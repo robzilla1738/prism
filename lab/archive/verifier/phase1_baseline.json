@@ -1,0 +1,3286 @@
+{
+  "schema_version": 1,
+  "locked_by": "arch-verifier",
+  "timestamp_utc": "2026-12-21T15:35:14Z",
+  "git_head": "7449e62",
+  "disk_free_start_gib": 177.38,
+  "load_start": {
+    "load1": 4.788,
+    "load5": 15.246,
+    "load15": 32.719,
+    "contended": true
+  },
+  "load_end": {
+    "load1": 30.139,
+    "load5": 27.553,
+    "load15": 30.333,
+    "contended": true
+  },
+  "any_contended": true,
+  "datasets": [
+    {
+      "dataset": "ordinary_folder",
+      "source_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-archive/target/archive-fixtures/starter_v1/ordinary_folder",
+      "is_single_file": false,
+      "input_files": 59,
+      "input_logical_bytes": 25028232,
+      "content_tree_sha256": "e8a395b663929b292da69cc3af4d68428f7a4ce5f9f82e511912c21a9f3fb47e",
+      "pick_member": "docs/postgres17_select.html",
+      "results": [
+        {
+          "rival": "zip",
+          "status": "OK",
+          "archive_bytes": 6856164,
+          "archive_allocated_bytes": 7385088,
+          "encode_wall_s": 1.2474558749818243,
+          "decode_wall_s": 0.13883708301000297,
+          "random_extract_wall_s": 0.010317333042621613,
+          "encode_peak_rss_bytes": 2064384,
+          "decode_peak_rss_bytes": 2490368,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 4.788,
+            "load5": 15.246,
+            "load15": 32.719,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 4.645,
+            "load5": 15.042,
+            "load15": 32.545,
+            "contended": true
+          },
+          "command": "zip -q -r out.zip ...",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "zip-9",
+          "status": "OK",
+          "archive_bytes": 6777470,
+          "archive_allocated_bytes": 6778880,
+          "encode_wall_s": 0.8516962500289083,
+          "decode_wall_s": 0.13276533299358562,
+          "random_extract_wall_s": 0.009766416973434389,
+          "encode_peak_rss_bytes": 2031616,
+          "decode_peak_rss_bytes": 2490368,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 4.645,
+            "load5": 15.042,
+            "load15": 32.545,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 4.645,
+            "load5": 15.042,
+            "load15": 32.545,
+            "contended": true
+          },
+          "command": "zip -q -9 -r out.zip ...",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-ms-off",
+          "status": "OK",
+          "archive_bytes": 4951842,
+          "archive_allocated_bytes": 4976640,
+          "encode_wall_s": 1.802630333986599,
+          "decode_wall_s": 0.14855674997670576,
+          "random_extract_wall_s": 0.01483116700546816,
+          "encode_peak_rss_bytes": 49774592,
+          "decode_peak_rss_bytes": 14401536,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 4.645,
+            "load5": 15.042,
+            "load15": 32.545,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 5.394,
+            "load5": 15.024,
+            "load15": 32.436,
+            "contended": true
+          },
+          "command": "7zz a -bd -y -mx=9 -md=64m -ms=off -mqs=off /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_ordinary_folder__74vcizc/enc_7zz-ms-off/out.7z .",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-solid-64m",
+          "status": "OK",
+          "archive_bytes": 4902240,
+          "archive_allocated_bytes": 5918720,
+          "encode_wall_s": 2.137826792022679,
+          "decode_wall_s": 0.14666004199534655,
+          "random_extract_wall_s": 0.08150862500770018,
+          "encode_peak_rss_bytes": 282853376,
+          "decode_peak_rss_bytes": 32391168,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 5.394,
+            "load5": 15.024,
+            "load15": 32.436,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 5.394,
+            "load5": 15.024,
+            "load15": 32.436,
+            "contended": true
+          },
+          "command": "7zz a -bd -y -mx=9 -md=64m -ms=on -mqs=off /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_ordinary_folder__74vcizc/enc_7zz-solid-64m/out.7z .",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-solid-64m-extsort",
+          "status": "OK",
+          "archive_bytes": 4902213,
+          "archive_allocated_bytes": 5906432,
+          "encode_wall_s": 1.956831792020239,
+          "decode_wall_s": 0.1444986659917049,
+          "random_extract_wall_s": 0.02488933299900964,
+          "encode_peak_rss_bytes": 282902528,
+          "decode_peak_rss_bytes": 32374784,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 5.394,
+            "load5": 15.024,
+            "load15": 32.436,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 5.122,
+            "load5": 14.808,
+            "load15": 32.257,
+            "contended": true
+          },
+          "command": "7zz a -bd -y -mx=9 -md=64m -ms=on -mqs=on /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_ordinary_folder__74vcizc/enc_7zz-solid-64m-extsort/out.7z .",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-solid-256m",
+          "status": "OK",
+          "archive_bytes": 4902240,
+          "archive_allocated_bytes": 5918720,
+          "encode_wall_s": 2.057759082992561,
+          "decode_wall_s": 0.14506266603711993,
+          "random_extract_wall_s": 0.08521066699177027,
+          "encode_peak_rss_bytes": 282869760,
+          "decode_peak_rss_bytes": 32407552,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 5.122,
+            "load5": 14.808,
+            "load15": 32.257,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 4.872,
+            "load5": 14.595,
+            "load15": 32.08,
+            "contended": true
+          },
+          "command": "7zz a -bd -y -mx=9 -md=256m -ms=on -mqs=off /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_ordinary_folder__74vcizc/enc_7zz-solid-256m/out.7z .",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-solid-256m-extsort",
+          "status": "OK",
+          "archive_bytes": 4902213,
+          "archive_allocated_bytes": 5906432,
+          "encode_wall_s": 1.9147079999675043,
+          "decode_wall_s": 0.15277500002412125,
+          "random_extract_wall_s": 0.02707741700578481,
+          "encode_peak_rss_bytes": 282902528,
+          "decode_peak_rss_bytes": 32374784,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 4.872,
+            "load5": 14.595,
+            "load15": 32.08,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 4.872,
+            "load5": 14.595,
+            "load15": 32.08,
+            "contended": true
+          },
+          "command": "7zz a -bd -y -mx=9 -md=256m -ms=on -mqs=on /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_ordinary_folder__74vcizc/enc_7zz-solid-256m-extsort/out.7z .",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+7zz-256m-name",
+          "status": "OK",
+          "archive_bytes": 5256321,
+          "archive_allocated_bytes": 5545984,
+          "encode_wall_s": 2.081198958971072,
+          "decode_wall_s": 0.13678395800525323,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 302465024,
+          "decode_peak_rss_bytes": 34504704,
+          "scratch_peak_bytes": 25077760,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 4.872,
+            "load5": 14.595,
+            "load15": 32.08,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 4.642,
+            "load5": 14.386,
+            "load15": 31.903,
+            "contended": true
+          },
+          "command": "canonical_tar(order=name) -> 7zz -mx=9 -md=256m",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+7zz-256m-extsort",
+          "status": "OK",
+          "archive_bytes": 5258608,
+          "archive_allocated_bytes": 5709824,
+          "encode_wall_s": 2.06061604100978,
+          "decode_wall_s": 0.13967033301014453,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 302448640,
+          "decode_peak_rss_bytes": 34537472,
+          "scratch_peak_bytes": 25077760,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 4.642,
+            "load5": 14.386,
+            "load15": 31.903,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 5.07,
+            "load5": 14.312,
+            "load15": 31.775,
+            "contended": true
+          },
+          "command": "canonical_tar(order=ext) -> 7zz -mx=9 -md=256m",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+7zz-256m-sizesort",
+          "status": "OK",
+          "archive_bytes": 5267649,
+          "archive_allocated_bytes": 6213632,
+          "encode_wall_s": 2.940119875012897,
+          "decode_wall_s": 0.15282741602277383,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 302448640,
+          "decode_peak_rss_bytes": 34553856,
+          "scratch_peak_bytes": 25077760,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 5.07,
+            "load5": 14.312,
+            "load15": 31.775,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 5.064,
+            "load5": 14.158,
+            "load15": 31.618,
+            "contended": true
+          },
+          "command": "canonical_tar(order=size) -> 7zz -mx=9 -md=256m",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+7zz-256m-mimesort",
+          "status": "OK",
+          "archive_bytes": 5258245,
+          "archive_allocated_bytes": 5672960,
+          "encode_wall_s": 2.330100291990675,
+          "decode_wall_s": 0.15965470898663625,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 302465024,
+          "decode_peak_rss_bytes": 34553856,
+          "scratch_peak_bytes": 25077760,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 5.064,
+            "load5": 14.158,
+            "load15": 31.618,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 5.219,
+            "load5": 14.039,
+            "load15": 31.473,
+            "contended": true
+          },
+          "command": "canonical_tar(order=mime) -> 7zz -mx=9 -md=256m",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+xz-6",
+          "status": "OK",
+          "archive_bytes": 5266092,
+          "archive_allocated_bytes": 5308416,
+          "encode_wall_s": 3.190598957997281,
+          "decode_wall_s": 0.1955858749570325,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 130285568,
+          "decode_peak_rss_bytes": 41025536,
+          "scratch_peak_bytes": 25077760,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 5.219,
+            "load5": 14.039,
+            "load15": 31.473,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 4.961,
+            "load5": 13.838,
+            "load15": 31.3,
+            "contended": true
+          },
+          "command": "xz -6 -T0 -c",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+xz-9e",
+          "status": "OK",
+          "archive_bytes": 5238660,
+          "archive_allocated_bytes": 5308416,
+          "encode_wall_s": 4.399590333050583,
+          "decode_wall_s": 0.20724866702221334,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 326041600,
+          "decode_peak_rss_bytes": 57671680,
+          "scratch_peak_bytes": 25077760,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 4.961,
+            "load5": 13.838,
+            "load15": 31.3,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 5.044,
+            "load5": 13.708,
+            "load15": 31.152,
+            "contended": true
+          },
+          "command": "xz -9e -T0 -c (order=name)",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+xz-9e-extsort",
+          "status": "OK",
+          "archive_bytes": 5242848,
+          "archive_allocated_bytes": 5308416,
+          "encode_wall_s": 4.447599707986228,
+          "decode_wall_s": 0.1916786669753492,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 326025216,
+          "decode_peak_rss_bytes": 57671680,
+          "scratch_peak_bytes": 25077760,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 5.044,
+            "load5": 13.708,
+            "load15": 31.152,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 4.96,
+            "load5": 13.546,
+            "load15": 30.993,
+            "contended": true
+          },
+          "command": "xz -9e -T0 -c (order=ext)",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+zstd-19",
+          "status": "OK",
+          "archive_bytes": 5673993,
+          "archive_allocated_bytes": 6291456,
+          "encode_wall_s": 3.453130209003575,
+          "decode_wall_s": 0.030197582964319736,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 120094720,
+          "decode_peak_rss_bytes": 14614528,
+          "scratch_peak_bytes": 25077760,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 4.96,
+            "load5": 13.546,
+            "load15": 30.993,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 4.963,
+            "load5": 13.404,
+            "load15": 30.84,
+            "contended": true
+          },
+          "command": "zstd -19 -T0 -q",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+zstd-ultra22-long31",
+          "status": "OK",
+          "archive_bytes": 5670240,
+          "archive_allocated_bytes": 6291456,
+          "encode_wall_s": 4.365396749984939,
+          "decode_wall_s": 0.031349833006970584,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 456572928,
+          "decode_peak_rss_bytes": 30900224,
+          "scratch_peak_bytes": 25077760,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 4.963,
+            "load5": 13.404,
+            "load15": 30.84,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 4.886,
+            "load5": 13.248,
+            "load15": 30.683,
+            "contended": true
+          },
+          "command": "zstd --ultra -22 --long=31 -T0 -q",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+brotli-11",
+          "status": "OK",
+          "archive_bytes": 5164440,
+          "archive_allocated_bytes": 5767168,
+          "encode_wall_s": 24.408855083980598,
+          "decode_wall_s": 0.05664433300262317,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 330022912,
+          "decode_peak_rss_bytes": 23658496,
+          "scratch_peak_bytes": 25077760,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 4.886,
+            "load5": 13.248,
+            "load15": 30.683,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 4.306,
+            "load5": 12.453,
+            "load15": 29.891,
+            "contended": true
+          },
+          "command": "brotli -q 11",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+bzip2-9",
+          "status": "OK",
+          "archive_bytes": 5533531,
+          "archive_allocated_bytes": 5832704,
+          "encode_wall_s": 1.1108601670130156,
+          "decode_wall_s": 0.43391387502197176,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 7897088,
+          "decode_peak_rss_bytes": 4882432,
+          "scratch_peak_bytes": 25077760,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 4.306,
+            "load5": 12.453,
+            "load15": 29.891,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 4.441,
+            "load5": 12.345,
+            "load15": 29.751,
+            "contended": true
+          },
+          "command": "bzip2 -9 -c",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+lz4-9",
+          "status": "OK",
+          "archive_bytes": 7949157,
+          "archive_allocated_bytes": 7950336,
+          "encode_wall_s": 0.15215450001414865,
+          "decode_wall_s": 0.024867375032044947,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 45744128,
+          "decode_peak_rss_bytes": 24084480,
+          "scratch_peak_bytes": 25077760,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 4.441,
+            "load5": 12.345,
+            "load15": 29.751,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 4.441,
+            "load5": 12.345,
+            "load15": 29.751,
+            "contended": true
+          },
+          "command": "lz4 -9 -q",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "lrzip-z",
+          "status": "OK",
+          "archive_bytes": 4720764,
+          "archive_allocated_bytes": 5623808,
+          "encode_wall_s": 5.948280541982967,
+          "decode_wall_s": 6.7303354169707745,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 592855040,
+          "decode_peak_rss_bytes": 287129600,
+          "scratch_peak_bytes": 25077760,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 4.441,
+            "load5": 12.345,
+            "load15": 29.751,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 4.324,
+            "load5": 11.935,
+            "load15": 29.3,
+            "contended": true
+          },
+          "command": "lrzip -z -q",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "zpaq-m5",
+          "status": "OK",
+          "archive_bytes": 4074816,
+          "archive_allocated_bytes": 4259840,
+          "encode_wall_s": 36.99984108301578,
+          "decode_wall_s": 38.110407457978,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 513441792,
+          "decode_peak_rss_bytes": 508592128,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 4.324,
+            "load5": 11.935,
+            "load15": 29.3,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 6.208,
+            "load5": 10.587,
+            "load15": 27.216,
+            "contended": true
+          },
+          "command": "zpaq a /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_ordinary_folder__74vcizc/enc_zpaq-m5/out.zpaq . -m5 -threads 4",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "dwarfs-l9",
+          "status": "OK",
+          "archive_bytes": 5272419,
+          "archive_allocated_bytes": 6316032,
+          "encode_wall_s": 4.887678666971624,
+          "decode_wall_s": 0.3718455409980379,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 354811904,
+          "decode_peak_rss_bytes": 58621952,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 6.208,
+            "load5": 10.587,
+            "load15": 27.216,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 6.11,
+            "load5": 10.495,
+            "load15": 27.085,
+            "contended": true
+          },
+          "command": "mkdwarfs -i /Users/rcourson/Documents/Vibe/Prism/pzm-archive/target/archive-fixtures/starter_v1/ordinary_folder -o /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_ordinary_folder__74vcizc/enc_dwarfs-l9/out.dwarfs --force -l 9",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "borg-zstd22",
+          "status": "OK",
+          "archive_bytes": 5782117,
+          "archive_allocated_bytes": 6672384,
+          "encode_wall_s": 7.12220837501809,
+          "decode_wall_s": 0.4658386659575626,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 209207296,
+          "decode_peak_rss_bytes": 88391680,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 6.11,
+            "load5": 10.495,
+            "load15": 27.085,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 7.871,
+            "load5": 10.726,
+            "load15": 26.973,
+            "contended": true
+          },
+          "command": "borg init -e none && borg create -C zstd,22",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "restic-max",
+          "status": "OK",
+          "archive_bytes": 6353451,
+          "archive_allocated_bytes": 6373376,
+          "encode_wall_s": 0.8924228340038098,
+          "decode_wall_s": 0.8248880000319332,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 805650432,
+          "decode_peak_rss_bytes": 69091328,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 7.871,
+            "load5": 10.726,
+            "load15": 26.973,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 8.64,
+            "load5": 10.799,
+            "load15": 26.809,
+            "contended": true
+          },
+          "command": "restic init && restic backup --compression max",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "flac+7zz-256m",
+          "status": "OK",
+          "archive_bytes": 4782224,
+          "archive_allocated_bytes": 5246976,
+          "encode_wall_s": 4.881386043038219,
+          "decode_wall_s": 0.2617720839334652,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 295354368,
+          "decode_peak_rss_bytes": 33488896,
+          "scratch_peak_bytes": 24297472,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 8.64,
+            "load5": 10.799,
+            "load15": 26.809,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 10.03,
+            "load5": 11.051,
+            "load15": 26.804,
+            "contended": true
+          },
+          "command": "flac -> 7zz -mx=9 -md=256m -mqs=on -ms=on",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-solid-256m-extsort-fb273",
+          "tier": "overnight",
+          "status": "OK",
+          "archive_bytes": 4871435,
+          "archive_allocated_bytes": 5263360,
+          "encode_wall_s": 5.174480916990433,
+          "decode_wall_s": 0.21605587500380352,
+          "random_extract_wall_s": 0.029492707981262356,
+          "encode_peak_rss_bytes": 283557888,
+          "decode_peak_rss_bytes": 34553856,
+          "scratch_peak_bytes": 0,
+          "command": "7zz a -mx=9 -m0=lzma2:d=256m:fb=273 -ms=on -mqs=on",
+          "load_before": {
+            "load1": 10.03,
+            "load5": 11.051,
+            "load15": 26.804,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 10.793,
+            "load5": 11.181,
+            "load15": 26.666,
+            "contended": true
+          }
+        },
+        {
+          "rival": "composite-flac+7zz-256m-fb273",
+          "tier": "composite_rival",
+          "status": "OK",
+          "archive_bytes": 4752125,
+          "archive_allocated_bytes": 5242880,
+          "encode_wall_s": 6.118734251125716,
+          "decode_wall_s": 0.2751206660759635,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 295387136,
+          "decode_peak_rss_bytes": 33423360,
+          "scratch_peak_bytes": 24297472,
+          "command": "composite-flac+7zz-256m-fb273 (all headers/manifest charged)",
+          "load_before": {
+            "load1": 10.793,
+            "load5": 11.181,
+            "load15": 26.666,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 11.13,
+            "load5": 11.244,
+            "load15": 26.598,
+            "contended": true
+          }
+        },
+        {
+          "rival": "prism-pack-fast",
+          "tier": "practical",
+          "status": "OK",
+          "archive_bytes": 6994857,
+          "archive_allocated_bytes": 6995968,
+          "encode_wall_s": 0.3560134169529192,
+          "decode_wall_s": 4.726925875002053,
+          "random_extract_wall_s": 0.07193570799427107,
+          "encode_peak_rss_bytes": 122961920,
+          "decode_peak_rss_bytes": 52232192,
+          "scratch_peak_bytes": 0,
+          "command": "prism pack <src> <arc> --profile fast",
+          "load_before": {
+            "load1": 11.13,
+            "load5": 11.244,
+            "load15": 26.598,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 13.007,
+            "load5": 11.655,
+            "load15": 26.476,
+            "contended": true
+          }
+        },
+        {
+          "rival": "prism-pack-seekable",
+          "tier": "practical",
+          "status": "OK",
+          "archive_bytes": 5871976,
+          "archive_allocated_bytes": 6389760,
+          "encode_wall_s": 3.2087640420068055,
+          "decode_wall_s": 5.346171749988571,
+          "random_extract_wall_s": 0.03107108303811401,
+          "encode_peak_rss_bytes": 135528448,
+          "decode_peak_rss_bytes": 27197440,
+          "scratch_peak_bytes": 0,
+          "command": "prism pack <src> <arc> --profile seekable",
+          "load_before": {
+            "load1": 13.007,
+            "load5": 11.655,
+            "load15": 26.476,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 24.947,
+            "load5": 14.186,
+            "load15": 27.196,
+            "contended": true
+          }
+        },
+        {
+          "rival": "prism-pack-balanced",
+          "tier": "practical",
+          "status": "OK",
+          "archive_bytes": 5664292,
+          "archive_allocated_bytes": 6324224,
+          "encode_wall_s": 1.8927068750490434,
+          "decode_wall_s": 5.353987457987387,
+          "random_extract_wall_s": 0.01718295901082456,
+          "encode_peak_rss_bytes": 293011456,
+          "decode_peak_rss_bytes": 51085312,
+          "scratch_peak_bytes": 0,
+          "command": "prism pack <src> <arc> --profile balanced",
+          "load_before": {
+            "load1": 24.947,
+            "load5": 14.186,
+            "load15": 27.196,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 26.069,
+            "load5": 14.774,
+            "load15": 27.252,
+            "contended": true
+          }
+        },
+        {
+          "rival": "prism-pack-dense",
+          "tier": "overnight",
+          "status": "OK",
+          "archive_bytes": 5398100,
+          "archive_allocated_bytes": 6086656,
+          "encode_wall_s": 8.077130041026976,
+          "decode_wall_s": 6.302558250026777,
+          "random_extract_wall_s": 0.01362275000428781,
+          "encode_peak_rss_bytes": 418496512,
+          "decode_peak_rss_bytes": 50266112,
+          "scratch_peak_bytes": 0,
+          "command": "prism pack <src> <arc> --profile dense",
+          "load_before": {
+            "load1": 28.145,
+            "load5": 15.392,
+            "load15": 27.396,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 42.927,
+            "load5": 19.406,
+            "load15": 28.626,
+            "contended": true
+          }
+        },
+        {
+          "rival": "ctrl-prism-tar+compress-ultra",
+          "tier": "engineering_control",
+          "status": "OK",
+          "archive_bytes": 5168045,
+          "archive_allocated_bytes": 5169152,
+          "encode_wall_s": 8.419563541014213,
+          "decode_wall_s": 0.2582552090170793,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 155009024,
+          "decode_peak_rss_bytes": 72171520,
+          "scratch_peak_bytes": 25077760,
+          "command": "canonical_tar(ext) | prism compress --ultra",
+          "load_before": {
+            "load1": 42.927,
+            "load5": 19.406,
+            "load15": 28.626,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 97.274,
+            "load5": 32.416,
+            "load15": 33.024,
+            "contended": true
+          }
+        },
+        {
+          "rival": "ctrl-prism-tar+compress-v7-l22",
+          "tier": "engineering_control",
+          "status": "OK",
+          "archive_bytes": 5162005,
+          "archive_allocated_bytes": 5165056,
+          "encode_wall_s": 9.109482083993498,
+          "decode_wall_s": 0.35880533303134143,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 152584192,
+          "decode_peak_rss_bytes": 72433664,
+          "scratch_peak_bytes": 25077760,
+          "command": "canonical_tar(ext) | prism compress --v7 --level 22",
+          "load_before": {
+            "load1": 97.274,
+            "load5": 32.416,
+            "load15": 33.024,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 18
+            },
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 89.896,
+            "load5": 32.99,
+            "load15": 33.222,
+            "contended": true
+          }
+        }
+      ]
+    },
+    {
+      "dataset": "hard_single_file",
+      "source_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-archive/target/archive-fixtures/starter_v1/hard_single_file/blob.bin",
+      "is_single_file": true,
+      "input_files": 1,
+      "input_logical_bytes": 2490992,
+      "content_tree_sha256": "0350f2e7910c112eb62e2ecc3fa246057f8549d8cab35dc109d28be3d44b94c1",
+      "pick_member": null,
+      "results": [
+        {
+          "rival": "zip",
+          "status": "OK",
+          "archive_bytes": 2074460,
+          "archive_allocated_bytes": 2076672,
+          "encode_wall_s": 0.10452862503007054,
+          "decode_wall_s": 0.04904054099461064,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 1835008,
+          "decode_peak_rss_bytes": 2424832,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 89.896,
+            "load5": 32.99,
+            "load15": 33.222,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 89.896,
+            "load5": 32.99,
+            "load15": 33.222,
+            "contended": true
+          },
+          "command": "zip -q -r out.zip ...",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "zip-9",
+          "status": "OK",
+          "archive_bytes": 2073436,
+          "archive_allocated_bytes": 2076672,
+          "encode_wall_s": 0.11628116702195257,
+          "decode_wall_s": 0.03756495798006654,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 1818624,
+          "decode_peak_rss_bytes": 2441216,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 89.896,
+            "load5": 32.99,
+            "load15": 33.222,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 89.896,
+            "load5": 32.99,
+            "load15": 33.222,
+            "contended": true
+          },
+          "command": "zip -q -9 -r out.zip ...",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-ms-off",
+          "status": "OK",
+          "archive_bytes": 2004161,
+          "archive_allocated_bytes": 2007040,
+          "encode_wall_s": 0.15515508298994973,
+          "decode_wall_s": 0.09124316601082683,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 40501248,
+          "decode_peak_rss_bytes": 8470528,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 89.896,
+            "load5": 32.99,
+            "load15": 33.222,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 89.896,
+            "load5": 32.99,
+            "load15": 33.222,
+            "contended": true
+          },
+          "command": "7zz a -bd -y -mx=9 -md=64m -ms=off -mqs=off /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_hard_single_file_it00d873/enc_7zz-ms-off/out.7z blob.bin",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-solid-64m",
+          "status": "OK",
+          "archive_bytes": 2004161,
+          "archive_allocated_bytes": 2007040,
+          "encode_wall_s": 0.14290666702436283,
+          "decode_wall_s": 0.06544674996985123,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 40501248,
+          "decode_peak_rss_bytes": 8486912,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 89.896,
+            "load5": 32.99,
+            "load15": 33.222,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 89.896,
+            "load5": 32.99,
+            "load15": 33.222,
+            "contended": true
+          },
+          "command": "7zz a -bd -y -mx=9 -md=64m -ms=on -mqs=off /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_hard_single_file_it00d873/enc_7zz-solid-64m/out.7z blob.bin",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-solid-256m",
+          "status": "OK",
+          "archive_bytes": 2004161,
+          "archive_allocated_bytes": 2007040,
+          "encode_wall_s": 0.12508791702566668,
+          "decode_wall_s": 0.054619790986180305,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 40534016,
+          "decode_peak_rss_bytes": 8519680,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 89.896,
+            "load5": 32.99,
+            "load15": 33.222,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 89.896,
+            "load5": 32.99,
+            "load15": 33.222,
+            "contended": true
+          },
+          "command": "7zz a -bd -y -mx=9 -md=256m -ms=on -mqs=off /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_hard_single_file_it00d873/enc_7zz-solid-256m/out.7z blob.bin",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+xz-6",
+          "status": "OK",
+          "archive_bytes": 2008220,
+          "archive_allocated_bytes": 2011136,
+          "encode_wall_s": 0.27787720900960267,
+          "decode_wall_s": 0.08752491604536772,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 46481408,
+          "decode_peak_rss_bytes": 9289728,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 89.896,
+            "load5": 32.99,
+            "load15": 33.222,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 83.258,
+            "load5": 32.558,
+            "load15": 33.068,
+            "contended": true
+          },
+          "command": "xz -6 -T0 -c",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "file_mtime_sec": 1
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+xz-9e",
+          "status": "OK",
+          "archive_bytes": 2000184,
+          "archive_allocated_bytes": 2002944,
+          "encode_wall_s": 0.37534374999813735,
+          "decode_wall_s": 0.08585104200756177,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 96813056,
+          "decode_peak_rss_bytes": 9289728,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 83.258,
+            "load5": 32.558,
+            "load15": 33.068,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 83.258,
+            "load5": 32.558,
+            "load15": 33.068,
+            "contended": true
+          },
+          "command": "xz -9e -T0 -c (order=name)",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "file_mtime_sec": 1
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+zstd-19",
+          "status": "OK",
+          "archive_bytes": 2060524,
+          "archive_allocated_bytes": 2064384,
+          "encode_wall_s": 0.22681358305271715,
+          "decode_wall_s": 0.08236100000794977,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 59981824,
+          "decode_peak_rss_bytes": 8060928,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 83.258,
+            "load5": 32.558,
+            "load15": 33.068,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 83.258,
+            "load5": 32.558,
+            "load15": 33.068,
+            "contended": true
+          },
+          "command": "zstd -19 -T0 -q",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+zstd-ultra22-long31",
+          "status": "OK",
+          "archive_bytes": 2060310,
+          "archive_allocated_bytes": 2064384,
+          "encode_wall_s": 0.17428370902780443,
+          "decode_wall_s": 0.024426500021945685,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 78938112,
+          "decode_peak_rss_bytes": 8060928,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 83.258,
+            "load5": 32.558,
+            "load15": 33.068,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 83.258,
+            "load5": 32.558,
+            "load15": 33.068,
+            "contended": true
+          },
+          "command": "zstd --ultra -22 --long=31 -T0 -q",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+brotli-11",
+          "status": "OK",
+          "archive_bytes": 2016884,
+          "archive_allocated_bytes": 2621440,
+          "encode_wall_s": 4.668139124987647,
+          "decode_wall_s": 0.04185937502188608,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 57278464,
+          "decode_peak_rss_bytes": 7274496,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 83.258,
+            "load5": 32.558,
+            "load15": 33.068,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 76.911,
+            "load5": 32.084,
+            "load15": 32.897,
+            "contended": true
+          },
+          "command": "brotli -q 11",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+bzip2-9",
+          "status": "OK",
+          "archive_bytes": 2124079,
+          "archive_allocated_bytes": 2125824,
+          "encode_wall_s": 0.3044602500158362,
+          "decode_wall_s": 0.1660842080018483,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 7913472,
+          "decode_peak_rss_bytes": 4882432,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 76.911,
+            "load5": 32.084,
+            "load15": 32.897,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 76.911,
+            "load5": 32.084,
+            "load15": 32.897,
+            "contended": true
+          },
+          "command": "bzip2 -9 -c",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "file_mtime_sec": 1
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+lz4-9",
+          "status": "OK",
+          "archive_bytes": 2195925,
+          "archive_allocated_bytes": 2199552,
+          "encode_wall_s": 0.08305558300344273,
+          "decode_wall_s": 0.024498957965988666,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 7127040,
+          "decode_peak_rss_bytes": 7094272,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 76.911,
+            "load5": 32.084,
+            "load15": 32.897,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 76.911,
+            "load5": 32.084,
+            "load15": 32.897,
+            "contended": true
+          },
+          "command": "lz4 -9 -q",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "lrzip-z",
+          "status": "OK",
+          "archive_bytes": 2034301,
+          "archive_allocated_bytes": 2035712,
+          "encode_wall_s": 2.881696833996102,
+          "decode_wall_s": 2.99683008401189,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 332201984,
+          "decode_peak_rss_bytes": 123568128,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 76.911,
+            "load5": 32.084,
+            "load15": 32.897,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 73.314,
+            "load5": 32.083,
+            "load15": 32.892,
+            "contended": true
+          },
+          "command": "lrzip -z -q",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "zpaq-m5",
+          "status": "OK",
+          "archive_bytes": 1881289,
+          "archive_allocated_bytes": 2162688,
+          "encode_wall_s": 7.12423320900416,
+          "decode_wall_s": 6.968649583985098,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 144097280,
+          "decode_peak_rss_bytes": 143785984,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 73.314,
+            "load5": 32.083,
+            "load15": 32.892,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 64.258,
+            "load5": 32.147,
+            "load15": 32.904,
+            "contended": true
+          },
+          "command": "zpaq a /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_hard_single_file_it00d873/enc_zpaq-m5/out.zpaq blob.bin -m5 -threads 4",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "dwarfs-l9",
+          "status": "OK",
+          "archive_bytes": 2009622,
+          "archive_allocated_bytes": 2011136,
+          "encode_wall_s": 0.4957213340094313,
+          "decode_wall_s": 0.1444009579718113,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 109379584,
+          "decode_peak_rss_bytes": 13385728,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 64.258,
+            "load5": 32.147,
+            "load15": 32.904,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 64.258,
+            "load5": 32.147,
+            "load15": 32.904,
+            "contended": true
+          },
+          "command": "mkdwarfs -i /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_hard_single_file_it00d873/enc_dwarfs-l9/single_in -o /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_hard_single_file_it00d873/enc_dwarfs-l9/out.dwarfs --force -l 9",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "borg-zstd22",
+          "status": "OK",
+          "archive_bytes": 2104362,
+          "archive_allocated_bytes": 2146304,
+          "encode_wall_s": 0.5486998330452479,
+          "decode_wall_s": 0.24305666598957032,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 147718144,
+          "decode_peak_rss_bytes": 84279296,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 64.258,
+            "load5": 32.147,
+            "load15": 32.904,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 61.915,
+            "load5": 32.194,
+            "load15": 32.916,
+            "contended": true
+          },
+          "command": "borg init -e none && borg create -C zstd,22",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "restic-max",
+          "status": "OK",
+          "archive_bytes": 2185141,
+          "archive_allocated_bytes": 2203648,
+          "encode_wall_s": 1.0957373330020346,
+          "decode_wall_s": 0.9562109579565004,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 296304640,
+          "decode_peak_rss_bytes": 69058560,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 61.915,
+            "load5": 32.194,
+            "load15": 32.916,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 67.287,
+            "load5": 33.801,
+            "load15": 33.479,
+            "contended": true
+          },
+          "command": "restic init && restic backup --compression max",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-solid-256m-extsort-fb273",
+          "tier": "overnight",
+          "status": "OK",
+          "archive_bytes": 2003309,
+          "archive_allocated_bytes": 2007040,
+          "encode_wall_s": 0.19714366702828556,
+          "decode_wall_s": 0.07417512498795986,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 40484864,
+          "decode_peak_rss_bytes": 8519680,
+          "scratch_peak_bytes": 0,
+          "command": "7zz a -mx=9 -m0=lzma2:d=256m:fb=273 -ms=on -mqs=on",
+          "load_before": {
+            "load1": 67.287,
+            "load5": 33.801,
+            "load15": 33.479,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 67.287,
+            "load5": 33.801,
+            "load15": 33.479,
+            "contended": true
+          }
+        },
+        {
+          "rival": "prism-pack-fast",
+          "tier": "practical",
+          "status": "OK",
+          "archive_bytes": 2080690,
+          "archive_allocated_bytes": 2080768,
+          "encode_wall_s": 0.13235179201001301,
+          "decode_wall_s": 0.05770704196766019,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 22970368,
+          "decode_peak_rss_bytes": 14860288,
+          "scratch_peak_bytes": 0,
+          "command": "prism pack <src> <arc> --profile fast",
+          "load_before": {
+            "load1": 67.287,
+            "load5": 33.801,
+            "load15": 33.479,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 67.287,
+            "load5": 33.801,
+            "load15": 33.479,
+            "contended": true
+          }
+        },
+        {
+          "rival": "prism-pack-seekable",
+          "tier": "practical",
+          "status": "OK",
+          "archive_bytes": 2046387,
+          "archive_allocated_bytes": 2048000,
+          "encode_wall_s": 0.10039074998348951,
+          "decode_wall_s": 0.03209966601571068,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 71696384,
+          "decode_peak_rss_bytes": 14843904,
+          "scratch_peak_bytes": 0,
+          "command": "prism pack <src> <arc> --profile seekable",
+          "load_before": {
+            "load1": 67.287,
+            "load5": 33.801,
+            "load15": 33.479,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 67.287,
+            "load5": 33.801,
+            "load15": 33.479,
+            "contended": true
+          }
+        },
+        {
+          "rival": "prism-pack-balanced",
+          "tier": "practical",
+          "status": "OK",
+          "archive_bytes": 2048232,
+          "archive_allocated_bytes": 3096576,
+          "encode_wall_s": 1.0249647080199793,
+          "decode_wall_s": 0.034752000006847084,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 66371584,
+          "decode_peak_rss_bytes": 14663680,
+          "scratch_peak_bytes": 0,
+          "command": "prism pack <src> <arc> --profile balanced",
+          "load_before": {
+            "load1": 67.287,
+            "load5": 33.801,
+            "load15": 33.479,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 67.287,
+            "load5": 33.801,
+            "load15": 33.479,
+            "contended": true
+          }
+        },
+        {
+          "rival": "prism-pack-dense",
+          "tier": "overnight",
+          "status": "OK",
+          "archive_bytes": 2039455,
+          "archive_allocated_bytes": 2039808,
+          "encode_wall_s": 1.6712373329792172,
+          "decode_wall_s": 0.03687995800282806,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 87326720,
+          "decode_peak_rss_bytes": 16973824,
+          "scratch_peak_bytes": 0,
+          "command": "prism pack <src> <arc> --profile dense",
+          "load_before": {
+            "load1": 67.287,
+            "load5": 33.801,
+            "load15": 33.479,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 67.287,
+            "load5": 33.801,
+            "load15": 33.479,
+            "contended": true
+          }
+        },
+        {
+          "rival": "ctrl-prism-compress-v7-l3",
+          "tier": "engineering_control",
+          "status": "OK",
+          "archive_bytes": 1941411,
+          "archive_allocated_bytes": 1941504,
+          "encode_wall_s": 0.012959790998138487,
+          "decode_wall_s": 0.015488334000110626,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 11091968,
+          "decode_peak_rss_bytes": 13385728,
+          "scratch_peak_bytes": 0,
+          "command": "prism compress --v7",
+          "load_before": {
+            "load1": 67.287,
+            "load5": 33.801,
+            "load15": 33.479,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "file_mtime_sec": 1
+            },
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 64.861,
+            "load5": 33.854,
+            "load15": 33.5,
+            "contended": true
+          }
+        },
+        {
+          "rival": "ctrl-prism-compress-ultra",
+          "tier": "engineering_control",
+          "status": "OK",
+          "archive_bytes": 1941411,
+          "archive_allocated_bytes": 1941504,
+          "encode_wall_s": 0.011366999999154359,
+          "decode_wall_s": 0.018746000016108155,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 11091968,
+          "decode_peak_rss_bytes": 13385728,
+          "scratch_peak_bytes": 0,
+          "command": "prism compress --ultra",
+          "load_before": {
+            "load1": 64.861,
+            "load5": 33.854,
+            "load15": 33.5,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "file_mtime_sec": 1
+            },
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 64.861,
+            "load5": 33.854,
+            "load15": 33.5,
+            "contended": true
+          }
+        }
+      ]
+    },
+    {
+      "dataset": "already_compressed",
+      "source_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-archive/target/archive-fixtures/starter_v1/already_compressed",
+      "is_single_file": false,
+      "input_files": 30,
+      "input_logical_bytes": 26794249,
+      "content_tree_sha256": "5e313122c81c525bcd0598585c09f5366f44011abc8728a65b9acf64530788b8",
+      "pick_member": "office/closedxml_drawing_px.xlsx",
+      "results": [
+        {
+          "rival": "zip",
+          "status": "OK",
+          "archive_bytes": 25386037,
+          "archive_allocated_bytes": 25387008,
+          "encode_wall_s": 0.7210066249826923,
+          "decode_wall_s": 0.1763420409988612,
+          "random_extract_wall_s": 0.01573691697558388,
+          "encode_peak_rss_bytes": 1998848,
+          "decode_peak_rss_bytes": 2506752,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 64.861,
+            "load5": 33.854,
+            "load15": 33.5,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 64.861,
+            "load5": 33.854,
+            "load15": 33.5,
+            "contended": true
+          },
+          "command": "zip -q -r out.zip ...",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "zip-9",
+          "status": "OK",
+          "archive_bytes": 25270489,
+          "archive_allocated_bytes": 25272320,
+          "encode_wall_s": 0.6045389999635518,
+          "decode_wall_s": 0.19043437502114102,
+          "random_extract_wall_s": 0.01665079197846353,
+          "encode_peak_rss_bytes": 1982464,
+          "decode_peak_rss_bytes": 2506752,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 64.861,
+            "load5": 33.854,
+            "load15": 33.5,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 64.861,
+            "load5": 33.854,
+            "load15": 33.5,
+            "contended": true
+          },
+          "command": "zip -q -9 -r out.zip ...",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-ms-off",
+          "status": "OK",
+          "archive_bytes": 25080623,
+          "archive_allocated_bytes": 25444352,
+          "encode_wall_s": 1.054355125001166,
+          "decode_wall_s": 0.2175269169965759,
+          "random_extract_wall_s": 0.019006333022844046,
+          "encode_peak_rss_bytes": 73318400,
+          "decode_peak_rss_bytes": 20791296,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 64.861,
+            "load5": 33.854,
+            "load15": 33.5,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 64.861,
+            "load5": 33.854,
+            "load15": 33.5,
+            "contended": true
+          },
+          "command": "7zz a -bd -y -mx=9 -md=64m -ms=off -mqs=off /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_already_compressed_w86xjuu3/enc_7zz-ms-off/out.7z .",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-solid-64m",
+          "status": "OK",
+          "archive_bytes": 25024981,
+          "archive_allocated_bytes": 25026560,
+          "encode_wall_s": 1.0002876659855247,
+          "decode_wall_s": 0.27177891600877047,
+          "random_extract_wall_s": 0.11527825001394376,
+          "encode_peak_rss_bytes": 318472192,
+          "decode_peak_rss_bytes": 57622528,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 64.861,
+            "load5": 33.854,
+            "load15": 33.5,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 61.668,
+            "load5": 33.707,
+            "load15": 33.45,
+            "contended": true
+          },
+          "command": "7zz a -bd -y -mx=9 -md=64m -ms=on -mqs=off /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_already_compressed_w86xjuu3/enc_7zz-solid-64m/out.7z .",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-solid-64m-extsort",
+          "status": "OK",
+          "archive_bytes": 25025833,
+          "archive_allocated_bytes": 25026560,
+          "encode_wall_s": 0.8825532500050031,
+          "decode_wall_s": 0.2162050410406664,
+          "random_extract_wall_s": 0.22366466699168086,
+          "encode_peak_rss_bytes": 318570496,
+          "decode_peak_rss_bytes": 57524224,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 61.668,
+            "load5": 33.707,
+            "load15": 33.45,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 61.668,
+            "load5": 33.707,
+            "load15": 33.45,
+            "contended": true
+          },
+          "command": "7zz a -bd -y -mx=9 -md=64m -ms=on -mqs=on /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_already_compressed_w86xjuu3/enc_7zz-solid-64m-extsort/out.7z .",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-solid-256m",
+          "status": "OK",
+          "archive_bytes": 25024981,
+          "archive_allocated_bytes": 25026560,
+          "encode_wall_s": 0.8413346250308678,
+          "decode_wall_s": 0.2040302089881152,
+          "random_extract_wall_s": 0.09006416605552658,
+          "encode_peak_rss_bytes": 318504960,
+          "decode_peak_rss_bytes": 57606144,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 61.668,
+            "load5": 33.707,
+            "load15": 33.45,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 61.668,
+            "load5": 33.707,
+            "load15": 33.45,
+            "contended": true
+          },
+          "command": "7zz a -bd -y -mx=9 -md=256m -ms=on -mqs=off /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_already_compressed_w86xjuu3/enc_7zz-solid-256m/out.7z .",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-solid-256m-extsort",
+          "status": "OK",
+          "archive_bytes": 25025833,
+          "archive_allocated_bytes": 25026560,
+          "encode_wall_s": 0.8508702919934876,
+          "decode_wall_s": 0.2078438749886118,
+          "random_extract_wall_s": 0.18766558403149247,
+          "encode_peak_rss_bytes": 318488576,
+          "decode_peak_rss_bytes": 57524224,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 61.668,
+            "load5": 33.707,
+            "load15": 33.45,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 58.251,
+            "load5": 33.462,
+            "load15": 33.365,
+            "contended": true
+          },
+          "command": "7zz a -bd -y -mx=9 -md=256m -ms=on -mqs=on /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_already_compressed_w86xjuu3/enc_7zz-solid-256m-extsort/out.7z .",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+7zz-256m-extsort",
+          "status": "OK",
+          "archive_bytes": 25028195,
+          "archive_allocated_bytes": 25030656,
+          "encode_wall_s": 0.8356132080079988,
+          "decode_wall_s": 0.21353554195957258,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 318193664,
+          "decode_peak_rss_bytes": 57376768,
+          "scratch_peak_bytes": 26828800,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 58.251,
+            "load5": 33.462,
+            "load15": 33.365,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 58.251,
+            "load5": 33.462,
+            "load15": 33.365,
+            "contended": true
+          },
+          "command": "canonical_tar(order=ext) -> 7zz -mx=9 -md=256m",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+7zz-256m-mimesort",
+          "status": "OK",
+          "archive_bytes": 25029614,
+          "archive_allocated_bytes": 25030656,
+          "encode_wall_s": 0.8237530419719405,
+          "decode_wall_s": 0.22699920798186213,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 318210048,
+          "decode_peak_rss_bytes": 57393152,
+          "scratch_peak_bytes": 26828800,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 58.251,
+            "load5": 33.462,
+            "load15": 33.365,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 58.251,
+            "load5": 33.462,
+            "load15": 33.365,
+            "contended": true
+          },
+          "command": "canonical_tar(order=mime) -> 7zz -mx=9 -md=256m",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+xz-6",
+          "status": "OK",
+          "archive_bytes": 25038984,
+          "archive_allocated_bytes": 25231360,
+          "encode_wall_s": 3.542805541015696,
+          "decode_wall_s": 0.29901916603557765,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 184188928,
+          "decode_peak_rss_bytes": 64339968,
+          "scratch_peak_bytes": 26828800,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 58.251,
+            "load5": 33.462,
+            "load15": 33.365,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 55.268,
+            "load5": 33.255,
+            "load15": 33.292,
+            "contended": true
+          },
+          "command": "xz -6 -T0 -c",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+xz-9e",
+          "status": "OK",
+          "archive_bytes": 25039144,
+          "archive_allocated_bytes": 25231360,
+          "encode_wall_s": 2.925972166005522,
+          "decode_wall_s": 0.30975674994988367,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 363347968,
+          "decode_peak_rss_bytes": 80986112,
+          "scratch_peak_bytes": 26828800,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 55.268,
+            "load5": 33.255,
+            "load15": 33.292,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 57.168,
+            "load5": 34.014,
+            "load15": 33.56,
+            "contended": true
+          },
+          "command": "xz -9e -T0 -c (order=name)",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+xz-9e-extsort",
+          "status": "OK",
+          "archive_bytes": 25038908,
+          "archive_allocated_bytes": 25231360,
+          "encode_wall_s": 2.826188375009224,
+          "decode_wall_s": 0.3120701670413837,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 363347968,
+          "decode_peak_rss_bytes": 80986112,
+          "scratch_peak_bytes": 26828800,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 57.168,
+            "load5": 34.014,
+            "load15": 33.56,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 58.997,
+            "load5": 34.777,
+            "load15": 33.832,
+            "contended": true
+          },
+          "command": "xz -9e -T0 -c (order=ext)",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+zstd-19",
+          "status": "OK",
+          "archive_bytes": 25037245,
+          "archive_allocated_bytes": 25165824,
+          "encode_wall_s": 2.1051326250308193,
+          "decode_wall_s": 0.01846970897167921,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 141131776,
+          "decode_peak_rss_bytes": 15056896,
+          "scratch_peak_bytes": 26828800,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 58.997,
+            "load5": 34.777,
+            "load15": 33.832,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 58.997,
+            "load5": 34.777,
+            "load15": 33.832,
+            "contended": true
+          },
+          "command": "zstd -19 -T0 -q",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+zstd-ultra22-long31",
+          "status": "OK",
+          "archive_bytes": 25037200,
+          "archive_allocated_bytes": 25165824,
+          "encode_wall_s": 1.8295464580296539,
+          "decode_wall_s": 0.021855333005078137,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 476807168,
+          "decode_peak_rss_bytes": 33177600,
+          "scratch_peak_bytes": 26828800,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 58.997,
+            "load5": 34.777,
+            "load15": 33.832,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 57.875,
+            "load5": 34.947,
+            "load15": 33.897,
+            "contended": true
+          },
+          "command": "zstd --ultra -22 --long=31 -T0 -q",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+brotli-11",
+          "status": "OK",
+          "archive_bytes": 24998014,
+          "archive_allocated_bytes": 25165824,
+          "encode_wall_s": 47.198763541993685,
+          "decode_wall_s": 0.10389754199422896,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 228933632,
+          "decode_peak_rss_bytes": 30081024,
+          "scratch_peak_bytes": 26828800,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 57.875,
+            "load5": 34.947,
+            "load15": 33.897,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 40.775,
+            "load5": 34.011,
+            "load15": 33.629,
+            "contended": true
+          },
+          "command": "brotli -q 11",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+bzip2-9",
+          "status": "OK",
+          "archive_bytes": 25507019,
+          "archive_allocated_bytes": 25931776,
+          "encode_wall_s": 1.7247939999797381,
+          "decode_wall_s": 0.8877160829724744,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 7897088,
+          "decode_peak_rss_bytes": 4882432,
+          "scratch_peak_bytes": 26828800,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 40.775,
+            "load5": 34.011,
+            "load15": 33.629,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 38.15,
+            "load5": 33.579,
+            "load15": 33.479,
+            "contended": true
+          },
+          "command": "bzip2 -9 -c",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "tar+lz4-9",
+          "status": "OK",
+          "archive_bytes": 25357325,
+          "archive_allocated_bytes": 25358336,
+          "encode_wall_s": 0.08440691698342562,
+          "decode_wall_s": 0.02990845899330452,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 62832640,
+          "decode_peak_rss_bytes": 39976960,
+          "scratch_peak_bytes": 26828800,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 38.15,
+            "load5": 33.579,
+            "load15": 33.479,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 38.15,
+            "load5": 33.579,
+            "load15": 33.479,
+            "contended": true
+          },
+          "command": "lz4 -9 -q",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "lrzip-z",
+          "status": "OK",
+          "archive_bytes": 25743542,
+          "archive_allocated_bytes": 25747456,
+          "encode_wall_s": 0.4516770420013927,
+          "decode_wall_s": 0.04272304201731458,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 323928064,
+          "decode_peak_rss_bytes": 54951936,
+          "scratch_peak_bytes": 26828800,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 38.15,
+            "load5": 33.579,
+            "load15": 33.479,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 38.15,
+            "load5": 33.579,
+            "load15": 33.479,
+            "contended": true
+          },
+          "command": "lrzip -z -q",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "zpaq-m5",
+          "status": "OK",
+          "archive_bytes": 24928620,
+          "archive_allocated_bytes": 25231360,
+          "encode_wall_s": 75.63092154200422,
+          "decode_wall_s": 84.2398616669816,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 537722880,
+          "decode_peak_rss_bytes": 511131648,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 38.15,
+            "load5": 33.579,
+            "load15": 33.479,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 26.657,
+            "load5": 31.415,
+            "load15": 32.647,
+            "contended": true
+          },
+          "command": "zpaq a /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_already_compressed_w86xjuu3/enc_zpaq-m5/out.zpaq . -m5 -threads 4",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "dwarfs-l9",
+          "status": "OK",
+          "archive_bytes": 25036586,
+          "archive_allocated_bytes": 26079232,
+          "encode_wall_s": 3.6311571249971166,
+          "decode_wall_s": 0.46523495798464864,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 388005888,
+          "decode_peak_rss_bytes": 85016576,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 26.657,
+            "load5": 31.415,
+            "load15": 32.647,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 25.643,
+            "load5": 31.125,
+            "load15": 32.538,
+            "contended": true
+          },
+          "command": "mkdwarfs -i /Users/rcourson/Documents/Vibe/Prism/pzm-archive/target/archive-fixtures/starter_v1/already_compressed -o /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_already_compressed_w86xjuu3/enc_dwarfs-l9/out.dwarfs --force -l 9",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "borg-zstd22",
+          "status": "OK",
+          "archive_bytes": 25142106,
+          "archive_allocated_bytes": 26181632,
+          "encode_wall_s": 1.4654327500029467,
+          "decode_wall_s": 0.34779816697118804,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 210436096,
+          "decode_peak_rss_bytes": 99827712,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 25.643,
+            "load5": 31.125,
+            "load15": 32.538,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 24.47,
+            "load5": 30.791,
+            "load15": 32.412,
+            "contended": true
+          },
+          "command": "borg init -e none && borg create -C zstd,22",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "restic-max",
+          "status": "OK",
+          "archive_bytes": 25230192,
+          "archive_allocated_bytes": 25247744,
+          "encode_wall_s": 1.0114457919844426,
+          "decode_wall_s": 0.7589636250049807,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 859897856,
+          "decode_peak_rss_bytes": 76988416,
+          "scratch_peak_bytes": 0,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 24.47,
+            "load5": 30.791,
+            "load15": 32.412,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 24.272,
+            "load5": 30.645,
+            "load15": 32.351,
+            "contended": true
+          },
+          "command": "restic init && restic backup --compression max",
+          "tier": "practical",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "precomp+7zz-256m",
+          "status": "OK",
+          "archive_bytes": 19848949,
+          "archive_allocated_bytes": 19849216,
+          "encode_wall_s": 22.388453623920213,
+          "decode_wall_s": 6.108023211010732,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 2513403904,
+          "decode_peak_rss_bytes": 273612800,
+          "scratch_peak_bytes": 264720384,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 24.272,
+            "load5": 30.645,
+            "load15": 32.351,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 20.458,
+            "load5": 29.115,
+            "load15": 31.736,
+            "contended": true
+          },
+          "command": "precomp -> 7zz -mx=9 -md=256m -mqs=on -ms=on",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7,
+              "file_mtime_sec": 29
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "preflate-rs+7zz-256m",
+          "status": "OK",
+          "archive_bytes": 25013169,
+          "archive_allocated_bytes": 25014272,
+          "encode_wall_s": 6.708119998977054,
+          "decode_wall_s": 2.8505868350039236,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 305528832,
+          "decode_peak_rss_bytes": 198230016,
+          "scratch_peak_bytes": 25423872,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 20.458,
+            "load5": 29.115,
+            "load15": 31.736,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 19.324,
+            "load5": 28.584,
+            "load15": 31.517,
+            "contended": true
+          },
+          "command": "preflate_rs -> 7zz -mx=9 -md=256m -mqs=on -ms=on",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "file_mtime_sec": 30,
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "preflate-rs-zstd22",
+          "status": "OK",
+          "archive_bytes": 21333332,
+          "archive_allocated_bytes": 21336064,
+          "encode_wall_s": 35.58503958286019,
+          "decode_wall_s": 2.335557580809109,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 1083179008,
+          "decode_peak_rss_bytes": 333152256,
+          "scratch_peak_bytes": 21413888,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 19.324,
+            "load5": 28.584,
+            "load15": 31.517,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 18.509,
+            "load5": 27.11,
+            "load15": 30.834,
+            "contended": true
+          },
+          "command": "[context] preflate-wrap(zstd=22,max_chain=4096) + untransformed raw -> 7zz -mx=0 (all headers+manifest charged)",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7,
+              "file_mtime_sec": 28
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "cjxl+7zz-256m",
+          "status": "OK",
+          "archive_bytes": 24793939,
+          "archive_allocated_bytes": 24797184,
+          "encode_wall_s": 1.111672001075931,
+          "decode_wall_s": 0.3400444579892792,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 316309504,
+          "decode_peak_rss_bytes": 57098240,
+          "scratch_peak_bytes": 26619904,
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_before": {
+            "load1": 18.509,
+            "load5": 27.11,
+            "load15": 30.834,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 17.747,
+            "load5": 26.81,
+            "load15": 30.706,
+            "contended": true
+          },
+          "command": "cjxl -> 7zz -mx=9 -md=256m -mqs=on -ms=on",
+          "tier": "overnight",
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7,
+              "file_mtime_sec": 5
+            },
+            "detail": "PASS"
+          }
+        },
+        {
+          "rival": "7zz-solid-256m-extsort-fb273",
+          "tier": "overnight",
+          "status": "OK",
+          "archive_bytes": 25023207,
+          "archive_allocated_bytes": 25026560,
+          "encode_wall_s": 0.8390184169984423,
+          "decode_wall_s": 0.21692120796069503,
+          "random_extract_wall_s": 0.20415962499100715,
+          "encode_peak_rss_bytes": 318455808,
+          "decode_peak_rss_bytes": 57606144,
+          "scratch_peak_bytes": 0,
+          "command": "7zz a -mx=9 -m0=lzma2:d=256m:fb=273 -ms=on -mqs=on",
+          "load_before": {
+            "load1": 17.747,
+            "load5": 26.81,
+            "load15": 30.706,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": true,
+            "metadata_diff_counts": {},
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 17.747,
+            "load5": 26.81,
+            "load15": 30.706,
+            "contended": true
+          }
+        },
+        {
+          "rival": "composite-precomp+cjxl+7zz-256m-fb273",
+          "tier": "composite_rival",
+          "status": "OK",
+          "archive_bytes": 19739064,
+          "archive_allocated_bytes": 20402176,
+          "encode_wall_s": 26.00421654206002,
+          "decode_wall_s": 5.493336252227891,
+          "random_extract_wall_s": null,
+          "encode_peak_rss_bytes": 2513387520,
+          "decode_peak_rss_bytes": 273432576,
+          "scratch_peak_bytes": 264273920,
+          "command": "composite-precomp+cjxl+7zz-256m-fb273 (all headers/manifest charged)",
+          "load_before": {
+            "load1": 17.747,
+            "load5": 26.81,
+            "load15": 30.706,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7,
+              "file_mtime_sec": 29
+            },
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 15.619,
+            "load5": 25.412,
+            "load15": 30.063,
+            "contended": true
+          }
+        },
+        {
+          "rival": "prism-pack-fast",
+          "tier": "practical",
+          "status": "OK",
+          "archive_bytes": 25891097,
+          "archive_allocated_bytes": 26259456,
+          "encode_wall_s": 4.115998584020417,
+          "decode_wall_s": 0.9147152500227094,
+          "random_extract_wall_s": 0.07933170802425593,
+          "encode_peak_rss_bytes": 665059328,
+          "decode_peak_rss_bytes": 222412800,
+          "scratch_peak_bytes": 0,
+          "command": "prism pack <src> <arc> --profile fast",
+          "load_before": {
+            "load1": 15.619,
+            "load5": 25.412,
+            "load15": 30.063,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 15.591,
+            "load5": 25.084,
+            "load15": 29.893,
+            "contended": true
+          }
+        },
+        {
+          "rival": "prism-pack-seekable",
+          "tier": "practical",
+          "status": "OK",
+          "archive_bytes": 25438575,
+          "archive_allocated_bytes": 25440256,
+          "encode_wall_s": 0.3567970829899423,
+          "decode_wall_s": 0.20797175000188872,
+          "random_extract_wall_s": 0.013279207982122898,
+          "encode_peak_rss_bytes": 99811328,
+          "decode_peak_rss_bytes": 22413312,
+          "scratch_peak_bytes": 0,
+          "command": "prism pack <src> <arc> --profile seekable",
+          "load_before": {
+            "load1": 15.591,
+            "load5": 25.084,
+            "load15": 29.893,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 15.591,
+            "load5": 25.084,
+            "load15": 29.893,
+            "contended": true
+          }
+        },
+        {
+          "rival": "prism-pack-balanced",
+          "tier": "practical",
+          "status": "OK",
+          "archive_bytes": 24180389,
+          "archive_allocated_bytes": 25206784,
+          "encode_wall_s": 16.9030410409905,
+          "decode_wall_s": 1.997156042023562,
+          "random_extract_wall_s": 0.12406699999701232,
+          "encode_peak_rss_bytes": 883900416,
+          "decode_peak_rss_bytes": 401522688,
+          "scratch_peak_bytes": 0,
+          "command": "prism pack <src> <arc> --profile balanced",
+          "load_before": {
+            "load1": 15.591,
+            "load5": 25.084,
+            "load15": 29.893,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 13.999,
+            "load5": 24.093,
+            "load15": 29.424,
+            "contended": true
+          }
+        },
+        {
+          "rival": "prism-pack-dense",
+          "tier": "overnight",
+          "status": "OK",
+          "archive_bytes": 23360861,
+          "archive_allocated_bytes": 24358912,
+          "encode_wall_s": 58.93788416701136,
+          "decode_wall_s": 2.6545382919721305,
+          "random_extract_wall_s": 0.10777458298252895,
+          "encode_peak_rss_bytes": 1044119552,
+          "decode_peak_rss_bytes": 404176896,
+          "scratch_peak_bytes": 0,
+          "command": "prism pack <src> <arc> --profile dense",
+          "load_before": {
+            "load1": 13.999,
+            "load5": 24.093,
+            "load15": 29.424,
+            "contended": true
+          },
+          "verifier_check": {
+            "byte_exact_pass": true,
+            "structure_exact_pass": true,
+            "metadata_exact_pass": false,
+            "metadata_diff_counts": {
+              "non_empty_dir_mtime_sec": 7
+            },
+            "detail": "PASS"
+          },
+          "restore_verified": true,
+          "restore_detail": "PASS",
+          "load_after": {
+            "load1": 30.34,
+            "load5": 27.42,
+            "load15": 30.334,
+            "contended": true
+          }
+        },
+        {
+          "rival": "ctrl-prism-tar+compress-ultra",
+          "status": "ERROR",
+          "archive_bytes": null,
+          "restore_verified": false,
+          "restore_detail": "cmd failed rc=1: /Users/rcourson/Documents/Vibe/Prism/pzm-archive/target/release/prism decompress /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_already_compressed_w86xjuu3/enc_ctrl_ultra/out.pzs /var/folders/98/j36zgdnd0h507whjl16gxl780000gp/T/prism_p1_already_compressed_w86xjuu3/ext_ctrl_ultra/_d.tar\nsequence out of bounds\n        0.21 real         0.00 user         0.00 sys\n         ",
+          "load_before": {
+            "load1": 30.34,
+            "load5": 27.42,
+            "load15": 30.334,
+            "contended": true
+          },
+          "load_after": {
+            "load1": 30.139,
+            "load5": 27.553,
+            "load15": 30.333,
+            "contended": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,639 @@
+{
+  "commit": "ba4ff0b",
+  "loadavg_start": [
+    15.0244140625,
+    23.267578125,
+    38.69580078125
+  ],
+  "targets": {
+    "blob_bin": {
+      "prism_bytes": 1885308,
+      "sevenz_bytes": 2003309,
+      "prism_enc_s": -1.0,
+      "sevenz_enc_s": -1.0,
+      "prism_dec_median_ms": 33.76,
+      "sevenz_dec_median_ms": 60.31,
+      "prism_dec_runs_ms": [
+        41.37,
+        36.84,
+        29.96,
+        33.76,
+        30.22
+      ],
+      "sevenz_dec_runs_ms": [
+        68.85,
+        57.9,
+        57.58,
+        66.68,
+        60.31
+      ],
+      "ratio_t_over_t7": 0.56,
+      "profile": {
+        "archive_bytes": 1885308,
+        "orig_bytes": 2490992,
+        "files": 1,
+        "clusters": 1,
+        "workers": 18,
+        "open_index_ms": 0.602,
+        "disk_read_ms": 0.639,
+        "crc32_ms": 0.754,
+        "seq_cluster_decode_ms": 13.335,
+        "par_cluster_decode_ms": 12.804,
+        "formula_eval_ms": 0.077,
+        "sha256_ms": 6.959,
+        "write_ms": 0.482,
+        "total_profiler_ms": 35.979,
+        "clusters_detail": [
+          {
+            "id": 0,
+            "raw_bytes": 2490992,
+            "comp_bytes": 1885015,
+            "decode_ms": 13.335,
+            "pipeline": "PZX1(CCST+d1)+PzsV7(LzDense)"
+          }
+        ]
+      }
+    },
+    "echarts_min_js": {
+      "prism_bytes": 266934,
+      "sevenz_bytes": 273136,
+      "prism_enc_s": 2.684,
+      "sevenz_enc_s": 0.122,
+      "prism_dec_median_ms": 1222.72,
+      "sevenz_dec_median_ms": 24.95,
+      "prism_dec_runs_ms": [
+        1750.74,
+        1366.69,
+        1222.72,
+        1150.52,
+        1010.3
+      ],
+      "sevenz_dec_runs_ms": [
+        26.4,
+        24.95,
+        26.8,
+        21.45,
+        21.54
+      ],
+      "ratio_t_over_t7": 49.012,
+      "profile": {
+        "archive_bytes": 266934,
+        "orig_bytes": 1030855,
+        "files": 1,
+        "clusters": 1,
+        "workers": 18,
+        "open_index_ms": 6.467,
+        "disk_read_ms": 0.035,
+        "crc32_ms": 0.09,
+        "seq_cluster_decode_ms": 10.599,
+        "par_cluster_decode_ms": 10.047,
+        "formula_eval_ms": 0.085,
+        "sha256_ms": 3.126,
+        "write_ms": 0.317,
+        "total_profiler_ms": 31.08,
+        "clusters_detail": [
+          {
+            "id": 0,
+            "raw_bytes": 1030855,
+            "comp_bytes": 266735,
+            "decode_ms": 10.599,
+            "pipeline": "PzsV7(BwtCm, wlog=20)"
+          }
+        ]
+      }
+    },
+    "k8s_swagger_json": {
+      "prism_bytes": 129021,
+      "sevenz_bytes": 146776,
+      "prism_enc_s": 3.739,
+      "sevenz_enc_s": 0.63,
+      "prism_dec_median_ms": 37.23,
+      "sevenz_dec_median_ms": 19.69,
+      "prism_dec_runs_ms": [
+        39.34,
+        56.96,
+        31.05,
+        28.65,
+        37.23
+      ],
+      "sevenz_dec_runs_ms": [
+        39.37,
+        19.51,
+        19.69,
+        17.22,
+        23.51
+      ],
+      "ratio_t_over_t7": 1.891,
+      "profile": {
+        "archive_bytes": 129021,
+        "orig_bytes": 3277085,
+        "files": 1,
+        "clusters": 1,
+        "workers": 18,
+        "open_index_ms": 1.215,
+        "disk_read_ms": 0.022,
+        "crc32_ms": 0.054,
+        "seq_cluster_decode_ms": 11.167,
+        "par_cluster_decode_ms": 7.108,
+        "formula_eval_ms": 0.337,
+        "sha256_ms": 9.328,
+        "write_ms": 1.839,
+        "total_profiler_ms": 33.435,
+        "clusters_detail": [
+          {
+            "id": 0,
+            "raw_bytes": 3277085,
+            "comp_bytes": 127811,
+            "decode_ms": 11.167,
+            "pipeline": "PzsV7(BwtCm, wlog=22)"
+          }
+        ]
+      }
+    },
+    "ordinary_folder": {
+      "prism_bytes": 4447989,
+      "sevenz_bytes": 4871475,
+      "prism_enc_s": 109.441,
+      "sevenz_enc_s": 6.196,
+      "prism_dec_median_ms": 2211.45,
+      "sevenz_dec_median_ms": 159.95,
+      "prism_dec_runs_ms": [
+        2306.34,
+        1758.13,
+        2211.45
+      ],
+      "sevenz_dec_runs_ms": [
+        167.03,
+        159.95,
+        153.12
+      ],
+      "ratio_t_over_t7": 13.826,
+      "profile": {
+        "archive_bytes": 4447989,
+        "orig_bytes": 25028232,
+        "files": 59,
+        "clusters": 25,
+        "workers": 18,
+        "open_index_ms": 11.186,
+        "disk_read_ms": 0.617,
+        "crc32_ms": 1.686,
+        "seq_cluster_decode_ms": 163.799,
+        "par_cluster_decode_ms": 47.955,
+        "formula_eval_ms": 0.444,
+        "sha256_ms": 60.559,
+        "write_ms": 9.192,
+        "total_profiler_ms": 296.016,
+        "clusters_detail": [
+          {
+            "id": 0,
+            "raw_bytes": 239422,
+            "comp_bytes": 49932,
+            "decode_ms": 1.924,
+            "pipeline": "PzsV7(BwtCm, wlog=18)"
+          },
+          {
+            "id": 1,
+            "raw_bytes": 271236,
+            "comp_bytes": 37398,
+            "decode_ms": 1.483,
+            "pipeline": "PzsV7(BwtCm, wlog=19)"
+          },
+          {
+            "id": 2,
+            "raw_bytes": 1974648,
+            "comp_bytes": 499262,
+            "decode_ms": 16.405,
+            "pipeline": "PzsV7(BwtCm, wlog=21)"
+          },
+          {
+            "id": 3,
+            "raw_bytes": 128054,
+            "comp_bytes": 28965,
+            "decode_ms": 1.161,
+            "pipeline": "PzsV7(BwtCm, wlog=17)"
+          },
+          {
+            "id": 4,
+            "raw_bytes": 278464,
+            "comp_bytes": 66018,
+            "decode_ms": 2.098,
+            "pipeline": "PzsV7(BwtCm, wlog=19)"
+          },
+          {
+            "id": 5,
+            "raw_bytes": 3258279,
+            "comp_bytes": 162929,
+            "decode_ms": 6.272,
+            "pipeline": "PzsV7(BwtCm, wlog=22)"
+          },
+          {
+            "id": 6,
+            "raw_bytes": 31003,
+            "comp_bytes": 9337,
+            "decode_ms": 0.347,
+            "pipeline": "PzsV7(BwtCm, wlog=15)"
+          },
+          {
+            "id": 7,
+            "raw_bytes": 5771831,
+            "comp_bytes": 430773,
+            "decode_ms": 19.147,
+            "pipeline": "PzsV7(BwtCm, wlog=23)"
+          },
+          {
+            "id": 8,
+            "raw_bytes": 779753,
+            "comp_bytes": 29637,
+            "decode_ms": 1.334,
+            "pipeline": "PzsV7(BwtCm, wlog=20)"
+          },
+          {
+            "id": 9,
+            "raw_bytes": 869349,
+            "comp_bytes": 82952,
+            "decode_ms": 9.694,
+            "pipeline": "PzsV7(BwtCm, wlog=20)"
+          },
+          {
+            "id": 10,
+            "raw_bytes": 2242947,
+            "comp_bytes": 425455,
+            "decode_ms": 43.128,
+            "pipeline": "PzsV7(BwtCm, wlog=22)"
+          },
+          {
+            "id": 11,
+            "raw_bytes": 128942,
+            "comp_bytes": 39634,
+            "decode_ms": 2.13,
+            "pipeline": "PZX1(CCST-VL)+PzsV7(BwtCm)"
+          },
+          {
+            "id": 12,
+            "raw_bytes": 1587311,
+            "comp_bytes": 341896,
+            "decode_ms": 23.075,
+            "pipeline": "PZX1(CCST-VL)+PzsV7(BwtCm)"
+          },
+          {
+            "id": 13,
+            "raw_bytes": 2772143,
+            "comp_bytes": 293173,
+            "decode_ms": 5.494,
+            "pipeline": "PzsV7(TableV2, wlog=22)"
+          },
+          {
+            "id": 14,
+            "raw_bytes": 344064,
+            "comp_bytes": 18794,
+            "decode_ms": 0.697,
+            "pipeline": "PzsV7(BwtCm, wlog=19)"
+          },
+          {
+            "id": 15,
+            "raw_bytes": 1007616,
+            "comp_bytes": 217730,
+            "decode_ms": 15.271,
+            "pipeline": "PZX1(PageCCST)+PzsV7(BwtCm)"
+          },
+          {
+            "id": 16,
+            "raw_bytes": 131200,
+            "comp_bytes": 15798,
+            "decode_ms": 0.379,
+            "pipeline": "PzsV7(Audio, wlog=18)"
+          },
+          {
+            "id": 17,
+            "raw_bytes": 352684,
+            "comp_bytes": 180064,
+            "decode_ms": 1.194,
+            "pipeline": "PzsV7(Audio, wlog=19)"
+          },
+          {
+            "id": 18,
+            "raw_bytes": 1727228,
+            "comp_bytes": 1282642,
+            "decode_ms": 5.612,
+            "pipeline": "PzsV7(Audio, wlog=21)"
+          },
+          {
+            "id": 19,
+            "raw_bytes": 192544,
+            "comp_bytes": 63345,
+            "decode_ms": 0.621,
+            "pipeline": "PzsV7(Audio, wlog=18)"
+          },
+          {
+            "id": 20,
+            "raw_bytes": 262214,
+            "comp_bytes": 92043,
+            "decode_ms": 1.135,
+            "pipeline": "PzsV7(RasterV2, wlog=19)"
+          },
+          {
+            "id": 21,
+            "raw_bytes": 55738,
+            "comp_bytes": 20962,
+            "decode_ms": 2.062,
+            "pipeline": "PzsV7(BwtCm, wlog=16)"
+          },
+          {
+            "id": 22,
+            "raw_bytes": 461846,
+            "comp_bytes": 49132,
+            "decode_ms": 2.425,
+            "pipeline": "PzsV7(BwtCm, wlog=19)"
+          },
+          {
+            "id": 23,
+            "raw_bytes": 154704,
+            "comp_bytes": 1047,
+            "decode_ms": 0.376,
+            "pipeline": "PzsV7(BwtCm, wlog=18)"
+          },
+          {
+            "id": 24,
+            "raw_bytes": 5012,
+            "comp_bytes": 1609,
+            "decode_ms": 0.336,
+            "pipeline": "PZX1(CCST+d1)+PzsV7(BwtCm)"
+          }
+        ]
+      }
+    },
+    "already_compressed": {
+      "prism_bytes": 19686220,
+      "sevenz_bytes": 25023235,
+      "prism_enc_s": 293.32,
+      "sevenz_enc_s": 0.938,
+      "prism_dec_median_ms": 4143.85,
+      "sevenz_dec_median_ms": 219.43,
+      "prism_dec_runs_ms": [
+        3947.27,
+        4912.88,
+        4143.85
+      ],
+      "sevenz_dec_runs_ms": [
+        213.23,
+        335.82,
+        219.43
+      ],
+      "ratio_t_over_t7": 18.885,
+      "profile": {
+        "archive_bytes": 19686220,
+        "orig_bytes": 26794249,
+        "files": 30,
+        "clusters": 33,
+        "workers": 18,
+        "open_index_ms": 2.58,
+        "disk_read_ms": 1.837,
+        "crc32_ms": 7.655,
+        "seq_cluster_decode_ms": 984.078,
+        "par_cluster_decode_ms": 267.969,
+        "formula_eval_ms": 1866.544,
+        "sha256_ms": 68.19,
+        "write_ms": 7.42,
+        "total_profiler_ms": 3206.997,
+        "clusters_detail": [
+          {
+            "id": 0,
+            "raw_bytes": 37873639,
+            "comp_bytes": 3195987,
+            "decode_ms": 207.737,
+            "pipeline": "PzsV7(BwtCm, wlog=26)"
+          },
+          {
+            "id": 1,
+            "raw_bytes": 25861,
+            "comp_bytes": 9098,
+            "decode_ms": 0.316,
+            "pipeline": "PzsV7(BwtCm, wlog=15)"
+          },
+          {
+            "id": 2,
+            "raw_bytes": 84233,
+            "comp_bytes": 10025,
+            "decode_ms": 1.333,
+            "pipeline": "PzsV7(BwtCm, wlog=17)"
+          },
+          {
+            "id": 3,
+            "raw_bytes": 8555118,
+            "comp_bytes": 385635,
+            "decode_ms": 25.225,
+            "pipeline": "PzsV7(BwtCm, wlog=24)"
+          },
+          {
+            "id": 4,
+            "raw_bytes": 196,
+            "comp_bytes": 184,
+            "decode_ms": 0.009,
+            "pipeline": "PzsV7(BwtCm, wlog=10)"
+          },
+          {
+            "id": 5,
+            "raw_bytes": 186300,
+            "comp_bytes": 77407,
+            "decode_ms": 1.053,
+            "pipeline": "Rans4x8 -> FieldLz -> Transpose -> Paeth2D"
+          },
+          {
+            "id": 6,
+            "raw_bytes": 183750,
+            "comp_bytes": 37358,
+            "decode_ms": 0.475,
+            "pipeline": "Rans4x8 -> FieldLz -> Transpose -> Paeth2D"
+          },
+          {
+            "id": 7,
+            "raw_bytes": 154560,
+            "comp_bytes": 49365,
+            "decode_ms": 1.163,
+            "pipeline": "FieldLz -> ContextRans -> Transpose -> Paeth2D"
+          },
+          {
+            "id": 8,
+            "raw_bytes": 1179648,
+            "comp_bytes": 20579,
+            "decode_ms": 0.959,
+            "pipeline": "PzsV7(BwtCm, wlog=21)"
+          },
+          {
+            "id": 9,
+            "raw_bytes": 2764800,
+            "comp_bytes": 4869,
+            "decode_ms": 7.572,
+            "pipeline": "PzsV7(BwtCm, wlog=22)"
+          },
+          {
+            "id": 10,
+            "raw_bytes": 31360,
+            "comp_bytes": 3496,
+            "decode_ms": 0.154,
+            "pipeline": "PzsV7(BwtCm, wlog=15)"
+          },
+          {
+            "id": 11,
+            "raw_bytes": 85260,
+            "comp_bytes": 13633,
+            "decode_ms": 1.397,
+            "pipeline": "PzsV7(BwtCm, wlog=17)"
+          },
+          {
+            "id": 12,
+            "raw_bytes": 264576,
+            "comp_bytes": 23268,
+            "decode_ms": 2.603,
+            "pipeline": "PzsV7(BwtCm, wlog=19)"
+          },
+          {
+            "id": 13,
+            "raw_bytes": 1048576,
+            "comp_bytes": 728528,
+            "decode_ms": 6.163,
+            "pipeline": "Rans4x8 -> FieldLz -> Transpose -> Paeth2D"
+          },
+          {
+            "id": 14,
+            "raw_bytes": 2738715,
+            "comp_bytes": 684675,
+            "decode_ms": 5.232,
+            "pipeline": "Rans4x8 -> FieldLz -> ContextRans"
+          },
+          {
+            "id": 15,
+            "raw_bytes": 24483169,
+            "comp_bytes": 6844424,
+            "decode_ms": 249.869,
+            "pipeline": "PZX1(BCJ)+PzsV7(BwtCm)"
+          },
+          {
+            "id": 16,
+            "raw_bytes": 8060928,
+            "comp_bytes": 992139,
+            "decode_ms": 129.276,
+            "pipeline": "DctAdaptive -> SplitJoin"
+          },
+          {
+            "id": 17,
+            "raw_bytes": 6662912,
+            "comp_bytes": 444099,
+            "decode_ms": 61.842,
+            "pipeline": "DctAdaptive -> SplitJoin"
+          },
+          {
+            "id": 18,
+            "raw_bytes": 616192,
+            "comp_bytes": 55512,
+            "decode_ms": 6.679,
+            "pipeline": "DctAdaptive -> SplitJoin"
+          },
+          {
+            "id": 19,
+            "raw_bytes": 605184,
+            "comp_bytes": 62571,
+            "decode_ms": 7.339,
+            "pipeline": "DctAdaptive -> SplitJoin"
+          },
+          {
+            "id": 20,
+            "raw_bytes": 544256,
+            "comp_bytes": 62230,
+            "decode_ms": 7.266,
+            "pipeline": "DctAdaptive -> SplitJoin"
+          },
+          {
+            "id": 21,
+            "raw_bytes": 640000,
+            "comp_bytes": 69972,
+            "decode_ms": 8.027,
+            "pipeline": "DctAdaptive -> SplitJoin"
+          },
+          {
+            "id": 22,
+            "raw_bytes": 1570432,
+            "comp_bytes": 55510,
+            "decode_ms": 6.373,
+            "pipeline": "DctAdaptive -> SplitJoin"
+          },
+          {
+            "id": 23,
+            "raw_bytes": 25335680,
+            "comp_bytes": 120531,
+            "decode_ms": 29.524,
+            "pipeline": "DctAdaptive -> Rans4x8 -> DctSpatial -> SplitJoin"
+          },
+          {
+            "id": 24,
+            "raw_bytes": 26731776,
+            "comp_bytes": 83456,
+            "decode_ms": 24.312,
+            "pipeline": "DctAdaptive -> Rans4x8 -> DctSpatial -> SplitJoin"
+          },
+          {
+            "id": 25,
+            "raw_bytes": 1989120,
+            "comp_bytes": 31054,
+            "decode_ms": 4.468,
+            "pipeline": "Rans4x8 -> DctSpatial -> DctAdaptive -> SplitJoin"
+          },
+          {
+            "id": 26,
+            "raw_bytes": 3803008,
+            "comp_bytes": 327668,
+            "decode_ms": 47.299,
+            "pipeline": "DctAdaptive -> SplitJoin"
+          },
+          {
+            "id": 27,
+            "raw_bytes": 1658112,
+            "comp_bytes": 26124,
+            "decode_ms": 3.821,
+            "pipeline": "DctAdaptive -> SplitJoin"
+          },
+          {
+            "id": 28,
+            "raw_bytes": 1677568,
+            "comp_bytes": 4942,
+            "decode_ms": 1.599,
+            "pipeline": "Rans4x8 -> DctSpatial -> DctAdaptive -> SplitJoin"
+          },
+          {
+            "id": 29,
+            "raw_bytes": 2887656,
+            "comp_bytes": 1018638,
+            "decode_ms": 56.194,
+            "pipeline": "PZX1(C03Replay)"
+          },
+          {
+            "id": 30,
+            "raw_bytes": 369726,
+            "comp_bytes": 103795,
+            "decode_ms": 3.688,
+            "pipeline": "PzsV7(BwtCm, wlog=19)"
+          },
+          {
+            "id": 31,
+            "raw_bytes": 9464885,
+            "comp_bytes": 1990206,
+            "decode_ms": 75.066,
+            "pipeline": "PzsV7(BwtCm, wlog=24)"
+          },
+          {
+            "id": 32,
+            "raw_bytes": 2097152,
+            "comp_bytes": 2097166,
+            "decode_ms": 0.044,
+            "pipeline": "Identity"
+          }
+        ]
+      }
+    }
+  },
+  "loadavg_end": [
+    25.94140625,
+    24.6005859375,
+    33.5009765625
+  ]
+}

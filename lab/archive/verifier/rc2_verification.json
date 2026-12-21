@@ -1,0 +1,114 @@
+{
+  "commit": "b338510",
+  "timestamp_utc": "2026-12-21T19:20:29Z",
+  "backward_compat": [
+    {
+      "label": "v1_demo",
+      "rc": 0,
+      "s": 0.019,
+      "rss_mib": 7.9
+    },
+    {
+      "label": "v2_ba4ff0b_ac",
+      "rc": 0,
+      "s": 2.0051,
+      "rss_mib": 541.9
+    },
+    {
+      "label": "v3_4f38933_ac8m",
+      "rc": 0,
+      "s": 2.5383,
+      "rss_mib": 466.5
+    },
+    {
+      "label": "p3c2_64f68d3_ord",
+      "rc": 0,
+      "s": 0.2042,
+      "rss_mib": 61.5
+    },
+    {
+      "label": "rc1_c9c67f7_ord",
+      "rc": 0,
+      "s": 0.2243,
+      "rss_mib": 69.8
+    }
+  ],
+  "rc2_large_single_file": {
+    "raw_bytes": 69886944,
+    "verify_rc": 0,
+    "exact_5of5": true,
+    "pzm_bytes": 13808032,
+    "pzm_sha256": "ce9644ecb6cdb7619db4473b97056412fab555a47ea6fd25d278e40f3398bccc",
+    "zz_bytes": 12937574,
+    "zz_fast_bytes": 15530182,
+    "zpaq_bytes": 11893892,
+    "zpaq_exact": true,
+    "zpaq_dec_s": 127.8946,
+    "savings_vs_7zz_pct": -6.728,
+    "prism_med_s": 0.2835,
+    "zz_med_s": 0.3848,
+    "zz_fast_dec_s": 0.0565,
+    "zz_fast_exact": true,
+    "t_over_t7": 0.7366,
+    "prism_mb_per_s": 246.55,
+    "prism_mib_per_s": 235.13,
+    "zz_mb_per_s": 181.62,
+    "prism_max_rss_mib": 231.64,
+    "max_load1": 4.94,
+    "prism_times_s": [
+      0.3027,
+      0.2777,
+      0.2638,
+      0.2849,
+      0.2835
+    ],
+    "zz_times_s": [
+      0.3823,
+      0.3848,
+      0.3763,
+      0.4001,
+      0.3972
+    ]
+  },
+  "c03_ablation_rc2_ram8": [
+    {
+      "label": "full_max_ram8",
+      "rc": 0,
+      "verify_rc": 0,
+      "bytes": 19450174,
+      "enc_s": 259.03,
+      "verify_s": 2.632
+    },
+    {
+      "label": "no_c03_tree_ram8",
+      "rc": 0,
+      "verify_rc": 0,
+      "bytes": 19643317,
+      "enc_s": 276.25,
+      "verify_s": 2.23
+    },
+    {
+      "label": "no_c03_ram8",
+      "rc": 0,
+      "verify_rc": 0,
+      "bytes": 19557077,
+      "enc_s": 277.49,
+      "verify_s": 2.41
+    }
+  ],
+  "repro_worst_loss_rc": 0,
+  "repro_worst_loss_out": "Case                           Raw B  PAQ8PX-8  7zz-fb273  ZPAQ-m5    Prism        Loss vs PAQ     P/PAQ Dec(s)\n----------------------------------------------------------------------------------------------------------------\npublic_worst_loss_code.js     16,384     1,070      2,084    2,583    2,076  +1,006 B (+94.0%)  0.017/1.28  s\nall4_calib/02_code_file.js    16,384     4,165      5,933    6,017    5,908  +1,743 B (+41.8%)  0.015/1.20  s\nall4_calib/03_mixed_folder    23,984     3,744      6,010    6,137    5,749  +2,005 B (+53.6%)  0.016/2.05  s",
+  "ref_decoder_rc": 0,
+  "rc2_repack_ordinary_folder": {
+    "bytes": 4311223,
+    "matches_rc1": true,
+    "enc_s": 120.41,
+    "verify_rc": 0
+  },
+  "rc2_repack_blob_bin": {
+    "bytes": 1803736,
+    "matches_rc1": true,
+    "enc_s": 24.75,
+    "verify_rc": 0
+  }
+}

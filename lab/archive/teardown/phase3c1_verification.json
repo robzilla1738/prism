@@ -1,0 +1,134 @@
+{
+  "blob_bin": {
+    "bytes": 1885308,
+    "unpack_runs_ms": [
+      289.3,
+      46.8,
+      33.5
+    ],
+    "unpack_med_ms": 46.8,
+    "rss_mib": 16.2,
+    "exact": true,
+    "cat": null
+  },
+  "ordinary_folder": {
+    "bytes": 4448196,
+    "unpack_runs_ms": [
+      259.8,
+      345.4,
+      313.5
+    ],
+    "unpack_med_ms": 313.5,
+    "rss_mib": 93.2,
+    "exact": true,
+    "cat": {
+      "p50": 22.7,
+      "p95": 45.7,
+      "max": 75.3,
+      "slowest": [
+        [
+          "data/csv/usgs_eq_2025_01.csv",
+          75.3
+        ],
+        [
+          "src/ts/vue_renderer.ts",
+          54.2
+        ],
+        [
+          "src/ts/vite_css_plugin.ts",
+          49.8
+        ]
+      ]
+    }
+  },
+  "ac_v3_64m": {
+    "bytes": 19493115,
+    "unpack_runs_ms": [
+      1224.7,
+      833.1,
+      843.9
+    ],
+    "unpack_med_ms": 843.9,
+    "rss_mib": 495.0,
+    "exact": true,
+    "cat": {
+      "p50": 170.9,
+      "p95": 650.3,
+      "max": 775.7,
+      "slowest": [
+        [
+          "pdf/pdflib_giraffe.pdf",
+          775.7
+        ],
+        [
+          "gz/gum_linux_x86_64.tar.gz",
+          696.3
+        ],
+        [
+          "gz/dive_linux_amd64.tar.gz",
+          594.0
+        ]
+      ]
+    }
+  },
+  "ac_v3_8m": {
+    "bytes": 19450174,
+    "unpack_runs_ms": [
+      866.6,
+      867.9,
+      1497.8
+    ],
+    "unpack_med_ms": 867.9,
+    "rss_mib": 466.3,
+    "exact": true,
+    "cat": {
+      "p50": 141.3,
+      "p95": 614.1,
+      "max": 733.0,
+      "slowest": [
+        [
+          "gz/gum_linux_x86_64.tar.gz",
+          733.0
+        ],
+        [
+          "pdf/pdflib_giraffe.pdf",
+          626.8
+        ],
+        [
+          "gz/dive_linux_amd64.tar.gz",
+          598.6
+        ]
+      ]
+    }
+  },
+  "ac_ba4ff0b_v2_compat": {
+    "bytes": 19686220,
+    "unpack_runs_ms": [
+      1648.5,
+      1098.5,
+      1232.2
+    ],
+    "unpack_med_ms": 1232.2,
+    "rss_mib": 502.3,
+    "exact": true,
+    "cat": {
+      "p50": 167.0,
+      "p95": 524.6,
+      "max": 677.1,
+      "slowest": [
+        [
+          "gz/gum_linux_x86_64.tar.gz",
+          677.1
+        ],
+        [
+          "office/closedxml_autofilter.xlsx",
+          536.8
+        ],
+        [
+          "gz/dive_linux_amd64.tar.gz",
+          509.6
+        ]
+      ]
+    }
+  }
+}

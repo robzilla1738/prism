@@ -1,0 +1,137 @@
+{
+  "all4_calib_v1": {
+    "01_masked_binary.bin": {
+      "algo": "A06+A12v4",
+      "bytes": 13900,
+      "dec_ms": 0.184,
+      "a20_raw_bytes": 14366,
+      "a20_raw_dec_ms": 12.487
+    },
+    "02_code_file.js": {
+      "algo": "ParamSplit+A20",
+      "bytes": 5248,
+      "dec_ms": 16.893,
+      "a20_raw_bytes": 5326,
+      "a20_raw_dec_ms": 15.783
+    },
+    "03_mixed_folder": {
+      "algo": "A20_per_file",
+      "files": {
+        "app.py": {
+          "bytes": 2043,
+          "dec_ms": 4.959
+        },
+        "demo.ttf": {
+          "bytes": 1274,
+          "dec_ms": 5.506
+        },
+        "diagram.svg": {
+          "bytes": 722,
+          "dec_ms": 6.787
+        },
+        "table.csv": {
+          "bytes": 1054,
+          "dec_ms": 6.453
+        }
+      },
+      "payload_sum_bytes": 5093,
+      "est_manifest_bytes": 160,
+      "total_est_bytes": 5253,
+      "par_dec_ms": 6.787
+    }
+  },
+  "dev_all4_10fam": {
+    "01_code_js.js": {
+      "a20_raw_bytes": 5326,
+      "a20_raw_dec_ms": 16.964,
+      "algo": "ParamSplit+A20",
+      "bytes": 5248,
+      "dec_ms": 17.269
+    },
+    "02_json_api.json": {
+      "a20_raw_bytes": 3577,
+      "a20_raw_dec_ms": 15.811,
+      "algo": "A20_raw",
+      "bytes": 3577,
+      "dec_ms": 15.811
+    },
+    "03_csv_table.csv": {
+      "a20_raw_bytes": 2420,
+      "a20_raw_dec_ms": 15.589,
+      "algo": "A20_raw",
+      "bytes": 2420,
+      "dec_ms": 15.589
+    },
+    "04_html_doc.html": {
+      "a20_raw_bytes": 3605,
+      "a20_raw_dec_ms": 19.686,
+      "algo": "A20_raw",
+      "bytes": 3605,
+      "dec_ms": 19.686
+    },
+    "05_prose_fr.txt": {
+      "a20_raw_bytes": 6180,
+      "a20_raw_dec_ms": 17.209,
+      "algo": "A20_raw",
+      "bytes": 6180,
+      "dec_ms": 17.209
+    },
+    "06_binary_elf.bin": {
+      "a20_raw_bytes": 6926,
+      "a20_raw_dec_ms": 21.958,
+      "algo": "BCJ+RIP+A20",
+      "bytes": 5785,
+      "dec_ms": 18.57
+    },
+    "07_sci_f64.bin": {
+      "a20_raw_bytes": 14366,
+      "a20_raw_dec_ms": 13.618,
+      "algo": "A06+A12v4",
+      "bytes": 13900,
+      "dec_ms": 0.315
+    },
+    "08_sqlite_pages.db": {
+      "a20_raw_bytes": 744,
+      "a20_raw_dec_ms": 10.71,
+      "algo": "A20_raw",
+      "bytes": 744,
+      "dec_ms": 10.71
+    },
+    "09_audio_pcm.wav": {
+      "a20_raw_bytes": 9660,
+      "a20_raw_dec_ms": 15.732,
+      "algo": "FLAC+LPC6(bs512)",
+      "bytes": 8516,
+      "dec_ms": 0.096
+    },
+    "10_mixed_folder": {
+      "algo": "A20_per_file",
+      "files": {
+        "diagram.svg": {
+          "bytes": 722,
+          "dec_ms": 6.922
+        },
+        "font.ttf": {
+          "bytes": 1274,
+          "dec_ms": 5.426
+        },
+        "parser.rs": {
+          "bytes": 1585,
+          "dec_ms": 4.837
+        },
+        "sshd.log": {
+          "bytes": 778,
+          "dec_ms": 4.861
+        }
+      },
+      "payload_sum_bytes": 4359,
+      "est_manifest_bytes": 120,
+      "bytes": 4479,
+      "par_dec_ms": 6.922
+    }
+  },
+  "dev_all4_10fam_totals": {
+    "a20_raw_est": 57283,
+    "best_proto_est": 54454
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "fixture_id": "prism_public_fixture_v1",
+  "license": "CC0-1.0 (100% repo-synthetic deterministic generator; zero external data or model weights)",
+  "generator": "lab/archive/rivals/build_public_fixture.py",
+  "total_bytes": 92908,
+  "max_budget_bytes": 153600,
+  "workloads": [
+    {
+      "path": "mixed_project",
+      "category": "mixed_folder",
+      "description": "Mixed synthetic Python/CSV/JSON/SVG project folder",
+      "bytes": 35520,
+      "file_count": 4,
+      "files": [
+        {
+          "path": "mixed_project/app.py",
+          "bytes": 10751,
+          "sha256": "34aef1ef83d3a716551be4a0727943ed12179d0aed8060288db6c0cc5f833d50"
+        },
+        {
+          "path": "mixed_project/data.json",
+          "bytes": 10864,
+          "sha256": "06c073af8d0634fa9ee6ac0b90e440c050e915e86537a4bbfc30cf12bcea2d9c"
+        },
+        {
+          "path": "mixed_project/diagram.svg",
+          "bytes": 5131,
+          "sha256": "1de1a4d8cf9c4df4f72f9f03211fc8a1825faca61e1c708de4c141bd98f9fe93"
+        },
+        {
+          "path": "mixed_project/table.csv",
+          "bytes": 8774,
+          "sha256": "9b8bcac9c336b3da03ea54cd73a1cf97aec52a2faf3abb47dad05dfc70714a26"
+        }
+      ]
+    },
+    {
+      "path": "structured_f64.bin",
+      "category": "scientific_f64",
+      "description": "Synthetic 4-channel float64 sensor array",
+      "bytes": 16384,
+      "file_count": 1,
+      "sha256": "815921f603587377df525d683451d3741a21084d1c454aaad52a613cf290286d"
+    },
+    {
+      "path": "structured_pcm.wav",
+      "category": "audio_pcm",
+      "description": "Synthetic mono 16-bit PCM WAV",
+      "bytes": 16428,
+      "file_count": 1,
+      "sha256": "17193433c6304945efcb50a3e66907c9e3e312392093f285a0c5c3a58e731d36"
+    },
+    {
+      "path": "control_csprng.bin",
+      "category": "csprng_control",
+      "description": "Incompressible SHA-256 CTR control",
+      "bytes": 8192,
+      "file_count": 1,
+      "sha256": "170ceb90bc22946af2aa8c09e390e38519a5fa2330ab136bf384ecee71cdbc63"
+    },
+    {
+      "path": "worst_loss_code.js",
+      "category": "unstructured_code",
+      "description": "16 KiB unstructured JS module (PAQ8PX/cmix advantage case)",
+      "bytes": 16384,
+      "file_count": 1,
+      "sha256": "a79497aa1bbbe3da8623fd15277537f178efa8dce24ad2ccf455cf4e0043d46f"
+    }
+  ]
+}

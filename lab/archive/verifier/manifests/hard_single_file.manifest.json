@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "created_utc": "2026-12-21T15:15:25Z",
+  "source_root_name": "hard_single_file",
+  "is_single_file": false,
+  "platform": "darwin",
+  "summary": {
+    "total_entries": 1,
+    "regular_files": 1,
+    "regular_bytes": 2490992,
+    "empty_dirs": 0,
+    "non_empty_dirs": 0,
+    "symlinks": 0,
+    "special_files": 0,
+    "hardlink_groups": 0,
+    "xattr_entries": 1,
+    "resource_fork_entries": 0,
+    "finder_tag_entries": 0,
+    "acl_entries": 0,
+    "sparse_files": 0,
+    "nfd_entries": 0,
+    "unicode_collisions": 0,
+    "case_collisions": 0,
+    "content_tree_sha256": "0350f2e7910c112eb62e2ecc3fa246057f8549d8cab35dc109d28be3d44b94c1"
+  },
+  "hardlink_groups": [],
+  "unicode_collisions": [],
+  "case_collisions": [],
+  "entries": {
+    "blob.bin": {
+      "rel_hex": "626c6f622e62696e",
+      "rel": "blob.bin",
+      "utf8_valid": true,
+      "is_nfc": true,
+      "is_nfd": true,
+      "nfc": "blob.bin",
+      "casefold": "blob.bin",
+      "kind": "file",
+      "mode_full": 33188,
+      "mode_oct": "0o644",
+      "size": 2490992,
+      "alloc_bytes": 2494464,
+      "is_sparse": false,
+      "mtime_sec": 1766304000,
+      "mtime_ns": 1766304000000000000,
+      "nlink": 1,
+      "bsd_flags": 0,
+      "xattrs": {
+        "com.apple.provenance": "5565dab51c8c3fc0d5c927f5dc4f4c8cffd2a58f05b252dc8e79deb1e95aeb77:11"
+      },
+      "has_resource_fork": false,
+      "has_finder_tags": false,
+      "acl": null,
+      "sha256": "5d8ab22b166d1dd49c12caeff9d178ed28132efea3852b952e9d75f7f7f94954"
+    }
+  }
+}

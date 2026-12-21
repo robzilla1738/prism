@@ -1,0 +1,38 @@
+{
+  "schema": "prism-pzx1-ref-vectors-v1",
+  "note": "Synthetic-only deterministic conformance vectors; zero licensed/external data.",
+  "vectors": [
+    {
+      "id": "synth_f64_stride8",
+      "format": "A6B3",
+      "encoded_file": "vec_a6b3.bin",
+      "raw_bytes": 4099,
+      "raw_sha256": "e92d2f066f5e75b5d9424b72d2daadfde9f3ab1de37b7063966e1f85f7134edc",
+      "encoded_bytes": 3098
+    },
+    {
+      "id": "synth_csv_64r",
+      "format": "CVN3",
+      "encoded_file": "vec_cvn3.bin",
+      "raw_bytes": 2228,
+      "raw_sha256": "ad1e13744f1c494c84be8426c9e94015a9d7857174a8cf494e1c0a4504e57f2f",
+      "encoded_bytes": 276
+    },
+    {
+      "id": "synth_wav_chirp",
+      "format": "FLC4",
+      "encoded_file": "vec_flc4.bin",
+      "raw_bytes": 4150,
+      "raw_sha256": "c3f5d98a2d697e6af055e871ba855c89864b0993db5341dbe3eaf308e91e1919",
+      "encoded_bytes": 2087
+    },
+    {
+      "id": "synth_deflate_2s",
+      "format": "C3V3",
+      "encoded_file": "vec_c3v3.bin",
+      "raw_bytes": 717,
+      "raw_sha256": "96156d496da95eb476a1c029b40112f617ba5089dcba49db841dae54988b8df3",
+      "encoded_bytes": 1871
+    }
+  ]
+}

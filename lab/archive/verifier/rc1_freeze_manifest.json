@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "freeze_id": "prism-archive-rc1-c9c67f7",
+  "frozen_utc": "2026-12-21T18:58:17Z",
+  "owner": "arch-verifier",
+  "git_commit": "c9c67f75b04ff8023a8acbbea90a88811dec4bd2",
+  "git_short": "c9c67f7",
+  "git_branch": "archive/research",
+  "git_tree_hash": "79048d5565def7d1bfcac16fa863129a86c24eef",
+  "prism_binary_path": "target/release/prism",
+  "prism_binary_bytes": 6572712,
+  "prism_binary_sha256": "d2aec16f95e538b65ed5d99774a07354b0c464281d3c85cde2ced4da47a00e40",
+  "prism_version": "prism 1.1.0 (PZM v1)",
+  "rustc_version": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "machine_os": "Darwin BGM-D9NM7V4QQX 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:47:58 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6050 arm64",
+  "cpu_brand": "Apple M5 Max",
+  "logical_cores": 18,
+  "physical_ram_bytes": 137438953472,
+  "hf_hub_offline": true,
+  "zero_ai_model_weights": true,
+  "protocol_sha256": {
+    "victory_protocol_all4.json": "6d7085d9a81da6d068ece84d85451374137d33deecd80be545b21b98e7c0d794",
+    "victory_protocol_all4.md": "5e13281393cbfe389374c61caaf8cddda16d4c2ba59822e98159b95169564e31",
+    "victory_protocol_all4_cap_addendum.json": "193ad326cde269f65d4ff56db5bd49b3b21844339bfc79478f23dad3d6eaadc6"
+  },
+  "note_unsafe_audit": "8 workspace crates strictly #![forbid(unsafe_code)] (prism-{isa,vm,lift,peel,archive,cli,vault,search}); pre-existing unsafe syntax exists in prism-lzx legacy/v7 core, thin extern C in prism-ffi, and no forbid attribute in prism-wasm (#306).",
+  "patent_awareness_flag": "US 8,010,510 B1 (RadixZip, Google Inc., nominal ~2028) applies to progressive zero-perm column sorting (a06_a12.rs, ccst.rs, ccst_vl.rs, page_ccst.rs, cvna_v3.rs) - NOT legal FTO; counsel review required before commercial shipping."
+}

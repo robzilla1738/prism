@@ -1,0 +1,205 @@
+{
+  "commit": "64f68d3",
+  "rows": [
+    {
+      "file": "starter_blob_bin.pzm",
+      "bytes": 1803736,
+      "sha": "b3abadecfb44",
+      "exact": true,
+      "unpack_ms": 27.12,
+      "rss_mib": 19.22
+    },
+    {
+      "file": "starter_ordinary_folder.pzm",
+      "bytes": 4354834,
+      "sha": "4aed0b787ff1",
+      "exact": true,
+      "unpack_ms": 247.93,
+      "rss_mib": 102.31
+    },
+    {
+      "file": "calib_01_masked_binary.bin.pzm",
+      "bytes": 14043,
+      "sha": "e4d5f5e37aae",
+      "verify_rc": 0,
+      "verify_ms": 12.99,
+      "rss_mib": 3.88
+    },
+    {
+      "file": "calib_02_code_file.js.pzm",
+      "bytes": 5908,
+      "sha": "3a4d6f47d3f6",
+      "verify_rc": 0,
+      "verify_ms": 13.49,
+      "rss_mib": 3.92
+    },
+    {
+      "file": "calib_03_mixed_folder.pzm",
+      "bytes": 6050,
+      "sha": "eebaf107d98c",
+      "verify_rc": 0,
+      "verify_ms": 20.56,
+      "rss_mib": 3.95
+    },
+    {
+      "file": "d10_01_code_js.js.pzm",
+      "bytes": 5906,
+      "sha": "abca7af0965c",
+      "verify_rc": 0,
+      "verify_ms": 12.31,
+      "rss_mib": 3.92
+    },
+    {
+      "file": "d10_02_json_api.json.pzm",
+      "bytes": 3972,
+      "sha": "638129d9b25a",
+      "verify_rc": 0,
+      "verify_ms": 22.5,
+      "rss_mib": 5.05
+    },
+    {
+      "file": "d10_03_csv_table.csv.pzm",
+      "bytes": 3099,
+      "sha": "1facd62a16b5",
+      "verify_rc": 0,
+      "verify_ms": 24.42,
+      "rss_mib": 4.5
+    },
+    {
+      "file": "d10_04_html_doc.html.pzm",
+      "bytes": 4027,
+      "sha": "7eb4e1a2b333",
+      "verify_rc": 0,
+      "verify_ms": 26.96,
+      "rss_mib": 3.92
+    },
+    {
+      "file": "d10_05_prose_fr.txt.pzm",
+      "bytes": 6347,
+      "sha": "581a4048efff",
+      "verify_rc": 0,
+      "verify_ms": 25.49,
+      "rss_mib": 4.25
+    },
+    {
+      "file": "d10_06_binary_elf.bin.pzm",
+      "bytes": 7695,
+      "sha": "4eb81da4011a",
+      "verify_rc": 0,
+      "verify_ms": 17.27,
+      "rss_mib": 3.94
+    },
+    {
+      "file": "d10_07_sci_f64.bin.pzm",
+      "bytes": 14037,
+      "sha": "f7a46bf4f25e",
+      "verify_rc": 0,
+      "verify_ms": 13.08,
+      "rss_mib": 3.89
+    },
+    {
+      "file": "d10_08_sqlite_pages.db.pzm",
+      "bytes": 937,
+      "sha": "56425047caf2",
+      "verify_rc": 0,
+      "verify_ms": 10.87,
+      "rss_mib": 3.95
+    },
+    {
+      "file": "d10_09_audio_pcm.wav.pzm",
+      "bytes": 8655,
+      "sha": "422de2d4fc7d",
+      "verify_rc": 0,
+      "verify_ms": 13.91,
+      "rss_mib": 3.78
+    },
+    {
+      "file": "d10_10_mixed_folder.pzm",
+      "bytes": 4906,
+      "sha": "d2ff6c386e32",
+      "verify_rc": 0,
+      "verify_ms": 11.47,
+      "rss_mib": 3.95
+    },
+    {
+      "file": "med_01_code_cpp.cpp.pzm",
+      "bytes": 76448,
+      "sha": "ad7edfdb8ec1",
+      "verify_rc": 0,
+      "verify_ms": 15.29,
+      "rss_mib": 7.48
+    },
+    {
+      "file": "med_02_json_slack.json.pzm",
+      "bytes": 28090,
+      "sha": "ac73e430f2f0",
+      "verify_rc": 0,
+      "verify_ms": 16.58,
+      "rss_mib": 6.72
+    },
+    {
+      "file": "med_03_csv_contracts.csv.pzm",
+      "bytes": 76780,
+      "sha": "1fb9cd79cbd5",
+      "verify_rc": 0,
+      "verify_ms": 21.82,
+      "rss_mib": 8.02
+    },
+    {
+      "file": "med_04_html_w3.html.pzm",
+      "bytes": 95151,
+      "sha": "f3db8896dd84",
+      "verify_rc": 0,
+      "verify_ms": 20.37,
+      "rss_mib": 7.8
+    },
+    {
+      "file": "med_05_prose_zh.txt.pzm",
+      "bytes": 108698,
+      "sha": "64b45888750a",
+      "verify_rc": 0,
+      "verify_ms": 25.9,
+      "rss_mib": 5.3
+    },
+    {
+      "file": "med_06_wasm_glue.wasm.pzm",
+      "bytes": 94018,
+      "sha": "becba8ae7ca7",
+      "verify_rc": 0,
+      "verify_ms": 18.73,
+      "rss_mib": 4.52
+    },
+    {
+      "file": "med_07_sqlite_chinook.sqlite.pzm",
+      "bytes": 217955,
+      "sha": "aa7ccc10bc13",
+      "verify_rc": 0,
+      "verify_ms": 34.8,
+      "rss_mib": 11.12
+    },
+    {
+      "file": "med_08_raster_de.tif.pzm",
+      "bytes": 16880,
+      "sha": "4fc47261efe1",
+      "verify_rc": 0,
+      "verify_ms": 22.98,
+      "rss_mib": 6.08
+    },
+    {
+      "file": "med_09_audio_tom.wav.pzm",
+      "bytes": 42562,
+      "sha": "6369e9e276ef",
+      "verify_rc": 0,
+      "verify_ms": 13.93,
+      "rss_mib": 4.67
+    },
+    {
+      "file": "med_10_log_elastic.log.pzm",
+      "bytes": 36721,
+      "sha": "fec0acd4593a",
+      "verify_rc": 0,
+      "verify_ms": 15.65,
+      "rss_mib": 5.5
+    }
+  ]
+}

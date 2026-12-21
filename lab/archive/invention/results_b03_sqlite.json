@@ -1,0 +1,46 @@
+[
+  {
+    "file": "chinook_sqlite.sqlite",
+    "raw_bytes": 1007616,
+    "raw_xz9e": 221324,
+    "ctrl_7zz_fb273": 215961,
+    "ctrl_zpaq_m5": 168445,
+    "ctrl_page_col_xz9e": 214852,
+    "b03_page_ccst_xz9e": 213376,
+    "b03_page_ccst_7zz_fb273": 208979,
+    "b03_page_ccst_zpaq_m5": 160701,
+    "delta_vs_raw_7zz": -6982,
+    "delta_vs_raw_zpaq": -7744,
+    "meta": {
+      "accepted": true,
+      "page_sz": 4096,
+      "leaf_pages": 115,
+      "parsed_cells": 15630,
+      "skipped_cells": 0,
+      "active_groups": 19,
+      "exact_sha256_ok": true
+    }
+  },
+  {
+    "file": "pb_data.db",
+    "raw_bytes": 344064,
+    "raw_xz9e": 18660,
+    "ctrl_7zz_fb273": 18707,
+    "ctrl_zpaq_m5": 17397,
+    "ctrl_page_col_xz9e": 19312,
+    "b03_page_ccst_xz9e": 19340,
+    "b03_page_ccst_7zz_fb273": 19356,
+    "b03_page_ccst_zpaq_m5": 17997,
+    "delta_vs_raw_7zz": 649,
+    "delta_vs_raw_zpaq": 600,
+    "meta": {
+      "accepted": true,
+      "page_sz": 4096,
+      "leaf_pages": 31,
+      "parsed_cells": 240,
+      "skipped_cells": 4,
+      "active_groups": 4,
+      "exact_sha256_ok": true
+    }
+  }
+]

@@ -1,0 +1,273 @@
+{
+  "schema_version": 1,
+  "corpus_id": "dev_corpus_v1",
+  "generated_utc": "2026-12-21",
+  "offline_only": true,
+  "zero_model_weights": true,
+  "scoreboards": {
+    "sb1_single_files": {
+      "files": [
+        {
+          "bytes": 2319424,
+          "sha256": "5942c9b0934e510ee61eb3e30273f1b3fe2590df93933a93d7c58b81d19c8ff5",
+          "origin": "pzm-review/target/holdout-v1-data/jq_linux_amd64",
+          "path": "f01_elf_x64.bin"
+        },
+        {
+          "bytes": 4375216,
+          "sha256": "0e0cb83f5195f1f51bb8feef1fff5b0b171e82bd1db6bd35deee701a3e7102f8",
+          "origin": "pzm-review/target/holdout-v1-data/rg_arm64_macos",
+          "path": "f02_macho_arm64.bin"
+        },
+        {
+          "bytes": 652953,
+          "sha256": "083460b3e9d428ebbbbaa03918ba55da33d810e0fb3470d4b5d8677b462b2c2b",
+          "origin": "pzm-review/target/holdout-v1-data/sqljs.wasm",
+          "path": "f03_wasm.bin"
+        },
+        {
+          "bytes": 2490992,
+          "sha256": "5d8ab22b166d1dd49c12caeff9d178ed28132efea3852b952e9d75f7f7f94954",
+          "origin": "pzm-review/target/holdout-v4-data/skimg_astronaut_GRAY_hog_L1.npy",
+          "path": "f04_npy_f64_hog.bin"
+        },
+        {
+          "bytes": 7840016,
+          "sha256": "5b4141f0afbad91edebe8549f8fcffe087ea10ca49f1dbef5c9a5cd8815ce37b",
+          "origin": "pzm-review/target/holdout-v2-data/fmnist_t10k_images.idx3",
+          "path": "f05_idx3_u8_imgs.bin"
+        },
+        {
+          "bytes": 1007616,
+          "sha256": "7651ba378ac2fcd0dfc3c66fb101f7a7eed3ba39a612ec642b96e20702061f15",
+          "origin": "pzm-review/target/holdout-v3-data/chinook_sqlite.sqlite",
+          "path": "f06_sqlite.bin"
+        },
+        {
+          "bytes": 2035674,
+          "sha256": "770f2482bdc2a3771505daab9e1afd73e3edec3856abe31ebe4b1850f31993c0",
+          "origin": "pzm-review/target/holdout-v1-data/sqlite_lang_select.html",
+          "path": "f07_html_doc.bin"
+        },
+        {
+          "bytes": 2772143,
+          "sha256": "9574730b03aba241d899c4a97511c5061b19358fab89510774fb6c24168345c4",
+          "origin": "pzm-review/target/holdout-v1-data/seaborn_diamonds.csv",
+          "path": "f08_csv_table.bin"
+        },
+        {
+          "bytes": 3277085,
+          "sha256": "ddcb3d5c3d85849f1fadb56387d3a7bf44712da291e5bd08b34df4e8a4247f8d",
+          "origin": "pzm-review/target/holdout-v2-data/k8s_v131_swagger.json",
+          "path": "f09_json_api.bin"
+        },
+        {
+          "bytes": 287848,
+          "sha256": "7c967000980c086ed55fa6544ba4f05fe66d44622795e890c68caf8bbb635035",
+          "origin": "pzm-review/target/holdout-v1-data/loghub_hdfs_2k.log",
+          "path": "f10_log.bin"
+        },
+        {
+          "bytes": 1727228,
+          "sha256": "76071a68b84d8f14845ab5599b3f5d88d9ba55dc93f1498dbf361138f44a4c9b",
+          "origin": "pzm-review/target/holdout-v2-data/mssnsd_noise_aircond8.wav",
+          "path": "f11_wav_noise.bin"
+        },
+        {
+          "bytes": 262214,
+          "sha256": "728db5e97ec4723f086b3b72439301b78d5b738dcfa3dc4cf2d84a6f19060edb",
+          "origin": "pzm-review/target/holdout-v4-data/oiio_gracehopper.bmp",
+          "path": "f12_bmp_24.bin"
+        },
+        {
+          "bytes": 1184436,
+          "sha256": "62c86eb567f13edb8f71826e985da870b04ef6381634f303cdb16e84d47becd1",
+          "origin": "pzm-review/target/holdout-v1-data/nist_fips_197.pdf",
+          "path": "f13_pdf_spec.bin"
+        },
+        {
+          "bytes": 5147970,
+          "sha256": "1128cd701f45558bc8fc2277eb36eb527a69b4101011d230b2d81bb7466e98ef",
+          "origin": "pzm-review/target/holdout-v5-data/orc_demo11_none.orc",
+          "path": "f14_orc_uncomp.bin"
+        },
+        {
+          "bytes": 1276315,
+          "sha256": "b5e88b71a1cda068e9ab1d94344c9d932338ba6da1a66def97a1aecd9cfcc87d",
+          "origin": "pzm-review/target/holdout-v1-data/pg2701_moby_dick.txt",
+          "path": "f15_prose_en.bin"
+        },
+        {
+          "path": "f16_control_csprng.bin",
+          "bytes": 1048576,
+          "sha256": "43ce022e8d936c1b728fc28dcfdfc9b2482863b2fc9f026864107aebb6f95029",
+          "origin": "synthetic_csprng:1MiB"
+        }
+      ],
+      "total_bytes": 37705706
+    },
+    "sb2_ordinary_folders": {
+      "01_starter_ordinary": {
+        "files": 59,
+        "bytes": 25028232,
+        "exact_dupes": [],
+        "near_pairs_ge_0_02": []
+      },
+      "02_rust_go_cpp_systems": {
+        "files": 16,
+        "bytes": 1665239,
+        "exact_dupes": [],
+        "near_pairs_ge_0_02": []
+      },
+      "03_web_frontend_bundle": {
+        "files": 18,
+        "bytes": 2322212,
+        "exact_dupes": [],
+        "near_pairs_ge_0_02": []
+      },
+      "04_tabular_analytics": {
+        "files": 14,
+        "bytes": 5884278,
+        "exact_dupes": [],
+        "near_pairs_ge_0_02": []
+      },
+      "05_geospatial_gis": {
+        "files": 9,
+        "bytes": 4903595,
+        "exact_dupes": [],
+        "near_pairs_ge_0_02": []
+      },
+      "06_json_api_schemas": {
+        "files": 14,
+        "bytes": 3917081,
+        "exact_dupes": [],
+        "near_pairs_ge_0_02": []
+      },
+      "07_logs_and_prose": {
+        "files": 14,
+        "bytes": 2328527,
+        "exact_dupes": [],
+        "near_pairs_ge_0_02": []
+      },
+      "08_imaging_scientific": {
+        "files": 16,
+        "bytes": 2573430,
+        "exact_dupes": [],
+        "near_pairs_ge_0_02": []
+      },
+      "09_audio_samples": {
+        "files": 10,
+        "bytes": 6350987,
+        "exact_dupes": [],
+        "near_pairs_ge_0_02": []
+      },
+      "10_mixed_office_docs": {
+        "files": 10,
+        "bytes": 3103830,
+        "exact_dupes": [],
+        "near_pairs_ge_0_02": []
+      }
+    },
+    "sb3_natural_collections": {
+      "01_project_workspace": {
+        "files": 14,
+        "bytes": 9226552,
+        "exact_dupes": [
+          [
+            "packages/a/LICENSE.html",
+            "docs/LICENSE.html"
+          ],
+          [
+            "vendor_copy/echarts.min.js",
+            "vendor/echarts.min.js"
+          ]
+        ],
+        "near_pairs_ge_0_02": [
+          [
+            "api/AccountService-v3.json",
+            "api/AccountService-v4.json",
+            0.1034
+          ],
+          [
+            "docs/LICENSE.html",
+            "packages/a/LICENSE.html",
+            1.0
+          ],
+          [
+            "vendor/echarts.min.js",
+            "vendor_copy/echarts.min.js",
+            1.0
+          ]
+        ]
+      },
+      "02_data_science_scratch": {
+        "files": 9,
+        "bytes": 36524965,
+        "exact_dupes": [],
+        "near_pairs_ge_0_02": []
+      }
+    },
+    "sb4_hard_compressed_nested": {
+      "01_starter_already_compressed": {
+        "files": 30,
+        "bytes": 26794249
+      },
+      "02_nested_pdfs_ooxml": {
+        "files": 8,
+        "bytes": 32218857
+      },
+      "03_archives_gz_zip": {
+        "files": 3,
+        "bytes": 32475670
+      },
+      "04_incompressible_encrypted": {
+        "files": 4,
+        "bytes": 8388980
+      }
+    },
+    "sb5_versions_snapshots": {
+      "01_repo_history": {
+        "snapshots": {
+          "v1_phase8-checkpoint": {
+            "files": 24,
+            "bytes": 546246
+          },
+          "v2_phase9-checkpoint": {
+            "files": 24,
+            "bytes": 546943
+          },
+          "v3_phase10-checkpoint": {
+            "files": 24,
+            "bytes": 546917
+          },
+          "v4_phase11-checkpoint": {
+            "files": 24,
+            "bytes": 547410
+          },
+          "v5_phase12-checkpoint": {
+            "files": 24,
+            "bytes": 547674
+          },
+          "v6_HEAD": {
+            "files": 24,
+            "bytes": 547991
+          }
+        },
+        "total_bytes": 3283181
+      },
+      "02_sqlite_json_csv_snapshots": {
+        "files": 12,
+        "total_bytes": 2878956
+      },
+      "03_versioned_and_cross_arch_pairs": {
+        "files": 10,
+        "total_bytes": 91227253
+      }
+    }
+  },
+  "totals": {
+    "files": 430,
+    "logical_bytes": 338801780,
+    "logical_mb": 338.8
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "is_smoke": true,
+  "benchmark_lock_note": "SMOKE ONLY \u2014 not locked headline timing",
+  "timestamp_utc": "2026-12-21T16:17:31Z",
+  "input_path": "/Users/rcourson/Documents/Vibe/Prism/pzm-archive/target/archive-fixtures/starter_v1/already_compressed",
+  "input_is_single_file": false,
+  "input_file_count": 30,
+  "input_logical_bytes": 26794249,
+  "input_allocated_bytes": 26853376,
+  "disk_free_start_gib": 1113.95,
+  "pick_member": "office/closedxml_drawing_px.xlsx",
+  "results": [
+    {
+      "rival": "preflate-rs-raw+7zz-256m-fb273",
+      "status": "OK",
+      "archive_bytes": 19774137,
+      "archive_allocated_bytes": 19943424,
+      "encode_wall_s": 19.311229287064634,
+      "decode_wall_s": 3.0012123758206144,
+      "random_extract_wall_s": null,
+      "encode_peak_rss_bytes": 2465480704,
+      "decode_peak_rss_bytes": 268206080,
+      "scratch_peak_bytes": 243040256,
+      "restore_verified": true,
+      "restore_detail": "exact match (30 entries)",
+      "load_before": {
+        "load1": 19.455,
+        "load5": 23.751,
+        "load15": 23.783,
+        "contended": true
+      },
+      "load_after": {
+        "load1": 17.049,
+        "load5": 22.827,
+        "load15": 23.446,
+        "contended": true
+      },
+      "command": "preflate_rs_raw -> 7zz -mx=9 -md=256m -mfb=273 -mqs=on -ms=on (uncompressed inner blocks, full solid cross-file matching)",
+      "tier": "overnight"
+    }
+  ]
+}

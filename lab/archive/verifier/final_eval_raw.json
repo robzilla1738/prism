@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "report_id": "prism-archive-rc2-final-eval",
+  "frozen_commit": "b338510",
+  "prism_binary_sha256": "3954400aac089a07133af94364b38fb65d776e930f5a173dae1a3b53f4a32c67",
+  "superseded_rc1": {
+    "commit": "c9c67f7",
+    "reason": "P0 G1 VETO: duckdb_arm64 69.9 MB pack exited rc=0 while unpack failed (DAG working set 146836173 > 134217728 B)"
+  },
+  "protocol_id": "prism-all4-victory-protocol-v1",
+  "protocol_json_sha256": "6d7085d9a81da6d068ece84d85451374137d33deecd80be545b21b98e7c0d794",
+  "cap_addendum_sha256": "193ad326cde269f65d4ff56db5bd49b3b21844339bfc79478f23dad3d6eaadc6",
+  "sealed_manifest_sha256": "33360d5566be24e0",
+  "sealed_prereg_sha256": "9b99901d34327d93",
+  "unseen_desktop_manifest_sha256": "838aa0cd630c0fa0",
+  "gate_verdicts": {
+    "G1_exactness_and_safety": "PASS_ON_RC2 (VETOED_ON_RC1_c9c67f7)",
+    "G2_consistently_smaller_all4": "FAIL (0/30 panel_a, 0/30 panel_b vs B=min(all4))",
+    "G3_material_size_gain_all4": "FAIL (+4.79%/+5.85% vs 7zz; +4.31%/+3.88% vs ZPAQ; -49.47%/-48.18% vs PAQ8PX-8; -43.62% vs cmix on 3-unit spot-check)",
+    "G4_faster_extraction": "CONTENDED_MIXED (panel_b 0.744x, panel_a 0.822x, desktop/starter 0.54-0.91x, already_compressed 3.51x, 6 unseen repos 10.34x; all loadavg1 > 4.0)",
+    "G5_simultaneous_win_all4": "FAIL (0.0% panel_a, 0.0% panel_b vs B and T7)",
+    "G6_desktop_use": "PARTIAL (RSS <= 469.3 MiB PASS, random-member p95=50.16 ms PASS, large-file 246.59 MB/s / 242.86 MB/s contended vs 250 MB/s bar; 255.4 MB/s measured in #320)",
+    "G7_original_contribution": "NOT_MET_AT_SCALE (A14/C03 v3 sole surviving narrow novelty delta; -0.55% complete ac_v3_8m vs no-c03, -0.56% to -1.06% full-file on >=100 KB pure docs vs indep_v3)",
+    "cmix_full_2x30_all4_coverage": "OPEN (3/60 panel_a units completed; full 2x30 requires ~4-7h)"
+  },
+  "evidence_files": [
+    "rc2_freeze_manifest.json",
+    "rc2_verification.json",
+    "rc2_full_manifest_eval.json",
+    "rc1_audit.json",
+    "adversarial_results_rc2.json",
+    "mac_fidelity_results_rc2.json",
+    "mac_fidelity_matrix_rc2.md",
+    "sealed_panels_manifest.json",
+    "sealed_eval_prereg.json",
+    "sealed_eval_raw.json",
+    "sealed_eval_summary.json",
+    "unseen_desktop_folders_manifest.json"
+  ]
+}

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="420" viewBox="0 0 800 420">
+  <rect width="800" height="420" fill="#f7f9fc"/>
+  <text x="24" y="34" font-family="sans-serif" font-size="18" fill="#18202c">Prism Archive Pipeline (Synthetic Fixture)</text>
+  <rect x="30" y="140" width="102" height="62" rx="8" fill="#0071e8" opacity="0.65" stroke="#0b3c70" stroke-width="1.5"/>
+  <text x="81" y="176" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#ffffff">Input Tree</text>
+  <path d="M 132 171 C 144 171, 142 203, 154 203" fill="none" stroke="#314155" stroke-width="2"/>
+  <rect x="154" y="172" width="102" height="62" rx="8" fill="#0071e8" opacity="0.71" stroke="#0b3c70" stroke-width="1.5"/>
+  <text x="205" y="208" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#ffffff">Classify</text>
+  <path d="M 256 203 C 268 203, 266 171, 278 171" fill="none" stroke="#314155" stroke-width="2"/>
+  <rect x="278" y="140" width="102" height="62" rx="8" fill="#0071e8" opacity="0.77" stroke="#0b3c70" stroke-width="1.5"/>
+  <text x="329" y="176" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#ffffff">Transforms</text>
+  <path d="M 380 171 C 392 171, 390 203, 402 203" fill="none" stroke="#314155" stroke-width="2"/>
+  <rect x="402" y="172" width="102" height="62" rx="8" fill="#0071e8" opacity="0.83" stroke="#0b3c70" stroke-width="1.5"/>
+  <text x="453" y="208" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#ffffff">Entropy Coder</text>
+  <path d="M 504 203 C 516 203, 514 171, 526 171" fill="none" stroke="#314155" stroke-width="2"/>
+  <rect x="526" y="140" width="102" height="62" rx="8" fill="#0071e8" opacity="0.89" stroke="#0b3c70" stroke-width="1.5"/>
+  <text x="577" y="176" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#ffffff">Manifest + CRC</text>
+  <path d="M 628 171 C 640 171, 638 203, 650 203" fill="none" stroke="#314155" stroke-width="2"/>
+  <rect x="650" y="172" width="102" height="62" rx="8" fill="#0071e8" opacity="0.95" stroke="#0b3c70" stroke-width="1.5"/>
+  <text x="701" y="208" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#ffffff">Output .pzm</text>
+  <circle cx="55" cy="310" r="4" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <circle cx="95" cy="324" r="5" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="55" y1="310" x2="95" y2="324" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="135" cy="334" r="6" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="95" y1="324" x2="135" y2="334" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="175" cy="337" r="7" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="135" y1="334" x2="175" y2="337" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="215" cy="332" r="4" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="175" y1="337" x2="215" y2="332" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="255" cy="320" r="5" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="215" y1="332" x2="255" y2="320" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="295" cy="306" r="6" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="255" y1="320" x2="295" y2="306" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="335" cy="292" r="7" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="295" y1="306" x2="335" y2="292" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="375" cy="284" r="4" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="335" y1="292" x2="375" y2="284" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="415" cy="283" r="5" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="375" y1="284" x2="415" y2="283" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="455" cy="291" r="6" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="415" y1="283" x2="455" y2="291" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="495" cy="304" r="7" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="455" y1="291" x2="495" y2="304" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="535" cy="318" r="4" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="495" y1="304" x2="535" y2="318" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="575" cy="331" r="5" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="535" y1="318" x2="575" y2="331" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="615" cy="337" r="6" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="575" y1="331" x2="615" y2="337" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="655" cy="335" r="7" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="615" y1="337" x2="655" y2="335" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="695" cy="326" r="4" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="655" y1="335" x2="695" y2="326" stroke="#0071e8" stroke-width="1.2"/>
+  <circle cx="735" cy="312" r="5" fill="#00b6ff" stroke="#0055aa" stroke-width="1"/>
+  <line x1="695" y1="326" x2="735" y2="312" stroke="#0071e8" stroke-width="1.2"/>
+</svg>

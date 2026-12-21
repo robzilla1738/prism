@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "prereg_utc": "2026-12-21T19:10:36Z",
+  "rc1_commit": "c9c67f7",
+  "sealed_manifest_sha256": "33360d5566be24e0bcb3900ed4eb70abf5303ef918a911667bec4380a75392f2",
+  "seed": 20261221,
+  "cmix_spot_check_panel_a_3": [
+    "a01_csv_datasets_airports.csv",
+    "a23_code_xxhash_header.h",
+    "a26_json_country_json_samayo.json"
+  ],
+  "note": "Full 60-unit cmix -c requires ~4-7h on M5 Max arm64; per #313, pre-registered 3-unit panel_a spot-check runs now and full 2x30 cmix All-Four gate stays honestly marked OPEN."
+}

@@ -1,0 +1,180 @@
+{
+  "real_100_zip_ooxml": {
+    "c03_v2_nolut": {
+      "total_decisions": 115463,
+      "misses": 7317,
+      "miss_pct": 6.34,
+      "tag_hist": {
+        "0": 108146,
+        "1": 3474,
+        "2": 1871,
+        "3": 1972
+      },
+      "miss_reasons": {
+        "rank_0": 2773,
+        "pred_match_act_lit": 1871,
+        "fb_other": 1107,
+        "fb_chain_trunc": 847,
+        "rank_1": 430,
+        "rank_2": 99,
+        "rank_3": 54,
+        "rank_6": 33,
+        "rank_5": 32,
+        "rank_4": 30
+      },
+      "lut_B": 0,
+      "rc_B": 4398,
+      "fb_raw_B": 5916,
+      "fb_xz_B": 4608,
+      "trace_total_B": 9006
+    },
+    "a15_lut_insample": {
+      "total_decisions": 115463,
+      "misses": 5444,
+      "miss_pct": 4.71,
+      "tag_hist": {
+        "0": 110019,
+        "1": 1417,
+        "2": 2055,
+        "3": 1972
+      },
+      "miss_reasons": {
+        "pred_match_act_lit": 2055,
+        "fb_other": 1107,
+        "fb_chain_trunc": 847,
+        "rank_0": 716,
+        "rank_1": 430,
+        "rank_2": 99,
+        "rank_3": 54,
+        "rank_6": 33,
+        "rank_5": 32,
+        "rank_4": 30
+      },
+      "lut_B": 264,
+      "rc_B": 3451,
+      "fb_raw_B": 5916,
+      "fb_xz_B": 4608,
+      "trace_total_B": 8323,
+      "overrides": 27,
+      "delta_vs_base_B": -683
+    },
+    "a15_lut_cv2": {
+      "total_decisions": 115463,
+      "misses": 6118,
+      "miss_pct": 5.3,
+      "tag_hist": {
+        "0": 109345,
+        "1": 2257,
+        "2": 1889,
+        "3": 1972
+      },
+      "miss_reasons": {
+        "pred_match_act_lit": 1889,
+        "rank_0": 1590,
+        "fb_other": 1107,
+        "fb_chain_trunc": 847,
+        "rank_1": 396,
+        "rank_2": 99,
+        "rank_3": 54,
+        "rank_6": 33,
+        "rank_5": 32,
+        "rank_4": 30
+      },
+      "lut_B": 264,
+      "rc_B": 3795,
+      "fb_raw_B": 5916,
+      "fb_xz_B": 4608,
+      "trace_total_B": 8667,
+      "delta_vs_base_B": -339
+    }
+  },
+  "real_1661_all_already_compressed": {
+    "c03_v2_nolut": {
+      "total_decisions": 4397278,
+      "misses": 461210,
+      "miss_pct": 10.49,
+      "tag_hist": {
+        "0": 3936068,
+        "1": 278475,
+        "2": 113898,
+        "3": 68837
+      },
+      "miss_reasons": {
+        "pred_match_act_lit": 113898,
+        "rank_0": 97728,
+        "rank_1": 90582,
+        "rank_2": 36832,
+        "fb_chain_trunc": 30532,
+        "rank_3": 24995,
+        "fb_other": 22480,
+        "fb_no_cands": 15825,
+        "rank_4": 12807,
+        "rank_5": 6650
+      },
+      "lut_B": 0,
+      "rc_B": 212756,
+      "fb_raw_B": 206511,
+      "fb_xz_B": 140444,
+      "trace_total_B": 353200
+    },
+    "a15_lut_insample": {
+      "total_decisions": 4397278,
+      "misses": 427207,
+      "miss_pct": 9.72,
+      "tag_hist": {
+        "0": 3970071,
+        "1": 251644,
+        "2": 106726,
+        "3": 68837
+      },
+      "miss_reasons": {
+        "pred_match_act_lit": 106726,
+        "rank_1": 89292,
+        "rank_0": 72187,
+        "rank_2": 36832,
+        "fb_chain_trunc": 30532,
+        "rank_3": 24995,
+        "fb_other": 22480,
+        "fb_no_cands": 15825,
+        "rank_4": 12807,
+        "rank_5": 6650
+      },
+      "lut_B": 264,
+      "rc_B": 213708,
+      "fb_raw_B": 206511,
+      "fb_xz_B": 140444,
+      "trace_total_B": 354416,
+      "overrides": 76,
+      "delta_vs_base_B": 1216
+    },
+    "a15_lut_cv2": {
+      "total_decisions": 4397278,
+      "misses": 444775,
+      "miss_pct": 10.11,
+      "tag_hist": {
+        "0": 3952503,
+        "1": 263868,
+        "2": 112070,
+        "3": 68837
+      },
+      "miss_reasons": {
+        "pred_match_act_lit": 112070,
+        "rank_1": 90098,
+        "rank_0": 83605,
+        "rank_2": 36832,
+        "fb_chain_trunc": 30532,
+        "rank_3": 24995,
+        "fb_other": 22480,
+        "fb_no_cands": 15825,
+        "rank_4": 12807,
+        "rank_5": 6650
+      },
+      "lut_B": 264,
+      "rc_B": 218117,
+      "fb_raw_B": 206511,
+      "fb_xz_B": 140444,
+      "trace_total_B": 358825,
+      "delta_vs_base_B": 5625
+    }
+  }
+}
