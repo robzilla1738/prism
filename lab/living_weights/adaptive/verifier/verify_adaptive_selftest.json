@@ -1,0 +1,51 @@
+{
+  "passed": true,
+  "n_stress_cases": 19,
+  "checks": {
+    "contract_b_accepts_exact_ref": true,
+    "contract_a_accepts_exact_ref": true,
+    "contract_a_disclosure_present": true,
+    "contract_b_catches_1bit_flip": true,
+    "contract_a_catches_tie_break_bug": true,
+    "contract_a_catches_nan_skip": true,
+    "lossy_rejected_from_contract_b": true,
+    "lossy_rejected_from_contract_a": true,
+    "lossy_chart_separate": true,
+    "byte_auditor_catches_underreport": true,
+    "byte_auditor_tracks_cacheline_overfetch": true,
+    "timing_refuses_lt_10_pairs": true,
+    "timing_10pair_runs_and_enforces_ci_low": true,
+    "tie_rule_matches_mlx_0330": true,
+    "contract_a_catches_non_ftz_subnormal": true
+  },
+  "contract_a_tie_rule": "MLX 0.33.0 argmax (Metal FTZ): subnormals (|v| < 2^-126) are flushed to 0.0 before comparison; lowest index wins on equal logits (incl. -0.0 == +0.0, FTZ subnormals == 0.0, and +Inf == +Inf); if any NaN is present, the lowest index containing NaN wins.",
+  "whole_system_power_verdict": "UNVERIFIED_UNPRIVILEGED",
+  "hw_dram_bytes_verdict": "UNVERIFIED_UNPRIVILEGED",
+  "byte_counter_label": "software_accounted_buffer_bytes",
+  "timing_sample_ci": {
+    "per_pair_ratios_b_over_a": [
+      1.6369065612413063,
+      1.0142650030013547,
+      0.9751914550577174,
+      0.9493618945056532,
+      0.9209163402622148,
+      0.9324550841648546,
+      1.0463904012069476,
+      1.113433657556363,
+      0.9143480567228335,
+      0.9448387578538985
+    ],
+    "median_ratio": 0.9622766747816853,
+    "geomean_ratio": 1.0288148995903184,
+    "ci95_low": 0.9504946764817565,
+    "ci95_high": 1.1566788403483124,
+    "n_resamples": 10000,
+    "seed": 20261221
+  },
+  "veto4_mode_raw_regression": {
+    "passed": true,
+    "n_cases": 19,
+    "mode_raw_tested": 16,
+    "fails": []
+  }
+}

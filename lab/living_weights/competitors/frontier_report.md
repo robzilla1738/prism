@@ -1,7 +1,8 @@
 # Prism Living Weights — Frontier & Competitor Benchmark Report (Apple M5 Max)
 
 > **Zero model downloads (`HF_HUB_OFFLINE=1`).** All storage and Apple Silicon tests ran exclusively on local offline Safetensors files (`holdout-v3`..`holdout-v7`).
-> **Contention & version disclosure:** Host load was elevated during these runs (exact `loadavg` recorded per JSON); all throughput numbers are **exploratory/directional** pending a quiet-machine paired run via `verifier/run_paired_bench.py`. Sizes, byte-exactness, bit-diffs, and mutation hazards are deterministic.
+> **Contention & version disclosure:** Host load was elevated during these runs (e.g. `nf12_results.json`: `loadavg1 = 136.70`; Phase 9 repro: `7.03`; exact `loadavg` recorded per JSON); all throughput numbers are **exploratory/directional** pending a quiet-machine paired run via `verifier/run_paired_bench.py`. Sizes, byte-exactness, bit-diffs, and mutation hazards are deterministic.
+> **2026-12-21 Audit Update:** `Binade` (`0.1.4`/`0.1.5`) also ships an official self-draft path (`binade/mlx/draft.py`, separate `+4.50 b/w` `Q4_G64` copy -> `16.57 b/w` / `18.21 GB` peak on `Qwen2.5-7B`, fails `M=1` Contract A/B due to `gemv_wide` order) not benchmarked below — see `lab/living_weights/adaptive/baselines/baselines_report.md`. `vLLM RFC #63626` (`2026-10-25`) predates `REX-4`'s core.
 > **MLX versions:** `binade==0.1.4` pins `mlx==0.32.2` (`.venv-comp`); `nf12==1.1.0` uses `mlx==0.32.4` + `nanobind==3.1.0` (`.venv-comp-nf12`); Prism `.venv-lw` uses `mlx==0.33.0`.
 
 ## 1. Executive Summary — The Real M5 Max Bar to Beat
@@ -17,7 +18,7 @@
 
 ## 2. Track 1 — Storage & CPU Loading Competitors (Offline)
 
-### 2.1 Audit & Reproduction of `~/Downloads/Prism-Phase9-ZipNN.zip` (10 `holdout-v4` Files, `3,087,892,502 B`)
+### 2.1 Audit & Reproduction of `~/Downloads/Prism-Phase9-ZipNN.zip` (10 `holdout-v4` Files, `3,087,907,296 B`)
 
 - **Exact environment finding:** `zipnn==0.5.4` **fails to import under `torch==2.16.0`** (`AttributeError: module 'torch.jit' has no attribute 'script'`). Pinning `torch==2.10.0` (matching Phase 9 `requirements.txt`) restores clean execution.
 - **Input-mutation hazard reproduced:** Passing a caller buffer directly to `ZipNN(input_format='byte', bytearray_dtype=...).compress(src)` **overwrites caller bytes in place**: **`74.99%`** mutated on BF16 (`hf_qwen25_05b`), **`37.49%`** on FP32, and **`0.00%`** on FP16.

@@ -1,0 +1,158 @@
+{
+  "mlx_version": "0.33.0",
+  "arch": "applegpu_g17s",
+  "models": {
+    "smollm135m": {
+      "eager_default_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 501.84,
+        "per_stream_tok_per_s": 501.84,
+        "matches_eager_b1_greedy": true
+      },
+      "wired_cache2g_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 497.9,
+        "per_stream_tok_per_s": 497.9,
+        "matches_eager_b1_greedy": true
+      },
+      "static_kv_eager_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 488.35,
+        "per_stream_tok_per_s": 488.35,
+        "matches_eager_b1_greedy": true
+      },
+      "static_kv_compiled_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 528.58,
+        "per_stream_tok_per_s": 528.58,
+        "matches_eager_b1_greedy": true
+      },
+      "eager_wired_b4": {
+        "batch_size": 4,
+        "agg_tok_per_s": 1883.94,
+        "per_stream_tok_per_s": 470.99,
+        "matches_eager_b1_greedy": true
+      },
+      "static_kv_compiled_b4": {
+        "batch_size": 4,
+        "agg_tok_per_s": 2018.2,
+        "per_stream_tok_per_s": 504.55,
+        "matches_eager_b1_greedy": true
+      }
+    },
+    "qwen05b": {
+      "eager_default_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 315.6,
+        "per_stream_tok_per_s": 315.6,
+        "matches_eager_b1_greedy": true
+      },
+      "wired_cache2g_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 320.93,
+        "per_stream_tok_per_s": 320.93,
+        "matches_eager_b1_greedy": true
+      },
+      "static_kv_eager_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 308.69,
+        "per_stream_tok_per_s": 308.69,
+        "matches_eager_b1_greedy": true
+      },
+      "static_kv_compiled_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 327.35,
+        "per_stream_tok_per_s": 327.35,
+        "matches_eager_b1_greedy": true
+      },
+      "eager_wired_b4": {
+        "batch_size": 4,
+        "agg_tok_per_s": 1218.08,
+        "per_stream_tok_per_s": 304.52,
+        "matches_eager_b1_greedy": false
+      },
+      "static_kv_compiled_b4": {
+        "batch_size": 4,
+        "agg_tok_per_s": 1263.98,
+        "per_stream_tok_per_s": 315.99,
+        "matches_eager_b1_greedy": false
+      }
+    },
+    "smollm17b": {
+      "eager_default_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 123.94,
+        "per_stream_tok_per_s": 123.94,
+        "matches_eager_b1_greedy": true
+      },
+      "wired_cache2g_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 124.0,
+        "per_stream_tok_per_s": 124.0,
+        "matches_eager_b1_greedy": true
+      },
+      "static_kv_eager_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 122.27,
+        "per_stream_tok_per_s": 122.27,
+        "matches_eager_b1_greedy": true
+      },
+      "static_kv_compiled_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 122.3,
+        "per_stream_tok_per_s": 122.3,
+        "matches_eager_b1_greedy": true
+      },
+      "eager_wired_b4": {
+        "batch_size": 4,
+        "agg_tok_per_s": 489.23,
+        "per_stream_tok_per_s": 122.31,
+        "matches_eager_b1_greedy": true
+      },
+      "static_kv_compiled_b4": {
+        "batch_size": 4,
+        "agg_tok_per_s": 506.6,
+        "per_stream_tok_per_s": 126.65,
+        "matches_eager_b1_greedy": true
+      }
+    },
+    "qwen7b": {
+      "eager_default_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 33.43,
+        "per_stream_tok_per_s": 33.43,
+        "matches_eager_b1_greedy": true
+      },
+      "wired_cache2g_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 33.61,
+        "per_stream_tok_per_s": 33.61,
+        "matches_eager_b1_greedy": true
+      },
+      "static_kv_eager_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 34.23,
+        "per_stream_tok_per_s": 34.23,
+        "matches_eager_b1_greedy": true
+      },
+      "static_kv_compiled_b1": {
+        "batch_size": 1,
+        "agg_tok_per_s": 33.98,
+        "per_stream_tok_per_s": 33.98,
+        "matches_eager_b1_greedy": true
+      },
+      "eager_wired_b4": {
+        "batch_size": 4,
+        "agg_tok_per_s": 136.81,
+        "per_stream_tok_per_s": 34.2,
+        "matches_eager_b1_greedy": true
+      },
+      "static_kv_compiled_b4": {
+        "batch_size": 4,
+        "agg_tok_per_s": 136.87,
+        "per_stream_tok_per_s": 34.22,
+        "matches_eager_b1_greedy": true
+      }
+    }
+  }
+}

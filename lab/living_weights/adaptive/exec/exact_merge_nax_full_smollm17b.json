@@ -1,0 +1,19 @@
+{
+  "model": "smollm17b",
+  "N_ver": 8,
+  "rank": 16,
+  "gen_tokens": 32,
+  "load_s": 0.213,
+  "base_ba12_mb": 2569.6,
+  "adapters_mb": 289.4,
+  "total_data_mb": 2859.0,
+  "rival_a_bf16_mb": 27382.0,
+  "mem_save_vs_rival_a": 9.58,
+  "step_ms_mean": 82.79,
+  "agg_tok_s": 96.63,
+  "gpu_w": 31.78,
+  "gpu_mj_per_tok": 329.49,
+  "p13_pct": 95.0,
+  "fp_run_mb": 3984.79,
+  "fp_peak_mb": 3984.79
+}

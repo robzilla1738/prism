@@ -1,0 +1,3451 @@
+{
+  "counts_by_status": {
+    "MATCH": 277,
+    "DOC_VS_FLAG": 1,
+    "ENERGY_SCOPE_MIX": 2,
+    "STAT_CONVENTION": 7,
+    "UNIT_MIX": 1,
+    "STAT_CHOICE": 1,
+    "BASELINE_CHOICE": 1,
+    "CONFOUNDED_METRIC": 1,
+    "ROUNDING": 1,
+    "REPLICATION_GAP": 1,
+    "ARITHMETIC": 1
+  },
+  "total_checks": 294,
+  "non_match_count": 17,
+  "non_matches": [
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "veto_reaudit.veto2_lifted_json_flag",
+      "status": "DOC_VS_FLAG",
+      "reported": "LIFTED (prose)",
+      "recomputed": "veto2_lifted=False (auto flag false due to in-process ref_m load)",
+      "diff": null,
+      "note": "Prose explains why JSON flag is False; standalone 10/10 runs fit < 12.5 GiB."
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.ps_cached_gpu_ratio_vs_mlx_raw",
+      "status": "ENERGY_SCOPE_MIX",
+      "reported": "3.3-5.6x (headline)",
+      "recomputed": 3.498,
+      "diff": null,
+      "note": "739.8/211.5=3.498x; 714.1/211.5=3.376x; 1182.8/211.5=5.592x (rex3); 896.9/211.5=4.241x (rex4)"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lbf.stat_convention_vs_phase3",
+      "status": "STAT_CONVENTION",
+      "reported": 1.1453,
+      "recomputed": 1.162,
+      "diff": 0.016699999999999937,
+      "note": "phase3_final_scorecard.md cites median_ratio; blind_eval_scorecard.md cites geomean_ratio"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lbf.stat_convention_vs_phase3",
+      "status": "STAT_CONVENTION",
+      "reported": 1.0982,
+      "recomputed": 1.1048,
+      "diff": 0.006599999999999939,
+      "note": "phase3_final_scorecard.md cites median_ratio; blind_eval_scorecard.md cites geomean_ratio"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lex.stat_convention_vs_phase3",
+      "status": "STAT_CONVENTION",
+      "reported": 1.1482,
+      "recomputed": 1.1572,
+      "diff": 0.008999999999999897,
+      "note": "phase3_final_scorecard.md cites median_ratio; blind_eval_scorecard.md cites geomean_ratio"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lex.stat_convention_vs_phase3",
+      "status": "STAT_CONVENTION",
+      "reported": 1.0694,
+      "recomputed": 1.0788,
+      "diff": 0.009400000000000075,
+      "note": "phase3_final_scorecard.md cites median_ratio; blind_eval_scorecard.md cites geomean_ratio"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lbf.stat_convention_vs_phase3",
+      "status": "STAT_CONVENTION",
+      "reported": 1.2003,
+      "recomputed": 1.254,
+      "diff": 0.05370000000000008,
+      "note": "phase3_final_scorecard.md cites median_ratio; blind_eval_scorecard.md cites geomean_ratio"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex4_lex.stat_convention_vs_phase3",
+      "status": "STAT_CONVENTION",
+      "reported": 1.3853,
+      "recomputed": 1.3948,
+      "diff": 0.009500000000000064,
+      "note": "phase3_final_scorecard.md cites median_ratio; blind_eval_scorecard.md cites geomean_ratio"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lex.stat_convention_vs_phase3",
+      "status": "STAT_CONVENTION",
+      "reported": 1.2776,
+      "recomputed": 1.2697,
+      "diff": -0.007900000000000018,
+      "note": "phase3_final_scorecard.md cites median_ratio; blind_eval_scorecard.md cites geomean_ratio"
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line17.mxfp4_e1m7_gpu_mj_scope_mix",
+      "status": "ENERGY_SCOPE_MIX",
+      "reported": 714.1,
+      "recomputed": 739.8,
+      "diff": 25.699999999999932,
+      "note": "714.1 mJ/t is above-idle (actual 714.1 mJ/t); raw is 739.8 mJ/t. Compared in same sentence against RAW rex4_lbf=896.9 and RAW mlx=211.5."
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line15.peak_footprint_gb_vs_gib",
+      "status": "UNIT_MIX",
+      "reported": "11.64-12.83 GB (< 12.5 GiB)",
+      "recomputed": "11.64-12.83 GB decimal = 10.84-11.95 GiB binary (12.5 GiB = 13.42 GB)",
+      "diff": null,
+      "note": "Both values are strictly < 12.5 GiB, but decimal GB and binary GiB are mixed in one phrase."
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line15.phi4_1385_vs_ratio_of_medians",
+      "status": "STAT_CHOICE",
+      "reported": 1.385,
+      "recomputed": 1.3778,
+      "diff": -0.007200000000000095,
+      "note": "74.88/54.35 = 1.3778; 1.385x is paired geomean (1.3853); paired median_ratio=1.3948."
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line51.gate5_3p77_gb_below_raw_bf16",
+      "status": "BASELINE_CHOICE",
+      "reported": 3.77,
+      "recomputed": 4.56,
+      "diff": 0.7899999999999996,
+      "note": "vs 15,640 MB raw BF16 delta=3.77 GB; vs 16,427.3 MB phase3 mlx_bf16 delta=4.56 GB; vs 15,716 MB prism_spec mlx_bf16 delta=3.85 GB; NOTE parent Stage 5 phys_footprint_mb=13929.8 MB!"
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line51.gate5_s5_vs_s7_os_footprint",
+      "status": "CONFOUNDED_METRIC",
+      "reported": 11870.46,
+      "recomputed": 13929.8,
+      "diff": 2059.34,
+      "note": "Headline mixes Stage 5 mx_peak (11,696 MB) with Stage 7 OS footprint (11,870.5 MB); Stage 5 OS phys_footprint was 13,929.8 MB (12.97 GiB > 12.5 GiB due to 1,819 MB malloc from decode_rex_cpu)."
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line19.rex4_lex_pf2k_ratio",
+      "status": "ROUNDING",
+      "reported": 1.29,
+      "recomputed": 1.313,
+      "diff": 0.02299999999999991,
+      "note": "pf14_med=4.340x, pf128_med=3.001x, pf2k_med=1.313x, pf2k_geo=1.287x"
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "smollm17b_bs8_single_run_vs_paired_cached",
+      "status": "REPLICATION_GAP",
+      "reported": 158.73,
+      "recomputed": 118.35,
+      "diff": -40.379999999999995,
+      "note": "Exploratory single-run 158.73 tok/s (1.568x) did NOT replicate in paired verifier runs (113.18 uncached / 118.35 cached = 1.152x)."
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "phase9.raw_bytes_header_claim",
+      "status": "ARITHMETIC",
+      "reported": 3087892502,
+      "recomputed": 3087907296,
+      "diff": 14794.0,
+      "note": "Section 2.1 heading says 3,087,892,502 B; storage_results.json records 3,087,907,296 B (+14,794 B)."
+    }
+  ],
+  "active_doc_checks": [
+    {
+      "doc": "lab/living_weights/LIVING_WEIGHTS_REPORT.md",
+      "check": "contains:739.8 mJ/t` raw `MXFP4-E1M7`",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/LIVING_WEIGHTS_REPORT.md",
+      "check": "contains:10.84\u201311.95 GiB",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/LIVING_WEIGHTS_REPORT.md",
+      "check": "contains:13,929.8 MB",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/LIVING_WEIGHTS_REPORT.md",
+      "check": "contains:1.378\u00d7` ratio of medians",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/LIVING_WEIGHTS_REPORT.md",
+      "check": "contains:UNVERIFIED_UNPRIVILEGED",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/LIVING_WEIGHTS_REPORT.md",
+      "check": "contains:development evidence",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/LIVING_WEIGHTS_REPORT.md",
+      "check": "contains:vLLM RFC #63626",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/LIVING_WEIGHTS_REPORT.md",
+      "check": "contains:binade/mlx/draft.py",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/LIVING_WEIGHTS_REPORT.md",
+      "check": "absent:breaking the `16 / H\\(W\\) = 1\\.516\u00d7`",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/LIVING_WEIGHTS_REPORT.md",
+      "check": "absent:shatters?.*shannon",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/LIVING_WEIGHTS_REPORT.md",
+      "check": "absent:shannon memory-bandwidth ceiling",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/prism_spec/prism_spec_report.md",
+      "check": "contains:does **not** break Shannon's source-coding li",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/prism_spec/prism_spec_report.md",
+      "check": "contains:DID NOT REPLICATE",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/prism_spec/prism_spec_report.md",
+      "check": "contains:118.35 tok/s",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/prism_spec/prism_spec_report.md",
+      "check": "contains:binade/mlx/draft.py",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/prism_spec/prism_spec_report.md",
+      "check": "contains:vLLM RFC #63626",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/prism_spec/prism_spec_report.md",
+      "check": "absent:Breaking the `16 / H\\(W\\) = 1\\.516\u00d7` Shannon ",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/prism_spec/prism_spec_report.md",
+      "check": "absent:past `1\\.516\u00d7` Shannon wall",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/prism_spec/prism_spec_report.md",
+      "check": "absent:Shannon bandwidth wall of",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/prism_spec/prior_art.md",
+      "check": "contains:does **not** break Shannon's source-coding li",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/prism_spec/prior_art.md",
+      "check": "contains:binade/mlx/draft.py",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/prism_spec/prior_art.md",
+      "check": "contains:vLLM RFC #63626",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/prism_spec/prior_art.md",
+      "check": "absent:Shattering the `16 / H\\(W\\) = 1\\.52\u00d7`",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/prism_spec/prior_art.md",
+      "check": "absent:PURE-GEMV Shannon bandwidth wall",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/prism_spec/prior_art.md",
+      "check": "absent:Shannon DRAM-bandwidth wall",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/competitors/frontier_report.md",
+      "check": "contains:3,087,907,296 B",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/competitors/frontier_report.md",
+      "check": "contains:loadavg1 = 136.70",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/competitors/frontier_report.md",
+      "check": "contains:binade/mlx/draft.py",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/competitors/frontier_report.md",
+      "check": "contains:vLLM RFC #63626",
+      "status": "MATCH"
+    },
+    {
+      "doc": "lab/living_weights/competitors/frontier_report.md",
+      "check": "absent:3,087,892,502 B",
+      "status": "MATCH"
+    },
+    {
+      "doc": "docs/RESEARCH-JOURNAL.md",
+      "check": "contains:2026-12-21 Audit Erratum",
+      "status": "MATCH"
+    },
+    {
+      "doc": "docs/RESEARCH-JOURNAL.md",
+      "check": "contains:UNVERIFIED_UNPRIVILEGED",
+      "status": "MATCH"
+    },
+    {
+      "doc": "docs/RESEARCH-JOURNAL.md",
+      "check": "contains:13,929.8 MB",
+      "status": "MATCH"
+    },
+    {
+      "doc": "docs/RESEARCH-JOURNAL.md",
+      "check": "contains:118.35 tok/s",
+      "status": "MATCH"
+    },
+    {
+      "doc": "docs/RESEARCH-JOURNAL.md",
+      "check": "contains:development evidence",
+      "status": "MATCH"
+    },
+    {
+      "doc": "docs/RESEARCH-JOURNAL.md",
+      "check": "contains:vLLM RFC #63626",
+      "status": "MATCH"
+    },
+    {
+      "doc": "docs/RESEARCH-JOURNAL.md",
+      "check": "contains:binade/mlx/draft.py",
+      "status": "MATCH"
+    },
+    {
+      "doc": "docs/RESEARCH-JOURNAL.md",
+      "check": "absent:shatters `1\\.516\u00d7` Shannon wall",
+      "status": "MATCH"
+    }
+  ],
+  "active_doc_failures": [],
+  "all_findings": [
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b_max_swapouts",
+      "status": "MATCH",
+      "reported": 0,
+      "recomputed": 0,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_bf16.decode_tps_med",
+      "status": "MATCH",
+      "reported": 29.36,
+      "recomputed": 29.3615,
+      "diff": 0.0015000000000000568,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_bf16.decode_tps_iqr",
+      "status": "MATCH",
+      "reported": 0.23,
+      "recomputed": 0.2342,
+      "diff": 0.0041999999999999815,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_bf16.fp_peak_mb_med",
+      "status": "MATCH",
+      "reported": 16427.3,
+      "recomputed": 16427.31,
+      "diff": 0.010000000002037268,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_bf16.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 211.5,
+      "recomputed": 211.5,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_bf16.gpu_mj_above_idle_med",
+      "status": "MATCH",
+      "reported": 181.5,
+      "recomputed": 181.53,
+      "diff": 0.030000000000001137,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lbf.decode_tps_med",
+      "status": "MATCH",
+      "reported": 39.91,
+      "recomputed": 39.9131,
+      "diff": 0.0031000000000034333,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lbf.decode_tps_iqr",
+      "status": "MATCH",
+      "reported": 0.26,
+      "recomputed": 0.2604,
+      "diff": 0.00040000000000001146,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lbf.fp_peak_mb_med",
+      "status": "MATCH",
+      "reported": 12381.7,
+      "recomputed": 12381.66,
+      "diff": -0.040000000000873115,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lbf.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 896.9,
+      "recomputed": 896.89,
+      "diff": -0.009999999999990905,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lbf.gpu_mj_above_idle_med",
+      "status": "MATCH",
+      "reported": 874.8,
+      "recomputed": 874.79,
+      "diff": -0.009999999999990905,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lbf.ratio_vs_mlx_bf16_point",
+      "status": "MATCH",
+      "reported": 1.353,
+      "recomputed": 1.353,
+      "diff": 0.0,
+      "note": "geomean=1.3592, median=1.3530, ratio_of_medians=1.3594"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lbf.ci95_low",
+      "status": "MATCH",
+      "reported": 1.351,
+      "recomputed": 1.3508,
+      "diff": -0.00019999999999997797,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lbf.ci95_high",
+      "status": "MATCH",
+      "reported": 1.369,
+      "recomputed": 1.3693,
+      "diff": 0.00029999999999996696,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lbf.decode_tps_med",
+      "status": "MATCH",
+      "reported": 34.14,
+      "recomputed": 34.1408,
+      "diff": 0.0007999999999981355,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lbf.decode_tps_iqr",
+      "status": "MATCH",
+      "reported": 2.26,
+      "recomputed": 2.264,
+      "diff": 0.0040000000000000036,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lbf.fp_peak_mb_med",
+      "status": "MATCH",
+      "reported": 11640.9,
+      "recomputed": 11640.86,
+      "diff": -0.039999999999054126,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lbf.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 1182.8,
+      "recomputed": 1182.82,
+      "diff": 0.01999999999998181,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lbf.gpu_mj_above_idle_med",
+      "status": "MATCH",
+      "reported": 1157.1,
+      "recomputed": 1157.07,
+      "diff": -0.029999999999972715,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lbf.ratio_vs_mlx_bf16_point",
+      "status": "MATCH",
+      "reported": 1.158,
+      "recomputed": 1.1582,
+      "diff": 0.00019999999999997797,
+      "note": "geomean=1.0816, median=1.1582, ratio_of_medians=1.1628"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lbf.ci95_low",
+      "status": "MATCH",
+      "reported": 0.962,
+      "recomputed": 0.962,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lbf.ci95_high",
+      "status": "MATCH",
+      "reported": 1.167,
+      "recomputed": 1.1666,
+      "diff": -0.00039999999999995595,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lex.decode_tps_med",
+      "status": "MATCH",
+      "reported": 40.33,
+      "recomputed": 40.3323,
+      "diff": 0.0022999999999981924,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lex.decode_tps_iqr",
+      "status": "MATCH",
+      "reported": 0.32,
+      "recomputed": 0.3216,
+      "diff": 0.0015999999999999903,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lex.fp_peak_mb_med",
+      "status": "MATCH",
+      "reported": 12479.4,
+      "recomputed": 12479.36,
+      "diff": -0.039999999999054126,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lex.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 944.8,
+      "recomputed": 944.81,
+      "diff": 0.009999999999990905,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lex.gpu_mj_above_idle_med",
+      "status": "MATCH",
+      "reported": 923.0,
+      "recomputed": 922.97,
+      "diff": -0.029999999999972715,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lex.ratio_vs_mlx_bf16_point",
+      "status": "MATCH",
+      "reported": 1.367,
+      "recomputed": 1.3672,
+      "diff": 0.00019999999999997797,
+      "note": "geomean=1.3655, median=1.3672, ratio_of_medians=1.3736"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lex.ci95_low",
+      "status": "MATCH",
+      "reported": 1.356,
+      "recomputed": 1.356,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex4_lex.ci95_high",
+      "status": "MATCH",
+      "reported": 1.375,
+      "recomputed": 1.3751,
+      "diff": 9.999999999998899e-05,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lex.decode_tps_med",
+      "status": "MATCH",
+      "reported": 32.79,
+      "recomputed": 32.7889,
+      "diff": -0.001100000000000989,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lex.decode_tps_iqr",
+      "status": "MATCH",
+      "reported": 0.58,
+      "recomputed": 0.5849,
+      "diff": 0.0049000000000000155,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lex.fp_peak_mb_med",
+      "status": "MATCH",
+      "reported": 11938.6,
+      "recomputed": 11938.6,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lex.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 1117.7,
+      "recomputed": 1117.7,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lex.gpu_mj_above_idle_med",
+      "status": "MATCH",
+      "reported": 1090.9,
+      "recomputed": 1090.85,
+      "diff": -0.0500000000001819,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lex.ratio_vs_mlx_bf16_point",
+      "status": "MATCH",
+      "reported": 1.109,
+      "recomputed": 1.1091,
+      "diff": 9.999999999998899e-05,
+      "note": "geomean=1.1011, median=1.1091, ratio_of_medians=1.1167"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lex.ci95_low",
+      "status": "MATCH",
+      "reported": 1.037,
+      "recomputed": 1.0369,
+      "diff": -9.999999999998899e-05,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.prism_rex3_lex.ci95_high",
+      "status": "MATCH",
+      "reported": 1.157,
+      "recomputed": 1.1568,
+      "diff": -0.00019999999999997797,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0322_wired.decode_tps_med",
+      "status": "MATCH",
+      "reported": 29.33,
+      "recomputed": 29.3332,
+      "diff": 0.0032000000000032003,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0322_wired.decode_tps_iqr",
+      "status": "MATCH",
+      "reported": 0.08,
+      "recomputed": 0.0756,
+      "diff": -0.004400000000000001,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0322_wired.fp_peak_mb_med",
+      "status": "MATCH",
+      "reported": 16427.1,
+      "recomputed": 16427.05,
+      "diff": -0.049999999999272404,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0322_wired.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 210.8,
+      "recomputed": 210.8,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0322_wired.gpu_mj_above_idle_med",
+      "status": "MATCH",
+      "reported": 180.8,
+      "recomputed": 180.75,
+      "diff": -0.05000000000001137,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0322_wired.ratio_vs_mlx_bf16_point",
+      "status": "MATCH",
+      "reported": 0.997,
+      "recomputed": 0.9972,
+      "diff": 0.00019999999999997797,
+      "note": "geomean=1.0001, median=0.9972, ratio_of_medians=0.9990"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0322_wired.ci95_low",
+      "status": "MATCH",
+      "reported": 0.995,
+      "recomputed": 0.9945,
+      "diff": -0.0004999999999999449,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0322_wired.ci95_high",
+      "status": "MATCH",
+      "reported": 1.007,
+      "recomputed": 1.007,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.binade_r4_official.decode_tps_med",
+      "status": "MATCH",
+      "reported": 36.28,
+      "recomputed": 36.2821,
+      "diff": 0.0020999999999986585,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.binade_r4_official.decode_tps_iqr",
+      "status": "MATCH",
+      "reported": 0.61,
+      "recomputed": 0.6074,
+      "diff": -0.0025999999999999357,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.binade_r4_official.fp_peak_mb_med",
+      "status": "MATCH",
+      "reported": 13982.4,
+      "recomputed": 13982.38,
+      "diff": -0.020000000000436557,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.binade_r4_official.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 805.0,
+      "recomputed": 805.01,
+      "diff": 0.009999999999990905,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.binade_r4_official.gpu_mj_above_idle_med",
+      "status": "MATCH",
+      "reported": 780.6,
+      "recomputed": 780.64,
+      "diff": 0.03999999999996362,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.binade_r4_official.ratio_vs_bf16_0322_wired_point",
+      "status": "MATCH",
+      "reported": 1.239,
+      "recomputed": 1.2385,
+      "diff": -0.000500000000000167,
+      "note": "geomean=1.2359, median=1.2385, ratio_of_medians=1.2369"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.binade_r4_official.ci95_low",
+      "status": "MATCH",
+      "reported": 1.224,
+      "recomputed": 1.2242,
+      "diff": 0.00019999999999997797,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.binade_r4_official.ci95_high",
+      "status": "MATCH",
+      "reported": 1.248,
+      "recomputed": 1.2477,
+      "diff": -0.00029999999999996696,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0324.decode_tps_med",
+      "status": "MATCH",
+      "reported": 29.39,
+      "recomputed": 29.3914,
+      "diff": 0.00140000000000029,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0324.decode_tps_iqr",
+      "status": "MATCH",
+      "reported": 0.14,
+      "recomputed": 0.1405,
+      "diff": 0.0005000000000000004,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0324.fp_peak_mb_med",
+      "status": "MATCH",
+      "reported": 16427.3,
+      "recomputed": 16427.31,
+      "diff": 0.010000000002037268,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0324.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 209.1,
+      "recomputed": 209.14,
+      "diff": 0.03999999999999204,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0324.gpu_mj_above_idle_med",
+      "status": "MATCH",
+      "reported": 179.2,
+      "recomputed": 179.2,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0324.ratio_vs_mlx_bf16_point",
+      "status": "MATCH",
+      "reported": 0.998,
+      "recomputed": 0.9983,
+      "diff": 0.00029999999999996696,
+      "note": "geomean=0.9993, median=0.9983, ratio_of_medians=1.0010"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0324.ci95_low",
+      "status": "MATCH",
+      "reported": 0.996,
+      "recomputed": 0.9961,
+      "diff": 9.999999999998899e-05,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.bf16_0324.ci95_high",
+      "status": "MATCH",
+      "reported": 1.003,
+      "recomputed": 1.0032,
+      "diff": 0.00020000000000020002,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.nf12.decode_tps_med",
+      "status": "MATCH",
+      "reported": 38.97,
+      "recomputed": 38.9736,
+      "diff": 0.0035999999999987153,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.nf12.decode_tps_iqr",
+      "status": "MATCH",
+      "reported": 0.51,
+      "recomputed": 0.5146,
+      "diff": 0.0045999999999999375,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.nf12.fp_peak_mb_med",
+      "status": "MATCH",
+      "reported": 15201.5,
+      "recomputed": 15201.51,
+      "diff": 0.010000000000218279,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.nf12.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 369.6,
+      "recomputed": 369.55,
+      "diff": -0.05000000000001137,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.nf12.gpu_mj_above_idle_med",
+      "status": "MATCH",
+      "reported": 347.1,
+      "recomputed": 347.13,
+      "diff": 0.029999999999972715,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.nf12.ratio_vs_bf16_0324_point",
+      "status": "MATCH",
+      "reported": 1.326,
+      "recomputed": 1.3258,
+      "diff": -0.00019999999999997797,
+      "note": "geomean=1.3250, median=1.3258, ratio_of_medians=1.3260"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.nf12.ci95_low",
+      "status": "MATCH",
+      "reported": 1.314,
+      "recomputed": 1.3138,
+      "diff": -0.00019999999999997797,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.nf12.ci95_high",
+      "status": "MATCH",
+      "reported": 1.336,
+      "recomputed": 1.3362,
+      "diff": 0.00019999999999997797,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q8.decode_tps_med",
+      "status": "MATCH",
+      "reported": 53.11,
+      "recomputed": 53.1122,
+      "diff": 0.002200000000001978,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q8.decode_tps_iqr",
+      "status": "MATCH",
+      "reported": 0.66,
+      "recomputed": 0.6599,
+      "diff": -9.999999999998899e-05,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q8.fp_peak_mb_med",
+      "status": "MATCH",
+      "reported": 9527.5,
+      "recomputed": 9527.54,
+      "diff": 0.040000000000873115,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q8.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 233.9,
+      "recomputed": 233.85,
+      "diff": -0.05000000000001137,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q8.gpu_mj_above_idle_med",
+      "status": "MATCH",
+      "reported": 217.4,
+      "recomputed": 217.43,
+      "diff": 0.030000000000001137,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q8.ratio_vs_mlx_bf16_point",
+      "status": "MATCH",
+      "reported": 1.8,
+      "recomputed": 1.7997,
+      "diff": -0.00029999999999996696,
+      "note": "geomean=1.8110, median=1.7997, ratio_of_medians=1.8089"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q8.ci95_low",
+      "status": "MATCH",
+      "reported": 1.797,
+      "recomputed": 1.7973,
+      "diff": 0.00029999999999996696,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q8.ci95_high",
+      "status": "MATCH",
+      "reported": 1.825,
+      "recomputed": 1.8254,
+      "diff": 0.00039999999999995595,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q4.decode_tps_med",
+      "status": "MATCH",
+      "reported": 90.98,
+      "recomputed": 90.9844,
+      "diff": 0.0043999999999897454,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q4.decode_tps_iqr",
+      "status": "MATCH",
+      "reported": 0.81,
+      "recomputed": 0.8064,
+      "diff": -0.0036000000000000476,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q4.fp_peak_mb_med",
+      "status": "MATCH",
+      "reported": 5756.4,
+      "recomputed": 5756.36,
+      "diff": -0.03999999999996362,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q4.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 245.8,
+      "recomputed": 245.8,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q4.gpu_mj_above_idle_med",
+      "status": "MATCH",
+      "reported": 236.0,
+      "recomputed": 236.0,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q4.ratio_vs_mlx_bf16_point",
+      "status": "MATCH",
+      "reported": 3.082,
+      "recomputed": 3.082,
+      "diff": 0.0,
+      "note": "geomean=3.0888, median=3.0820, ratio_of_medians=3.0988"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q4.ci95_low",
+      "status": "MATCH",
+      "reported": 3.073,
+      "recomputed": 3.0728,
+      "diff": -0.00019999999999997797,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.mlx_q4.ci95_high",
+      "status": "MATCH",
+      "reported": 3.106,
+      "recomputed": 3.1055,
+      "diff": -0.0004999999999997229,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.rex4_lex.fp_peak_max_under_12p5_gib",
+      "status": "MATCH",
+      "reported": true,
+      "recomputed": true,
+      "diff": 0.0,
+      "note": "max=12,571,190,080 B (12.5712 GB, 11.7078 GiB) vs 12.5 GiB=13,421,772,800 B"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.prism_rex4_lbf.decode_tps_med",
+      "status": "MATCH",
+      "reported": 123.01,
+      "recomputed": 123.0054,
+      "diff": -0.004600000000010596,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.prism_rex4_lbf.ratio_point",
+      "status": "MATCH",
+      "reported": 1.211,
+      "recomputed": 1.2113,
+      "diff": 0.00029999999999996696,
+      "note": "geomean=1.2117, median=1.2113"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.prism_rex4_lbf.ci95_low",
+      "status": "MATCH",
+      "reported": 1.194,
+      "recomputed": 1.1937,
+      "diff": -0.00029999999999996696,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.prism_rex4_lbf.ci95_high",
+      "status": "MATCH",
+      "reported": 1.228,
+      "recomputed": 1.2283,
+      "diff": 0.00029999999999996696,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.prism_rex4_lbf.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 228.7,
+      "recomputed": 228.73,
+      "diff": 0.030000000000001137,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.prism_rex3_lbf.decode_tps_med",
+      "status": "MATCH",
+      "reported": 108.3,
+      "recomputed": 108.3003,
+      "diff": 0.0002999999999957481,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.prism_rex3_lbf.ratio_point",
+      "status": "MATCH",
+      "reported": 1.081,
+      "recomputed": 1.0808,
+      "diff": -0.00019999999999997797,
+      "note": "geomean=1.0712, median=1.0808"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.prism_rex3_lbf.ci95_low",
+      "status": "MATCH",
+      "reported": 1.045,
+      "recomputed": 1.0454,
+      "diff": 0.000400000000000178,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.prism_rex3_lbf.ci95_high",
+      "status": "MATCH",
+      "reported": 1.091,
+      "recomputed": 1.0914,
+      "diff": 0.00039999999999995595,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.prism_rex3_lbf.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 316.5,
+      "recomputed": 316.53,
+      "diff": 0.029999999999972715,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.binade_r4_official.decode_tps_med",
+      "status": "MATCH",
+      "reported": 108.03,
+      "recomputed": 108.0264,
+      "diff": -0.0036000000000058208,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.binade_r4_official.ratio_point",
+      "status": "MATCH",
+      "reported": 1.083,
+      "recomputed": 1.0828,
+      "diff": -0.00019999999999997797,
+      "note": "geomean=1.0729, median=1.0828"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.binade_r4_official.ci95_low",
+      "status": "MATCH",
+      "reported": 1.056,
+      "recomputed": 1.0563,
+      "diff": 0.00029999999999996696,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.binade_r4_official.ci95_high",
+      "status": "MATCH",
+      "reported": 1.089,
+      "recomputed": 1.089,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.binade_r4_official.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 278.3,
+      "recomputed": 278.34,
+      "diff": 0.03999999999996362,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.nf12.decode_tps_med",
+      "status": "MATCH",
+      "reported": 124.07,
+      "recomputed": 124.0652,
+      "diff": -0.004799999999988813,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.nf12.ratio_point",
+      "status": "MATCH",
+      "reported": 1.222,
+      "recomputed": 1.2217,
+      "diff": -0.00029999999999996696,
+      "note": "geomean=1.2206, median=1.2217"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.nf12.ci95_low",
+      "status": "MATCH",
+      "reported": 1.209,
+      "recomputed": 1.2089,
+      "diff": -9.999999999998899e-05,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.nf12.ci95_high",
+      "status": "MATCH",
+      "reported": 1.229,
+      "recomputed": 1.2291,
+      "diff": 9.999999999998899e-05,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "smollm17b.nf12.gpu_mj_raw_med",
+      "status": "MATCH",
+      "reported": 137.0,
+      "recomputed": 136.99,
+      "diff": -0.009999999999990905,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "ps_uncached.qwen7b_e1m7_cg70.agg_ratio",
+      "status": "MATCH",
+      "reported": 1.488,
+      "recomputed": 1.4881,
+      "diff": 9.999999999998899e-05,
+      "note": "geomean=1.4914"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "ps_uncached.qwen7b_e1m7_cg70.code_ratio",
+      "status": "MATCH",
+      "reported": 1.962,
+      "recomputed": 1.9619,
+      "diff": -9.999999999998899e-05,
+      "note": "geomean=1.9234"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "ps_cached.qwen7b_e1m7.agg_tps_med",
+      "status": "MATCH",
+      "reported": 45.73,
+      "recomputed": 45.7319,
+      "diff": 0.00190000000000623,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "ps_cached.qwen7b_e1m7.fp_peak_mb_med",
+      "status": "MATCH",
+      "reported": 12832.4,
+      "recomputed": 12832.37,
+      "diff": -0.029999999998835847,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "ps_cached.qwen7b_e1m7.agg_ratio_med_vs_geo",
+      "status": "MATCH",
+      "reported": 1.563,
+      "recomputed": 1.563,
+      "diff": 0.0,
+      "note": "geomean=1.5678, median=1.5630"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "ps_cached.qwen7b_e1m7.agg_ci95_low",
+      "status": "MATCH",
+      "reported": 1.525,
+      "recomputed": 1.5255,
+      "diff": 0.000500000000000167,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "ps_cached.qwen7b_e1m7.agg_ci95_high",
+      "status": "MATCH",
+      "reported": 1.618,
+      "recomputed": 1.618,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "ps_cached.qwen7b_e1m7.code_ratio",
+      "status": "MATCH",
+      "reported": 1.866,
+      "recomputed": 1.8657,
+      "diff": -0.000300000000000189,
+      "note": "geomean=1.8547, median=1.8657"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "ps_cached.qwen7b_e1m7.math_ratio",
+      "status": "MATCH",
+      "reported": 1.681,
+      "recomputed": 1.6815,
+      "diff": 0.0004999999999999449,
+      "note": "geomean=1.7154, median=1.6815"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "ps_cached.qwen7b_e1m7.gpu_mj_raw",
+      "status": "MATCH",
+      "reported": 739.8,
+      "recomputed": 739.77,
+      "diff": -0.029999999999972715,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "ps_cached.qwen7b_e1m7.gpu_mj_above_idle",
+      "status": "MATCH",
+      "reported": 714.1,
+      "recomputed": 714.12,
+      "diff": 0.01999999999998181,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "ps_cached.qwen7b_e1m7.summary_vs_raw_check",
+      "status": "MATCH",
+      "reported": 1.567837,
+      "recomputed": 1.567837,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "ps_cached.qwen7b_bs8.agg_ratio",
+      "status": "MATCH",
+      "reported": 1.231,
+      "recomputed": 1.2313,
+      "diff": 0.00029999999999996696,
+      "note": "geomean=1.2408, median=1.2313"
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "veto_reaudit.veto2_lifted_json_flag",
+      "status": "DOC_VS_FLAG",
+      "reported": "LIFTED (prose)",
+      "recomputed": "veto2_lifted=False (auto flag false due to in-process ref_m load)",
+      "diff": null,
+      "note": "Prose explains why JSON flag is False; standalone 10/10 runs fit < 12.5 GiB."
+    },
+    {
+      "doc": "verifier/phase3_final_scorecard.md",
+      "claim_id": "qwen7b.ps_cached_gpu_ratio_vs_mlx_raw",
+      "status": "ENERGY_SCOPE_MIX",
+      "reported": "3.3-5.6x (headline)",
+      "recomputed": 3.498,
+      "diff": null,
+      "note": "739.8/211.5=3.498x; 714.1/211.5=3.376x; 1182.8/211.5=5.592x (rex3); 896.9/211.5=4.241x (rex4)"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "plw.slot_a.dense.bpw",
+      "status": "MATCH",
+      "reported": 10.6008,
+      "recomputed": 10.6008,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "plw.slot_a.dense.saving_pct",
+      "status": "MATCH",
+      "reported": 33.74,
+      "recomputed": 33.74,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "plw.slot_a.rex4.bpw",
+      "status": "MATCH",
+      "reported": 12.0278,
+      "recomputed": 12.0278,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "plw.slot_a.rex4.saving_pct",
+      "status": "MATCH",
+      "reported": 24.83,
+      "recomputed": 24.83,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "plw.slot_a.rex3.bpw",
+      "status": "MATCH",
+      "reported": 11.2278,
+      "recomputed": 11.2278,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "plw.slot_a.rex3.saving_pct",
+      "status": "MATCH",
+      "reported": 29.83,
+      "recomputed": 29.83,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "plw.slot_b.dense.bpw",
+      "status": "MATCH",
+      "reported": 10.6465,
+      "recomputed": 10.6465,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "plw.slot_b.dense.saving_pct",
+      "status": "MATCH",
+      "reported": 33.46,
+      "recomputed": 33.46,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "plw.slot_b.rex4.bpw",
+      "status": "MATCH",
+      "reported": 12.0188,
+      "recomputed": 12.0188,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "plw.slot_b.rex4.saving_pct",
+      "status": "MATCH",
+      "reported": 24.88,
+      "recomputed": 24.88,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "plw.slot_b.rex3.bpw",
+      "status": "MATCH",
+      "reported": 11.2772,
+      "recomputed": 11.2772,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "plw.slot_b.rex3.saving_pct",
+      "status": "MATCH",
+      "reported": 29.52,
+      "recomputed": 29.52,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec_pack.slot_a_mxfp4-e1m7.bpw",
+      "status": "MATCH",
+      "reported": 12.7411,
+      "recomputed": 12.7411,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec_pack.slot_a_mxfp4-e1m7.saving_pct",
+      "status": "MATCH",
+      "reported": 20.37,
+      "recomputed": 20.37,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec_pack.slot_a_bs8.bpw",
+      "status": "MATCH",
+      "reported": 12.0276,
+      "recomputed": 12.0276,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec_pack.slot_a_bs8.saving_pct",
+      "status": "MATCH",
+      "reported": 24.83,
+      "recomputed": 24.83,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec_pack.slot_b_mxfp4-e1m7.bpw",
+      "status": "MATCH",
+      "reported": 12.7247,
+      "recomputed": 12.7247,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec_pack.slot_b_mxfp4-e1m7.saving_pct",
+      "status": "MATCH",
+      "reported": 20.47,
+      "recomputed": 20.47,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec_pack.slot_b_bs8.bpw",
+      "status": "MATCH",
+      "reported": 12.0187,
+      "recomputed": 12.0187,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec_pack.slot_b_bs8.saving_pct",
+      "status": "MATCH",
+      "reported": 24.88,
+      "recomputed": 24.88,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "paired_core.slot_a.max_swapouts",
+      "status": "MATCH",
+      "reported": 0,
+      "recomputed": 0,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lbf.tps_med",
+      "status": "MATCH",
+      "reported": 207.57,
+      "recomputed": 207.5673,
+      "diff": -0.0027000000000043656,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lbf.fp_peak_mb",
+      "status": "MATCH",
+      "reported": 2030.8,
+      "recomputed": 2030.85,
+      "diff": 0.049999999999954525,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lbf.gpu_mj_raw",
+      "status": "MATCH",
+      "reported": 164.2,
+      "recomputed": 164.24,
+      "diff": 0.040000000000020464,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lbf.ratio_vs_geomean",
+      "status": "MATCH",
+      "reported": 1.145,
+      "recomputed": 1.1453,
+      "diff": 0.00029999999999996696,
+      "note": "blind_eval uses geomean=1.1453; median_ratio=1.1620; ratio_of_medians=1.1576"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lbf.ci95_low",
+      "status": "MATCH",
+      "reported": 1.118,
+      "recomputed": 1.1184,
+      "diff": 0.00039999999999995595,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lbf.ci95_high",
+      "status": "MATCH",
+      "reported": 1.17,
+      "recomputed": 1.1704,
+      "diff": 0.000400000000000178,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lbf.stat_convention_vs_phase3",
+      "status": "STAT_CONVENTION",
+      "reported": 1.1453,
+      "recomputed": 1.162,
+      "diff": 0.016699999999999937,
+      "note": "phase3_final_scorecard.md cites median_ratio; blind_eval_scorecard.md cites geomean_ratio"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lbf.tps_med",
+      "status": "MATCH",
+      "reported": 202.32,
+      "recomputed": 202.319,
+      "diff": -0.0010000000000047748,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lbf.fp_peak_mb",
+      "status": "MATCH",
+      "reported": 1923.8,
+      "recomputed": 1923.78,
+      "diff": -0.01999999999998181,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lbf.gpu_mj_raw",
+      "status": "MATCH",
+      "reported": 266.9,
+      "recomputed": 266.93,
+      "diff": 0.03000000000002956,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lbf.ratio_vs_geomean",
+      "status": "MATCH",
+      "reported": 1.098,
+      "recomputed": 1.0982,
+      "diff": 0.00019999999999997797,
+      "note": "blind_eval uses geomean=1.0982; median_ratio=1.1048; ratio_of_medians=1.1283"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lbf.ci95_low",
+      "status": "MATCH",
+      "reported": 1.065,
+      "recomputed": 1.0649,
+      "diff": -9.999999999998899e-05,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lbf.ci95_high",
+      "status": "MATCH",
+      "reported": 1.132,
+      "recomputed": 1.132,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lbf.stat_convention_vs_phase3",
+      "status": "STAT_CONVENTION",
+      "reported": 1.0982,
+      "recomputed": 1.1048,
+      "diff": 0.006599999999999939,
+      "note": "phase3_final_scorecard.md cites median_ratio; blind_eval_scorecard.md cites geomean_ratio"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lex.tps_med",
+      "status": "MATCH",
+      "reported": 207.51,
+      "recomputed": 207.5096,
+      "diff": -0.0003999999999848569,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lex.fp_peak_mb",
+      "status": "MATCH",
+      "reported": 2055.9,
+      "recomputed": 2055.88,
+      "diff": -0.01999999999998181,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lex.gpu_mj_raw",
+      "status": "MATCH",
+      "reported": 162.3,
+      "recomputed": 162.34,
+      "diff": 0.03999999999999204,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lex.ratio_vs_geomean",
+      "status": "MATCH",
+      "reported": 1.148,
+      "recomputed": 1.1482,
+      "diff": 0.00020000000000020002,
+      "note": "blind_eval uses geomean=1.1482; median_ratio=1.1572; ratio_of_medians=1.1572"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lex.ci95_low",
+      "status": "MATCH",
+      "reported": 1.128,
+      "recomputed": 1.1278,
+      "diff": -0.00019999999999997797,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lex.ci95_high",
+      "status": "MATCH",
+      "reported": 1.165,
+      "recomputed": 1.1651,
+      "diff": 9.999999999998899e-05,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex4_lex.stat_convention_vs_phase3",
+      "status": "STAT_CONVENTION",
+      "reported": 1.1482,
+      "recomputed": 1.1572,
+      "diff": 0.008999999999999897,
+      "note": "phase3_final_scorecard.md cites median_ratio; blind_eval_scorecard.md cites geomean_ratio"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lex.tps_med",
+      "status": "MATCH",
+      "reported": 193.47,
+      "recomputed": 193.4736,
+      "diff": 0.0036000000000058208,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lex.fp_peak_mb",
+      "status": "MATCH",
+      "reported": 1947.1,
+      "recomputed": 1947.06,
+      "diff": -0.03999999999996362,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lex.gpu_mj_raw",
+      "status": "MATCH",
+      "reported": 267.4,
+      "recomputed": 267.41,
+      "diff": 0.010000000000047748,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lex.ratio_vs_geomean",
+      "status": "MATCH",
+      "reported": 1.069,
+      "recomputed": 1.0694,
+      "diff": 0.00039999999999995595,
+      "note": "blind_eval uses geomean=1.0694; median_ratio=1.0788; ratio_of_medians=1.0790"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lex.ci95_low",
+      "status": "MATCH",
+      "reported": 1.034,
+      "recomputed": 1.0339,
+      "diff": -9.999999999998899e-05,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lex.ci95_high",
+      "status": "MATCH",
+      "reported": 1.106,
+      "recomputed": 1.1062,
+      "diff": 0.00019999999999997797,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_a.rex3_lex.stat_convention_vs_phase3",
+      "status": "STAT_CONVENTION",
+      "reported": 1.0694,
+      "recomputed": 1.0788,
+      "diff": 0.009400000000000075,
+      "note": "phase3_final_scorecard.md cites median_ratio; blind_eval_scorecard.md cites geomean_ratio"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "paired_core.slot_b.max_swapouts",
+      "status": "MATCH",
+      "reported": 0,
+      "recomputed": 0,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex4_lbf.tps_med",
+      "status": "MATCH",
+      "reported": 74.81,
+      "recomputed": 74.808,
+      "diff": -0.001999999999995339,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex4_lbf.fp_peak_mb",
+      "status": "MATCH",
+      "reported": 6305.4,
+      "recomputed": 6305.39,
+      "diff": -0.009999999999308784,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex4_lbf.gpu_mj_raw",
+      "status": "MATCH",
+      "reported": 556.0,
+      "recomputed": 555.96,
+      "diff": -0.03999999999996362,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex4_lbf.ratio_vs_geomean",
+      "status": "MATCH",
+      "reported": 1.38,
+      "recomputed": 1.3802,
+      "diff": 0.00020000000000020002,
+      "note": "blind_eval uses geomean=1.3802; median_ratio=1.3765; ratio_of_medians=1.3765"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex4_lbf.ci95_low",
+      "status": "MATCH",
+      "reported": 1.346,
+      "recomputed": 1.3461,
+      "diff": 9.999999999998899e-05,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex4_lbf.ci95_high",
+      "status": "MATCH",
+      "reported": 1.414,
+      "recomputed": 1.4136,
+      "diff": -0.00039999999999995595,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lbf.tps_med",
+      "status": "MATCH",
+      "reported": 68.15,
+      "recomputed": 68.1515,
+      "diff": 0.0014999999999929514,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lbf.fp_peak_mb",
+      "status": "MATCH",
+      "reported": 5950.1,
+      "recomputed": 5950.12,
+      "diff": 0.019999999999527063,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lbf.gpu_mj_raw",
+      "status": "MATCH",
+      "reported": 878.0,
+      "recomputed": 877.97,
+      "diff": -0.029999999999972715,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lbf.ratio_vs_geomean",
+      "status": "MATCH",
+      "reported": 1.2,
+      "recomputed": 1.2003,
+      "diff": 0.00029999999999996696,
+      "note": "blind_eval uses geomean=1.2003; median_ratio=1.2540; ratio_of_medians=1.2540"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lbf.ci95_low",
+      "status": "MATCH",
+      "reported": 1.102,
+      "recomputed": 1.1023,
+      "diff": 0.00029999999999996696,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lbf.ci95_high",
+      "status": "MATCH",
+      "reported": 1.284,
+      "recomputed": 1.2842,
+      "diff": 0.00019999999999997797,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lbf.stat_convention_vs_phase3",
+      "status": "STAT_CONVENTION",
+      "reported": 1.2003,
+      "recomputed": 1.254,
+      "diff": 0.05370000000000008,
+      "note": "phase3_final_scorecard.md cites median_ratio; blind_eval_scorecard.md cites geomean_ratio"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex4_lex.tps_med",
+      "status": "MATCH",
+      "reported": 74.88,
+      "recomputed": 74.8825,
+      "diff": 0.0024999999999977263,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex4_lex.fp_peak_mb",
+      "status": "MATCH",
+      "reported": 6782.9,
+      "recomputed": 6782.87,
+      "diff": -0.02999999999974534,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex4_lex.gpu_mj_raw",
+      "status": "MATCH",
+      "reported": 558.1,
+      "recomputed": 558.11,
+      "diff": 0.009999999999990905,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex4_lex.ratio_vs_geomean",
+      "status": "MATCH",
+      "reported": 1.385,
+      "recomputed": 1.3853,
+      "diff": 0.00029999999999996696,
+      "note": "blind_eval uses geomean=1.3853; median_ratio=1.3948; ratio_of_medians=1.3778"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex4_lex.ci95_low",
+      "status": "MATCH",
+      "reported": 1.357,
+      "recomputed": 1.3569,
+      "diff": -9.999999999998899e-05,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex4_lex.ci95_high",
+      "status": "MATCH",
+      "reported": 1.404,
+      "recomputed": 1.4041,
+      "diff": 9.999999999998899e-05,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex4_lex.stat_convention_vs_phase3",
+      "status": "STAT_CONVENTION",
+      "reported": 1.3853,
+      "recomputed": 1.3948,
+      "diff": 0.009500000000000064,
+      "note": "phase3_final_scorecard.md cites median_ratio; blind_eval_scorecard.md cites geomean_ratio"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lex.tps_med",
+      "status": "MATCH",
+      "reported": 69.01,
+      "recomputed": 69.0072,
+      "diff": -0.0028000000000076852,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lex.fp_peak_mb",
+      "status": "MATCH",
+      "reported": 6502.8,
+      "recomputed": 6502.81,
+      "diff": 0.010000000000218279,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lex.gpu_mj_raw",
+      "status": "MATCH",
+      "reported": 898.8,
+      "recomputed": 898.78,
+      "diff": -0.01999999999998181,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lex.ratio_vs_geomean",
+      "status": "MATCH",
+      "reported": 1.278,
+      "recomputed": 1.2776,
+      "diff": -0.00039999999999995595,
+      "note": "blind_eval uses geomean=1.2776; median_ratio=1.2697; ratio_of_medians=1.2697"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lex.ci95_low",
+      "status": "MATCH",
+      "reported": 1.26,
+      "recomputed": 1.2595,
+      "diff": -0.0004999999999999449,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lex.ci95_high",
+      "status": "MATCH",
+      "reported": 1.305,
+      "recomputed": 1.3048,
+      "diff": -0.00019999999999997797,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "core.slot_b.rex3_lex.stat_convention_vs_phase3",
+      "status": "STAT_CONVENTION",
+      "reported": 1.2776,
+      "recomputed": 1.2697,
+      "diff": -0.007900000000000018,
+      "note": "phase3_final_scorecard.md cites median_ratio; blind_eval_scorecard.md cites geomean_ratio"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_a.spec_e1m7.agg_med",
+      "status": "MATCH",
+      "reported": 221.71,
+      "recomputed": 221.7099,
+      "diff": -0.00010000000000331966,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_a.spec_e1m7.ratio_vs_geomean",
+      "status": "MATCH",
+      "reported": 1.211,
+      "recomputed": 1.2113,
+      "diff": 0.00029999999999996696,
+      "note": "median_ratio=1.1886"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_a.spec_e1m7.ci95_low",
+      "status": "MATCH",
+      "reported": 1.172,
+      "recomputed": 1.1717,
+      "diff": -0.00029999999999996696,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_a.spec_e1m7.ci95_high",
+      "status": "MATCH",
+      "reported": 1.254,
+      "recomputed": 1.2538,
+      "diff": -0.00019999999999997797,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_a.spec_e1m7.fp_peak_mb",
+      "status": "MATCH",
+      "reported": 2019.8,
+      "recomputed": 2019.77,
+      "diff": -0.029999999999972715,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_a.spec_e1m7.gpu_mj_raw",
+      "status": "MATCH",
+      "reported": 213.6,
+      "recomputed": 213.62,
+      "diff": 0.020000000000010232,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_a.spec_e1m7.tau",
+      "status": "MATCH",
+      "reported": 3.45,
+      "recomputed": 3.4464,
+      "diff": -0.0036000000000000476,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_a.spec_bs8.agg_med",
+      "status": "MATCH",
+      "reported": 205.65,
+      "recomputed": 205.6521,
+      "diff": 0.0020999999999844476,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_a.spec_bs8.ratio_vs_geomean",
+      "status": "MATCH",
+      "reported": 1.116,
+      "recomputed": 1.1161,
+      "diff": 9.999999999998899e-05,
+      "note": "median_ratio=1.1223"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_a.spec_bs8.ci95_low",
+      "status": "MATCH",
+      "reported": 1.097,
+      "recomputed": 1.0966,
+      "diff": -0.00039999999999995595,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_a.spec_bs8.ci95_high",
+      "status": "MATCH",
+      "reported": 1.134,
+      "recomputed": 1.1342,
+      "diff": 0.00020000000000020002,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_a.spec_bs8.fp_peak_mb",
+      "status": "MATCH",
+      "reported": 1924.4,
+      "recomputed": 1924.35,
+      "diff": -0.0500000000001819,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_a.spec_bs8.gpu_mj_raw",
+      "status": "MATCH",
+      "reported": 251.2,
+      "recomputed": 251.2,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_a.spec_bs8.tau",
+      "status": "MATCH",
+      "reported": 3.55,
+      "recomputed": 3.5494,
+      "diff": -0.0005999999999999339,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_e1m7.agg_med",
+      "status": "MATCH",
+      "reported": 61.6,
+      "recomputed": 61.6016,
+      "diff": 0.001599999999996271,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_e1m7.ratio_vs_geomean",
+      "status": "MATCH",
+      "reported": 1.142,
+      "recomputed": 1.1418,
+      "diff": -0.00019999999999997797,
+      "note": "median_ratio=1.1430"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_e1m7.ci95_low",
+      "status": "MATCH",
+      "reported": 1.094,
+      "recomputed": 1.0939,
+      "diff": -9.999999999998899e-05,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_e1m7.ci95_high",
+      "status": "MATCH",
+      "reported": 1.183,
+      "recomputed": 1.1829,
+      "diff": -9.999999999998899e-05,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_e1m7.fp_peak_mb",
+      "status": "MATCH",
+      "reported": 6765.1,
+      "recomputed": 6765.14,
+      "diff": 0.03999999999996362,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_e1m7.gpu_mj_raw",
+      "status": "MATCH",
+      "reported": 444.8,
+      "recomputed": 444.78,
+      "diff": -0.020000000000038654,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_e1m7.tau",
+      "status": "MATCH",
+      "reported": 2.85,
+      "recomputed": 2.8465,
+      "diff": -0.0035000000000002807,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_e1m7.code_ratio",
+      "status": "MATCH",
+      "reported": 1.53,
+      "recomputed": 1.5297,
+      "diff": -0.00029999999999996696,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_e1m7.prose_ratio_of_medians",
+      "status": "MATCH",
+      "reported": 0.954,
+      "recomputed": 0.9541,
+      "diff": 9.999999999998899e-05,
+      "note": "paired geomean=0.9485"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_bs8.agg_med",
+      "status": "MATCH",
+      "reported": 60.75,
+      "recomputed": 60.7521,
+      "diff": 0.0020999999999986585,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_bs8.ratio_vs_geomean",
+      "status": "MATCH",
+      "reported": 1.158,
+      "recomputed": 1.1576,
+      "diff": -0.00039999999999995595,
+      "note": "median_ratio=1.1281"
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_bs8.ci95_low",
+      "status": "MATCH",
+      "reported": 1.108,
+      "recomputed": 1.1083,
+      "diff": 0.00029999999999996696,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_bs8.ci95_high",
+      "status": "MATCH",
+      "reported": 1.215,
+      "recomputed": 1.2148,
+      "diff": -0.00019999999999997797,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_bs8.fp_peak_mb",
+      "status": "MATCH",
+      "reported": 6343.8,
+      "recomputed": 6343.82,
+      "diff": 0.019999999999527063,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_bs8.gpu_mj_raw",
+      "status": "MATCH",
+      "reported": 498.1,
+      "recomputed": 498.07,
+      "diff": -0.03000000000002956,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "spec.slot_b.spec_bs8.tau",
+      "status": "MATCH",
+      "reported": 4.17,
+      "recomputed": 4.1727,
+      "diff": 0.0026999999999999247,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "exactness.slot_b.rex4_lbf.top1_15_31",
+      "status": "MATCH",
+      "reported": 0.4839,
+      "recomputed": 0.4839,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "exactness.slot_b.rex4_lbf.n_bit_diffs",
+      "status": "MATCH",
+      "reported": 4558675,
+      "recomputed": 4558675,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "verifier/blind_eval_scorecard.md",
+      "claim_id": "exactness.slot_b.rex4_lbf.max_abs",
+      "status": "MATCH",
+      "reported": 51.6875,
+      "recomputed": 51.6875,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line17.mxfp4_e1m7_gpu_mj_scope_mix",
+      "status": "ENERGY_SCOPE_MIX",
+      "reported": 714.1,
+      "recomputed": 739.8,
+      "diff": 25.699999999999932,
+      "note": "714.1 mJ/t is above-idle (actual 714.1 mJ/t); raw is 739.8 mJ/t. Compared in same sentence against RAW rex4_lbf=896.9 and RAW mlx=211.5."
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line15.peak_footprint_gb_vs_gib",
+      "status": "UNIT_MIX",
+      "reported": "11.64-12.83 GB (< 12.5 GiB)",
+      "recomputed": "11.64-12.83 GB decimal = 10.84-11.95 GiB binary (12.5 GiB = 13.42 GB)",
+      "diff": null,
+      "note": "Both values are strictly < 12.5 GiB, but decimal GB and binary GiB are mixed in one phrase."
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line15.phi4_1385_vs_ratio_of_medians",
+      "status": "STAT_CHOICE",
+      "reported": 1.385,
+      "recomputed": 1.3778,
+      "diff": -0.007200000000000095,
+      "note": "74.88/54.35 = 1.3778; 1.385x is paired geomean (1.3853); paired median_ratio=1.3948."
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line51.gate5_s5_mx_peak_mb",
+      "status": "MATCH",
+      "reported": 11696,
+      "recomputed": 11696,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line51.gate5_s7_os_fp_mb",
+      "status": "MATCH",
+      "reported": 11870.5,
+      "recomputed": 11870.46,
+      "diff": -0.040000000000873115,
+      "note": ""
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line72.gate5_s7_os_fp_gib",
+      "status": "MATCH",
+      "reported": 11.06,
+      "recomputed": 11.06,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line51.gate5_3p77_gb_below_raw_bf16",
+      "status": "BASELINE_CHOICE",
+      "reported": 3.77,
+      "recomputed": 4.56,
+      "diff": 0.7899999999999996,
+      "note": "vs 15,640 MB raw BF16 delta=3.77 GB; vs 16,427.3 MB phase3 mlx_bf16 delta=4.56 GB; vs 15,716 MB prism_spec mlx_bf16 delta=3.85 GB; NOTE parent Stage 5 phys_footprint_mb=13929.8 MB!"
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line51.gate5_s5_vs_s7_os_footprint",
+      "status": "CONFOUNDED_METRIC",
+      "reported": 11870.46,
+      "recomputed": 13929.8,
+      "diff": 2059.34,
+      "note": "Headline mixes Stage 5 mx_peak (11,696 MB) with Stage 7 OS footprint (11,870.5 MB); Stage 5 OS phys_footprint was 13,929.8 MB (12.97 GiB > 12.5 GiB due to 1,819 MB malloc from decode_rex_cpu)."
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line19.rex4_lex_pf2k_ratio",
+      "status": "ROUNDING",
+      "reported": 1.29,
+      "recomputed": 1.313,
+      "diff": 0.02299999999999991,
+      "note": "pf14_med=4.340x, pf128_med=3.001x, pf2k_med=1.313x, pf2k_geo=1.287x"
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line73.32k_rex3_savings_gb",
+      "status": "MATCH",
+      "reported": 4.14,
+      "recomputed": 4.137,
+      "diff": -0.0030000000000001137,
+      "note": "mlx=19.321 GB, rex3=15.184 GB"
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line74.e1m7_vs_rex4_gpu_energy_saving_pct",
+      "status": "MATCH",
+      "reported": -20.0,
+      "recomputed": -17.5,
+      "diff": 2.5,
+      "note": "raw saving=-17.5% (739.8 vs 896.9); above-idle saving=-18.4% (714.1 vs 874.8)"
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line7.qwen7b_dl_gb",
+      "status": "MATCH",
+      "reported": 15.238,
+      "recomputed": 15.238,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line7.total_spent_b",
+      "status": "MATCH",
+      "reported": 28552803648,
+      "recomputed": 28552803648,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "LIVING_WEIGHTS_REPORT.md",
+      "claim_id": "line7.blind_sum_check",
+      "status": "MATCH",
+      "reported": 9.89,
+      "recomputed": 9.89,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "qwen7b_e1m7_cg45.code_tps",
+      "status": "MATCH",
+      "reported": 59.29,
+      "recomputed": 59.29,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "qwen7b_e1m7_cg45.code_speedup",
+      "status": "MATCH",
+      "reported": 2.021,
+      "recomputed": 2.021,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "qwen7b_e1m7_cg45.math_tps",
+      "status": "MATCH",
+      "reported": 47.73,
+      "recomputed": 47.73,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "qwen7b_e1m7_cg45.math_speedup",
+      "status": "MATCH",
+      "reported": 1.674,
+      "recomputed": 1.674,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "qwen7b_e1m7_cg45.agg_tps",
+      "status": "MATCH",
+      "reported": 42.2,
+      "recomputed": 42.2,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "qwen7b_e1m7_cg45.agg_speedup",
+      "status": "MATCH",
+      "reported": 1.418,
+      "recomputed": 1.418,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "qwen7b_e1m7_cg70.agg_tps",
+      "status": "MATCH",
+      "reported": 42.64,
+      "recomputed": 42.64,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "qwen7b_e1m7_cg70.agg_speedup",
+      "status": "MATCH",
+      "reported": 1.432,
+      "recomputed": 1.432,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "qwen7b_e1m7.bpw",
+      "status": "MATCH",
+      "reported": 13.007,
+      "recomputed": 13.007,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "qwen7b_e1m7.exact_diffs",
+      "status": "MATCH",
+      "reported": 0,
+      "recomputed": 0,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "smollm17b_bs8_cg70.agg_tps",
+      "status": "MATCH",
+      "reported": 158.73,
+      "recomputed": 158.73,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "smollm17b_bs8_cg70.agg_speedup",
+      "status": "MATCH",
+      "reported": 1.568,
+      "recomputed": 1.568,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "smollm17b_mxfp4_f8_cg70.code_tps",
+      "status": "MATCH",
+      "reported": 174.59,
+      "recomputed": 174.59,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "mxfp4_cs.qwen7b_bpw",
+      "status": "MATCH",
+      "reported": 11.2585,
+      "recomputed": 11.2585,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "shannon_wall_ratio_16_over_10554",
+      "status": "MATCH",
+      "reported": 1.516,
+      "recomputed": 1.516,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "e1m7_vs_ml_specqd_saving_pct",
+      "status": "MATCH",
+      "reported": 35.8,
+      "recomputed": 35.8,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "e1m7_code_pct_past_1516",
+      "status": "MATCH",
+      "reported": 33.3,
+      "recomputed": 33.3,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "prism_spec/prism_spec_report.md",
+      "claim_id": "smollm17b_bs8_single_run_vs_paired_cached",
+      "status": "REPLICATION_GAP",
+      "reported": 158.73,
+      "recomputed": 118.35,
+      "diff": -40.379999999999995,
+      "note": "Exploratory single-run 158.73 tok/s (1.568x) did NOT replicate in paired verifier runs (113.18 uncached / 118.35 cached = 1.152x)."
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "phase9.raw_bytes_header_claim",
+      "status": "ARITHMETIC",
+      "reported": 3087892502,
+      "recomputed": 3087907296,
+      "diff": 14794.0,
+      "note": "Section 2.1 heading says 3,087,892,502 B; storage_results.json records 3,087,907,296 B (+14,794 B)."
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "phase9.prism_v7_auto.out_bytes",
+      "status": "MATCH",
+      "reported": 2151604353,
+      "recomputed": 2151604353,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "phase9.prism_v7_auto.peak_rss_gb",
+      "status": "MATCH",
+      "reported": 10.88,
+      "recomputed": 10.88,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "phase9.zipnn_repro_inplace.out_bytes",
+      "status": "MATCH",
+      "reported": 2153546102,
+      "recomputed": 2153546102,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "phase9.zipnn_repro_inplace.enc_mbs",
+      "status": "MATCH",
+      "reported": 1870.8,
+      "recomputed": 1870.8,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "phase9.zipnn_repro_copy.enc_mbs",
+      "status": "MATCH",
+      "reported": 1909.2,
+      "recomputed": 1909.2,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "phase9.zipnn_repro_copy_crc32.enc_mbs",
+      "status": "MATCH",
+      "reported": 1825.7,
+      "recomputed": 1825.7,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "phase9.zipnn_repro_copy_crc32.dec_mbs",
+      "status": "MATCH",
+      "reported": 4514.2,
+      "recomputed": 4514.2,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "zstd.qwen05b.L3_T1.out_bytes",
+      "status": "MATCH",
+      "reported": 768968238,
+      "recomputed": 768968238,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "zstd.qwen05b.L3_T1.saved_pct",
+      "status": "MATCH",
+      "reported": 22.177,
+      "recomputed": 22.177,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "zstd.qwen05b.L3_T1.enc_mbs",
+      "status": "MATCH",
+      "reported": 1172.0,
+      "recomputed": 1172.0,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "zstd.qwen05b.L3_T1.dec_mbs",
+      "status": "MATCH",
+      "reported": 1636.3,
+      "recomputed": 1636.3,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "zipnn.qwen05b.copy_crc32_T16.out_bytes",
+      "status": "MATCH",
+      "reported": 658274365,
+      "recomputed": 658274365,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "zipnn.qwen05b.copy_crc32_T16.saved_pct",
+      "status": "MATCH",
+      "reported": 33.38,
+      "recomputed": 33.38,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "openzl.qwen05b.BF16_exp_fse_raw_sign.out_bytes",
+      "status": "MATCH",
+      "reported": 656131762,
+      "recomputed": 656131762,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "openzl.qwen05b.BF16_fse.out_bytes",
+      "status": "MATCH",
+      "reported": 654304495,
+      "recomputed": 654304495,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "openzl.qwen05b.BF16_fse.saved_pct",
+      "status": "MATCH",
+      "reported": 33.781,
+      "recomputed": 33.781,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "binade.qwen05b.rice_bpw_2d",
+      "status": "MATCH",
+      "reported": 10.783,
+      "recomputed": 10.783,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "binade.qwen05b.r4_bpw_2d",
+      "status": "MATCH",
+      "reported": 12.095,
+      "recomputed": 12.095,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "binade.tiled_M1.r4_bpw",
+      "status": "MATCH",
+      "reported": 12.073,
+      "recomputed": 12.073,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "binade.tiled_M1.bit_diffs",
+      "status": "MATCH",
+      "reported": 0,
+      "recomputed": 0,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "binade.csprng.rice_bpw",
+      "status": "MATCH",
+      "reported": 27.507,
+      "recomputed": 27.507,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "binade.csprng.r4_bpw",
+      "status": "MATCH",
+      "reported": 19.598,
+      "recomputed": 19.598,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "binade.csprng.bit_diffs",
+      "status": "MATCH",
+      "reported": 0,
+      "recomputed": 0,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "mlx_dfloat.tiled.bpw",
+      "status": "MATCH",
+      "reported": 10.843,
+      "recomputed": 10.843,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "mlx_dfloat.tiled.out_gbps",
+      "status": "MATCH",
+      "reported": 86.3,
+      "recomputed": 86.3,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "nf12.qwen05b.bpw_2d",
+      "status": "MATCH",
+      "reported": 12.023,
+      "recomputed": 12.023,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "nf12.qwen05b.saved_pct_2d",
+      "status": "MATCH",
+      "reported": 24.85,
+      "recomputed": 24.86,
+      "diff": 0.00999999999999801,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "nf12.csprng.bpw",
+      "status": "MATCH",
+      "reported": 28.0,
+      "recomputed": 28.0,
+      "diff": 0.0,
+      "note": ""
+    },
+    {
+      "doc": "competitors/frontier_report.md",
+      "claim_id": "nf12.csprng.escapes",
+      "status": "MATCH",
+      "reported": 2097152,
+      "recomputed": 2097152,
+      "diff": 0.0,
+      "note": ""
+    }
+  ],
+  "context": {
+    "phase3": {
+      "qwen7b_main_contaminated": true,
+      "qwen7b_main_loadavg_pre": 25.8984375,
+      "qwen7b_main_loadavg_post": 22.03564453125,
+      "qwen7b_ratios": {
+        "prism_rex4_lbf": {
+          "median_ratio": 1.3530033921234013,
+          "geomean_ratio": 1.359206884690871,
+          "ci95_low": 1.3507930388463731,
+          "ci95_high": 1.3693277675774331
+        },
+        "prism_rex3_lbf": {
+          "median_ratio": 1.1582011420519933,
+          "geomean_ratio": 1.0816479364753981,
+          "ci95_low": 0.9620444470830898,
+          "ci95_high": 1.1665947345272019
+        },
+        "prism_rex4_lex": {
+          "median_ratio": 1.3671563910904576,
+          "geomean_ratio": 1.3655236988512538,
+          "ci95_low": 1.3560015433225046,
+          "ci95_high": 1.3751127211519183
+        },
+        "prism_rex3_lex": {
+          "median_ratio": 1.1090824007154094,
+          "geomean_ratio": 1.1011219249258595,
+          "ci95_low": 1.0369210932630135,
+          "ci95_high": 1.1567920512357033
+        },
+        "bf16_0322_wired": {
+          "median_ratio": 0.9972175901505472,
+          "geomean_ratio": 1.0001416974188,
+          "ci95_low": 0.9945106339055242,
+          "ci95_high": 1.0069651481971813
+        },
+        "binade_r4_official": {
+          "median_ratio": 1.2385407258750232,
+          "geomean_ratio": 1.235884028581851,
+          "ci95_low": 1.2242024038930515,
+          "ci95_high": 1.2476678802275407
+        },
+        "bf16_0324": {
+          "median_ratio": 0.9982589239095266,
+          "geomean_ratio": 0.9993147061294984,
+          "ci95_low": 0.996070842783678,
+          "ci95_high": 1.0031743432780578
+        },
+        "nf12": {
+          "median_ratio": 1.3258153433203002,
+          "geomean_ratio": 1.3249794833106243,
+          "ci95_low": 1.3138099861532693,
+          "ci95_high": 1.3362439391515508
+        },
+        "mlx_q8": {
+          "median_ratio": 1.7997252432413418,
+          "geomean_ratio": 1.810972259564785,
+          "ci95_low": 1.7972754073982782,
+          "ci95_high": 1.8253710412215178
+        },
+        "mlx_q4": {
+          "median_ratio": 3.081980090746164,
+          "geomean_ratio": 3.088806940100962,
+          "ci95_low": 3.072791506757305,
+          "ci95_high": 3.105508938433726
+        }
+      },
+      "qwen7b_rex4_lex_fp_peak_max_bytes": 12571190080,
+      "smollm17b_main_contaminated": true,
+      "prism_spec_qwen7b_uncached_contaminated": true,
+      "prism_spec_cached_qwen7b_contaminated": true,
+      "prism_spec_cached_qwen7b_loadavg_pre": 21.05908203125,
+      "ps_cached_qwen7b_e1m7_agg_ci": {
+        "median_ratio": 1.5630060341538503,
+        "geomean_ratio": 1.5678366381345903,
+        "ci95_low": 1.5254569289441238,
+        "ci95_high": 1.617985432782059
+      }
+    },
+    "blind_eval": {
+      "env_pre_clean": false,
+      "env_post_clean": false,
+      "env_pre_loadavg": [
+        8.2626953125,
+        12.638671875,
+        18.34423828125
+      ],
+      "env_post_loadavg": [
+        7.13330078125,
+        9.07373046875,
+        13.6357421875
+      ],
+      "idle_gpu_watts": 1.3262076956236808,
+      "core_slot_a_mlx_tps_med": 179.31533562627274,
+      "core_slot_b_mlx_tps_med": 54.34825001651187,
+      "slot_b_rex3_lex_vs_mlx_gpu_mult": 7.5095710473932415
+    },
+    "living_weights_report": {
+      "gate5_s7_mem": {
+        "phys_footprint_mb": 11870.46,
+        "malloc_dirty_mb": 90.1,
+        "graphics_dirty_mb": 11757.01,
+        "mx_active_mb": 11619.63,
+        "mx_peak_mb": 11689.18
+      },
+      "gate5_s5_mem": {
+        "phys_footprint_mb": 13929.8,
+        "malloc_dirty_mb": 1819.03,
+        "graphics_dirty_mb": 12088.16,
+        "mx_active_mb": 11563.33,
+        "mx_peak_mb": 11696.39
+      },
+      "dev_large_keys": [
+        "loadavg_before",
+        "models",
+        "loadavg_after"
+      ]
+    },
+    "prism_spec_report": {
+      "smollm17b_bs8_single_loadavg": 12.42,
+      "qwen7b_e1m7_cg45_loadavg": 25.45,
+      "qwen7b_e1m7_cg45_fp_run": {
+        "os_footprint_mb": 15150.89,
+        "malloc_dirty_mb": 0.0,
+        "gfx_dirty_mb": 0.66
+      }
+    },
+    "competitors_report": {
+      "phase9_loadavg": [
+        7.0263671875,
+        14.806640625,
+        23.9794921875
+      ],
+      "binade_qwen05b": {
+        "model": "Qwen2.5-0.5B",
+        "raw_bytes": 988065536,
+        "raw_2d_bytes": 987922432,
+        "rice_disk_total_bytes": 665936016,
+        "rice_disk_bpw_2d": 10.7829,
+        "rice_disk_saved_pct": 32.602,
+        "rice_roundtrip_bit_exact": true,
+        "r4_runtime_total_bytes": 746941746,
+        "r4_runtime_bpw_2d": 12.0949,
+        "r4_runtime_saved_pct": 24.4036,
+        "lossy_q8_total_bytes": 524976896,
+        "lossy_q8_bpw_2d": 8.5,
+        "lossy_q4_total_bytes": 277996288,
+        "lossy_q4_bpw_2d": 4.5,
+        "encode_s": 59.464
+      },
+      "nf12_smollm135m": {
+        "model": "SmolLM2-135M",
+        "raw_bytes": 269030016,
+        "raw_2d_bytes": 268959744,
+        "nf12_2d_bytes": 202079760,
+        "nf12_total_bytes": 202150032,
+        "saved_pct_2d": 24.8662,
+        "saved_pct_total": 24.8597,
+        "bpw_2d": 12.0214,
+        "bpw_total": 12.0225,
+        "escape_count": 22497,
+        "escape_rate_pct": 0.01673,
+        "encode_s": 0.209,
+        "weight_roundtrip_bit_exact": true,
+        "bf16_prefill_ms": 2.84,
+        "nf12_prefill_ms": 3.16,
+        "bf16_decode_tps": 439.1,
+        "nf12_decode_tps": 399.93,
+        "decode_speedup_vs_bf16": 0.911,
+        "greedy_token_agree": "32/32",
+        "bf16_peak_mlx_bytes": 1624597660,
+        "nf12_peak_mlx_bytes": 1624836328
+      },
+      "nf12_loadavg": [
+        136.69873046875,
+        42.68115234375,
+        27.80322265625
+      ],
+      "nf12_env_note": "exploratory run if loadavg > 4.0"
+    }
+  },
+  "shannon_limit_claim_locations": [
+    {
+      "file": "docs/RESEARCH-JOURNAL.md",
+      "line": 111,
+      "text": "| EXP-012 | 2026-12-21 | kept | living-weights / plw-v1 / metal-rex / prism-spec / beyond-exponents / blind-eval | Prism Living Weights (`PLW\\x01` pure safe Rust `#![forbid(unsafe_code)]`, `REX-4`/`REX-3` Metal + Metal `4.10` NAX prefill, `PRISM-SPEC MXFP4-E1M7` & `BS8`, `Qwen2.5-7B` 7-stage lifecycle + `2K/8K/32K` long ctx + `IOReport` GPU energy, Beyond-Exponents mantissa/evolutionary audit, sealed 2-family blind eval) | **`Qwen2.5-7B-Instruct` (`15.23 GB`):** `PLW\\x01 dense` `10.13 GB` (`5.7 MiB` RSS); `rex4_lex` **`40.33 tok/s` (`1.367\u00d7`)**, `12.48 GB` (`<12.5 GiB`, `0` diffs all incl. `M=128/2K`); **`PRISM-SPEC MXFP4-E1M7` `45.73 tok/s` (`1.563\u00d7 [1.525, 1.618]` \u2014 exceeds `1.516\u00d7` full-read bound; source entropy unchanged), `code 1.866\u00d7`, `11.95 GiB` peak, `0` diffs**; beats `Binade R4` (`36.28`, `13.98 GB` pk) & `NF12` (`38.97`, `15.20 GB` pk, `NON_ID`); Gate 5 7B LoRA `11.06 GiB` S7 OS fp (`13.93 GB` S5 OS fp, `0` post-resume diffs). **Former blind (now dev):** `Phi-4-mini` `rex4_lex` **`74.88 tok/s` (`1.385\u00d7` geo, `BIT_ID` ALL)**; `TinyLlama-1.1B` `1.148\u00d7` / `SPEC 1.211\u00d7`. **Counterexamples:** `3.50\u20135.59\u00d7` 7B raw GPU-rail `mJ/t` (`3.29\u20137.51\u00d7` all models; whole-system `UNVERIFIED_UNPRIVILEGED`); `Phi-4-mini` `SPEC` `1.142\u00d7` (`prose 0.954\u00d7`); `lbf` greedy flip on `Phi-4-mini`. **Budget:** `28.553 / 100.000 GB` (`71.447 GB` left). | branch `living-weights` (`lab/living_weights/LIVING_WEIGHTS_REPORT.md`; see `2026-12-21` Erratum below) |"
+    },
+    {
+      "file": "docs/RESEARCH-JOURNAL.md",
+      "line": 125,
+      "text": "- **2026-12-21 Audit Erratum (`@auditor`, `lab/living_weights/adaptive/verifier/reality_recheck.md`):** (1) Speculative decoding exceeds the `16 / H(W) = 1.516\u00d7` *per-token full-weight-read bandwidth bound* by amortizing full reads across verified tokens \u2014 it does **not** break Shannon's source-coding limit. (2) GPU-rail energy comparison mixes fixed scopes (`MXFP4-E1M7` raw is `739.8 mJ/t`, above-idle is `714.1 mJ/t`, vs raw `REX-4` `896.9 mJ/t` and raw `mlx_bf16` `211.5 mJ/t`; 7B raw range `3.50\u20135.59\u00d7`, all-model max `7.51\u00d7` on `Phi-4-mini rex3_lex`); **whole-system Joules/request is `UNVERIFIED_UNPRIVILEGED`** (`IOReport` freezes `DRAM0`/`CPU Energy`/`ANE0`; `AppleSmartBattery.PowerTelemetryData` refreshes only every `~60 s` whole-laptop). (3) `LIVING_WEIGHTS_REPORT.md` mixed decimal `GB` (`11.64\u201312.83 GB`) with binary `GiB` (`10.84\u201311.95 GiB`; `< 12.5 GiB = 13.42 GB`), paired Stage 5 `mx_peak` (`11,696 MB`) with Stage 7 OS footprint (`11,870.5 MB`; Stage 5 OS footprint was `13,929.8 MB`), and paired `1.385\u00d7` geomean beside `74.88/54.35 = 1.378\u00d7`. (4) `phase3_final_scorecard.md` cites paired `median_ratio` while `blind_eval_scorecard.md` cites paired `geomean_ratio`; `prism_spec_report.md` single-run `SmolLM2-1.7B bs8` (`158.73 tok/s`) did not replicate (`118.35 tok/s`, `1.152\u00d7` cached); `frontier_report.md` \u00a72.1 heading corrected `3,087,892,502 \u2192 3,087,907,296 B`. (5) `TinyLlama-1.1B` & `Phi-4-mini-instruct` are now **development evidence** (never unseen again); physical `16 GB` capacity is **UNVERIFIED**; `vLLM RFC #63626` (`2026-10-25`) predates `REX-4`'s core; `Binade` ships `binade/mlx/draft.py` (`16.57 b/w`, `18.21 GB` peak on `Qwen2.5-7B`, fails `M=1` Contract A/B). Frozen scorecards under `verifier/` and `evidence/` remain untouched as historical records."
+    },
+    {
+      "file": "lab/living_weights/LIVING_WEIGHTS_REPORT.md",
+      "line": 15,
+      "text": "On an Apple M5 Max, Prism Living Weights executes unmodified BF16 LLMs directly from CRC32C-verified compressed storage (`PLW\\x01` / `PRISM-SPEC`) with **`0` bit differences across every full-vocabulary logit** against stock MLX BF16, cutting `Qwen2.5-7B-Instruct` (`15.23 GB` decimal) peak OS footprint to **`11.64\u201312.83 GB` decimal (`10.84\u201311.95 GiB`, strictly `< 12.5 GiB` = `13.42 GB`)** while accelerating `batch=1` generation by **`1.353\u00d7\u20131.367\u00d7`** (`REX-4`, paired median ratio), **`1.385\u00d7` paired geomean (`74.88 / 54.35 = 1.378\u00d7` ratio of medians)** on `Phi-4-mini-instruct` *(now development evidence, formerly blind eval)*, and **`1.563\u00d7 [1.525, 1.618]`** across 6 diverse prompts (`1.866\u00d7` code) via **`PRISM-SPEC MXFP4-E1M7`**, exceeding the `16 / H(W) = 1.516\u00d7` per-token full-weight-read bandwidth bound (amortized across verified tokens; source entropy is unchanged) with zero extra draft-model memory."
+    },
+    {
+      "file": "lab/living_weights/LIVING_WEIGHTS_REPORT.md",
+      "line": 19,
+      "text": "- **Former blind `PRISM-SPEC` regime limit (`Phi-4-mini-instruct`):** On `Phi-4-mini-instruct` (tied `200,064`-vocab `lm_head`, `\u03c4 = 2.85`), `PRISM-SPEC` did not exceed `1.516\u00d7` in aggregate (`1.142\u00d7`; `prose = 0.954\u00d7`, while `code = 1.530\u00d7`) and lost to `REX-4` (`74.88` vs `61.60 tok/s`)."
+    },
+    {
+      "file": "lab/living_weights/LIVING_WEIGHTS_REPORT.md",
+      "line": 64,
+      "text": "- **`PRISM-SPEC` (`MXFP4-E1M7` & `MXFP4-CS`, [prism_spec_report.md](prism_spec/prism_spec_report.md)):** Because single-model lossless BF16 cannot beat `~10.5 b/w`, exceeding the `16 / H(W) = 1.516\u00d7` per-token full-weight-read bandwidth bound (without changing source coding entropy) requires amortizing full-weight reads across speculative tokens inside the *same* compressed representation. `MXFP4-CS` achieves `11.2585 b/w` (`~11.05 b/w` with `E8M0` collapse), and branch-free `MXFP4-E1M7` (`exp = (S-4) + ((0x65544320u >> (q<<2)) & 0xF) + (b>>7)`, `13.007 b/w`, `0` bit diffs) exceeds `1.516\u00d7` on `Qwen2.5-7B-Instruct` (`1.563\u00d7 [1.525, 1.618]` aggregate, `1.866\u00d7` code, `11.95 GiB` peak OS footprint)."
+    },
+    {
+      "file": "lab/living_weights/adaptive/prior_art/prior_art_dossier.md",
+      "line": 65,
+      "text": "| **Tiled ANS** | GEMM-tile-aligned rANS (`H(W)+0.01..0.2 b/w`) | Near-Shannon b/w into CUTLASS | No separate decomp pass | Lossless weights (no order audit noted) | Per-tile ANS | NVIDIA CUDA / SGLang | `~10.6\u201310.7 b/w` | 2026-06-14 / ISCA 2026 | `arXiv:2606.15789` | Preprint (no Metal) |"
+    },
+    {
+      "file": "lab/living_weights/adaptive/prior_art/prior_art_dossier.md",
+      "line": 108,
+      "text": "4. **Terminology Kill \u2014 `\"Breaks Shannon's Limit\"`:**"
+    },
+    {
+      "file": "lab/living_weights/adaptive/prior_art/prior_art_dossier.md",
+      "line": 109,
+      "text": "`LIVING_WEIGHTS_REPORT.md` and `prism_spec_report.md` state `PRISM-SPEC` \"strictly breaks the `16 / H(W) = 1.516\u00d7` single-model Shannon memory-bandwidth ceiling.\" That phrasing invites instant peer-review rejection: **Shannon's source-coding bound applies to lossless representation length `H(W)`, NOT to speculative generation throughput!** Reading fewer bits (`4.25\u20138.0 b/w`) during drafting and verifying `K+1` tokens in one pass amortizes the full `12\u201313 b/w` read; it never compresses a weight below `H(W)`. Always say *\"exceeds the `16 / H(W)` per-token full-weight-read bandwidth bound.\"*"
+    },
+    {
+      "file": "lab/living_weights/adaptive/prior_art/prior_art_dossier.md",
+      "line": 128,
+      "text": "| **(b)** | **PRISM-SPEC MXFP4-E1M7** (`CS`, `BS8`) | **PARTIALLY SURVIVES** | **Binade `draft.py`** (`0.1.4`/`0.1.5`), SPEQ (`2510.18525`), BitNest (`2610.02800`), BS-Spec (`2610.22877`), ML-SpecQD (`2503.13565`), NestedFP (`2506.02024`) | Zero-download self-draft from exact compressed weights (Binade); zero-extra-storage bit-sharing draft (SPEQ/BitNest/BS-Spec); disjoint FP split (NestedFP); MXFP4 draft for BF16 (ML-SpecQD) | Simultaneous intersection on **commodity GPU**: disjoint exact tail *inside* lossless `<13.1 b/w` BF16 (vs Binade `~16.6`, SPEQ `16.0`, ML-SpecQD `20.25`) + branch-free `MXFP4-E1M7` + `0`-diff vs sequential `M=1` MLX + CSPRNG fallback. **Must stop saying \"breaks Shannon's limit\" & test against Binade self-draft!** |"
+    },
+    {
+      "file": "lab/living_weights/adaptive/theory/hypotheses_12plus.md",
+      "line": 97,
+      "text": "- **Cost Bound:** Even if LUT eliminates ALU unpack, **every weight bit (`~10.5\u201316 b/w`) must still be read from DRAM** \u2014 so **zero bandwidth win** over `REX-4` (`1.52\u00d7` hard ceiling!). **Potential win is ENERGY**, NOT DRAM bytes: replacing FP32 unpack + FMA with tiny LUT gather / integer ops (see H14!)."
+    },
+    {
+      "file": "lab/living_weights/adaptive/theory/hypotheses_12plus.md",
+      "line": 104,
+      "text": "- **Cost Bound:** Check Shannon reality! In `moonshot_math_report.md`, `10.5 b/w` holds across single-model BF16 weights (`m3..m0` \u2248 uniform i.i.d. bits!). An `8`-element BF16 tile has `8 \u00d7 10.5 = 84` bits of entropy \u2192 `2^{84}` distinct tiles! Exact tile collision rate on dense LLM weights is **`\u2248 0`**! (Except `Qwen2.5-7B` `embed_tokens` tail ghost bytes `0x0220/0x8220`, `< 0.5%` of model!). Even 2-element BF16 tiles (`21` bits entropy) need a `> 4 MB` codebook just for collisions, blowing past `10.5 b/w`!"
+    },
+    {
+      "file": "lab/living_weights/adaptive/theory/invention_log.md",
+      "line": 18,
+      "text": "- Single-model lossless BF16 mantissa wall around `~10.5 b/w` (`16 / H(W) \u2248 1.516\u00d7` bandwidth ceiling for reading all weights every token)."
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 78,
+      "text": "## 4. Active-Doc Locations Claiming Speculative Generation \"Breaks Shannon's Limit\""
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 80,
+      "text": "These locations conflate the *per-token compressed-GEMV bandwidth bound* (`16 / H(W) \u2248 1.516\u00d7` when reading every weight bit per output token) with \"Shannon's limit\" (source coding entropy is unchanged by speculative decoding; speculative decoding simply amortizes reading all weights across `\u03c4` verified tokens). **Do NOT alter frozen historical evidence; flag/correct active summaries as directed by `@coordinator`:**"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 82,
+      "text": "1. `docs/RESEARCH-JOURNAL.md:111` \u2014 `\"shatters 1.516\u00d7 Shannon wall!\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 83,
+      "text": "2. `lab/living_weights/LIVING_WEIGHTS_REPORT.md:15` \u2014 `\"strictly breaking the 16 / H(W) = 1.516\u00d7 single-model Shannon memory-bandwidth ceiling\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 84,
+      "text": "3. `lab/living_weights/LIVING_WEIGHTS_REPORT.md:18` \u2014 `\"did not clear 1.516\u00d7 in aggregate\"` (references same framing)"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 85,
+      "text": "4. `lab/living_weights/LIVING_WEIGHTS_REPORT.md:63` \u2014 `\"breaking the 16 / H(W) = 1.516\u00d7 bandwidth wall\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 86,
+      "text": "5. `lab/living_weights/moonshot/moonshot_math_report.md:9` \u2014 `\"Can Anything Shatter the ~10.55 b/w Exponent-Only Ceiling?\"` (keep scope clear: storage bound, not speculative)"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 87,
+      "text": "6. `lab/living_weights/moonshot/moonshot_math_report.md:11` \u2014 `\"beating 1.52\u00d7 live decode throughput requires architectural paradigms like PRISM-SPEC\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 88,
+      "text": "7. `lab/living_weights/prism_spec/prior_art.md:3` \u2014 `\"breaking the 16 / H(W) \u2248 1.52\u00d7 pure-GEMV Shannon bandwidth wall\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 89,
+      "text": "8. `lab/living_weights/prism_spec/prior_art.md:46` \u2014 `\"hit the hard 16 / H(W) \u2248 1.52\u00d7 pure-GEMV Shannon DRAM-bandwidth wall\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 90,
+      "text": "9. `lab/living_weights/prism_spec/prior_art.md:53` \u2014 `\"Shattering the 16 / H(W) = 1.52\u00d7 Pure-Compressed-GEMV Shannon Bandwidth Wall\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 91,
+      "text": "10. `lab/living_weights/prism_spec/prism_spec_report.md:9` \u2014 `\"Headline Result \u2014 Breaking the 16 / H(W) = 1.516\u00d7 Shannon Bandwidth Wall\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 92,
+      "text": "11. `lab/living_weights/prism_spec/prism_spec_report.md:11` \u2014 `\"hitting a hard single-model Shannon bandwidth wall of 16 / 10.554 = 1.516\u00d7\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 93,
+      "text": "12. `lab/living_weights/prism_spec/prism_spec_report.md:17` \u2014 `\"+33.3% past 1.516\u00d7 Shannon wall!\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 94,
+      "text": "13. `lab/living_weights/prism_spec/prism_spec_report.md:32` \u2014 `\"trapped below 1.516\u00d7\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 95,
+      "text": "14. `lab/living_weights/prism_spec/prism_spec_report.md:33` \u2014 `\"breaking 16/H(W) = 1.516\u00d7\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 96,
+      "text": "15. `lab/living_weights/verifier/phase3_final_scorecard.md:21` \u2014 `\"breaks 16/H(W) = 1.516\u00d7\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 97,
+      "text": "16. `lab/living_weights/verifier/phase3_final_scorecard.md:105` \u2014 `\"entire 95% CI strictly above 1.516\u00d7 Shannon wall!\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 98,
+      "text": "17. `lab/living_weights/verifier/blind_eval_scorecard.md:139` \u2014 `\"did not beat the 1.516\u00d7 Shannon wall in aggregate\"`"
+    },
+    {
+      "file": "lab/living_weights/adaptive/verifier/reality_recheck.md",
+      "line": 100,
+      "text": "*(Benign references excluded from correction: `competitors/frontier_report.md:277` paper title `\"Tiled ANS (Approaching Shannon Bound)\"`, `moonshot_math_report.md:44,55` Shannon Gaussian R\u00b2 gain, and `theory/invention_log.md:18` noting the single-token full-read ceiling.)*"
+    },
+    {
+      "file": "lab/living_weights/competitors/frontier_report.md",
+      "line": 278,
+      "text": "| **Tiled ANS (Approaching Shannon Bound)** | Paper-only (literature comparison) | arXiv:2606.15789 (Tan, Chen, Alonso, Wong, He, June 2026; ISCA) (`Preprint; no widely indexed standalone public repo/license found`) | GEMM-tile-aligned on-the-fly ANS lossless weight decompression (BF16, INT4, AWQ, SQ8) \u2014 NVIDIA GPU / SGLang integration (literature only) | Near-Shannon-bound lossless weight execution across float and quantized formats; no public Metal code. |"
+    },
+    {
+      "file": "lab/living_weights/moonshot/moonshot_math_report.md",
+      "line": 9,
+      "text": "## Executive Verdict \u2014 Can Anything Shatter the `~10.55 b/w` Exponent-Only Ceiling?"
+    },
+    {
+      "file": "lab/living_weights/moonshot/moonshot_math_report.md",
+      "line": 11,
+      "text": "**Rigorous answer: NO magic compression cliff hides inside single-model BF16 mantissas (`~10.5 b/w` is a true physical wall for standalone lossless weights), so beating `1.52\u00d7` live decode throughput requires architectural paradigms like `PRISM-SPEC` (`#64`), NOT mantissa magic.** However, we discovered **five real, rigorously verified gains** (and proved tight negative bounds everywhere else):"
+    },
+    {
+      "file": "lab/living_weights/moonshot/moonshot_math_report.md",
+      "line": 44,
+      "text": "| Matrix (`m\u00d7n`) | `H_u16` | Best `r` | `R\u00b2(r)` (shuf `r=64`) | Shannon Gain | Exact `ord` Tot (BF16 / FP8 fac) | Non-bijective float-res LB |"
+    },
+    {
+      "file": "lab/living_weights/moonshot/moonshot_math_report.md",
+      "line": 55,
+      "text": "*\\*Row-strided 4,096-row slice. Note `smollm17b_L0_q_proj` hits `R\u00b2(64)=0.700` (Shannon gain `0.87 b`), yet BF16 rounding + `(U, V)` factor cost still lose by `+0.42\u20130.61 b/w`.*"
+    },
+    {
+      "file": "lab/living_weights/prism_spec/prior_art.md",
+      "line": 3,
+      "text": "**Purpose:** Audit all existing work adjacent to disjoint bit-split, zero-extra-memory, lossless BF16 self-speculative decoding (`W = Draft_Prefix \u2295 Exact_Tail`, total `11.2\u201313.0 b/w`, exceeding the `16 / H(W) \u2248 1.52\u00d7` per-token full-weight-read bandwidth bound via speculative amortization on stock Apple Silicon GPUs with `0` bit diffs; does **not** break Shannon's source-coding limit). Every claim below is verified from primary papers/repositories; we explicitly separate **what already exists** from **what is genuinely novel**, and **never overclaim novelty**. *(Updated `2026-12-21`: also see `lab/living_weights/adaptive/prior_art/prior_art_dossier.md` for `vLLM RFC #63626` and `Binade draft.py`.)*"
+    },
+    {
+      "file": "lab/living_weights/prism_spec/prior_art.md",
+      "line": 25,
+      "text": "| **DFloat11** (Zhang et al.) | NeurIPS 2025, [arXiv:2504.11651](https://arxiv.org/abs/2504.11651) | **~11.0 b/w (`-30%`)** | Huffman coding on BF16 exponents + SRAM hierarchical LUTs | Pure decode (**cannot pass `16/H(W) \u2248 1.52\u00d7`**) | Bit-exact BF16 | No | CUDA (Level-A/decompression) |"
+    },
+    {
+      "file": "lab/living_weights/prism_spec/prior_art.md",
+      "line": 46,
+      "text": "- **DFloat11**, **ZipServ**, **NF12**, **Binade**, and our own **REX-4/REX-3** all achieve `10.8\u201312.5 b/w` lossless storage, **but all hit the `16 / H(W) \u2248 1.52\u00d7` per-token full-weight-read bandwidth bound** (`1.33\u00d7` practical for fixed 12b)!"
+    },
+    {
+      "file": "lab/living_weights/prism_spec/prior_art.md",
+      "line": 53,
+      "text": "3. **Exceeding the `16 / H(W) = 1.52\u00d7` Per-Token Full-Weight-Read Bandwidth Bound on Commodity Unified-Memory GPUs**: Pure lossless codecs (`DFloat11`, `ZipServ`, `NF12`, `Binade`, `REX-4/3`) must read all compressed bits on every token (`<= 1.52\u00d7` DRAM-bound ceiling at `M=1`). Speculative amortization (`K` tokens at `4.25\u20138.0 b/w` + `1` batched verify pass at `11.3\u201313.0 b/w`) exceeds `1.52\u00d7` without altering Shannon source entropy, using **zero extra hardware (no custom ASIC/LUT-RAC), zero training, and zero extra model memory**."
+    },
+    {
+      "file": "lab/living_weights/prism_spec/prism_spec_report.md",
+      "line": 9,
+      "text": "## 1. Headline Result \u2014 Exceeding the `16 / H(W) = 1.516\u00d7` Per-Token Full-Weight-Read Bandwidth Bound at `0` Bit Diffs"
+    },
+    {
+      "file": "lab/living_weights/prism_spec/prism_spec_report.md",
+      "line": 11,
+      "text": "Pure compressed GEMV (`DFloat11`, `ZipServ`, `NF12`, `Binade`, `REX-4`, `REX-3`) must read all `10.55\u201312.07 b/w` on every token, hitting a per-token full-weight-read bandwidth bound of `16 / 10.554 = 1.516\u00d7` over raw BF16 (`@moonshot-math #68` independently confirmed `~10.5 b/w` is a hard physical single-model entropy floor). Speculative decoding does **not** break Shannon's source-coding limit; it amortizes reading all weights across `\u03c4` verified tokens."
+    },
+    {
+      "file": "lab/living_weights/prism_spec/prism_spec_report.md",
+      "line": 15,
+      "text": "- **`Qwen2.5-7B-Instruct` (`15.231 GB` BF16, contended `loadavg = 24.1\u201327.8`, `mlx_bf16 = 29.76 tok/s`, `1.516\u00d7 = 45.1 tok/s`):**"
+    },
+    {
+      "file": "lab/living_weights/prism_spec/prism_spec_report.md",
+      "line": 17,
+      "text": "- **`code`**: **`59.29 tok/s` (`2.021\u00d7` vs `mlx 29.34` \u2014 `+33.3%` above `1.516\u00d7` full-read bound!)**, `E[\u03c4] = 6.47`, `K = 5.87`, `d = 11.15 ms/t`, `v = 43.65 ms/r`."
+    },
+    {
+      "file": "lab/living_weights/prism_spec/prism_spec_report.md",
+      "line": 32,
+      "text": "- **Already exists (not claimed novel):** zero-extra-memory bit-sharing self-spec (`SPEQ` `2510.18525` `E3M0` ASIC, `BS-Spec` `2610.22877` BFP LUT-RAC ASIC, `QuantSpec` `2502.10424` KV cache); upper/lower FP8+8b split (`NestedFP` `2506.02024`, SLO switching at `16.0 b/w`); training-free MXFP4 draft for BF16 (`ML-SpecQD` `2503.13565`, separate `+4.25 b/w` copy = `20.25 b/w`); **zero-download compressed-base self-draft (`Binade` `binade/mlx/draft.py`, separate `+4.50 b/w` `Q4_G64` copy = `16.57 b/w`, `18.21 GB` peak on `Qwen2.5-7B`)**; **15-exponent window + CSR exceptions (`vLLM RFC #63626`, `2026-10-25`)**; pure-GEMV lossless `~11\u201312 b/w` codecs (`DFloat11`, `ZipServ`, `NF12`, `Binade`, `REX-4/3`, bounded by `16/H(W) = 1.516\u00d7` per full-weight read)."
+    },
+    {
+      "file": "lab/living_weights/prism_spec/prism_spec_report.md",
+      "line": 33,
+      "text": "- **Narrow surviving intersection:** disjoint bit-split / exact conditional residual tail **inside losslessly compressed `11.26\u201313.01 b/w` BF16**, executing on commodity Apple Silicon GPUs, exceeding the `16/H(W) = 1.516\u00d7` per-token full-weight-read bandwidth bound (amortized across verified tokens; does not break Shannon's entropy limit) with `0` bit diffs vs stock MLX BF16 `M=1` `gemv_t` (zero training, zero extra draft-model memory). *(Updated `2026-12-21` after `@prior-art #94` & `@auditor #92`.)*"
+    },
+    {
+      "file": "lab/living_weights/verifier/blind_eval_scorecard.md",
+      "line": 139,
+      "text": "2. **`PRISM-SPEC` aggregate speedup depends on model size & `lm_head` cost**: Unlike `Qwen2.5-7B` (`1.563\u00d7 [1.525, 1.618]` aggregate), `PRISM-SPEC` did **not** beat the `1.516\u00d7` Shannon wall in aggregate on either smaller blind model (`1.142\u00d7\u20131.158\u00d7` on `Phi-4-mini`, `1.116\u00d7\u20131.211\u00d7` on `TinyLlama`; only `Phi-4-mini` `code` hit `1.530\u00d7 [1.458, 1.618]`, while `prose` regressed to `51.52 tok/s`, `0.954\u00d7`). On `Phi-4-mini`, **`REX-4` (`74.88 tok/s`) beat `PRISM-SPEC` (`61.60 / 60.75 tok/s`)**."
+    },
+    {
+      "file": "lab/living_weights/verifier/phase3_final_scorecard.md",
+      "line": 21,
+      "text": "| **`PRISM-SPEC #69` (Exactness & Speed)** | `0` bit diffs & breaks `16/H(W) = 1.516\u00d7` | **PASS** | Both `mxfp4-e1m7` (`13.007` / `12.739 b/w`) and `bs8` (`12.052` / `12.020 b/w`) are **`BIT_IDENTICAL` (`0` diffs, `0.0` abs, `greedy=True`)** vs sequential `M=1` stock MLX BF16; `4/4` synthetic edge cases (`normal`, `\u00b10`/subnormal/`\u00b1Inf`/NaN, `\u00b10` block, `CSPRNG`) `0` diffs. `qwen7b/mxfp4_e1m7_cg70` breaks `1.516\u00d7` on `code` (**`1.962\u00d7 [1.840, 2.001]`**) and `math` (**`1.664\u00d7 [1.473, 1.776]`**); `agg = 1.488\u00d7 [1.471, 1.513]`. |"
+    },
+    {
+      "file": "lab/living_weights/verifier/phase3_final_scorecard.md",
+      "line": 105,
+      "text": "- **`Qwen2.5-7B-Instruct` (`mxfp4-e1m7`, `13.007 b/w`, `load=0.45s`):** **`fp_run/pk = 12,832.4 / 12,832.4 MB` (`11.95 GiB`, `+0.55 GiB` under `12.5 GiB`!)**, **`AGG = 45.73 tok/s` (`1.563\u00d7 [1.525, 1.618]` \u2014 entire 95% CI strictly above `1.516\u00d7` Shannon wall!)**, `code = 54.14` (`1.866\u00d7 [1.708, 1.989]`), `math = 48.72` (`1.681\u00d7 [1.649, 1.822]`), `gpu = 739.8 / 714.1 mJ/t`."
+    },
+    {
+      "file": "lab/realworld/v7_bench/evidence/phase12/holdout_v7/ultra_holdout_v7.md",
+      "line": 118,
+      "text": "| web_html | `zstd:19` | 8 | 768740 | 66752 | 11.516 | 8.27 | 3125.49 | 4.6% | 0 | 0/8 | 0/8 | 0/8 | 0/8 | 0/8 |"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "model": "qwen",
+  "prefill_mode": "layer-exact",
+  "bpw": 12.012,
+  "m14_bit_diffs": 0,
+  "m14_max_abs": 0.0,
+  "dec31_bit_diffs": 0,
+  "dec32_top1_exact": 32,
+  "greedy_match_p0": true,
+  "m128_bit_diffs": 0,
+  "m128_max_abs": 0.0,
+  "six_prompt_greedy": {
+    "code": true,
+    "math": true,
+    "prose": true,
+    "chat": true,
+    "rust": true,
+    "explain": true
+  },
+  "all_6_greedy_exact": true
+}

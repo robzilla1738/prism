@@ -1,0 +1,61 @@
+{
+  "timestamp_utc": "2026-12-21T14:29:45Z",
+  "elapsed_s": 3.4,
+  "all_reproduced": true,
+  "checks": [
+    {
+      "name": "metal_ftz_argmax",
+      "values_hex": [
+        "0x00000000",
+        "0x0000007f"
+      ],
+      "cpu_argmax": 1,
+      "mlx_metal_argmax": 0,
+      "reproduced": true
+    },
+    {
+      "name": "contract_b_ziv_wall",
+      "model": "qwen2.5-0.5b_lm_head",
+      "shape": [
+        151936,
+        896
+      ],
+      "rows_certified_exact_bf16": 0,
+      "certified_pct": 0.0,
+      "median_rad_over_half_ulp": 497.7,
+      "reproduced": true
+    },
+    {
+      "name": "mlx_nax_m_dependent_order",
+      "tensor": "qwen7b.L0.gate_proj [18944,3584]",
+      "diffs_pad16_vs_m14": 74,
+      "diffs_m1_vs_m14": 3,
+      "diffs_m2_vs_m14": 5,
+      "diffs_n256_vs_full": 0,
+      "reproduced": true
+    },
+    {
+      "name": "mlx_causal_sdpa_l6_vs_l1",
+      "model": "qwen7b",
+      "prompt": "prose",
+      "window": "steps_11_to_16",
+      "seq_m1_tokens": [
+        88990,
+        28405,
+        11,
+        15503,
+        4152,
+        311
+      ],
+      "batched_m6_tokens": [
+        88990,
+        28405,
+        11,
+        892,
+        4152,
+        311
+      ],
+      "reproduced": true
+    }
+  ]
+}

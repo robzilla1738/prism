@@ -1,0 +1,111 @@
+{
+  "ba12_core": {
+    "all_65536_cpu_rt": {
+      "passed": true,
+      "mode": 0,
+      "bpw": 16.0
+    },
+    "csprng_raw_fallback": {
+      "passed": true,
+      "mode": 0,
+      "bpw": 16.0,
+      "diffs_vs_mlx": 0
+    },
+    "zero_escape_compile_and_exact": {
+      "passed": true,
+      "esc_count": 0,
+      "mode": 1,
+      "bpw": 12.1299
+    },
+    "odd_k_raw_fallback": {
+      "passed": true,
+      "mode": 0,
+      "bpw": 16.0
+    },
+    "stress_19_m1_vs_mlx": {
+      "passed": true,
+      "n_checked": 18,
+      "fails": []
+    }
+  },
+  "int5_core": {
+    "all_65536_cpu_rt": {
+      "passed": true,
+      "mode": 0,
+      "bpw": 16.0
+    },
+    "csprng_raw_fallback": {
+      "passed": true,
+      "mode": 0,
+      "bpw": 16.0,
+      "diffs_vs_mlx": 0
+    },
+    "zero_escape_compile_and_exact": {
+      "passed": true,
+      "esc_count": 0,
+      "mode": 10,
+      "bpw": 13.4414
+    },
+    "stress_19_verify_m1_vs_mlx": {
+      "passed": true,
+      "n_checked": 18,
+      "fails": []
+    }
+  },
+  "dyad_int6_lm_head": {
+    "all_65536_cpu_rt": {
+      "passed": true,
+      "mode": 0,
+      "bpw": 16.0
+    },
+    "csprng_raw_fallback": {
+      "passed": true,
+      "mode": 0,
+      "bpw": 16.0,
+      "diffs_vs_mlx": 0
+    },
+    "stress_19_dense_vs_mlx": {
+      "passed": true,
+      "n_checked": 18,
+      "fails": []
+    },
+    "stress_19_adaptive_contract_a": {
+      "passed": true,
+      "n_checked": 18,
+      "unsound": []
+    }
+  },
+  "exact_merge_nax": {
+    "has_nonzero_diffs": true,
+    "contract_b_status": "FAIL_1ULP_ORDER_DIFFS",
+    "layers": [
+      {
+        "model": "qwen7b",
+        "tensor": "gate_proj",
+        "diffs": 42,
+        "max_abs": 0.000977,
+        "ms_nax": 1.944,
+        "ms_sep": 2.515,
+        "ms_rb": 0.75
+      },
+      {
+        "model": "qwen7b",
+        "tensor": "down_proj",
+        "diffs": 19,
+        "max_abs": 0.000488,
+        "ms_nax": 4.627,
+        "ms_sep": 2.533,
+        "ms_rb": 1.055
+      },
+      {
+        "model": "smollm17b",
+        "tensor": "gate_proj",
+        "diffs": 22,
+        "max_abs": 0.001953,
+        "ms_nax": 1.154,
+        "ms_sep": 1.331,
+        "ms_rb": 0.669
+      }
+    ]
+  }
+}

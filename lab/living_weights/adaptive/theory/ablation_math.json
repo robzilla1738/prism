@@ -1,0 +1,149 @@
+{
+  "timestamp_utc": "2026-12-21T14:04:28Z",
+  "ablations": {
+    "a_dvfs_fix": {
+      "name": "remove_ba12_bfloat_dvfs_fix",
+      "with_fix": {
+        "arm": "ba12_g4_lex",
+        "tok_s": 42.95,
+        "gpu_mj_all10": 284.8,
+        "gpu_mj_low": 284.8,
+        "p13_all10": 3.0,
+        "p13_low": 3.0,
+        "fp_gib": 11.78
+      },
+      "without_fix": {
+        "arm": "prism_rex4_lex",
+        "tok_s": 44.0,
+        "gpu_mj_all10": 782.9,
+        "gpu_mj_low": 982.8,
+        "p13_all10": 30.4,
+        "p13_low": 77.3,
+        "fp_gib": 11.81
+      },
+      "delta_energy_x_all10": 2.75,
+      "delta_energy_x_low": 3.45,
+      "delta_speed_pct": -2.39,
+      "clears_15pct_gate_energy": true
+    },
+    "b_int6_lm_head": {
+      "name": "remove_zero_dup_int6_e8m0_lm_head",
+      "qwen7b_f_lm_time": 0.0876,
+      "qwen7b_f_lm_weight_bytes": 0.0771,
+      "qwen7b_oracle_e2e_cap_time": 1.096,
+      "lm_head_bf16_mb": 1090.0,
+      "lm_head_ba12_mb": 819.4,
+      "lm_head_int6_disk_mb": 807.6,
+      "lm_head_int6_read_hard_mb": 431.9,
+      "lm_head_read_saving_vs_bf16_pct": 60.4,
+      "lm_head_read_saving_vs_ba12_pct": 47.3,
+      "e2e_7b_byte_speedup_over_ba12_x": 1.0378,
+      "e2e_7b_time_speedup_over_ba12_est_x": 1.0432,
+      "qwen05b_f_lm_time": 0.1506,
+      "qwen05b_e2e_time_speedup_est_x": 1.0773,
+      "lm_head_only_clears_15pct_e2e": false,
+      "lm_head_stage_clears_15pct": true,
+      "note": "Saves 47-60% inside lm_head (1.62-1.84x GPU latency in #97) and saves ~86 MB/tok in K=5 verify, but caps at ~1.04x e2e on 7B (~1.08x on 0.5B). Real value: Contract-A exact lm_head in 808 MB disk (< BF16 1,090 MB)!"
+    },
+    "c_disjoint_self_spec": {
+      "name": "remove_disjoint_self_speculation",
+      "ba12_g4_lex_tok_s": 42.95,
+      "prism_spec_e1m7_tok_s": 54.38,
+      "dyad_int5spec_tok_s": 53.49,
+      "spec_gain_e1m7_over_ba12_pct": 26.6,
+      "spec_gain_int5_over_ba12_pct": 24.5,
+      "q5_native_draft_gb": 4.861,
+      "e1m7_draft_gb": 3.756,
+      "q5_native_roofline_k5_tok_s_at_396gbs": 67.5,
+      "q5_native_roofline_k5_with_1b_tail_tok_s": 63.0,
+      "e1m7_ba_roofline_k5_tok_s_optimistic": 72.2,
+      "q5_native_storage_warning": "Q5 affine g32 (5.5 b/w) + 1B tail (8.0 b/w) + esc -> 13.52 b/w (~12.88 GB data -> ~13.54 GB OS fp > 12.5 GiB!). Needs 6-bit/packed tail (~12.2 b/w) OR E1M7-BA (13.01 b/w -> ~11.86 GiB) to stay strictly < 12.5 GiB!",
+      "clears_15pct_gate_speed": true
+    },
+    "d_sdpa_l1_fix": {
+      "name": "remove_sdpa_l1_exactness_fix",
+      "sdpa_kv_f_time_7b_c128": 0.011,
+      "sdpa_kv_ms_7b_c128": 0.359,
+      "estimated_overhead_ms_per_verify_round_max": 1.8,
+      "correctness_impact": "FAILS exactness (pure MLX 0.33.0 causal SDPA(l=6) != SDPA(l=1) on prose/rust step 14 in pure BF16!)"
+    },
+    "e_exact_merge_down_proj": {
+      "name": "exact_merge_nax_down_proj_diagnosis",
+      "gate_proj": {
+        "shape": [
+          18944,
+          3584
+        ],
+        "tgs_at_128rows": 149,
+        "ms_nax": 1.944,
+        "a_stride_kb": 7.0,
+        "diffs": 42
+      },
+      "down_proj": {
+        "shape": [
+          3584,
+          18944
+        ],
+        "tgs_at_128rows": 28,
+        "ms_nax": 4.627,
+        "a_stride_kb": 37.0,
+        "diffs": 19
+      },
+      "kv_proj_warning": {
+        "shape": [
+          512,
+          3584
+        ],
+        "tgs_at_128rows": 4,
+        "note": "ONLY 4 TGs launched on M5 Max!"
+      },
+      "current_full_q7_step_ms": 244.53,
+      "current_full_q7_agg_tok_s": 32.72,
+      "save_down_proj_only_ms": 75.12,
+      "est_step_ms_down_fixed": 169.41,
+      "est_agg_tok_s_down_fixed": 47.2,
+      "est_step_ms_all_saturated_at_gate_rate": 202.43,
+      "est_agg_tok_s_all_saturated_at_gate_rate": 39.5,
+      "dram_bw_roofline_step_ms_480gbs": 25.2,
+      "dram_bw_roofline_agg_tok_s": 317.5,
+      "honest_verdict": "Fixing down_proj occupancy + transposed A_t[v,K/32,R,32] + kv_proj Split-K lifts em_nax from 32.7 -> ~39-47 agg tok/s (matching gate_proj's 52.6 GB/s base rate!). Clearing >=60 agg tok/s (step <= 133 ms) requires cutting NAX per-tile delta/W_tg ALU overhead ~1.5x further (compute/SRAM bound: 202 ms vs 25 ms DRAM roofline!). Also remains 1-ULP near-exact, NOT Contract B."
+    }
+  },
+  "worked_real_qwen7b_lm_head_group0": {
+    "tensor": "lm_head.weight[0, 0:32]",
+    "gmax_exp_biased": 121,
+    "E_b": 117,
+    "scale_pow2": 0.0009765625,
+    "group_residual_l2": 0.0016873258642033102,
+    "big_elem": {
+      "col": 5,
+      "orig_u16_hex": "0xbcd0",
+      "orig_val": -0.025390625,
+      "E_b": 117,
+      "scale": 0.0009765625,
+      "sign": 1,
+      "qmag": 26,
+      "w_hat": -0.025390625,
+      "abs_err": 0.0,
+      "tail_b": 4,
+      "tail_bits": 3,
+      "rec_u16_hex": "0xbcd0",
+      "exact_match": true
+    },
+    "median_elem": {
+      "col": 1,
+      "orig_u16_hex": "0xbbd3",
+      "orig_val": -0.006439208984375,
+      "E_b": 117,
+      "scale": 0.0009765625,
+      "sign": 1,
+      "qmag": 7,
+      "w_hat": -0.0068359375,
+      "abs_err": 0.000396728515625,
+      "tail_b": 3,
+      "tail_bits": 5,
+      "rec_u16_hex": "0xbbd3",
+      "exact_match": true
+    }
+  }
+}

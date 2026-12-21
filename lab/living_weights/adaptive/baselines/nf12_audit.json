@@ -1,0 +1,349 @@
+{
+  "layer_routes": {
+    "nf12_dunder_version": "1.0.0",
+    "mlx_version": "0.32.4",
+    "shape": [
+      896,
+      896
+    ],
+    "bpw": 12.0843,
+    "routes": [
+      {
+        "M": 1,
+        "route": "small_scalar",
+        "bit_exact_vs_bf16t": true,
+        "diffs_vs_bf16t": 0,
+        "bit_exact_vs_mlx": true,
+        "diffs_vs_mlx": 0,
+        "max_abs_vs_mlx": 0.0,
+        "max_ulp_vs_mlx": 0
+      },
+      {
+        "M": 2,
+        "route": "small_scalar",
+        "bit_exact_vs_bf16t": true,
+        "diffs_vs_bf16t": 0,
+        "bit_exact_vs_mlx": true,
+        "diffs_vs_mlx": 0,
+        "max_abs_vs_mlx": 0.0,
+        "max_ulp_vs_mlx": 0
+      },
+      {
+        "M": 4,
+        "route": "small_scalar",
+        "bit_exact_vs_bf16t": true,
+        "diffs_vs_bf16t": 0,
+        "bit_exact_vs_mlx": true,
+        "diffs_vs_mlx": 0,
+        "max_abs_vs_mlx": 0.0,
+        "max_ulp_vs_mlx": 0
+      },
+      {
+        "M": 5,
+        "route": "register_mma",
+        "bit_exact_vs_bf16t": true,
+        "diffs_vs_bf16t": 0,
+        "bit_exact_vs_mlx": true,
+        "diffs_vs_mlx": 0,
+        "max_abs_vs_mlx": 0.0,
+        "max_ulp_vs_mlx": 0
+      },
+      {
+        "M": 8,
+        "route": "register_mma",
+        "bit_exact_vs_bf16t": true,
+        "diffs_vs_bf16t": 0,
+        "bit_exact_vs_mlx": false,
+        "diffs_vs_mlx": 2,
+        "max_abs_vs_mlx": 6.103515625e-05,
+        "max_ulp_vs_mlx": 1
+      },
+      {
+        "M": 16,
+        "route": "register_mma",
+        "bit_exact_vs_bf16t": true,
+        "diffs_vs_bf16t": 0,
+        "bit_exact_vs_mlx": false,
+        "diffs_vs_mlx": 5,
+        "max_abs_vs_mlx": 0.000244140625,
+        "max_ulp_vs_mlx": 3
+      },
+      {
+        "M": 17,
+        "route": "decode_then_mx_matmul",
+        "bit_exact_vs_bf16t": false,
+        "diffs_vs_bf16t": 2,
+        "bit_exact_vs_mlx": true,
+        "diffs_vs_mlx": 0,
+        "max_abs_vs_mlx": 0.0,
+        "max_ulp_vs_mlx": 0
+      },
+      {
+        "M": 32,
+        "route": "decode_then_mx_matmul",
+        "bit_exact_vs_bf16t": false,
+        "diffs_vs_bf16t": 9,
+        "bit_exact_vs_mlx": true,
+        "diffs_vs_mlx": 0,
+        "max_abs_vs_mlx": 0.0,
+        "max_ulp_vs_mlx": 0
+      },
+      {
+        "M": 128,
+        "route": "decode_then_mx_matmul",
+        "bit_exact_vs_bf16t": false,
+        "diffs_vs_bf16t": 19,
+        "bit_exact_vs_mlx": true,
+        "diffs_vs_mlx": 0,
+        "max_abs_vs_mlx": 0.0,
+        "max_ulp_vs_mlx": 0
+      }
+    ]
+  },
+  "models": {
+    "smollm135m": {
+      "mlx_version": "0.32.4",
+      "bpw_total": 12.0225,
+      "bf16_tok_per_s": 477.39,
+      "nf12_tok_per_s": 464.92,
+      "exact_audit": {
+        "prompt_logits_vs_ref": {
+          "total_elems": 2359296,
+          "bit_diffs": 0,
+          "nonfinite_mismatches": 0,
+          "max_ulp_diff": 0,
+          "max_abs_diff": 0.0,
+          "mean_abs_diff": 0.0,
+          "min_cosine": 0.9999998807907104,
+          "mean_cosine": 1.0000000136593978,
+          "top1_match_count": 48,
+          "top1_total": 48,
+          "top1_agree_pct": 100.0,
+          "bit_exact": true
+        },
+        "greedy_exact_all_prompts": false,
+        "greedy_token_agree_pct": 65.625,
+        "per_prompt_greedy": {
+          "code": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          },
+          "math": {
+            "exact": false,
+            "token_agree": "12/32",
+            "first_diff_step": 12
+          },
+          "prose": {
+            "exact": false,
+            "token_agree": "5/32",
+            "first_diff_step": 5
+          },
+          "chat": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          },
+          "rust": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          },
+          "explain": {
+            "exact": false,
+            "token_agree": "13/32",
+            "first_diff_step": 13
+          }
+        },
+        "contract_b_exact_logits": false,
+        "contract_a_exact_greedy": false
+      },
+      "bf16_fp_run_mb": 469.88,
+      "nf12_fp_run_mb": 499.98,
+      "nf12_fp_peak_mb": 708.51
+    },
+    "qwen05b": {
+      "mlx_version": "0.32.4",
+      "bpw_total": 12.0237,
+      "bf16_tok_per_s": 315.6,
+      "nf12_tok_per_s": 338.04,
+      "exact_audit": {
+        "prompt_logits_vs_ref": {
+          "total_elems": 6533248,
+          "bit_diffs": 0,
+          "nonfinite_mismatches": 0,
+          "max_ulp_diff": 0,
+          "max_abs_diff": 0.0,
+          "mean_abs_diff": 0.0,
+          "min_cosine": 0.9999998807907104,
+          "mean_cosine": 1.0000000318815543,
+          "top1_match_count": 43,
+          "top1_total": 43,
+          "top1_agree_pct": 100.0,
+          "bit_exact": true
+        },
+        "greedy_exact_all_prompts": false,
+        "greedy_token_agree_pct": 90.1042,
+        "per_prompt_greedy": {
+          "code": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          },
+          "math": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          },
+          "prose": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          },
+          "chat": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          },
+          "rust": {
+            "exact": false,
+            "token_agree": "13/32",
+            "first_diff_step": 13
+          },
+          "explain": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          }
+        },
+        "contract_b_exact_logits": false,
+        "contract_a_exact_greedy": false
+      },
+      "bf16_fp_run_mb": 1247.71,
+      "nf12_fp_run_mb": 1269.01,
+      "nf12_fp_peak_mb": 2180.81
+    },
+    "smollm17b": {
+      "mlx_version": "0.32.4",
+      "bpw_total": 12.0233,
+      "bf16_tok_per_s": 119.83,
+      "nf12_tok_per_s": 152.67,
+      "exact_audit": {
+        "prompt_logits_vs_ref": {
+          "total_elems": 2359296,
+          "bit_diffs": 0,
+          "nonfinite_mismatches": 0,
+          "max_ulp_diff": 0,
+          "max_abs_diff": 0.0,
+          "mean_abs_diff": 0.0,
+          "min_cosine": 0.9999998807907104,
+          "mean_cosine": 0.9999999888241291,
+          "top1_match_count": 48,
+          "top1_total": 48,
+          "top1_agree_pct": 100.0,
+          "bit_exact": true
+        },
+        "greedy_exact_all_prompts": false,
+        "greedy_token_agree_pct": 97.9167,
+        "per_prompt_greedy": {
+          "code": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          },
+          "math": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          },
+          "prose": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          },
+          "chat": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          },
+          "rust": {
+            "exact": false,
+            "token_agree": "28/32",
+            "first_diff_step": 28
+          },
+          "explain": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          }
+        },
+        "contract_b_exact_logits": false,
+        "contract_a_exact_greedy": false
+      },
+      "bf16_fp_run_mb": 3704.2,
+      "nf12_fp_run_mb": 3026.8,
+      "nf12_fp_peak_mb": 6156.6
+    },
+    "qwen7b": {
+      "mlx_version": "0.32.4",
+      "bpw_total": 12.0515,
+      "bf16_tok_per_s": 33.45,
+      "nf12_tok_per_s": 44.47,
+      "exact_audit": {
+        "prompt_logits_vs_ref": {
+          "total_elems": 6538752,
+          "bit_diffs": 0,
+          "nonfinite_mismatches": 0,
+          "max_ulp_diff": 0,
+          "max_abs_diff": 0.0,
+          "mean_abs_diff": 0.0,
+          "min_cosine": 0.9999998807907104,
+          "mean_cosine": 1.0000000221784724,
+          "top1_match_count": 43,
+          "top1_total": 43,
+          "top1_agree_pct": 100.0,
+          "bit_exact": true
+        },
+        "greedy_exact_all_prompts": false,
+        "greedy_token_agree_pct": 60.9375,
+        "per_prompt_greedy": {
+          "code": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          },
+          "math": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          },
+          "prose": {
+            "exact": false,
+            "token_agree": "13/32",
+            "first_diff_step": 13
+          },
+          "chat": {
+            "exact": true,
+            "token_agree": "32/32",
+            "first_diff_step": null
+          },
+          "rust": {
+            "exact": false,
+            "token_agree": "1/32",
+            "first_diff_step": 1
+          },
+          "explain": {
+            "exact": false,
+            "token_agree": "7/32",
+            "first_diff_step": 6
+          }
+        },
+        "contract_b_exact_logits": false,
+        "contract_a_exact_greedy": false
+      },
+      "bf16_fp_run_mb": 15514.77,
+      "nf12_fp_run_mb": 11746.05,
+      "nf12_fp_peak_mb": 15199.88
+    }
+  }
+}

@@ -1,0 +1,112 @@
+{
+  "layers": [
+    {
+      "tensor": "gate_proj",
+      "arm": "rival_a_sep",
+      "diffs": 0,
+      "ms": 2.637,
+      "gpu_w": 5.03,
+      "mj": 14.83,
+      "p13": 1.0
+    },
+    {
+      "tensor": "gate_proj",
+      "arm": "rival_b_batched",
+      "diffs": 68409,
+      "ms": 0.933,
+      "gpu_w": 5.15,
+      "mj": 6.32,
+      "p13": 0.0
+    },
+    {
+      "tensor": "gate_proj",
+      "arm": "em_seqv_1mat",
+      "diffs": 0,
+      "ms": 29.635,
+      "gpu_w": 0.0,
+      "mj": 0.0,
+      "p13": 36.5
+    },
+    {
+      "tensor": "gate_proj",
+      "arm": "em_batched_no_slab",
+      "diffs": 0,
+      "ms": 23.496,
+      "gpu_w": 17.35,
+      "mj": 412.44,
+      "p13": 63.3
+    },
+    {
+      "tensor": "gate_proj",
+      "arm": "em_slab_2048",
+      "diffs": 0,
+      "ms": 25.154,
+      "gpu_w": 19.14,
+      "mj": 486.31,
+      "p13": 62.3
+    },
+    {
+      "tensor": "gate_proj",
+      "arm": "em_slab_1024",
+      "diffs": 0,
+      "ms": 26.15,
+      "gpu_w": 18.07,
+      "mj": 476.98,
+      "p13": 56.1
+    },
+    {
+      "tensor": "down_proj",
+      "arm": "rival_a_sep",
+      "diffs": 0,
+      "ms": 2.545,
+      "gpu_w": 34.99,
+      "mj": 97.11,
+      "p13": 1.5
+    },
+    {
+      "tensor": "down_proj",
+      "arm": "rival_b_batched",
+      "diffs": 14281,
+      "ms": 1.144,
+      "gpu_w": 4.35,
+      "mj": 6.33,
+      "p13": 0.0
+    },
+    {
+      "tensor": "down_proj",
+      "arm": "em_seqv_1mat",
+      "diffs": 0,
+      "ms": 29.81,
+      "gpu_w": 11.47,
+      "mj": 345.35,
+      "p13": 36.4
+    },
+    {
+      "tensor": "down_proj",
+      "arm": "em_batched_no_slab",
+      "diffs": 0,
+      "ms": 23.478,
+      "gpu_w": 19.38,
+      "mj": 460.38,
+      "p13": 71.8
+    },
+    {
+      "tensor": "down_proj",
+      "arm": "em_slab_2048",
+      "diffs": 0,
+      "ms": 24.084,
+      "gpu_w": 19.8,
+      "mj": 481.85,
+      "p13": 72.6
+    },
+    {
+      "tensor": "down_proj",
+      "arm": "em_slab_1024",
+      "diffs": 8,
+      "ms": 24.489,
+      "gpu_w": 20.48,
+      "mj": 508.23,
+      "p13": 73.8
+    }
+  ]
+}

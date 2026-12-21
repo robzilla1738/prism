@@ -1,0 +1,64 @@
+{
+  "layers": [
+    {
+      "model": "qwen7b",
+      "tensor": "gate_proj",
+      "shape": [
+        18944,
+        3584
+      ],
+      "diffs": 42,
+      "max_abs": 0.000977,
+      "ms_nax": 1.944,
+      "ms_sep": 2.515,
+      "ms_rb": 0.75,
+      "speedup_vs_sep": 1.29,
+      "ratio_vs_rb": 0.39,
+      "gpu_w": 40.63,
+      "mj_nax": 88.44,
+      "p13": 80.3,
+      "mem_em_mb": 108.1,
+      "mem_sep_mb": 1086.3
+    },
+    {
+      "model": "qwen7b",
+      "tensor": "down_proj",
+      "shape": [
+        3584,
+        18944
+      ],
+      "diffs": 19,
+      "max_abs": 0.000488,
+      "ms_nax": 4.627,
+      "ms_sep": 2.533,
+      "ms_rb": 1.055,
+      "speedup_vs_sep": 0.55,
+      "ratio_vs_rb": 0.23,
+      "gpu_w": 23.65,
+      "mj_nax": 114.6,
+      "p13": 91.0,
+      "mem_em_mb": 107.8,
+      "mem_sep_mb": 1086.3
+    },
+    {
+      "model": "smollm17b",
+      "tensor": "gate_proj",
+      "shape": [
+        8192,
+        2048
+      ],
+      "diffs": 22,
+      "max_abs": 0.001953,
+      "ms_nax": 1.154,
+      "ms_sep": 1.331,
+      "ms_rb": 0.669,
+      "speedup_vs_sep": 1.15,
+      "ratio_vs_rb": 0.58,
+      "gpu_w": 6.98,
+      "mj_nax": 9.76,
+      "p13": 0.0,
+      "mem_em_mb": 27.8,
+      "mem_sep_mb": 268.4
+    }
+  ]
+}

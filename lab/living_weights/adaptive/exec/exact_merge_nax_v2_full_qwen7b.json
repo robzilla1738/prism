@@ -1,0 +1,62 @@
+{
+  "model": "qwen7b",
+  "runs": [
+    {
+      "model": "qwen7b",
+      "N_ver": 8,
+      "rank": 16,
+      "gen_tokens": 16,
+      "base_ba12_mb": 11450.4,
+      "adapters_mb": 645.9,
+      "total_data_mb": 12096.3,
+      "rival_a_bf16_gb": 121.85,
+      "mem_save_vs_rival_a": 10.07,
+      "step_ms_mean": 589.62,
+      "agg_tok_s": 13.57,
+      "gpu_w": 8.17,
+      "gpu_mj_per_tok": 602.98,
+      "p13_pct": 0.0,
+      "fp_run_mb": 12858.2,
+      "fp_peak_mb": 12858.2,
+      "exactness_label": "NEAR_EXACT_1ULP_ORDER_DIFF (not Contract B)"
+    },
+    {
+      "model": "qwen7b",
+      "N_ver": 16,
+      "rank": 16,
+      "gen_tokens": 16,
+      "base_ba12_mb": 11450.4,
+      "adapters_mb": 1291.8,
+      "total_data_mb": 12742.2,
+      "rival_a_bf16_gb": 243.7,
+      "mem_save_vs_rival_a": 19.13,
+      "step_ms_mean": 1924.69,
+      "agg_tok_s": 8.31,
+      "gpu_w": 8.58,
+      "gpu_mj_per_tok": 1032.95,
+      "p13_pct": 0.0,
+      "fp_run_mb": 13605.46,
+      "fp_peak_mb": 13605.46,
+      "exactness_label": "NEAR_EXACT_1ULP_ORDER_DIFF (not Contract B)"
+    },
+    {
+      "model": "qwen7b",
+      "N_ver": 32,
+      "rank": 16,
+      "gen_tokens": 16,
+      "base_ba12_mb": 11450.4,
+      "adapters_mb": 2583.7,
+      "total_data_mb": 14034.0,
+      "rival_a_bf16_gb": 487.4,
+      "mem_save_vs_rival_a": 34.73,
+      "step_ms_mean": 3116.34,
+      "agg_tok_s": 10.27,
+      "gpu_w": 7.14,
+      "gpu_mj_per_tok": 695.52,
+      "p13_pct": 0.0,
+      "fp_run_mb": 15094.77,
+      "fp_peak_mb": 15095.0,
+      "exactness_label": "NEAR_EXACT_1ULP_ORDER_DIFF (not Contract B)"
+    }
+  ]
+}

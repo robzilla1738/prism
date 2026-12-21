@@ -6,20 +6,20 @@
 
 ---
 
-## 1. Headline Result — Breaking the `16 / H(W) = 1.516×` Shannon Bandwidth Wall at `0` Bit Diffs
+## 1. Headline Result — Exceeding the `16 / H(W) = 1.516×` Per-Token Full-Weight-Read Bandwidth Bound at `0` Bit Diffs
 
-Pure compressed GEMV (`DFloat11`, `ZipServ`, `NF12`, `Binade`, `REX-4`, `REX-3`) must read all `10.55–12.07 b/w` on every token, hitting a hard single-model Shannon bandwidth wall of `16 / 10.554 = 1.516×` over raw BF16 (`@moonshot-math #68` independently confirmed `~10.5 b/w` is a hard physical single-model entropy floor).
+Pure compressed GEMV (`DFloat11`, `ZipServ`, `NF12`, `Binade`, `REX-4`, `REX-3`) must read all `10.55–12.07 b/w` on every token, hitting a per-token full-weight-read bandwidth bound of `16 / 10.554 = 1.516×` over raw BF16 (`@moonshot-math #68` independently confirmed `~10.5 b/w` is a hard physical single-model entropy floor). Speculative decoding does **not** break Shannon's source-coding limit; it amortizes reading all weights across `τ` verified tokens.
 
 **PRISM-SPEC** splits every BF16 weight into **two bitwise-disjoint, zero-redundancy streams** (`Stream 1 = fast executable draft prefix`, `Stream 2 = exact refinement tail`), drafts `K` tokens reading **only Stream 1**, and verifies `K+1` tokens in **one batched pass** reading `Stream 1 + Stream 2` once — reconstructing **exact BF16 in registers** with **zero extra draft-model memory** and **zero training**:
 
 - **`Qwen2.5-7B-Instruct` (`15.231 GB` BF16, contended `loadavg = 24.1–27.8`, `mlx_bf16 = 29.76 tok/s`, `1.516× = 45.1 tok/s`):**
   - **`mxfp4-e1m7` `CG.45` (`13.007 b/w`, `-18.70%` vs BF16, `35.8%` smaller than `ML-SpecQD` `20.25 b/w`):**
-    - **`code`**: **`59.29 tok/s` (`2.021×` vs `mlx 29.34` — `+33.3%` past `1.516×` Shannon wall!)**, `E[τ] = 6.47`, `K = 5.87`, `d = 11.15 ms/t`, `v = 43.65 ms/r`.
+    - **`code`**: **`59.29 tok/s` (`2.021×` vs `mlx 29.34` — `+33.3%` above `1.516×` full-read bound!)**, `E[τ] = 6.47`, `K = 5.87`, `d = 11.15 ms/t`, `v = 43.65 ms/r`.
     - **`math`**: **`47.73 tok/s` (`1.674×` vs `mlx 28.52`)**, `E[τ] = 6.93`, `K = 6.79`.
     - **`AGG` (all 6 prompts)**: **`42.20 tok/s` (`1.418×`)** (`CG.70`: **`42.64 tok/s`, `1.432×`**, `code 50.38 = 1.708×`, `math 47.45 = 1.591×`).
   - **Full-vocabulary exactness (`exactness_audit.json`):** **`0 / 608,256` bit diffs (`max_abs = 0.0`, `greedy_exact = True`)** for BOTH `mxfp4-e1m7` (`13.007 b/w`) and `bs8` (`12.052 b/w`)!
 - **`SmolLM2-1.7B-Instruct` (`3.423 GB` BF16, `mlx_bf16 = 101.26 tok/s`):**
-  - **`bs8` `CG.70` (`12.020 b/w`, `-24.87%` vs BF16, `0.000` extra bytes vs `REX-4`/`NF12`!):** **`158.73 tok/s` (`1.568×` on `AGG` across all 6 prompts!)**
+  - **`bs8` `CG.70` (`12.020 b/w`, `-24.87%` vs BF16, `0.000` extra bytes vs `REX-4`/`NF12`!):** single exploratory run **`158.73 tok/s` (`1.568×` on `AGG` across all 6 prompts)** — **DID NOT REPLICATE** in paired verifier runs (`113.18 tok/s` uncached / `118.35 tok/s`, `1.152×` cached; see `verifier/phase3_final_scorecard.md` §5).
   - **`mxfp4-f8` `CG.70` `code`:** **`174.59 tok/s` (`1.729×`)**
   - **Full-vocabulary exactness (`exactness_audit.json`):** **`0 / 393,216` bit diffs (`max_abs = 0.0`, `greedy_exact = True`)** for BOTH `mxfp4-e1m7` (`12.739 b/w`) and `bs8` (`12.020 b/w`)!
 
@@ -29,8 +29,8 @@ Pure compressed GEMV (`DFloat11`, `ZipServ`, `NF12`, `Binade`, `REX-4`, `REX-3`)
 
 ## 2. Prior-Art & Radical Alt. 2 Verdict (Summary of [prior_art.md](file:///Users/rcourson/Documents/Vibe/Prism/pzm-review/lab/living_weights/prism_spec/prior_art.md))
 
-- **Already exists (not claimed novel):** zero-extra-memory bit-sharing self-spec (`SPEQ` `2510.18525` `E3M0` ASIC, `BS-Spec` `2610.22877` BFP LUT-RAC ASIC, `QuantSpec` `2502.10424` KV cache); upper/lower FP8+8b split (`NestedFP` `2506.02024`, SLO switching at `16.0 b/w`); training-free MXFP4 draft for BF16 (`ML-SpecQD` `2503.13565`, separate `+4.25 b/w` copy = `20.25 b/w`); pure-GEMV lossless `~11–12 b/w` codecs (`DFloat11`, `ZipServ`, `NF12`, `Binade`, `REX-4/3`, trapped below `1.516×`).
-- **Genuinely novel intersection:** disjoint bit-split / exact conditional residual tail **inside losslessly compressed `11.26–13.01 b/w` BF16**, executing on commodity Apple Silicon GPUs, breaking `16/H(W) = 1.516×` with `0` bit diffs vs stock MLX BF16 `M=1` `gemv_t` (zero training, zero extra draft-model memory).
+- **Already exists (not claimed novel):** zero-extra-memory bit-sharing self-spec (`SPEQ` `2510.18525` `E3M0` ASIC, `BS-Spec` `2610.22877` BFP LUT-RAC ASIC, `QuantSpec` `2502.10424` KV cache); upper/lower FP8+8b split (`NestedFP` `2506.02024`, SLO switching at `16.0 b/w`); training-free MXFP4 draft for BF16 (`ML-SpecQD` `2503.13565`, separate `+4.25 b/w` copy = `20.25 b/w`); **zero-download compressed-base self-draft (`Binade` `binade/mlx/draft.py`, separate `+4.50 b/w` `Q4_G64` copy = `16.57 b/w`, `18.21 GB` peak on `Qwen2.5-7B`)**; **15-exponent window + CSR exceptions (`vLLM RFC #63626`, `2026-10-25`)**; pure-GEMV lossless `~11–12 b/w` codecs (`DFloat11`, `ZipServ`, `NF12`, `Binade`, `REX-4/3`, bounded by `16/H(W) = 1.516×` per full-weight read).
+- **Narrow surviving intersection:** disjoint bit-split / exact conditional residual tail **inside losslessly compressed `11.26–13.01 b/w` BF16**, executing on commodity Apple Silicon GPUs, exceeding the `16/H(W) = 1.516×` per-token full-weight-read bandwidth bound (amortized across verified tokens; does not break Shannon's entropy limit) with `0` bit diffs vs stock MLX BF16 `M=1` `gemv_t` (zero training, zero extra draft-model memory). *(Updated `2026-12-21` after `@prior-art #94` & `@auditor #92`.)*
 - **Radical Alt. 2 falsified on M5 Max GPU:** Exact additive split `W = W_hi + W_lo` is exact element-wise (`0` FP32/BF16 diffs) but breaks `0`-bit-diff exactness (`3,012 / 3,584` FP32 ULP diffs on `L0.q_proj`) and cannot avoid re-reading `W_hi` past Layer 0 (`x_exact != x_draft`); Level-C `E3M0` shift-add saves multipliers only on ASIC/CPU (`<4%` FP32 ALU load behind `500 GB/s` DRAM at `M=1`).
 
 ---

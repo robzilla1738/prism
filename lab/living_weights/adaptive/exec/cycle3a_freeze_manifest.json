@@ -1,0 +1,122 @@
+{
+  "cycle": "3A-patched",
+  "generated_utc": "2026-12-21T14:29:48Z",
+  "owner": "sys-exec",
+  "repo_base_commit": "461ad6f",
+  "branch": "living-weights-adaptive",
+  "hw_dram_bytes_status": "UNVERIFIED_UNPRIVILEGED",
+  "amc_stats_subscription_unprivileged": false,
+  "energy_scope": "gpu_rail_only_ioreport_nj",
+  "whole_system_power": "UNVERIFIED_UNPRIVILEGED",
+  "byte_counter_label": "software_accounted_buffer_bytes (+ cache_line_128b_est)",
+  "downloads_bytes": 0,
+  "source_files_count": 23,
+  "source_files": {
+    "lab/living_weights/adaptive/exec/adaptive_lm_head_metal.py": {
+      "sha256": "8d070f716185061888795faabe36f7290e91ad24ea212c6d105ec2504846baf3",
+      "bytes": 37960
+    },
+    "lab/living_weights/adaptive/exec/ba12_core.py": {
+      "sha256": "f6b866a5e411c6d5c9830de7576676a7c8681c8de7d62e723a750112f75c6ae4",
+      "bytes": 39918
+    },
+    "lab/living_weights/adaptive/exec/ba12_llm.py": {
+      "sha256": "42b3a24d1a263c25c23b029ff33c3d778c666115de475d17da0c8c958e74e8c5",
+      "bytes": 17330
+    },
+    "lab/living_weights/adaptive/exec/bench_dyad_vs_int5.py": {
+      "sha256": "94c335f004fcf63e4adf8aa0326aaf8ba955ff36ff12373f6071395708be0dcb",
+      "bytes": 22124
+    },
+    "lab/living_weights/adaptive/exec/bench_h14_h15_prototypes.py": {
+      "sha256": "9166dd9367c0d3e7f4ea383544d6ced0332faa3181f7ba55f48778a2182c2c6b",
+      "bytes": 34504
+    },
+    "lab/living_weights/adaptive/exec/diagnose_energy_prefill.py": {
+      "sha256": "c637f4f5a60a3bf43aeb80c5ff79d44ead26e3f5a070444974d1fd52b2512f52",
+      "bytes": 65078
+    },
+    "lab/living_weights/adaptive/exec/dyad_core.py": {
+      "sha256": "6ca86f68f38b20417948c01b525e36ff2231a7fb572c499fb5f9d01b68021893",
+      "bytes": 75431
+    },
+    "lab/living_weights/adaptive/exec/dyad_spec_llm.py": {
+      "sha256": "40546862509d4aa6ca865efb437c7610437204f8a0d179132e28032c47fe246f",
+      "bytes": 24901
+    },
+    "lab/living_weights/adaptive/exec/e1m7_ba_core.py": {
+      "sha256": "edc9d48450390873094a44598059d243cd1f6656895a90a23170177564af5b1a",
+      "bytes": 24406
+    },
+    "lab/living_weights/adaptive/exec/exact_merge_metal.py": {
+      "sha256": "e83e1f792fe4c6fd37ff2626e6cbdbbb2acca91c34ec56f1f40296054c541fcc",
+      "bytes": 14246
+    },
+    "lab/living_weights/adaptive/exec/exact_merge_nax.py": {
+      "sha256": "0b9c0f91bd9483c04c65fe933c3bc2fa9d73035eaa992f2a3dfa8cc4036d0c10",
+      "bytes": 27228
+    },
+    "lab/living_weights/adaptive/exec/exact_merge_nax_v2.py": {
+      "sha256": "c16b4c0902f51d85f02800808c46406ee2fdba5d2431a8fbb177bc8fc0439823",
+      "bytes": 19944
+    },
+    "lab/living_weights/adaptive/exec/exact_merge_slab.py": {
+      "sha256": "0acecc6e8cacc05b8609a4ca92628ed7e6114f8f85d522c0f4afb87bf7f76c53",
+      "bytes": 14229
+    },
+    "lab/living_weights/adaptive/exec/exact_merge_v2.py": {
+      "sha256": "a943867c4d74202be655f32eda13ed47c4a2a98c88eedf3fa7481d2e3bcda8bb",
+      "bytes": 29516
+    },
+    "lab/living_weights/adaptive/exec/hf_loader.py": {
+      "sha256": "24183b0ba275ecaa34a52f037dbc45261d74f0d07e04bb88ef5be7ba5c597e66",
+      "bytes": 13807
+    },
+    "lab/living_weights/adaptive/exec/hw_counter_probe.py": {
+      "sha256": "e441375f0020043cf4cf676a1fdd03bf26a658b6baa7a95ca11917c1ac426f2a",
+      "bytes": 11944
+    },
+    "lab/living_weights/adaptive/exec/int5_core.py": {
+      "sha256": "e55b32e209af8efd2912ef929f2550604087f1dc2f815e5541d0754ebcfc0c68",
+      "bytes": 44866
+    },
+    "lab/living_weights/adaptive/exec/prism_adapt_v2.py": {
+      "sha256": "6be7e48aa3f76219fbd7993a741f444f6e125c2b8d92bb8e7f0443a0b7c1df0e",
+      "bytes": 26661
+    },
+    "lab/living_weights/adaptive/exec/probe_exact_nax.py": {
+      "sha256": "be3964c1675701f4d3057ed0e9d43cabeacf88d0dd9274419962e8d1826e360a",
+      "bytes": 16780
+    },
+    "lab/living_weights/adaptive/exec/verify_ba12_deep.py": {
+      "sha256": "10ca4fab541d6fd8357b14f92e9887864b788a6787fa4269a2005631d74bdcf8",
+      "bytes": 18227
+    },
+    "lab/living_weights/adaptive/cli/lifecycle_demo.py": {
+      "sha256": "4fe2566aea92c26c7836cee5864a4bf30d900a37a8b4cc92055ff1b5790bfd10",
+      "bytes": 20002
+    },
+    "lab/living_weights/adaptive/cli/prism_adaptive_demo.py": {
+      "sha256": "6d6095b663c57ac8fc1849c23e79cb52cd2ad1133f3de097764cc2d83d10bfac",
+      "bytes": 13435
+    },
+    "lab/living_weights/adaptive/cli/reproduce_hardest_failure.py": {
+      "sha256": "080e3d6eb805610cd96f33e9b109e3a0f42a7bd43f1dc396934c663706b8d340",
+      "bytes": 7409
+    }
+  },
+  "key_artifacts": {
+    "hw_counter_probe": "lab/living_weights/adaptive/exec/hw_counter_probe.json",
+    "pav2_exact_smollm17b_ba12": "lab/living_weights/adaptive/exec/pav2_exact_smollm17b_ba12.json",
+    "pav2_suite_smollm17b_ba12": "lab/living_weights/adaptive/exec/pav2_suite_smollm17b_ba12.json",
+    "pav2_exact_qwen7b_ba12": "lab/living_weights/adaptive/exec/pav2_exact_qwen7b_ba12.json",
+    "pav2_exact_qwen7b_int6": "lab/living_weights/adaptive/exec/pav2_exact_qwen7b_int6.json",
+    "exact_merge_nax_v2_layers": "lab/living_weights/adaptive/exec/exact_merge_nax_v2_layers.json",
+    "exact_merge_nax_v2_full_qwen7b": "lab/living_weights/adaptive/exec/exact_merge_nax_v2_full_qwen7b.json",
+    "demo_qwen7b_pav2_int6": "lab/living_weights/adaptive/cli/demo_qwen7b_pav2_int6.json",
+    "demo_smollm17b_ba12": "lab/living_weights/adaptive/cli/demo_smollm17b_ba12.json",
+    "demo_smollm17b_pav2_ba12": "lab/living_weights/adaptive/cli/demo_smollm17b_pav2_ba12.json",
+    "hardest_failures_out": "lab/living_weights/adaptive/cli/hardest_failures_out.json",
+    "lifecycle_demo_out": "lab/living_weights/adaptive/cli/lifecycle_demo_out.json"
+  }
+}

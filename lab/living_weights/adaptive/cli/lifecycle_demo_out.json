@@ -1,0 +1,102 @@
+{
+  "timestamp_utc": "2026-12-21T14:29:41Z",
+  "model": "smollm2-135m",
+  "checksum": "crc32c",
+  "crc_backend": "crc32c_castagnoli_c",
+  "all_pass": true,
+  "stages": [
+    {
+      "stage": "1_import_pack",
+      "largest_full_width_buf_mb": 56.62,
+      "lifetime": "single tensor during encode -> freed before next tensor",
+      "container_mb": 255.86,
+      "checksum": "crc32c",
+      "crc_backend": "crc32c_castagnoli_c"
+    },
+    {
+      "stage": "2_corruption_checks",
+      "largest_full_width_buf_mb": 0.0,
+      "lifetime": "compressed container bytes only (no BF16 decode)",
+      "rejected": "6/6",
+      "cases": [
+        {
+          "case": "bad_magic",
+          "rejected": true,
+          "reason": "bad_magic"
+        },
+        {
+          "case": "bad_version",
+          "rejected": true,
+          "reason": "bad_version:99"
+        },
+        {
+          "case": "header_bitflip",
+          "rejected": true,
+          "reason": "bad_header_crc"
+        },
+        {
+          "case": "payload_bitflip",
+          "rejected": true,
+          "reason": "bad_payload_crc"
+        },
+        {
+          "case": "truncated_header",
+          "rejected": true,
+          "reason": "truncated_header"
+        },
+        {
+          "case": "truncated_payload",
+          "rejected": true,
+          "reason": "truncated_payload:255790344!=255790408"
+        }
+      ]
+    },
+    {
+      "stage": "3_cold_load",
+      "largest_full_width_buf_mb": 0.0,
+      "lifetime": "ZERO full-width BF16 tensors in RAM (compressed BA12-G4 only!)"
+    },
+    {
+      "stage": "4_prefill_m14",
+      "largest_full_width_buf_mb": 1.77,
+      "lifetime": "single layer-projection BF16 slab during mx.matmul -> freed at mx.eval(out_y) (MLX oracle in separate subprocess)",
+      "bit_diffs_vs_mlx": 0,
+      "oracle_isolated_subprocess": true
+    },
+    {
+      "stage": "5_decode_16tok",
+      "largest_full_width_buf_mb": 0.0,
+      "lifetime": "ZERO full-width BF16 weight buffers (decoded purely in registers!)",
+      "greedy_exact_16tok": true
+    },
+    {
+      "stage": "6_lora_update",
+      "largest_full_width_buf_mb": 0.66,
+      "lifetime": "transient single-layer W_upd during 1-step grad update -> freed immediately (delta saved as low-rank B,A only!)",
+      "loss_before": 0.051118,
+      "loss_after": 0.050996,
+      "grad_norm": 0.000939
+    },
+    {
+      "stage": "7_delta_checkpoint",
+      "largest_full_width_buf_mb": 0.0,
+      "lifetime": "low-rank (B,A) bytes only (no full-width weight buffer!)",
+      "delta_bytes": 18593,
+      "full_bf16_bytes": 663552,
+      "checksum": "crc32c"
+    },
+    {
+      "stage": "8_interrupted_write_rejected",
+      "largest_full_width_buf_mb": 0.0,
+      "lifetime": "none (atomic rename prevented corrupting committed checkpoint)",
+      "tmp_rejected": true,
+      "committed_intact": true
+    },
+    {
+      "stage": "9_restart_exact_recovery",
+      "largest_full_width_buf_mb": 0.66,
+      "lifetime": "single reconstructed q_proj during verification -> freed immediately",
+      "bit_diffs_vs_pre_restart": 0
+    }
+  ]
+}

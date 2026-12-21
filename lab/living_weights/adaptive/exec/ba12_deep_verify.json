@@ -1,0 +1,72 @@
+{
+  "edge_65536": {
+    "ba12_u16_roundtrip_diffs_of_65536": 0,
+    "hw_vs_shift_all_diffs": 0,
+    "hw_vs_shift_finite_diffs": 0,
+    "hw_vs_shift_inf_diffs": 0,
+    "hw_vs_shift_nan_diffs": 0
+  },
+  "rex4_bfloat_hw": {
+    "arm": "rex4_bfloat_hw",
+    "bpw": 12.033,
+    "ring_ms": 2.605,
+    "eff_orig_gbs": 528.3,
+    "idle_w": 0.8,
+    "gpu_w": 30.31,
+    "gpu_mj_per_ring": 83.58,
+    "pstate_active": {
+      "P1": 19.5,
+      "P4": 3.8,
+      "P7": 1.9,
+      "P10": 1.2,
+      "P13": 73.5
+    },
+    "bit_diffs": 0
+  },
+  "ba12_bfloat_rep2": {
+    "arm": "ba12_bfloat",
+    "bpw": 12.027,
+    "ring_ms": 2.663,
+    "eff_orig_gbs": 516.8,
+    "idle_w": 0.73,
+    "gpu_w": 8.61,
+    "gpu_mj_per_ring": 24.46,
+    "gpu_mj_above_idle": 22.38,
+    "pstate_active": {
+      "P1": 22.5,
+      "P2": 1.4,
+      "P3": 5.6,
+      "P4": 10.8,
+      "P5": 10.0,
+      "P6": 12.2,
+      "P7": 15.1,
+      "P8": 11.1,
+      "P9": 6.4,
+      "P10": 2.5,
+      "P11": 0.5,
+      "P12": 0.2,
+      "P13": 1.7
+    },
+    "bit_diffs": 0
+  },
+  "m128_align_check": {
+    "q_proj": {
+      "align_128_ns4608": 0,
+      "align_256_ns4608": 0,
+      "align_512_ns4608": 0,
+      "full_matrix": 0
+    },
+    "gate_proj": {
+      "align_128_ns4608": 16,
+      "align_256_ns4608": 16,
+      "align_512_ns4608": 16,
+      "full_matrix": 0
+    },
+    "down_proj": {
+      "align_128_ns768": 0,
+      "align_256_ns768": 0,
+      "align_512_ns512": 0,
+      "full_matrix": 0
+    }
+  }
+}

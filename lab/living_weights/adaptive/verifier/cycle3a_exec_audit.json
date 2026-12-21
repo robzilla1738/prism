@@ -1,0 +1,37 @@
+{
+  "timestamp_utc": "2026-12-21T14:25:49Z",
+  "elapsed_s": 0.4,
+  "passed": true,
+  "e1m7_ba": {
+    "all_65536_cpu_rt": true,
+    "all_finite_cpu_rt": true,
+    "normal_compressed_bpw": 12.8159,
+    "normal_mode": 1,
+    "normal_cpu_rt": true,
+    "normal_m5_gpu_exact_l32_e4": true,
+    "zero_escape_exact": true,
+    "csprng_raw_fallback": true,
+    "odd_k_raw_fallback": true,
+    "dec_slab_exact": true,
+    "stress_19_verify_linear": true,
+    "stress_19_fails": [],
+    "passed": true
+  },
+  "pav2_lmh_veto4_regression": {
+    "passed": true,
+    "n_cases": 19,
+    "mode_raw_tested": 16,
+    "fails": []
+  },
+  "compressed_nonfinite_x_fallback": {
+    "passed": true,
+    "fb": 1,
+    "got": [
+      0
+    ],
+    "ref": [
+      0
+    ],
+    "dm_mode": 3
+  }
+}

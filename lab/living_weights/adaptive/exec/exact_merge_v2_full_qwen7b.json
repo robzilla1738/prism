@@ -1,0 +1,19 @@
+{
+  "model": "qwen7b",
+  "N_ver": 8,
+  "rank": 16,
+  "gen_tokens": 32,
+  "load_s": 0.847,
+  "base_ba12_mb": 11450.4,
+  "adapters_mb": 645.9,
+  "total_data_mb": 12096.3,
+  "rival_a_bf16_mb": 121849.9,
+  "mem_save_vs_rival_a": 10.07,
+  "step_ms_mean": 636.33,
+  "agg_tok_s": 12.57,
+  "gpu_w": 52.41,
+  "gpu_mj_per_tok": 4170.17,
+  "p13_pct": 97.5,
+  "fp_run_mb": 12459.09,
+  "fp_peak_mb": 12459.09
+}

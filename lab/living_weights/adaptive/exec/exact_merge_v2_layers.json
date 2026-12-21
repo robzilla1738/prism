@@ -1,0 +1,83 @@
+{
+  "timestamp": "2026-12-21T13:21:16Z",
+  "layers": [
+    {
+      "model": "qwen7b",
+      "tensor": "model.layers.0.mlp.gate_proj.weight",
+      "shape": [
+        18944,
+        3584
+      ],
+      "N_ver": 8,
+      "rank": 16,
+      "ba12_bpw": 12.058,
+      "em_diffs_vs_mx_f32": 1,
+      "rival_b_diffs": 68409,
+      "mem_sep_mb": 1086.32,
+      "mem_rb_mb": 141.56,
+      "mem_em_mb": 108.11,
+      "ms_sep": 2.518,
+      "ms_rb_batched": 0.753,
+      "ms_em_cf4": 6.434,
+      "gpu_w_em": 47.87,
+      "mj_em": 317.85,
+      "p13_em": 93.5,
+      "mj_sep": 14.41,
+      "mj_rb": 6.48,
+      "speedup_vs_sep": 0.39,
+      "ratio_vs_rb": 0.12
+    },
+    {
+      "model": "qwen7b",
+      "tensor": "model.layers.0.mlp.down_proj.weight",
+      "shape": [
+        3584,
+        18944
+      ],
+      "N_ver": 8,
+      "rank": 16,
+      "ba12_bpw": 12.019,
+      "em_diffs_vs_mx_f32": 1,
+      "rival_b_diffs": 14281,
+      "mem_sep_mb": 1086.32,
+      "mem_rb_mb": 141.56,
+      "mem_em_mb": 107.77,
+      "ms_sep": 2.423,
+      "ms_rb_batched": 1.086,
+      "ms_em_cf4": 6.968,
+      "gpu_w_em": 45.06,
+      "mj_em": 324.08,
+      "p13_em": 94.2,
+      "mj_sep": 14.57,
+      "mj_rb": 4.95,
+      "speedup_vs_sep": 0.35,
+      "ratio_vs_rb": 0.16
+    },
+    {
+      "model": "smollm17b",
+      "tensor": "model.layers.0.mlp.gate_proj.weight",
+      "shape": [
+        8192,
+        2048
+      ],
+      "N_ver": 8,
+      "rank": 16,
+      "ba12_bpw": 12.01,
+      "em_diffs_vs_mx_f32": 0,
+      "rival_b_diffs": 30810,
+      "mem_sep_mb": 268.44,
+      "mem_rb_mb": 36.18,
+      "mem_em_mb": 27.81,
+      "ms_sep": 0.826,
+      "ms_rb_batched": 0.587,
+      "ms_em_cf4": 1.757,
+      "gpu_w_em": 37.58,
+      "mj_em": 73.41,
+      "p13_em": 77.9,
+      "mj_sep": 3.22,
+      "mj_rb": 1.56,
+      "speedup_vs_sep": 0.47,
+      "ratio_vs_rb": 0.33
+    }
+  ]
+}

@@ -1,0 +1,185 @@
+{
+  "schema": "prism-sealed-eval-plan-v1",
+  "status": "FROZEN",
+  "created_utc": "2026-12-21",
+  "downloads_authorized": false,
+  "owner": "auditor",
+  "budget": {
+    "ceiling_bytes": 100000000000,
+    "spent_bytes_at_draft": 28552803648,
+    "remaining_bytes_at_draft": 71447196352,
+    "sealed_3family_subcap_bytes": 18000000000,
+    "min_remaining_post_seal_bytes": 53447196352,
+    "protected_floor_bytes": 20000000000,
+    "min_free_disk_gib": 30,
+    "opaque_reservations_required": true
+  },
+  "slot_count": 3,
+  "slots": [
+    {
+      "slot": "slot_1",
+      "status": "UNSELECTED_PRIVATE",
+      "license_req": "permissive_ungated",
+      "dtype_req": "BF16"
+    },
+    {
+      "slot": "slot_2",
+      "status": "UNSELECTED_PRIVATE",
+      "license_req": "permissive_ungated",
+      "dtype_req": "BF16"
+    },
+    {
+      "slot": "slot_3",
+      "status": "UNSELECTED_PRIVATE",
+      "license_req": "permissive_ungated",
+      "dtype_req": "BF16"
+    }
+  ],
+  "excluded_families": [
+    "qwen2",
+    "qwen2.5",
+    "smollm2",
+    "granite-embed",
+    "tinyllama",
+    "llama",
+    "phi-3",
+    "phi-4-mini",
+    "albert",
+    "minilm",
+    "ast",
+    "bart",
+    "bert",
+    "bge",
+    "colbert",
+    "deberta",
+    "distilbert",
+    "e5",
+    "vit",
+    "t5",
+    "flan-t5",
+    "gpt2",
+    "gte",
+    "jina",
+    "mobilenetv3",
+    "modernbert",
+    "mxbai",
+    "mbert",
+    "nomic",
+    "pythia",
+    "resnet",
+    "roberta",
+    "snowflake",
+    "swin",
+    "wav2vec2",
+    "whisper",
+    "yolos"
+  ],
+  "protocol": {
+    "pairs": 10,
+    "randomized_order": true,
+    "fresh_subprocess_per_sample": true,
+    "cooldown_s": 0.6,
+    "energy_cooldown_s": 2.0,
+    "gen_tokens": 64,
+    "primary_ratio_estimator": "paired_geomean_ratio",
+    "bootstrap_resamples": 10000,
+    "ci_level": 0.95,
+    "threshold_rule": "ci95_low > T",
+    "max_load1_clean": 4.0,
+    "preflight_quiet_host_gate": true,
+    "report_clean_and_all_if_spiked": true,
+    "never_cite_exploratory_over_paired": true,
+    "aggregate_summaries": [
+      "equal_weight_3_family",
+      "leave_largest_family_out"
+    ],
+    "prompt_categories": [
+      "short_code",
+      "short_math",
+      "short_prose",
+      "multilingual",
+      "long_prompt_128_2048",
+      "high_entropy",
+      "chat_instruct"
+    ],
+    "batch_sizes": [
+      1,
+      4
+    ],
+    "byte_counter_label": "software_accounted_buffer_bytes",
+    "hw_dram_bytes_status": "UNVERIFIED_UNPRIVILEGED",
+    "energy_scope": "gpu_rail_only_ioreport_nj",
+    "whole_system_power": "UNVERIFIED_UNPRIVILEGED",
+    "physical_16gb_capacity": "UNVERIFIED"
+  },
+  "cycle3_audit_checklist": [
+    "hw_counter_probe.py (unprivileged MTLDevice.counterSets, IOReport AMC/DCS/MCC/Memory/GPU Stats, xctrace)",
+    "PRISM-ADAPT v2 / BA12-ADAPT engines (Contract B vs Contract A exactness, energy, <12.5 GiB)",
+    "N=16 and N=32 EXACT-MERGE distinct multi-model engines vs Rival A/B (bench_multiversion.py)",
+    "exp2_beyond_lmhead.py whole-transformer skipping proofs (suffix, SwiGLU, KV-page 2K/8K/32K)",
+    "CLI triad: prism_adaptive_demo.py, reproduce_hardest_failure.py, lifecycle_demo.py",
+    "baselines_runner.py flat top-level telemetry keys + --model-dir",
+    "permanent MODE_RAW KeyError:s1 (VETO #4) regression test in verify_adaptive.py"
+  ],
+  "falsification_thresholds": {
+    "C0_integrity": {
+      "corruptions_rejected_min": 5,
+      "csprng_max_bpw": 16.05,
+      "unhandled_crashes_max": 0
+    },
+    "C1_ba12_g4": {
+      "contract": "CONTRACT_B_0_BIT_DIFFS",
+      "speed_vs_mlx_ci95_low_gt": 1.0,
+      "gpu_mj_saving_vs_rex4_ci95_low_ge": 2.0,
+      "peak_fp_lt_binade_r4": true,
+      "peak_fp_lt_gib_for_le_16gb": 12.5
+    },
+    "C2_prism_adapt_v2": {
+      "single_fixed_config": true,
+      "speed_vs_mlx_ci95_low_gt": 1.0,
+      "speed_vs_frozen_e1m7_ci95_low_gt": 1.0,
+      "peak_fp_lt_bf16": true,
+      "peak_fp_lt_gib_for_le_16gb": 12.5,
+      "structured_bytes_ratio_le": 0.65
+    },
+    "C3_ablations": {
+      "spec_vs_ba12_structured_ci95_low_ge": 1.15,
+      "dvfs_fix_gpu_mj_saving_min_pct": 15.0,
+      "adaptive_lmh_bytes_saving_min_pct": 15.0
+    }
+  },
+  "code_freeze_sha256": {
+    "status": "FROZEN_LOCKED_NO_EDITS",
+    "file_count": 27,
+    "files": {
+      "lab/living_weights/adaptive/baselines/baselines_runner.py": "c7c935238bd7f8d27e0b90e9876e1eaad9850b58e9997ba083d82b61745e8283",
+      "lab/living_weights/adaptive/cli/lifecycle_demo.py": "4fe2566aea92c26c7836cee5864a4bf30d900a37a8b4cc92055ff1b5790bfd10",
+      "lab/living_weights/adaptive/cli/prism_adaptive_demo.py": "6d6095b663c57ac8fc1849c23e79cb52cd2ad1133f3de097764cc2d83d10bfac",
+      "lab/living_weights/adaptive/cli/reproduce_hardest_failure.py": "080e3d6eb805610cd96f33e9b109e3a0f42a7bd43f1dc396934c663706b8d340",
+      "lab/living_weights/adaptive/exec/adaptive_lm_head_metal.py": "8d070f716185061888795faabe36f7290e91ad24ea212c6d105ec2504846baf3",
+      "lab/living_weights/adaptive/exec/ba12_core.py": "f6b866a5e411c6d5c9830de7576676a7c8681c8de7d62e723a750112f75c6ae4",
+      "lab/living_weights/adaptive/exec/ba12_llm.py": "42b3a24d1a263c25c23b029ff33c3d778c666115de475d17da0c8c958e74e8c5",
+      "lab/living_weights/adaptive/exec/bench_dyad_vs_int5.py": "94c335f004fcf63e4adf8aa0326aaf8ba955ff36ff12373f6071395708be0dcb",
+      "lab/living_weights/adaptive/exec/bench_h14_h15_prototypes.py": "9166dd9367c0d3e7f4ea383544d6ced0332faa3181f7ba55f48778a2182c2c6b",
+      "lab/living_weights/adaptive/exec/diagnose_energy_prefill.py": "c637f4f5a60a3bf43aeb80c5ff79d44ead26e3f5a070444974d1fd52b2512f52",
+      "lab/living_weights/adaptive/exec/dyad_core.py": "6ca86f68f38b20417948c01b525e36ff2231a7fb572c499fb5f9d01b68021893",
+      "lab/living_weights/adaptive/exec/dyad_spec_llm.py": "40546862509d4aa6ca865efb437c7610437204f8a0d179132e28032c47fe246f",
+      "lab/living_weights/adaptive/exec/e1m7_ba_core.py": "edc9d48450390873094a44598059d243cd1f6656895a90a23170177564af5b1a",
+      "lab/living_weights/adaptive/exec/exact_merge_metal.py": "e83e1f792fe4c6fd37ff2626e6cbdbbb2acca91c34ec56f1f40296054c541fcc",
+      "lab/living_weights/adaptive/exec/exact_merge_nax.py": "0b9c0f91bd9483c04c65fe933c3bc2fa9d73035eaa992f2a3dfa8cc4036d0c10",
+      "lab/living_weights/adaptive/exec/exact_merge_nax_v2.py": "c16b4c0902f51d85f02800808c46406ee2fdba5d2431a8fbb177bc8fc0439823",
+      "lab/living_weights/adaptive/exec/exact_merge_slab.py": "0acecc6e8cacc05b8609a4ca92628ed7e6114f8f85d522c0f4afb87bf7f76c53",
+      "lab/living_weights/adaptive/exec/exact_merge_v2.py": "a943867c4d74202be655f32eda13ed47c4a2a98c88eedf3fa7481d2e3bcda8bb",
+      "lab/living_weights/adaptive/exec/hf_loader.py": "24183b0ba275ecaa34a52f037dbc45261d74f0d07e04bb88ef5be7ba5c597e66",
+      "lab/living_weights/adaptive/exec/hw_counter_probe.py": "e441375f0020043cf4cf676a1fdd03bf26a658b6baa7a95ca11917c1ac426f2a",
+      "lab/living_weights/adaptive/exec/int5_core.py": "e55b32e209af8efd2912ef929f2550604087f1dc2f815e5541d0754ebcfc0c68",
+      "lab/living_weights/adaptive/exec/prism_adapt_v2.py": "6be7e48aa3f76219fbd7993a741f444f6e125c2b8d92bb8e7f0443a0b7c1df0e",
+      "lab/living_weights/adaptive/exec/probe_exact_nax.py": "be3964c1675701f4d3057ed0e9d43cabeacf88d0dd9274419962e8d1826e360a",
+      "lab/living_weights/adaptive/exec/verify_ba12_deep.py": "10ca4fab541d6fd8357b14f92e9887864b788a6787fa4269a2005631d74bdcf8",
+      "lab/living_weights/adaptive/verifier/SEALED_EVAL_SPEC.md": "287b481623b5a7b411d8f0d3c767eae5eac4ffacb20977ba8fe578453156276e",
+      "lab/living_weights/adaptive/verifier/run_cycle3b_10pair.py": "8bbe7d9b2f561744987df665a147895204e6f0b346dc5c0a7da7c769804480ba",
+      "lab/living_weights/adaptive/verifier/verify_adaptive.py": "c4d3bc74a3e84d4936092e28f24174300b85ca6c4db2cd8768354e888ebcb87f"
+    }
+  },
+  "frozen_utc": "2026-12-21T14:30:25Z"
+}
