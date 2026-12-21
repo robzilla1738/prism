@@ -1,5 +1,7 @@
 # Prism Technical Whitepaper (Draft — Post-Phase 12 `phase12-checkpoint`)
 
+> **Scope:** Historical research draft covering **`PZS\x07` single-stream compression**, multi-commit **`prism-vault`**, and **`prism search`** — **not** `.pzm` archive scores. [`docs/MOONSHOT.md`](MOONSHOT.md) is superseded; **Living Weights** is suspended on separate branches. See [`docs/RESEARCH-INDEX.md`](RESEARCH-INDEX.md).
+
 **Version:** `phase12-checkpoint` (`497a83d`, Breakthrough Level 1 — Competitive)  
 **License:** Apache-2.0 · **Core Workspace:** Pure Rust, zero external crates
 

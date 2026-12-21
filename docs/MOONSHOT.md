@@ -1,3 +1,6 @@
+> **SUPERSEDED HISTORICAL DIRECTIVE — preserved verbatim for provenance.**
+> This directive governed earlier `PZS\x07` stream and platform research phases (`phase8`–`phase12`). Prism has since refocused on **Prism Archive (`.pzm`)** on `main` (source preview), and **Living Weights** MLX/Metal research is suspended on separate branches. Its evidence standards, level criteria, and failure-preservation rules remain referenced historically. See [`docs/RESEARCH-INDEX.md`](RESEARCH-INDEX.md) and [`README.md`](../README.md). Original text follows unchanged:
+
 # PRISM — THE MOONSHOT DIRECTIVE
 ## Project Horizon: Redefining lossless compression and intelligent storage
 
