@@ -155,6 +155,14 @@ pub enum FileFormula {
         inserts: Vec<SpliceInsert>,
         original_len: u32,
     },
+    /// `0x09` (format 1.3): DEFLATE/zlib/gzip container whose decompressed
+    /// payload is itself reconstructed by `inner_formula` (e.g. `.tar.gz` ->
+    /// `PeeledTar` with inner files routed to matching solid clusters).
+    PeeledDeflateNested {
+        inner_formula: BoxFormula,
+        recipe_chunk: u32,
+        original_len: u32,
+    },
 }
 
 /// One insertion for [`FileFormula::Spliced`]: `inner` is evaluated and placed
@@ -344,6 +352,16 @@ impl FileFormula {
                     ins.inner.encode(out);
                     write_varint(ins.expected_len as u64, out);
                 }
+                write_varint(*original_len as u64, out);
+            }
+            Self::PeeledDeflateNested {
+                inner_formula,
+                recipe_chunk,
+                original_len,
+            } => {
+                out.push(9);
+                inner_formula.encode(out);
+                write_varint(*recipe_chunk as u64, out);
                 write_varint(*original_len as u64, out);
             }
         }
@@ -573,6 +591,16 @@ impl FileFormula {
                     original_len,
                 })
             }
+            9 => {
+                let inner_formula = Box::new(Self::decode_with_depth(buf, cur, depth + 1)?);
+                let recipe_chunk = read_varint_u32(buf, cur)?;
+                let original_len = read_varint_u32(buf, cur)?;
+                Ok(Self::PeeledDeflateNested {
+                    inner_formula,
+                    recipe_chunk,
+                    original_len,
+                })
+            }
             _ => Err(IsaError::CorruptStream(
                 "unknown FileFormula tag (archive is corrupt or needs a newer Prism)",
             )),
@@ -659,6 +687,14 @@ impl FileFormula {
                     ins.inner.referenced_chunks(out);
                 }
             }
+            Self::PeeledDeflateNested {
+                inner_formula,
+                recipe_chunk,
+                ..
+            } => {
+                inner_formula.referenced_chunks(out);
+                out.push(*recipe_chunk);
+            }
         }
     }
 
@@ -673,6 +709,7 @@ impl FileFormula {
             Self::PeeledJpegV2 { .. } => "PeeledJPEG/Spatial",
             Self::PeeledTar { .. } => "PeeledTAR",
             Self::Spliced { .. } => "Spliced",
+            Self::PeeledDeflateNested { .. } => "PeeledDeflate+Nested",
         }
     }
 }
@@ -873,6 +910,15 @@ fn eval_formula_depth<S: ClusterSource>(
             original_len,
         } => {
             let canonical = concat_chunks(canonical_chunks, source)?;
+            let recipe = fetch_chunk(*recipe_chunk, source)?;
+            replay_deflate_decode_with_scratch(&canonical, &recipe, *original_len as usize, pred)
+        }
+        FileFormula::PeeledDeflateNested {
+            inner_formula,
+            recipe_chunk,
+            original_len,
+        } => {
+            let canonical = eval_formula_depth(index, inner_formula, source, pred, depth + 1)?;
             let recipe = fetch_chunk(*recipe_chunk, source)?;
             replay_deflate_decode_with_scratch(&canonical, &recipe, *original_len as usize, pred)
         }
@@ -1303,6 +1349,13 @@ impl<'a> MemoryArchiveReader<'a> {
     }
 
     pub fn decode_cluster(&self, cluster_id: usize) -> Result<Vec<u8>, IsaError> {
+        self.decode_cluster_with(cluster_id, execute_cluster_frame)
+    }
+
+    pub fn decode_cluster_with<F>(&self, cluster_id: usize, decode_fn: F) -> Result<Vec<u8>, IsaError>
+    where
+        F: FnOnce(&[u8]) -> Result<Vec<u8>, IsaError>,
+    {
         let cd = self
             .index
             .clusters
@@ -1327,9 +1380,9 @@ impl<'a> MemoryArchiveReader<'a> {
         let raw = if let Some(ref key) = self.aead_key {
             let plain_frame =
                 aead_open_frame(key, cluster_id as u32, b"PZM1-CLUSTER", valid_disk_frame)?;
-            execute_cluster_frame(&plain_frame)?
+            decode_fn(&plain_frame)?
         } else {
-            execute_cluster_frame(valid_disk_frame)?
+            decode_fn(valid_disk_frame)?
         };
         if raw.len() != cd.uncompressed_len as usize {
             return Err(IsaError::CorruptStream("cluster uncompressed length mismatch"));

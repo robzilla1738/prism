@@ -293,24 +293,142 @@ fn route_for_level(input: &[u8], opts: V7Options, user_level: u8) -> RouteDecisi
     if opts.dense && text_v2::probe(input).is_some() {
         return RouteDecision::TextV2Lz;
     }
-    let f = extract_features(input);
-    if f.entropy_mb > 7800 && f.unique_bytes >= 245 && f.repeat4_hits < 12 {
-        let mid = input.len().saturating_sub(16 * 1024) / 2;
-        let end = (mid + 16 * 1024).min(input.len());
-        let mut h = [0u32; 256];
-        byte_hist(&input[mid..end], &mut h);
-        let est = estimate_o0_bytes(&h, end - mid);
-        if est * 100 >= (end - mid) * 98 && quick_match_permille(&input[mid..end]) < 25 {
-            if !has_sparse_cross_repeat(input) {
-                return RouteDecision::Raw;
-            }
-        }
+    if is_incompressible_random(input) {
+        return RouteDecision::Raw;
     }
     if opts.dense {
         RouteDecision::LzDense
     } else {
         RouteDecision::LzFast
     }
+}
+
+/// Fast verified-random detector (zero heap allocation for non-candidates):
+/// rejects known compressible magics and checks O(0) entropy, 4-byte repeats,
+/// quick LZ match ratio, and phase-invariant sparse cross-repeats.
+pub fn is_incompressible_random(input: &[u8]) -> bool {
+    if input.len() < 4096 || has_compressed_magic(input) {
+        return false;
+    }
+    let f = extract_features(input);
+    if f.entropy_mb <= 7800 || f.unique_bytes < 245 || f.repeat4_hits >= 12 {
+        return false;
+    }
+    let mid = input.len().saturating_sub(16 * 1024) / 2;
+    let end = (mid + 16 * 1024).min(input.len());
+    let mut h = [0u32; 256];
+    byte_hist(&input[mid..end], &mut h);
+    let est = estimate_o0_bytes(&h, end - mid);
+    est * 100 >= (end - mid) * 98
+        && quick_match_permille(&input[mid..end]) < 25
+        && !has_sparse_cross_repeat(input)
+}
+
+/// Expose the router's automatic decision for callers running codec tournaments.
+pub fn probe_route(input: &[u8], user_level: u8) -> RouteDecision {
+    let ul = user_level.clamp(1, 22);
+    let opts = V7Options::for_level(ul, input.len());
+    route_for_level(input, opts, ul)
+}
+
+/// Encode `input` with an explicit `PZS\x07` transform choice, returning `None`
+/// if that transform declines or fails to shrink the input.
+pub fn compress_with_route(
+    input: &[u8],
+    user_level: u8,
+    decision: RouteDecision,
+    checksum: bool,
+) -> Option<Vec<u8>> {
+    let ul = user_level.clamp(1, 22);
+    let mut opts = V7Options::for_level(ul, input.len());
+    opts.checksum = checksum;
+    if matches!(decision, RouteDecision::LzDense) {
+        opts.dense = true;
+        if opts.level < 15 {
+            opts.level = 19;
+        }
+    }
+    let mut flags = if opts.checksum { FrameFlags::HAS_CHECKSUM } else { 0 };
+    if opts.dense {
+        flags |= FrameFlags::DENSE_HINT;
+    }
+    let mut out = Vec::with_capacity(64);
+    write_header(&mut out, flags, opts.window_log, Some(input.len() as u64));
+    let handled = match decision {
+        RouteDecision::Raw => {
+            let crc = emit_raw_blocks_crc(input, opts.checksum, &mut out);
+            if opts.checksum {
+                write_footer(&mut out, true, crc);
+            }
+            return Some(out);
+        }
+        RouteDecision::Rle => {
+            if let Some(b) = is_uniform(input) {
+                write_rle_block(&mut out, input.len(), b, true);
+                true
+            } else {
+                false
+            }
+        }
+        RouteDecision::RasterV2 => raster_v2::compress(input, ul)
+            .is_some_and(|p| emit_standalone(TransformId::RasterV2, input.len(), &p, &mut out)),
+        RouteDecision::Audio => audio::compress(input, ul)
+            .is_some_and(|p| emit_standalone(TransformId::Audio, input.len(), &p, &mut out)),
+        RouteDecision::TableV2 => table_v2::compress(input, ul)
+            .is_some_and(|p| emit_standalone(TransformId::TableV2, input.len(), &p, &mut out)),
+        RouteDecision::Records => records::compress(input, ul)
+            .is_some_and(|p| emit_standalone(TransformId::Records, input.len(), &p, &mut out)),
+        RouteDecision::NumericVec => numeric_vec::compress(input, ul)
+            .is_some_and(|p| emit_standalone(TransformId::NumericVec, input.len(), &p, &mut out)),
+        RouteDecision::BwtCm => bwt_cm::compress(input, ul)
+            .is_some_and(|p| emit_standalone(TransformId::BwtCm, input.len(), &p, &mut out)),
+        RouteDecision::BcjLz => {
+            if let Some(m) = bcj::probe(input) {
+                let fwd = if ul <= 5 && m != 5 {
+                    bcj::forward_fast(input, m)
+                } else {
+                    bcj::forward(input, m)
+                };
+                if let Some((transformed, meta)) = fwd {
+                    emit_wrapped_or_raw(TransformId::BcjLz, m, input, &transformed, &meta, opts, ul, &mut out);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+        RouteDecision::TextV2Lz => {
+            if let Some(m) = text_v2::probe(input) {
+                if let Some((transformed, meta)) = text_v2::forward(input, m) {
+                    emit_wrapped_or_raw(TransformId::TextV2Lz, m, input, &transformed, &meta, opts, ul, &mut out);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+        RouteDecision::LzDense => {
+            let mut enc = DenseEncoder::new(opts);
+            enc.encode_all(input, &mut out);
+            true
+        }
+        RouteDecision::LzFast => {
+            let mut enc = FastEncoder::new(opts);
+            enc.encode_all(input, &mut out);
+            true
+        }
+    };
+    if !handled {
+        return None;
+    }
+    if opts.checksum {
+        write_footer(&mut out, true, crc32c(input));
+    }
+    Some(out)
 }
 
 /// Top-level `PZS\x07` compress API (`level` 1..=22; `1..=6` Fast/Auto, `7..=22` Dense/Ultra).

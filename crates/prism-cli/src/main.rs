@@ -15,9 +15,9 @@ use std::time::Instant;
 
 use prism_archive::{
     export_archive_to_path, inspect_path_json_with_passphrase, pack_path_full,
-    pack_path_with_profile, unpack_path_with_options, verify_path_with_limits, ExportFormat,
-    FilePathLookup, FileRangeRead, PackOptions, PackProfile, ResourceLimits, StreamArchiveReader,
-    StreamClass, UnpackOptions,
+    pack_path_with_max_config, pack_path_with_profile, unpack_path_with_options,
+    verify_path_with_limits, ExportFormat, FilePathLookup, FileRangeRead, MaxHooks, MaxPackConfig,
+    PackOptions, PackProfile, ResourceLimits, StreamArchiveReader, StreamClass, UnpackOptions,
 };
 use prism_isa::{hex_sha256, PZM_FLAG_ENCRYPTED, PZM_FLAG_PARITY};
 
@@ -30,7 +30,7 @@ fn print_usage() {
         "Prism (.pzm) v{} — Zero-Wasm 21-Opcode Structural Dataflow & Post-Peel Canonical Archiver\n\
          Usage:\n\
          \x20 prism --version\n\
-         \x20 prism pack <input_path> <output.pzm> [--profile fast|balanced|dense|seekable | --level 1..9] [--password-env VAR | --password <pass>] [--parity] [--verify]\n\
+         \x20 prism pack <input_path> <output.pzm> [--profile fast|balanced|dense|seekable|max | --level 1..9] [--work-budget N] [--time-budget SECS] [--max-ram MIB] [--password-env VAR | --password <pass>] [--parity] [--verify]\n\
          \x20 prism unpack <archive.pzm> <output_dir> [--overwrite | --no-overwrite] [--allow-collisions] [--allow-high-expansion] [--password-env VAR | --password <pass>]\n\
          \x20 prism cat <archive.pzm> <entry_path> [-o <output_file>] [--range <start>:<len>|<start>-<end>] [--strict] [--password-env VAR | --password <pass>]\n\
          \x20 prism inspect <archive.pzm> [--json] [--password-env VAR | --password <pass>]\n\
@@ -304,7 +304,7 @@ fn sha_prefix12(sha: &[u8; 32]) -> String {
 fn parse_profile(spec: &str) -> Result<PackProfile, String> {
     PackProfile::from_name(spec).ok_or_else(|| {
         format!(
-            "invalid --profile value '{}': expected one of fast, balanced, dense, seekable",
+            "invalid --profile value '{}': expected one of fast, balanced, dense, seekable, max",
             spec
         )
     })
@@ -373,6 +373,8 @@ fn main() {
             };
             let mut profile_arg: Option<PackProfile> = None;
             let mut explicit_level: Option<u8> = None;
+            let mut max_cfg = MaxPackConfig::default();
+            let mut has_max_flag = false;
             let mut i = 3;
             while i < args.len() {
                 let (name, inline) = split_flag_value(&args[i]);
@@ -383,6 +385,39 @@ fn main() {
                             Ok(p) => p,
                             Err(e) => usage_error(&e),
                         });
+                        if inline.is_none() {
+                            i += 1;
+                        }
+                    }
+                    "--work-budget" => {
+                        let val = flag_value(&args, i, "--work-budget", inline);
+                        max_cfg.work_budget = match val.parse::<u32>() {
+                            Ok(n) if n > 0 => n,
+                            _ => usage_error(&format!("invalid --work-budget '{val}': expected positive integer")),
+                        };
+                        has_max_flag = true;
+                        if inline.is_none() {
+                            i += 1;
+                        }
+                    }
+                    "--time-budget" => {
+                        let val = flag_value(&args, i, "--time-budget", inline);
+                        max_cfg.time_budget_secs = Some(match val.parse::<f64>() {
+                            Ok(s) if s.is_finite() && s >= 0.0 => s,
+                            _ => usage_error(&format!("invalid --time-budget '{val}': expected non-negative seconds")),
+                        });
+                        has_max_flag = true;
+                        if inline.is_none() {
+                            i += 1;
+                        }
+                    }
+                    "--max-ram" => {
+                        let val = flag_value(&args, i, "--max-ram", inline);
+                        max_cfg.max_ram_mib = match val.parse::<usize>() {
+                            Ok(m) if (1..=128).contains(&m) => m,
+                            _ => usage_error(&format!("invalid --max-ram '{val}': expected 1..=128 MiB")),
+                        };
+                        has_max_flag = true;
                         if inline.is_none() {
                             i += 1;
                         }
@@ -437,7 +472,13 @@ fn main() {
             opts.level = resolved_level;
             opts.passphrase = extract_passphrase(&args, 3);
             let t0 = Instant::now();
+            if has_max_flag && resolved_profile != Some(PackProfile::Max) {
+                usage_error("--work-budget/--time-budget/--max-ram require --profile max");
+            }
             let pack_res = match resolved_profile {
+                Some(PackProfile::Max) => {
+                    pack_path_with_max_config(input, output, &opts, &max_cfg, &MaxHooks::default())
+                }
                 Some(p) => pack_path_with_profile(input, output, p, &opts),
                 None => pack_path_full(input, output, &opts),
             };

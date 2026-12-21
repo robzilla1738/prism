@@ -40,11 +40,16 @@ pub const STREAM_LRU_CLUSTERS: usize = 16;
 pub mod export;
 pub mod limits;
 pub mod live;
+pub mod max_pack;
 pub mod stream;
 mod unicode_norm;
 pub use export::{
     export_archive_to_path, export_archive_to_tar, export_archive_to_zip, ExportFormat,
     ExportStats,
+};
+pub use max_pack::{
+    pack_path_with_max_config, MaxDomain, MaxHooks, MaxPackConfig, PreTransformHook,
+    ReplayModelHook,
 };
 pub use limits::{
     check_cluster_id_available, detect_path_collisions, find_exact_duplicate_paths, ResourceLimits,
@@ -312,7 +317,7 @@ pub fn classify_payload(data: &[u8], hint_ext: &str) -> StreamClass {
             hint_ext,
             "json" | "jsonl" | "ndjson" | "csv" | "tsv" | "svg" | "xml" | "html" | "obj" | "step"
                 | "stp" | "gcode" | "sql" | "log"
-        ) || has_structured_delimiters(data))
+        ) || (!is_source_or_prose_ext(hint_ext) && has_structured_delimiters(data)))
     {
         return StreamClass::SemiStructuredText;
     }
@@ -333,6 +338,16 @@ pub fn classify_payload(data: &[u8], hint_ext: &str) -> StreamClass {
     }
 
     StreamClass::GenericBinary
+}
+
+fn is_source_or_prose_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "c" | "h" | "cpp" | "hpp" | "cc" | "cxx" | "hh" | "rs" | "js" | "mjs" | "cjs" | "ts"
+            | "tsx" | "jsx" | "py" | "pyi" | "go" | "java" | "kt" | "scala" | "cs" | "swift"
+            | "zig" | "lua" | "rb" | "php" | "pl" | "r" | "sh" | "bash" | "zsh" | "md" | "txt"
+            | "rst" | "toml" | "yaml" | "yml" | "ini" | "cfg" | "css" | "scss"
+    )
 }
 
 fn has_structured_delimiters(data: &[u8]) -> bool {
@@ -976,14 +991,18 @@ pub enum PackProfile {
     /// Level 4, 256 KiB clusters, peeling disabled (`DirectChunks` only) — guarantees
     /// bounded true-partial reads via `read_file_range` and HTTP 206 `prism serve`.
     Seekable,
+    /// Anytime monotonic max-density profile wiring `prism-lzx::v7` (`PZS\x07`),
+    /// global solid semantic clustering, recursive `.tar.gz` peeling, and exact byte gating.
+    Max,
 }
 
 impl PackProfile {
-    pub const ALL: [PackProfile; 4] = [
+    pub const ALL: [PackProfile; 5] = [
         PackProfile::Fast,
         PackProfile::Balanced,
         PackProfile::Dense,
         PackProfile::Seekable,
+        PackProfile::Max,
     ];
 
     pub fn name(self) -> &'static str {
@@ -992,6 +1011,7 @@ impl PackProfile {
             Self::Balanced => "balanced",
             Self::Dense => "dense",
             Self::Seekable => "seekable",
+            Self::Max => "max",
         }
     }
 
@@ -1001,6 +1021,7 @@ impl PackProfile {
             "balanced" => Some(Self::Balanced),
             "dense" => Some(Self::Dense),
             "seekable" => Some(Self::Seekable),
+            "max" => Some(Self::Max),
             _ => None,
         }
     }
@@ -1011,6 +1032,7 @@ impl PackProfile {
             Self::Balanced => 6,
             Self::Dense => 9,
             Self::Seekable => 4,
+            Self::Max => 9,
         }
     }
 
@@ -1020,6 +1042,7 @@ impl PackProfile {
             Self::Balanced => CLUSTER_TARGET_DEEP,
             Self::Dense => CLUSTER_TARGET_DEEP,
             Self::Seekable => SEEKABLE_CLUSTER_TARGET,
+            Self::Max => 64 * 1024 * 1024,
         }
     }
 
@@ -1383,10 +1406,15 @@ impl<W: Write> StreamingPackEngine<W> {
         });
         self.dedup_map.insert(digest, chunk_id);
 
+        let img_key = img_hint.map(|h| (h.bpp, h.stride));
         let b_idx = class as usize;
         let max_items = if class == StreamClass::JpegDctGrid { 8 } else { usize::MAX };
+        let hint_mismatch = class == StreamClass::ImagePixels
+            && !self.buckets[b_idx].is_empty()
+            && self.buckets[b_idx][0].img_hint.map(|h| (h.bpp, h.stride)) != img_key;
         if !self.buckets[b_idx].is_empty()
-            && (self.bucket_bytes[b_idx] + bytes.len() > self.cluster_target
+            && (hint_mismatch
+                || self.bucket_bytes[b_idx] + bytes.len() > self.cluster_target
                 || self.buckets[b_idx].len() >= max_items)
         {
             self.seal_bucket(class)?;
@@ -2410,6 +2438,58 @@ impl StreamArchiveReader {
         })
     }
 
+    pub fn inspect_cluster_pipeline(&mut self, cluster_id: usize) -> Result<(usize, String), String> {
+        let cd = *self
+            .index
+            .clusters
+            .get(cluster_id)
+            .ok_or_else(|| "cluster_id out of bounds".to_string())?;
+        let head = if let Some(ref key) = self.aead_key {
+            if (cd.compressed_len as u64) > MAX_CLUSTER_COMP_BYTES {
+                return Err(format!(
+                    "resource limit: cluster {} compressed size {} B exceeds limit {} B",
+                    cluster_id, cd.compressed_len, MAX_CLUSTER_COMP_BYTES
+                ));
+            }
+            self.file
+                .seek(SeekFrom::Start(cd.file_offset))
+                .map_err(|e| e.to_string())?;
+            let mut full_buf = vec![0u8; cd.compressed_len as usize];
+            self.file.read_exact(&mut full_buf).map_err(|e| e.to_string())?;
+            self.disk_bytes_read += cd.compressed_len as u64;
+            aead_open_frame(key, cluster_id as u32, b"PZM1-CLUSTER", &full_buf)
+                .map_err(|e| e.to_string())?
+        } else {
+            let probe_len = (cd.compressed_len as usize).min(2048);
+            self.file
+                .seek(SeekFrom::Start(cd.file_offset))
+                .map_err(|e| e.to_string())?;
+            let mut hdr_buf = vec![0u8; probe_len];
+            self.file.read_exact(&mut hdr_buf).map_err(|e| e.to_string())?;
+            self.disk_bytes_read += probe_len as u64;
+            hdr_buf
+        };
+        if head.starts_with(&prism_lzx::v7::MAGIC) {
+            let desc = match prism_lzx::v7::frame::parse_header(&head) {
+                Ok(hdr) => {
+                    let mut p = hdr.body_offset;
+                    match prism_lzx::v7::frame::read_varint(&head, &mut p) {
+                        Ok(bhdr) => match prism_lzx::v7::TransformId::from_u8((bhdr & 0x0F) as u8) {
+                            Ok(tid) => format!("PzsV7({tid:?}, wlog={})", hdr.wlog),
+                            Err(_) => format!("PzsV7(wlog={})", hdr.wlog),
+                        },
+                        Err(_) => format!("PzsV7(wlog={})", hdr.wlog),
+                    }
+                }
+                Err(_) => "PzsV7".to_string(),
+            };
+            return Ok((1, desc));
+        }
+        let mut cur = 0usize;
+        let recipe = DagRecipe::decode(&head, &mut cur).map_err(|e| e.to_string())?;
+        Ok((recipe.nodes.len(), recipe.describe_pipeline()))
+    }
+
     pub fn inspect_cluster_recipe(&mut self, cluster_id: usize) -> Result<DagRecipe, String> {
         let cd = *self
             .index
@@ -2693,6 +2773,16 @@ fn heal_cluster_from_disk(
 
 /// Shared cluster fetch/decode/LRU logic over explicit field borrows.
 /// Each cache miss reads exactly `compressed_len` bytes from disk.
+/// Decode either a v1 `DagRecipe` cluster frame or a v2 `PZS\x07` (`prism-lzx::v7`) frame.
+pub fn decode_cluster_frame_any(frame: &[u8]) -> Result<Vec<u8>, IsaError> {
+    if frame.starts_with(&prism_lzx::v7::MAGIC) {
+        prism_lzx::v7::decompress_limited(frame, MAX_CLUSTER_UNCOMP_BYTES as usize)
+            .map_err(|_| IsaError::CorruptStream("corrupted PZS v7 cluster frame"))
+    } else {
+        execute_cluster_frame(frame)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn get_or_decode_cluster<'a>(
     index: &ArchiveIndex,
@@ -2737,9 +2827,9 @@ fn get_or_decode_cluster<'a>(
 
         let raw = if let Some(ref key) = aead_key {
             let plain = aead_open_frame(key, cluster_id as u32, b"PZM1-CLUSTER", &disk_frame)?;
-            execute_cluster_frame(&plain)?
+            decode_cluster_frame_any(&plain)?
         } else {
-            execute_cluster_frame(&disk_frame)?
+            decode_cluster_frame_any(&disk_frame)?
         };
         if raw.len() != cd.uncompressed_len as usize {
             return Err(IsaError::CorruptStream("cluster length mismatch"));
@@ -3085,6 +3175,15 @@ pub fn pack_path_with_profile(
     profile: PackProfile,
     opts: &PackOptions,
 ) -> Result<PackStats, String> {
+    if profile == PackProfile::Max {
+        return pack_path_with_max_config(
+            input,
+            output_pzm,
+            opts,
+            &MaxPackConfig::default(),
+            &MaxHooks::default(),
+        );
+    }
     let eff_opts = profile.to_pack_options(opts.verify_after, opts.passphrase.clone(), opts.parity);
     pack_path_inner(
         input,
@@ -3870,7 +3969,7 @@ pub fn unpack_path_with_options(
 
         if n_cl <= 1 || workers == 1 {
             for cid in 0..n_cl {
-                decoded_clusters[cid] = mem_reader.decode_cluster(cid);
+                decoded_clusters[cid] = mem_reader.decode_cluster_with(cid, decode_cluster_frame_any);
             }
         } else {
             let batch = (n_cl + workers - 1) / workers;
@@ -3886,7 +3985,7 @@ pub fn unpack_path_with_options(
                     let mr = &mem_reader;
                     s.spawn(move || {
                         for (off, slot) in head.iter_mut().enumerate() {
-                            *slot = mr.decode_cluster(base_cid + off);
+                            *slot = mr.decode_cluster_with(base_cid + off, decode_cluster_frame_any);
                         }
                     });
                 }
@@ -4210,7 +4309,7 @@ pub fn inspect_path_json_with_passphrase(
             s.push(',');
         }
         let cd = reader.index.clusters[cid];
-        let recipe = reader.inspect_cluster_recipe(cid)?;
+        let (node_count, pipeline) = reader.inspect_cluster_pipeline(cid)?;
         let cls = StreamClass::from_u8(cd.stream_class);
         s.push_str("{\"id\":");
         s.push_str(&cid.to_string());
@@ -4221,9 +4320,9 @@ pub fn inspect_path_json_with_passphrase(
         s.push_str(",\"comp_bytes\":");
         s.push_str(&cd.compressed_len.to_string());
         s.push_str(",\"node_count\":");
-        s.push_str(&recipe.nodes.len().to_string());
+        s.push_str(&node_count.to_string());
         s.push_str(",\"pipeline\":\"");
-        s.push_str(&recipe.describe_pipeline());
+        s.push_str(&pipeline);
         s.push_str("\"}");
     }
 

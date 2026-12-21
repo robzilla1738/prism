@@ -10,3 +10,4 @@ prism-isa = { path = "../prism-isa" }
 prism-vm = { path = "../prism-vm" }
 prism-lift = { path = "../prism-lift" }
 prism-peel = { path = "../prism-peel" }
+prism-lzx = { path = "../prism-lzx" }
