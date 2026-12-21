@@ -41,15 +41,16 @@ pub mod export;
 pub mod limits;
 pub mod live;
 pub mod stream;
+mod unicode_norm;
 pub use export::{
     export_archive_to_path, export_archive_to_tar, export_archive_to_zip, ExportFormat,
     ExportStats,
 };
 pub use limits::{
-    check_cluster_id_available, detect_path_collisions, ResourceLimits, UnpackOptions,
-    UnpackReport, INDEX_FRAME_ID, MAX_ARCHIVE_FILES, MAX_CLUSTER_COMP_BYTES,
-    MAX_CLUSTER_UNCOMP_BYTES, MAX_INDEX_FRAME_BYTES, MAX_INDEX_RAW_BYTES,
-    MAX_PARITY_STRIPE_BYTES, MAX_PATH_BYTES, MAX_SYMLINK_TARGET_BYTES,
+    check_cluster_id_available, detect_path_collisions, find_exact_duplicate_paths, ResourceLimits,
+    UnpackOptions, UnpackReport, EXPANSION_RATIO_FLOOR_BYTES, INDEX_FRAME_ID, MAX_ARCHIVE_FILES,
+    MAX_CLUSTER_COMP_BYTES, MAX_CLUSTER_UNCOMP_BYTES, MAX_EXPANSION_RATIO, MAX_INDEX_FRAME_BYTES,
+    MAX_INDEX_RAW_BYTES, MAX_PARITY_STRIPE_BYTES, MAX_PATH_BYTES, MAX_SYMLINK_TARGET_BYTES,
     MAX_TOTAL_UNCOMPRESSED_BYTES,
 };
 pub use live::FileRangeRead;
@@ -2346,6 +2347,13 @@ impl StreamArchiveReader {
                 limits.max_index_raw_bytes
             ));
         }
+        if idx_raw.len() != idx_raw_len as usize {
+            return Err(format!(
+                "index decoded length mismatch: footer declared {} B, decoded {} B",
+                idx_raw_len,
+                idx_raw.len()
+            ));
+        }
         let index = ArchiveIndex::decode(&idx_raw).map_err(|e| e.to_string())?;
         limits.validate_index(&index, archive_len)?;
 
@@ -2962,7 +2970,7 @@ fn rel_string(base: &Path, cur: &Path) -> String {
 /// Filesystem walk that never follows symlinks. Represents: regular files, symlinks
 /// (any target, incl. dangling/dir links — target read at pack time), and empty
 /// directories (no directory entries; non-empty dirs are recreated as parents on
-/// unpack). Special files (fifo/socket/device) are not representable and are skipped.
+/// unpack). Special files (fifo/socket/device) are rejected with an error.
 fn collect_paths_sorted(
     base: &Path,
     cur: &Path,
@@ -3008,7 +3016,10 @@ fn collect_paths_sorted(
         }
         return Ok(());
     }
-    Ok(())
+    Err(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        format!("unsupported special file (FIFO/socket/device): {}", cur.display()),
+    ))
 }
 
 fn symlink_target_bytes(disk: &Path) -> std::io::Result<Vec<u8>> {
@@ -3272,46 +3283,181 @@ fn pack_path_inner(
             }
         }
 
-        let (_writer, stats) = engine.finish(entries, raw_input_bytes).map_err(|e| e.to_string())?;
+        let (writer, stats) = engine.finish(entries, raw_input_bytes).map_err(|e| e.to_string())?;
+        writer
+            .into_inner()
+            .map_err(|e| e.to_string())?
+            .sync_all()
+            .map_err(|e| e.to_string())?;
         Ok(stats)
     };
 
-    let mut stats = pack_into(output_pzm, disable_peel)?;
+    let tmp_path = sibling_temp_path(output_pzm, "tmp");
+    let mut tmp_guard = TempFileGuard(Some(tmp_path.clone()));
+    let mut stats = pack_into(&tmp_path, disable_peel)?;
 
     // Archive-level Never-Bloat safety net (see `pack_files_to_vec_with_options`):
     // per-file decisions already store losing containers Raw; rebuild all-Raw
     // (streamed to a sibling temp file) only if the archive still expanded past
     // total raw input, and keep the smaller result.
+    let mut nb_guard = TempFileGuard(None);
+    let mut active_tmp = tmp_path.clone();
     if !disable_peel
         && stats.containers_peeled > 0
         && stats.raw_input_bytes > 0
         && stats.archive_bytes > stats.raw_input_bytes
     {
-        let mut tmp_os = output_pzm.as_os_str().to_os_string();
-        tmp_os.push(".never-bloat.tmp");
-        let tmp_path = PathBuf::from(tmp_os);
-        match pack_into(&tmp_path, true) {
-            Ok(cand_stats) => {
-                if cand_stats.archive_bytes < stats.archive_bytes {
-                    fs::rename(&tmp_path, output_pzm)
-                        .or_else(|_| fs::copy(&tmp_path, output_pzm).map(|_| ()))
-                        .map_err(|e| e.to_string())?;
-                    let _ = fs::remove_file(&tmp_path);
-                    stats = cand_stats;
-                } else {
-                    let _ = fs::remove_file(&tmp_path);
-                }
+        let nb_path = sibling_temp_path(output_pzm, "never-bloat.tmp");
+        nb_guard.0 = Some(nb_path.clone());
+        if let Ok(cand_stats) = pack_into(&nb_path, true) {
+            if cand_stats.archive_bytes < stats.archive_bytes {
+                active_tmp = nb_path;
+                stats = cand_stats;
+                drop(tmp_guard.0.take().map(fs::remove_file));
+            } else {
+                drop(nb_guard.0.take().map(fs::remove_file));
             }
-            Err(_) => {
-                let _ = fs::remove_file(&tmp_path);
-            }
+        } else {
+            drop(nb_guard.0.take().map(fs::remove_file));
         }
     }
 
     if opts.verify_after {
-        verify_path_with_passphrase(output_pzm, opts.passphrase.as_deref().map(|s| s.as_bytes()))?;
+        verify_path_with_passphrase(&active_tmp, opts.passphrase.as_deref().map(|s| s.as_bytes()))?;
     }
+    fs::rename(&active_tmp, output_pzm).map_err(|e| e.to_string())?;
+    tmp_guard.0 = None;
+    nb_guard.0 = None;
     Ok(stats)
+}
+
+static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn sibling_temp_path(target: &Path, tag: &str) -> PathBuf {
+    let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut os = target.as_os_str().to_os_string();
+    os.push(format!(".{}.{}.{}", tag, std::process::id(), seq));
+    PathBuf::from(os)
+}
+
+struct TempFileGuard(Option<PathBuf>);
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+struct StagingGuard {
+    staging_dir: Option<PathBuf>,
+    created_dirs: Vec<PathBuf>,
+}
+
+impl Drop for StagingGuard {
+    fn drop(&mut self) {
+        if let Some(dir) = self.staging_dir.take() {
+            let _ = fs::remove_dir_all(dir);
+        }
+        for dir in self.created_dirs.drain(..).rev() {
+            let _ = fs::remove_dir(dir);
+        }
+    }
+}
+
+fn create_dir_all_tracked(path: &Path, created: &mut Vec<PathBuf>) -> Result<(), String> {
+    if path.as_os_str().is_empty() || path.exists() {
+        return Ok(());
+    }
+    let mut missing = Vec::new();
+    let mut cur = Some(path);
+    while let Some(p) = cur {
+        if p.as_os_str().is_empty() || p.exists() {
+            break;
+        }
+        missing.push(p.to_path_buf());
+        cur = p.parent();
+    }
+    for dir in missing.into_iter().rev() {
+        match fs::create_dir(&dir) {
+            Ok(()) => created.push(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(())
+}
+
+fn ensure_real_dir_tracked(
+    root: &Path,
+    rel_dir: &Path,
+    created: &mut Vec<PathBuf>,
+) -> Result<PathBuf, String> {
+    let mut cur = root.to_path_buf();
+    for comp in rel_dir.components() {
+        let std::path::Component::Normal(os) = comp else {
+            return Err(format!("unsafe directory component in {:?}", rel_dir));
+        };
+        cur.push(os);
+        match fs::symlink_metadata(&cur) {
+            Ok(md) => {
+                if md.file_type().is_symlink() {
+                    return Err(format!(
+                        "refusing to traverse symlink in destination path: {}",
+                        cur.display()
+                    ));
+                }
+                if !md.is_dir() {
+                    return Err(format!(
+                        "destination path component is not a directory: {}",
+                        cur.display()
+                    ));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&cur).map_err(|e| e.to_string())?;
+                created.push(cur.clone());
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(cur)
+}
+
+fn preflight_parent_dirs(output_dir: &Path, rel: &Path) -> Result<(), String> {
+    let Some(parent) = rel.parent() else {
+        return Ok(());
+    };
+    if parent.as_os_str().is_empty() {
+        return Ok(());
+    }
+    let mut cur = output_dir.to_path_buf();
+    for comp in parent.components() {
+        let std::path::Component::Normal(os) = comp else {
+            return Err(format!("unsafe directory component in {:?}", rel));
+        };
+        cur.push(os);
+        match fs::symlink_metadata(&cur) {
+            Ok(md) => {
+                if md.file_type().is_symlink() {
+                    return Err(format!(
+                        "refusing to traverse symlink in destination path: {}",
+                        cur.display()
+                    ));
+                }
+                if !md.is_dir() {
+                    return Err(format!(
+                        "destination path component is not a directory: {}",
+                        cur.display()
+                    ));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(())
 }
 
 pub fn unpack_path(input_pzm: &Path, output_dir: &Path) -> Result<usize, String> {
@@ -3542,7 +3688,11 @@ pub fn unpack_path_with_options(
     passphrase: Option<&[u8]>,
     opts: UnpackOptions,
 ) -> Result<UnpackReport, String> {
-    let mut reader = StreamArchiveReader::open_with_passphrase(input_pzm, passphrase)?;
+    let mut limits = ResourceLimits::default();
+    if opts.allow_high_expansion {
+        limits.max_expansion_ratio = 0;
+    }
+    let mut reader = StreamArchiveReader::open_with_passphrase_and_limits(input_pzm, passphrase, limits)?;
     let total_cluster_raw: u64 = reader
         .index
         .clusters
@@ -3554,9 +3704,8 @@ pub fn unpack_path_with_options(
         .unwrap_or(2)
         .max(1);
 
-    // Validate every entry and pre-create real parent directories BEFORE any file or
-    // symlink is written, so no entry can redirect a later write outside output_dir.
-    fs::create_dir_all(output_dir).map_err(|e| e.to_string())?;
+    // Validate every entry path, duplicate/case/Unicode collision rule, and destination
+    // constraint BEFORE creating any directory or touching any file in `output_dir`.
     let file_count = reader.index.files.len();
     let mut clean_rels: Vec<PathBuf> = Vec::with_capacity(file_count);
     let mut norm_paths: Vec<String> = Vec::with_capacity(file_count);
@@ -3565,20 +3714,96 @@ pub fn unpack_path_with_options(
     for entry in &reader.index.files {
         let rel = validated_rel_path(&entry.path)?;
         let kind = classify_entry(&entry.path, entry.mode);
-        match kind {
-            EntryKind::Dir => {
-                ensure_real_dir(output_dir, &rel)?;
-                dir_metas.push((rel.clone(), entry.mode, entry.mtime));
+        if kind == EntryKind::Dir {
+            dir_metas.push((rel.clone(), entry.mode, entry.mtime));
+        }
+        norm_paths.push(rel.to_string_lossy().replace('\\', "/"));
+        clean_rels.push(rel);
+        kinds.push(kind);
+    }
+    let exact_dups = find_exact_duplicate_paths(&norm_paths);
+    let (case_collisions, unicode_collisions) = detect_path_collisions(&norm_paths);
+    let has_collisions =
+        !exact_dups.is_empty() || !case_collisions.is_empty() || !unicode_collisions.is_empty();
+    if has_collisions && !opts.allow_collisions {
+        let mut details = Vec::new();
+        if !exact_dups.is_empty() {
+            details.push(format!("{} duplicate path(s) (e.g. {:?})", exact_dups.len(), exact_dups[0]));
+        }
+        if !case_collisions.is_empty() {
+            details.push(format!(
+                "{} case collision(s) (e.g. {:?} <-> {:?})",
+                case_collisions.len(),
+                case_collisions[0].0,
+                case_collisions[0].1
+            ));
+        }
+        if !unicode_collisions.is_empty() {
+            details.push(format!(
+                "{} Unicode collision(s) (e.g. {:?} <-> {:?})",
+                unicode_collisions.len(),
+                unicode_collisions[0].0,
+                unicode_collisions[0].1
+            ));
+        }
+        return Err(format!(
+            "refusing to unpack colliding archive member paths: {} (pass --allow-collisions to override)",
+            details.join(", ")
+        ));
+    }
+
+    let out_existed = match fs::metadata(output_dir) {
+        Ok(md) => {
+            if !md.is_dir() {
+                return Err(format!("destination is not a directory: {}", output_dir.display()));
             }
-            EntryKind::Regular => {
-                ensure_parent_dir(output_dir, &rel)?;
-                prepare_file_dest(&output_dir.join(&rel), opts.overwrite)?;
-            }
-            EntryKind::Symlink => {
-                ensure_parent_dir(output_dir, &rel)?;
-                if !opts.overwrite {
-                    let dest = output_dir.join(&rel);
-                    if fs::symlink_metadata(&dest).is_ok() {
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e.to_string()),
+    };
+    if out_existed {
+        for (idx, rel) in clean_rels.iter().enumerate() {
+            let dest = output_dir.join(rel);
+            match kinds[idx] {
+                EntryKind::Dir => {
+                    preflight_parent_dirs(output_dir, rel)?;
+                    if let Ok(md) = fs::symlink_metadata(&dest) {
+                        if md.file_type().is_symlink() {
+                            return Err(format!(
+                                "refusing to traverse symlink in destination path: {}",
+                                dest.display()
+                            ));
+                        }
+                        if !md.is_dir() {
+                            return Err(format!(
+                                "destination path component is not a directory: {}",
+                                dest.display()
+                            ));
+                        }
+                    }
+                }
+                EntryKind::Regular => {
+                    preflight_parent_dirs(output_dir, rel)?;
+                    match fs::symlink_metadata(&dest) {
+                        Ok(md) => {
+                            if md.is_dir() && !md.file_type().is_symlink() {
+                                return Err(format!("destination is a directory: {}", dest.display()));
+                            }
+                            if !opts.overwrite {
+                                return Err(format!(
+                                    "refusing to overwrite existing destination (pass --overwrite): {}",
+                                    dest.display()
+                                ));
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(e.to_string()),
+                    }
+                }
+                EntryKind::Symlink => {
+                    preflight_parent_dirs(output_dir, rel)?;
+                    if !opts.overwrite && fs::symlink_metadata(&dest).is_ok() {
                         return Err(format!(
                             "refusing to overwrite existing destination (pass --overwrite): {}",
                             dest.display()
@@ -3587,14 +3812,55 @@ pub fn unpack_path_with_options(
                 }
             }
         }
-        norm_paths.push(rel.to_string_lossy().replace('\\', "/"));
-        clean_rels.push(rel);
-        kinds.push(kind);
     }
-    let (case_collisions, unicode_collisions) = detect_path_collisions(&norm_paths);
 
-    if total_cluster_raw <= 64 * 1024 * 64 && reader.archive_len <= 64 * 1024 * 1024 {
-        // Fast multi-core parallel cluster decode + parallel file & PDF replay!
+    // Extract & SHA-256 verify 100% of entries into a private staging directory BEFORE
+    // touching `output_dir`. Any CRC/SHA/decode error drops `guard`, removing all staged
+    // data and newly created ancestor directories while leaving `output_dir` untouched.
+    let mut guard = StagingGuard {
+        staging_dir: None,
+        created_dirs: Vec::new(),
+    };
+    let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let staging_dir = if out_existed {
+        output_dir.join(format!(".prism-unpack-tmp.{}.{}", std::process::id(), seq))
+    } else {
+        let parent = match output_dir.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        create_dir_all_tracked(parent, &mut guard.created_dirs)?;
+        let fname = output_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("out");
+        parent.join(format!(".{}.prism-tmp.{}.{}", fname, std::process::id(), seq))
+    };
+    fs::create_dir(&staging_dir).map_err(|e| e.to_string())?;
+    guard.staging_dir = Some(staging_dir.clone());
+
+    let mut staged_dirs_created: Vec<PathBuf> = Vec::new();
+    for (idx, rel) in clean_rels.iter().enumerate() {
+        match kinds[idx] {
+            EntryKind::Dir => {
+                ensure_real_dir_tracked(&staging_dir, rel, &mut staged_dirs_created)?;
+            }
+            EntryKind::Regular => {
+                if let Some(parent) = rel.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        ensure_real_dir_tracked(&staging_dir, parent, &mut staged_dirs_created)?;
+                    }
+                }
+            }
+            EntryKind::Symlink => {}
+        }
+    }
+
+    let mut deferred_links: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut staged_files: Vec<PathBuf> = Vec::new();
+
+    if total_cluster_raw <= 64 * 1024 * 1024 && reader.archive_len <= 64 * 1024 * 1024 && !has_collisions {
+        // Fast multi-core parallel cluster decode + parallel file & PDF replay into staging!
         let archive_bytes = fs::read(input_pzm).map_err(|e| e.to_string())?;
         let mem_reader = MemoryArchiveReader::open_with_passphrase(&archive_bytes, passphrase)
             .map_err(|e| e.to_string())?;
@@ -3657,9 +3923,10 @@ pub fn unpack_path_with_options(
                 if bytes.len() as u64 != entry.original_size || sha256(&bytes) != entry.sha256 {
                     return Err(format!("SHA-256 verification failed on {}", entry.path));
                 }
-                let dest = output_dir.join(&clean_rels[f_idx]);
+                let dest = staging_dir.join(&clean_rels[f_idx]);
                 fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
                 restore_metadata(&dest, entry.mode, entry.mtime, false);
+                staged_files.push(clean_rels[f_idx].clone());
             } else {
                 normal_indices.push(f_idx);
             }
@@ -3668,10 +3935,9 @@ pub fn unpack_path_with_options(
         if !normal_indices.is_empty() {
             let batch = (normal_indices.len() + workers - 1) / workers;
             let clean_ref = &clean_rels;
+            let stage_ref = &staging_dir;
             thread::scope(|s| {
                 let mut irem = normal_indices.as_slice();
-                let mut erem = errs.as_mut_slice();
-                let _ = &mut erem;
                 let mut thread_errs: Vec<Option<String>> = Vec::new();
                 let mut handles = Vec::new();
                 while !irem.is_empty() {
@@ -3700,7 +3966,7 @@ pub fn unpack_path_with_options(
                                     entry.path
                                 ));
                             }
-                            let dest = output_dir.join(&clean_ref[f_idx]);
+                            let dest = stage_ref.join(&clean_ref[f_idx]);
                             fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
                             restore_metadata(&dest, entry.mode, entry.mtime, false);
                         }
@@ -3719,9 +3985,11 @@ pub fn unpack_path_with_options(
             if let Some(ref e) = errs[0] {
                 return Err(e.clone());
             }
+            for &f_idx in &normal_indices {
+                staged_files.push(clean_rels[f_idx].clone());
+            }
         }
 
-        // Symlinks last: no regular-file write can ever traverse one of them.
         for (f_idx, entry) in files.iter().enumerate() {
             if kinds[f_idx] != EntryKind::Symlink {
                 continue;
@@ -3737,64 +4005,105 @@ pub fn unpack_path_with_options(
             if bytes.len() as u64 != entry.original_size || sha256(&bytes) != entry.sha256 {
                 return Err(format!("SHA-256 verification failed on {}", entry.path));
             }
-            create_symlink_dest(output_dir, &clean_rels[f_idx], &bytes, opts.overwrite)?;
+            deferred_links.push((clean_rels[f_idx].clone(), bytes));
         }
-        restore_dir_metadata(output_dir, &dir_metas)?;
-        return Ok(UnpackReport {
-            files_unpacked: file_count,
-            case_collisions,
-            unicode_collisions,
-        });
+    } else {
+        // Sequential / bounded-RAM streaming unpack into staging (also used when
+        // `allow_collisions: true` so duplicate member paths resolve deterministically
+        // in archive order instead of racing across worker threads).
+        let file_order: Vec<usize> = if has_collisions {
+            (0..file_count).collect()
+        } else {
+            let mut order: Vec<(u32, usize)> = reader
+                .index
+                .files
+                .iter()
+                .enumerate()
+                .map(|(f_idx, f)| {
+                    let mut cids = Vec::new();
+                    f.formula.referenced_chunks(&mut cids);
+                    let primary_cl = cids
+                        .first()
+                        .and_then(|&chid| reader.index.chunks.get(chid as usize))
+                        .map(|c| c.cluster_id)
+                        .unwrap_or(0);
+                    (primary_cl, f_idx)
+                })
+                .collect();
+            order.sort_unstable();
+            order.into_iter().map(|(_, f_idx)| f_idx).collect()
+        };
+        let mut seen_staged = HashSet::new();
+        for f_idx in file_order {
+            if kinds[f_idx] == EntryKind::Dir {
+                continue;
+            }
+            let (mode, mtime) = {
+                let e = &reader.index.files[f_idx];
+                (e.mode, e.mtime)
+            };
+            let bytes = reader.extract_file_by_index(f_idx)?;
+            if kinds[f_idx] == EntryKind::Symlink {
+                deferred_links.push((clean_rels[f_idx].clone(), bytes));
+                continue;
+            }
+            let dest = staging_dir.join(&clean_rels[f_idx]);
+            fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
+            restore_metadata(&dest, mode, mtime, false);
+            if seen_staged.insert(clean_rels[f_idx].clone()) {
+                staged_files.push(clean_rels[f_idx].clone());
+            }
+        }
     }
 
-    // Huge multi-GB archive fallback: locality-ordered bounded-RAM streaming unpack.
-    // Clone-free: `extract_file_by_index` borrows the index immutably, reuses the
-    // reader-stored predictor scratch, and verifies SHA-256 (no index clone).
-    // Kind-aware: directories were created in the pre-pass; symlink entries are
-    // deferred until every regular file is written.
-    let file_order: Vec<usize> = {
-        let mut order: Vec<(u32, usize)> = reader
-            .index
-            .files
-            .iter()
-            .enumerate()
-            .map(|(f_idx, f)| {
-                let mut cids = Vec::new();
-                f.formula.referenced_chunks(&mut cids);
-                let primary_cl = cids
-                    .first()
-                    .and_then(|&chid| reader.index.chunks.get(chid as usize))
-                    .map(|c| c.cluster_id)
-                    .unwrap_or(0);
-                (primary_cl, f_idx)
-            })
-            .collect();
-        order.sort_unstable();
-        order.into_iter().map(|(_, f_idx)| f_idx).collect()
-    };
-    let file_count = reader.index.files.len();
-    let mut deferred_links: Vec<(PathBuf, Vec<u8>)> = Vec::new();
-    for f_idx in file_order {
-        if kinds[f_idx] == EntryKind::Dir {
-            continue;
+    // Commit phase: every entry passed full size + SHA-256 verification.
+    if !out_existed {
+        for (rel, target) in &deferred_links {
+            create_symlink_dest(&staging_dir, rel, target, opts.overwrite)?;
         }
-        let (mode, mtime) = {
-            let e = &reader.index.files[f_idx];
-            (e.mode, e.mtime)
+        restore_dir_metadata(&staging_dir, &dir_metas)?;
+        fs::rename(&staging_dir, output_dir).map_err(|e| e.to_string())?;
+        guard.staging_dir = None;
+        guard.created_dirs.clear();
+    } else {
+        for (idx, rel) in clean_rels.iter().enumerate() {
+            if kinds[idx] == EntryKind::Dir {
+                ensure_real_dir_tracked(output_dir, rel, &mut guard.created_dirs)?;
+            }
+        }
+        let commit_iter: Box<dyn Iterator<Item = &PathBuf>> = if has_collisions {
+            // Reverse order so on case/Unicode-normalizing filesystems (APFS/HFS+), the last
+            // colliding entry's spelling wins without ENOENT when two names share one inode.
+            Box::new(staged_files.iter().rev())
+        } else {
+            Box::new(staged_files.iter())
         };
-        let bytes = reader.extract_file_by_index(f_idx)?;
-        if kinds[f_idx] == EntryKind::Symlink {
-            deferred_links.push((clean_rels[f_idx].clone(), bytes));
-            continue;
+        for rel in commit_iter {
+            let src = staging_dir.join(rel);
+            if has_collisions && fs::symlink_metadata(&src).is_err() {
+                continue;
+            }
+            if let Some(parent) = rel.parent() {
+                if !parent.as_os_str().is_empty() {
+                    ensure_real_dir_tracked(output_dir, parent, &mut guard.created_dirs)?;
+                }
+            }
+            let dest = output_dir.join(rel);
+            prepare_file_dest(&dest, opts.overwrite)?;
+            fs::rename(&src, &dest).map_err(|e| e.to_string())?;
         }
-        let dest = output_dir.join(&clean_rels[f_idx]);
-        fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
-        restore_metadata(&dest, mode, mtime, false);
+        for (rel, target) in &deferred_links {
+            if let Some(parent) = rel.parent() {
+                if !parent.as_os_str().is_empty() {
+                    ensure_real_dir_tracked(output_dir, parent, &mut guard.created_dirs)?;
+                }
+            }
+            create_symlink_dest(output_dir, rel, target, opts.overwrite)?;
+        }
+        restore_dir_metadata(output_dir, &dir_metas)?;
+        guard.created_dirs.clear();
     }
-    for (rel, target) in &deferred_links {
-        create_symlink_dest(output_dir, rel, target, opts.overwrite)?;
-    }
-    restore_dir_metadata(output_dir, &dir_metas)?;
+
     Ok(UnpackReport {
         files_unpacked: file_count,
         case_collisions,

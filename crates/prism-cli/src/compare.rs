@@ -515,7 +515,7 @@ pub fn run_compare(input: &Path, opts: &CompareOptions) -> Result<bool, String> 
             &pzm_path,
             &unpack_dir,
             None,
-            UnpackOptions { overwrite: true },
+            UnpackOptions { overwrite: true, ..UnpackOptions::default() },
         )?;
         let decode_ms = t_dec.elapsed().as_secs_f64() * 1000.0;
 

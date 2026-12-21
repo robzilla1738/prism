@@ -1161,6 +1161,12 @@ impl<'a> MemoryArchiveReader<'a> {
             archive[fstart + 15],
         ]))
         .map_err(|_| IsaError::CorruptStream("index length overflow"))?;
+        let idx_raw_len = u32::from_le_bytes([
+            archive[fstart + 16],
+            archive[fstart + 17],
+            archive[fstart + 18],
+            archive[fstart + 19],
+        ]);
         let idx_crc = u32::from_le_bytes([
             archive[fstart + 20],
             archive[fstart + 21],
@@ -1182,6 +1188,9 @@ impl<'a> MemoryArchiveReader<'a> {
         } else {
             execute_cluster_frame(idx_disk_frame)?
         };
+        if idx_bytes.len() != idx_raw_len as usize {
+            return Err(IsaError::CorruptStream("index decoded length mismatch"));
+        }
         let index = ArchiveIndex::decode(&idx_bytes)?;
 
         // Locate optional striped XOR parity recovery block right before `idx_offset`

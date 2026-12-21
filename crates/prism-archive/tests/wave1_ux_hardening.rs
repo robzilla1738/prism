@@ -292,17 +292,37 @@ fn unpack_no_overwrite_and_collision_detection() {
     assert_eq!(uc.len(), 1);
 
     let out = dir.join("out");
-    let rep = unpack_path_with_options(&pzm, &out, None, UnpackOptions::default()).unwrap();
+    // Default options must deterministically reject colliding member paths.
+    let col_err = unpack_path_with_options(&pzm, &out, None, UnpackOptions::default()).unwrap_err();
+    assert!(col_err.contains("collision"), "unexpected err: {col_err}");
+    assert!(!out.exists(), "rejected collision must leave output_dir untouched");
+
+    // Explicit opt-in succeeds and reports both collision classes.
+    let allow = UnpackOptions {
+        allow_collisions: true,
+        ..UnpackOptions::default()
+    };
+    let rep = unpack_path_with_options(&pzm, &out, None, allow).unwrap();
     assert_eq!(rep.files_unpacked, 4);
     assert_eq!(rep.case_collisions.len(), 1);
     assert_eq!(rep.unicode_collisions.len(), 1);
 
     // Second unpack into same dir must fail with no-overwrite default.
-    let err = unpack_path_with_options(&pzm, &out, None, UnpackOptions::default()).unwrap_err();
+    let err = unpack_path_with_options(&pzm, &out, None, allow).unwrap_err();
     assert!(err.contains("refusing to overwrite"), "unexpected err: {err}");
 
     // With overwrite: true it succeeds cleanly.
-    let rep2 = unpack_path_with_options(&pzm, &out, None, UnpackOptions { overwrite: true }).unwrap();
+    let rep2 = unpack_path_with_options(
+        &pzm,
+        &out,
+        None,
+        UnpackOptions {
+            overwrite: true,
+            allow_collisions: true,
+            ..UnpackOptions::default()
+        },
+    )
+    .unwrap();
     assert_eq!(rep2.files_unpacked, 4);
 
     let _ = fs::remove_dir_all(&dir);
@@ -425,5 +445,214 @@ print("PY_VERIFY_OK")
     );
     assert!(String::from_utf8_lossy(&py.stdout).contains("PY_VERIFY_OK"));
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn idx_raw_len_mismatch_rejected_by_both_readers() {
+    let dir = tmpdir("idx_raw_len");
+    let pzm = dir.join("ok.pzm");
+    let files = vec![InputMemFile {
+        path: "hello.txt".into(),
+        bytes: b"hello prism".to_vec(),
+        mode: 0o644,
+        mtime: 0,
+    }];
+    let (mut bytes, _) = pack_files_to_vec_with_options(&files, &PackOptions::default()).unwrap();
+    let fstart = bytes.len() - 28;
+    bytes[fstart + 16] ^= 0x01; // corrupt footer idx_raw_len
+    fs::write(&pzm, &bytes).unwrap();
+
+    let s_err = StreamArchiveReader::open(&pzm)
+        .err()
+        .expect("stream reader must reject idx_raw_len mismatch");
+    assert!(s_err.contains("length mismatch"), "unexpected stream err: {s_err}");
+    let m_err = MemoryArchiveReader::open(&bytes)
+        .err()
+        .expect("memory reader must reject idx_raw_len mismatch");
+    assert!(format!("{m_err:?}").contains("length mismatch"), "unexpected mem err: {m_err:?}");
+    assert!(verify_path_with_limits(&pzm, None, ResourceLimits::default()).is_err());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn exact_duplicates_and_full_unicode_collisions() {
+    let dir = tmpdir("dup_unicode");
+    // 1. Exact duplicate member paths rejected by default, deterministic last-wins with allow_collisions.
+    let dup_pzm = dir.join("dup.pzm");
+    let dup_files = vec![
+        InputMemFile { path: "same.txt".into(), bytes: b"FIRST".to_vec(), mode: 0o644, mtime: 0 },
+        InputMemFile { path: "same.txt".into(), bytes: b"SECOND".to_vec(), mode: 0o644, mtime: 0 },
+    ];
+    let (dup_bytes, _) = pack_files_to_vec_with_options(&dup_files, &PackOptions::default()).unwrap();
+    fs::write(&dup_pzm, &dup_bytes).unwrap();
+    let out = dir.join("dup_out");
+    let err = unpack_path_with_options(&dup_pzm, &out, None, UnpackOptions::default()).unwrap_err();
+    assert!(err.contains("duplicate"), "unexpected err: {err}");
+    assert!(!out.exists());
+
+    let rep = unpack_path_with_options(
+        &dup_pzm,
+        &out,
+        None,
+        UnpackOptions { allow_collisions: true, ..UnpackOptions::default() },
+    )
+    .unwrap();
+    assert_eq!(rep.files_unpacked, 2);
+    assert_eq!(fs::read(out.join("same.txt")).unwrap(), b"SECOND");
+
+    // 2. Full Unicode NFD/CCC/Hangul/Angstrom/casefold collisions (beyond legacy 27 Latin pairs).
+    for (a, b) in [
+        ("\u{212B}.txt", "a\u{030A}.txt"),              // Angstrom sign vs a + ring above
+        ("\u{1EC7}.txt", "e\u{0302}\u{0323}.txt"),      // Vietnamese precomposed vs reordered marks
+        ("\u{D55C}.txt", "\u{1112}\u{1161}\u{11AB}.txt"), // Hangul NFC vs NFD Jamo
+        ("Stra\u{00DF}e.txt", "STRASSE.txt"),           // German sharp-s full casefold
+        ("\u{03A9}.txt", "\u{2126}.txt"),               // Greek Omega vs Ohm sign
+    ] {
+        let (cc, uc) = detect_path_collisions(&[a.to_string(), b.to_string()]);
+        assert!(
+            cc.len() + uc.len() == 1,
+            "expected collision between {a:?} and {b:?}, got cc={cc:?} uc={uc:?}"
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn transactional_pack_and_unpack_preserve_existing_and_leave_no_dirs() {
+    let dir = tmpdir("tx");
+    let good_src = dir.join("good_src");
+    fs::create_dir_all(&good_src).unwrap();
+    fs::write(good_src.join("a.txt"), b"valid archive payload").unwrap();
+    let pzm = dir.join("existing.pzm");
+    pack_path_with_profile(&good_src, &pzm, PackProfile::Balanced, &PackOptions::default()).unwrap();
+    let orig_pzm = fs::read(&pzm).unwrap();
+
+    // Failing pack (missing input or special file FIFO) must preserve existing `.pzm` untouched.
+    let err = pack_path_with_profile(
+        &dir.join("does_not_exist"),
+        &pzm,
+        PackProfile::Balanced,
+        &PackOptions::default(),
+    )
+    .unwrap_err();
+    assert!(!err.is_empty());
+    assert_eq!(fs::read(&pzm).unwrap(), orig_pzm);
+
+    #[cfg(unix)]
+    {
+        let fifo_dir = dir.join("fifo_src");
+        fs::create_dir_all(&fifo_dir).unwrap();
+        fs::write(fifo_dir.join("ok.txt"), b"ok").unwrap();
+        let st = Command::new("mkfifo").arg(fifo_dir.join("pipe")).status().unwrap();
+        assert!(st.success());
+        let fifo_err = pack_path_with_profile(
+            &fifo_dir,
+            &pzm,
+            PackProfile::Balanced,
+            &PackOptions::default(),
+        )
+        .unwrap_err();
+        assert!(fifo_err.contains("special file"), "unexpected fifo err: {fifo_err}");
+        assert_eq!(fs::read(&pzm).unwrap(), orig_pzm);
+    }
+
+    // Late SHA-256 failure during unpack with `--overwrite` must preserve pre-existing files
+    // and leave zero newly created empty dirs behind.
+    let tx_files = vec![
+        InputMemFile { path: "first.txt".into(), bytes: b"NEW_FIRST".to_vec(), mode: 0o644, mtime: 0 },
+        InputMemFile { path: "created_dir/deep/second.txt".into(), bytes: b"SECOND".to_vec(), mode: 0o644, mtime: 0 },
+    ];
+    let (mut bad_bytes, _) = pack_files_to_vec_with_options(&tx_files, &PackOptions::default()).unwrap();
+    let mr = MemoryArchiveReader::open(&bad_bytes).unwrap();
+    let mut bad_idx = mr.index.clone();
+    bad_idx.files[1].sha256[0] ^= 0xFF;
+    let raw_idx = bad_idx.encode();
+    let recipe = prism_isa::DagRecipe {
+        nodes: vec![prism_isa::DagNode {
+            op: prism_isa::Opcode::Identity,
+            out_len: raw_idx.len() as u32,
+            params: vec![],
+            inputs: vec![prism_isa::InputRef::RawSlice {
+                offset: 0,
+                len: raw_idx.len() as u32,
+            }],
+        }],
+    };
+    let mut idx_frame = Vec::new();
+    recipe.encode(&mut idx_frame);
+    idx_frame.extend_from_slice(&raw_idx);
+    let idx_off = bad_bytes.len() - 28;
+    bad_bytes.truncate(idx_off);
+    let idx_crc = prism_isa::crc32_ieee(&idx_frame);
+    bad_bytes.extend_from_slice(&idx_frame);
+    bad_bytes.extend_from_slice(&(idx_off as u64).to_le_bytes());
+    bad_bytes.extend_from_slice(&(idx_frame.len() as u64).to_le_bytes());
+    bad_bytes.extend_from_slice(&(raw_idx.len() as u32).to_le_bytes());
+    bad_bytes.extend_from_slice(&idx_crc.to_le_bytes());
+    bad_bytes.extend_from_slice(&prism_isa::PZM_MAGIC_TAIL);
+
+    let bad_pzm = dir.join("bad_late_sha.pzm");
+    fs::write(&bad_pzm, &bad_bytes).unwrap();
+
+    let out = dir.join("unpack_tx");
+    fs::create_dir_all(&out).unwrap();
+    fs::write(out.join("first.txt"), b"ORIG_FIRST").unwrap();
+    let uerr = unpack_path_with_options(
+        &bad_pzm,
+        &out,
+        None,
+        UnpackOptions { overwrite: true, ..UnpackOptions::default() },
+    )
+    .unwrap_err();
+    assert!(uerr.contains("SHA-256") || uerr.contains("mismatch"), "unexpected unpack err: {uerr}");
+    assert_eq!(fs::read(out.join("first.txt")).unwrap(), b"ORIG_FIRST");
+    assert!(!out.join("created_dir").exists());
+    let leftovers: Vec<_> = fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(leftovers.len(), 1, "unexpected leftover entries: {leftovers:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn expansion_ratio_bomb_guard_and_small_file_allowance() {
+    let dir = tmpdir("bomb_guard");
+    // 1. Small high-ratio archive (<= 16 MiB) must NOT false-positive.
+    let small_pzm = dir.join("small_zero.pzm");
+    let small = vec![InputMemFile {
+        path: "zeros.bin".into(),
+        bytes: vec![0u8; 2 * 1024 * 1024],
+        mode: 0o644,
+        mtime: 0,
+    }];
+    let (sb, _) = pack_files_to_vec_with_options(&small, &PackOptions::default()).unwrap();
+    fs::write(&small_pzm, &sb).unwrap();
+    let rep = unpack_path_with_options(&small_pzm, &dir.join("small_out"), None, UnpackOptions::default()).unwrap();
+    assert_eq!(rep.files_unpacked, 1);
+
+    // 2. Large high-ratio archive (32 MiB zeros -> tiny .pzm) must be rejected by default,
+    //    and allowed with `allow_high_expansion: true`.
+    let big_pzm = dir.join("big_zero.pzm");
+    let big = vec![InputMemFile {
+        path: "big_zeros.bin".into(),
+        bytes: vec![0u8; 32 * 1024 * 1024],
+        mode: 0o644,
+        mtime: 0,
+    }];
+    let (bb, _) = pack_files_to_vec_with_options(&big, &PackOptions::default()).unwrap();
+    assert!(bb.len() * 100 < 32 * 1024 * 1024, "expected >100x compression, got {} B", bb.len());
+    fs::write(&big_pzm, &bb).unwrap();
+
+    let err = unpack_path_with_options(&big_pzm, &dir.join("big_out"), None, UnpackOptions::default()).unwrap_err();
+    assert!(err.contains("expansion ratio"), "unexpected bomb err: {err}");
+    assert!(!dir.join("big_out").exists());
+
+    let rep2 = unpack_path_with_options(
+        &big_pzm,
+        &dir.join("big_out"),
+        None,
+        UnpackOptions { allow_high_expansion: true, ..UnpackOptions::default() },
+    )
+    .unwrap();
+    assert_eq!(rep2.files_unpacked, 1);
     let _ = fs::remove_dir_all(&dir);
 }

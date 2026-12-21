@@ -147,6 +147,7 @@ impl PrismLimits {
             max_cluster_uncomp_bytes: self.max_cluster_uncomp_bytes,
             max_parity_stripe_bytes: self.max_parity_stripe_bytes,
             max_total_uncompressed_bytes: self.max_total_uncompressed_bytes,
+            ..ResourceLimits::default()
         })
     }
 }
@@ -579,6 +580,13 @@ impl MemoryArchiveState {
                 "resource limit: decoded index size {} B exceeds limit {} B",
                 idx_raw.len(),
                 limits.max_index_raw_bytes
+            )));
+        }
+        if idx_raw.len() != idx_raw_len as usize {
+            return Err(FfiError::corrupt(format!(
+                "index decoded length mismatch: declared {} B, decoded {} B",
+                idx_raw_len,
+                idx_raw.len()
             )));
         }
         let index = ArchiveIndex::decode(&idx_raw).map_err(FfiError::from_isa)?;

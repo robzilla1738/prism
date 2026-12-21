@@ -1001,7 +1001,7 @@ impl DenseEncoder {
         self.mcache_off.push(self.mcache.len() as u32);
     }
 
-    fn dp_pass(&mut self, d: &[u8], bs: usize, be: usize, pr: &DensePrices) {
+    fn dp_pass(&mut self, d: &[u8], bs: usize, be: usize, window: usize, pr: &DensePrices) {
         let n = be - bs;
         self.nodes.clear();
         self.nodes.resize(
@@ -1054,7 +1054,7 @@ impl DenseEncoder {
                     break;
                 }
                 let r = ring_resolve(code, cur.reps);
-                if r == 0 || r as usize > pos || seen_r[..seen_n].contains(&r) {
+                if r == 0 || r as usize > pos || r as usize > window || seen_r[..seen_n].contains(&r) {
                     continue;
                 }
                 let ru = r as usize;
@@ -1293,9 +1293,10 @@ impl DenseEncoder {
         let raw_len = be - bs;
         self.collect_block(d, bs, be, matcher);
 
+        let window = 1usize << self.opts.window_log;
         let mut prices = DensePrices::from_initial(&d[bs..be]);
         for pass in 0..passes {
-            self.dp_pass(d, bs, be, &prices);
+            self.dp_pass(d, bs, be, window, &prices);
             if pass + 1 < passes && raw_len >= 4096 {
                 self.lits.clear();
                 self.lit_ctx.clear();
@@ -1406,7 +1407,7 @@ impl DenseEncoder {
                 op += s.ll as usize;
                 let ml = s.ml as usize;
                 let dist = s.dist as usize;
-                debug_assert!(dist > 0 && dist <= op);
+                debug_assert!(dist > 0 && dist <= op && dist <= window);
                 for k in 0..ml {
                     debug_assert_eq!(d[op + k], d[op - dist + k], "bad seq at op={op} k={k} dist={dist} ml={ml}");
                 }

@@ -1889,3 +1889,36 @@ fn phase12_bug008_min_gain_and_pool_isolation() {
     let c3_after = v7::compress(&txt_small, 3);
     assert_eq!(v7::decompress(&c3_after, txt_small.len() + 64).unwrap(), txt_small);
 }
+
+#[test]
+fn v7_decoder_retains_history_across_raw_and_rle_blocks() {
+    use std::io::Read;
+    // Incompressible 1 MiB prefix followed by a block that copies bytes from the end of that Raw block
+    // (mirrors `DenseEncoder::encode_all` / `FastEncoder::encode_all` fallback onto `write_raw_block`).
+    let mut seed = 0xD1B5_4A32_D192_ED03u64;
+    let mut data = Vec::with_capacity(2 * 1024 * 1024 + 65536);
+    for _ in 0..(1024 * 1024) {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        data.push((seed >> 56) as u8);
+    }
+    let tail_slice = data[1024 * 1024 - 1023..1024 * 1024].to_vec();
+    for _ in 0..64 {
+        data.extend_from_slice(&tail_slice);
+    }
+    // Also append a uniform RLE-eligible span followed by a copy referencing across the boundary.
+    let pre_rle = data.len();
+    data.resize(pre_rle + 65536, 0xAB);
+    data.extend_from_slice(&[0xAB; 512]);
+    data.extend_from_slice(&tail_slice);
+    data.extend_from_slice(&tail_slice);
+
+    for level in [3u8, 9u8] {
+        let compressed = v7::compress(&data, level);
+        assert_eq!(v7::decompress(&compressed, data.len()).unwrap(), data);
+        let mut dec = v7::V7Decoder::new_limited(std::io::Cursor::new(&compressed), data.len()).unwrap();
+        let mut streamed = Vec::new();
+        dec.read_to_end(&mut streamed).unwrap();
+        dec.ensure_eof().unwrap();
+        assert_eq!(streamed, data, "V7Decoder history mismatch at level {level}");
+    }
+}

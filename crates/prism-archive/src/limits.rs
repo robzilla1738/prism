@@ -28,6 +28,10 @@ pub const MAX_CLUSTER_UNCOMP_BYTES: u64 = 128 * 1024 * 1024;
 pub const MAX_PARITY_STRIPE_BYTES: u64 = 160 * 1024 * 1024;
 /// Default cap on summed declared uncompressed file sizes during open/verify/unpack (64 GiB).
 pub const MAX_TOTAL_UNCOMPRESSED_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+/// Default maximum expansion ratio (`total_uncompressed / archive_len`) above floor.
+pub const MAX_EXPANSION_RATIO: u64 = 100;
+/// Minimum uncompressed size before expansion-ratio bomb guard activates (16 MiB).
+pub const EXPANSION_RATIO_FLOOR_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Explicit bounded-resource limits enforced by archive readers and verifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +45,9 @@ pub struct ResourceLimits {
     pub max_cluster_uncomp_bytes: u64,
     pub max_parity_stripe_bytes: u64,
     pub max_total_uncompressed_bytes: u64,
+    /// Maximum `uncompressed / archive_len` ratio above `expansion_ratio_floor_bytes` (`0` disables).
+    pub max_expansion_ratio: u64,
+    pub expansion_ratio_floor_bytes: u64,
 }
 
 impl Default for ResourceLimits {
@@ -55,6 +62,8 @@ impl Default for ResourceLimits {
             max_cluster_uncomp_bytes: MAX_CLUSTER_UNCOMP_BYTES,
             max_parity_stripe_bytes: MAX_PARITY_STRIPE_BYTES,
             max_total_uncompressed_bytes: MAX_TOTAL_UNCOMPRESSED_BYTES,
+            max_expansion_ratio: MAX_EXPANSION_RATIO,
+            expansion_ratio_floor_bytes: EXPANSION_RATIO_FLOOR_BYTES,
         }
     }
 }
@@ -183,8 +192,33 @@ impl ResourceLimits {
                 INDEX_FRAME_ID
             ));
         }
+        let mut total_cluster_raw: u64 = 0;
         for (cid, cd) in index.clusters.iter().enumerate() {
             self.validate_cluster_descriptor(cid, cd, archive_len)?;
+            total_cluster_raw = total_cluster_raw
+                .checked_add(cd.uncompressed_len as u64)
+                .ok_or_else(|| "resource limit: total cluster uncompressed bytes overflow".to_string())?;
+        }
+        if self.max_expansion_ratio > 0 {
+            let max_allowed = archive_len.saturating_mul(self.max_expansion_ratio);
+            if total_uncomp > self.expansion_ratio_floor_bytes && total_uncomp > max_allowed {
+                return Err(format!(
+                    "resource limit: archive expansion ratio {:.1}x ({} B -> {} B) exceeds limit {}x (pass --allow-high-expansion to override)",
+                    total_uncomp as f64 / archive_len.max(1) as f64,
+                    archive_len,
+                    total_uncomp,
+                    self.max_expansion_ratio
+                ));
+            }
+            if total_cluster_raw > self.expansion_ratio_floor_bytes && total_cluster_raw > max_allowed {
+                return Err(format!(
+                    "resource limit: cluster expansion ratio {:.1}x ({} B -> {} B) exceeds limit {}x (pass --allow-high-expansion to override)",
+                    total_cluster_raw as f64 / archive_len.max(1) as f64,
+                    archive_len,
+                    total_cluster_raw,
+                    self.max_expansion_ratio
+                ));
+            }
         }
         Ok(())
     }
@@ -196,11 +230,21 @@ pub struct UnpackOptions {
     /// If `false` (default), refuse to overwrite pre-existing files or symlinks
     /// at destination paths. If `true`, replace existing files/symlinks.
     pub overwrite: bool,
+    /// If `false` (default), reject duplicate normalized paths as well as
+    /// case-insensitive and Unicode NFC/NFD collisions before writing.
+    pub allow_collisions: bool,
+    /// If `false` (default), enforce the expansion-ratio bomb guard
+    /// (`MAX_EXPANSION_RATIO` above `EXPANSION_RATIO_FLOOR_BYTES`).
+    pub allow_high_expansion: bool,
 }
 
 impl Default for UnpackOptions {
     fn default() -> Self {
-        Self { overwrite: false }
+        Self {
+            overwrite: false,
+            allow_collisions: false,
+            allow_high_expansion: false,
+        }
     }
 }
 
@@ -212,71 +256,23 @@ pub struct UnpackReport {
     pub unicode_collisions: Vec<(String, String)>,
 }
 
-/// Minimal zero-dependency Unicode folding helper for detecting NFC/NFD-style
-/// collisions on common Latin combining marks and compatibility variants
-/// (macOS HFS+/APFS vs Linux ext4 fidelity warnings).
+/// Full Unicode canonical-equivalence + case-fold key for detecting NFC/NFD,
+/// combining-mark ordering, Hangul, fullwidth, and casefold collisions
+/// (macOS APFS/HFS+ and Windows portability).
 fn unicode_collision_key(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let chars: Vec<char> = s.chars().collect();
-    let mut i = 0usize;
-    while i < chars.len() {
-        let ch = chars[i];
-        // Collapse common base + combining acute/grave/circumflex/tilde/diaeresis/ring/cedilla
-        // sequences to their precomposed lowercase equivalent.
-        if i + 1 < chars.len() {
-            let next = chars[i + 1];
-            let composed = match (ch.to_ascii_lowercase(), next) {
-                ('a', '\u{0300}') => Some('à'),
-                ('a', '\u{0301}') => Some('á'),
-                ('a', '\u{0302}') => Some('â'),
-                ('a', '\u{0303}') => Some('ã'),
-                ('a', '\u{0308}') => Some('ä'),
-                ('a', '\u{030A}') => Some('å'),
-                ('c', '\u{0327}') => Some('ç'),
-                ('e', '\u{0300}') => Some('è'),
-                ('e', '\u{0301}') => Some('é'),
-                ('e', '\u{0302}') => Some('ê'),
-                ('e', '\u{0308}') => Some('ë'),
-                ('i', '\u{0300}') => Some('ì'),
-                ('i', '\u{0301}') => Some('í'),
-                ('i', '\u{0302}') => Some('î'),
-                ('i', '\u{0308}') => Some('ï'),
-                ('n', '\u{0303}') => Some('ñ'),
-                ('o', '\u{0300}') => Some('ò'),
-                ('o', '\u{0301}') => Some('ó'),
-                ('o', '\u{0302}') => Some('ô'),
-                ('o', '\u{0303}') => Some('õ'),
-                ('o', '\u{0308}') => Some('ö'),
-                ('u', '\u{0300}') => Some('ù'),
-                ('u', '\u{0301}') => Some('ú'),
-                ('u', '\u{0302}') => Some('û'),
-                ('u', '\u{0308}') => Some('ü'),
-                ('y', '\u{0301}') => Some('ý'),
-                ('y', '\u{0308}') => Some('ÿ'),
-                _ => None,
-            };
-            if let Some(c) = composed {
-                out.push(c);
-                i += 2;
-                continue;
-            }
+    crate::unicode_norm::unicode_nfd_casefold_key(s)
+}
+
+/// Return exact duplicate normalized member paths as `(path, count_seen_at_index)` pairs.
+pub fn find_exact_duplicate_paths(paths: &[String]) -> Vec<String> {
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::with_capacity(paths.len());
+    let mut dups = Vec::new();
+    for path in paths {
+        if !seen.insert(path.as_str()) {
+            dups.push(path.clone());
         }
-        // Strip zero-width format chars and fold fullwidth ASCII forms.
-        if matches!(ch, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}') {
-            i += 1;
-            continue;
-        }
-        let mapped = match ch {
-            '\u{FF01}'..='\u{FF5E}' => char::from_u32(ch as u32 - 0xFEE0).unwrap_or(ch),
-            '\u{00A0}' => ' ',
-            other => other,
-        };
-        for lc in mapped.to_lowercase() {
-            out.push(lc);
-        }
-        i += 1;
     }
-    out
+    dups
 }
 
 /// Detect case-insensitive and Unicode NFC/NFD/fullwidth path collisions among

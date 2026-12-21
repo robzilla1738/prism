@@ -951,14 +951,13 @@ fn adversarial_targeted_header_and_index_attacks() {
             &pristine,
         );
     }
-    // (c) Footer idx_raw_len is written by the packer but not consulted by
-    //     either reader, so flipping it changes nothing.
+    // (c) Footer idx_raw_len must match decoded index byte length in both readers.
     {
         let b = with_bytes(&|b| b[fstart + 16] ^= 0xFF);
         expect_err_or_exact_pristine(
             &mut tally,
             &mut benign,
-            "footer idx_raw_len flip (unvalidated field)",
+            "footer idx_raw_len flip (must reject)",
             &b,
             &pristine,
         );

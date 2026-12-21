@@ -881,8 +881,8 @@ pub struct V7Decoder<R: Read> {
     window: usize,
     known_total: Option<u64>,
     max_output: usize,
-    /// Rolling history buffer capped at `window + block` once LZ blocks are seen;
-    /// for raw-only streams, stays bounded to a single chunk without retaining history.
+    /// Rolling history buffer capped at `2 * window` bytes so `Raw`/`Rle` blocks
+    /// emitted by `encode_all` remain valid backward-reference targets for later LZ blocks.
     history: Vec<u8>,
     read_pos: usize,
     produced: u64,
@@ -895,7 +895,6 @@ pub struct V7Decoder<R: Read> {
     in_buf: Vec<u8>,
     in_pos: usize,
     in_len: usize,
-    need_window: bool,
     seg_table: Option<Vec<(usize, usize)>>,
     seg_idx: usize,
 }
@@ -936,7 +935,6 @@ impl<R: Read> V7Decoder<R> {
             in_buf: vec![0u8; 64 * 1024],
             in_pos: 0,
             in_len: 0,
-            need_window: false,
             seg_table: None,
             seg_idx: 0,
         };
@@ -1104,12 +1102,7 @@ impl<R: Read> V7Decoder<R> {
             }
             return Ok(true);
         }
-        if self.need_window {
-            self.trim_history();
-        } else {
-            self.history.clear();
-            self.read_pos = 0;
-        }
+        self.trim_history();
         let bhdr = self.read_varint_buf()?;
         let tid = TransformId::from_u8((bhdr & 0x0F) as u8)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -1168,15 +1161,12 @@ impl<R: Read> V7Decoder<R> {
                 }
             }
             TransformId::LzFast => {
-                self.need_window = true;
                 self.fast_dec.decode_block(&self.scratch, &mut self.history, self.window, rem_budget)
             }
             TransformId::LzDense => {
-                self.need_window = true;
                 self.dense_dec.decode_block(&self.scratch, &mut self.history, self.window, rem_budget)
             }
             other => {
-                self.need_window = true;
                 router::decode_transform_block(
                     other,
                     &self.scratch,

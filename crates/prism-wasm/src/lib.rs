@@ -468,6 +468,9 @@ fn open_reader_checked(archive: &[u8]) -> Result<MemoryArchiveReader<'_>, WasmEr
     }
 
     let idx_bytes = execute_cluster_frame(idx_disk_frame).map_err(WasmErr::from_isa)?;
+    if idx_bytes.len() != idx_raw_len as usize {
+        return Err(WasmErr::generic("index decoded length mismatch"));
+    }
     if idx_bytes.len() > MAX_INDEX_BYTES {
         return Err(WasmErr::limit("decoded index exceeds limit"));
     }

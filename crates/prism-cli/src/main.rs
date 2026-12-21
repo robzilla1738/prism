@@ -15,9 +15,9 @@ use std::time::Instant;
 
 use prism_archive::{
     export_archive_to_path, inspect_path_json_with_passphrase, pack_path_full,
-    pack_path_with_profile, unpack_path_with_options, verify_path_with_passphrase, ExportFormat,
-    FilePathLookup, FileRangeRead, PackOptions, PackProfile, StreamArchiveReader, StreamClass,
-    UnpackOptions,
+    pack_path_with_profile, unpack_path_with_options, verify_path_with_limits, ExportFormat,
+    FilePathLookup, FileRangeRead, PackOptions, PackProfile, ResourceLimits, StreamArchiveReader,
+    StreamClass, UnpackOptions,
 };
 use prism_isa::{hex_sha256, PZM_FLAG_ENCRYPTED, PZM_FLAG_PARITY};
 
@@ -31,10 +31,10 @@ fn print_usage() {
          Usage:\n\
          \x20 prism --version\n\
          \x20 prism pack <input_path> <output.pzm> [--profile fast|balanced|dense|seekable | --level 1..9] [--password-env VAR | --password <pass>] [--parity] [--verify]\n\
-         \x20 prism unpack <archive.pzm> <output_dir> [--overwrite | --no-overwrite] [--password-env VAR | --password <pass>]\n\
+         \x20 prism unpack <archive.pzm> <output_dir> [--overwrite | --no-overwrite] [--allow-collisions] [--allow-high-expansion] [--password-env VAR | --password <pass>]\n\
          \x20 prism cat <archive.pzm> <entry_path> [-o <output_file>] [--range <start>:<len>|<start>-<end>] [--strict] [--password-env VAR | --password <pass>]\n\
          \x20 prism inspect <archive.pzm> [--json] [--password-env VAR | --password <pass>]\n\
-         \x20 prism verify <archive.pzm> [--password-env VAR | --password <pass>]\n\
+         \x20 prism verify <archive.pzm> [--allow-high-expansion] [--password-env VAR | --password <pass>]\n\
          \x20 prism serve <archive.pzm> [--addr 127.0.0.1:7960] [--once N] [--strict-range] [--password-env VAR | --password <pass>]\n\
          \x20 prism export <archive.pzm> <output.tar|output.zip> [--format tar|zip] [--password-env VAR | --password <pass>]\n\
          \x20 prism compare <input_path> [--profile <p> | --profiles p1,p2,...] [--json] [--redact-paths]\n\
@@ -526,6 +526,18 @@ fn main() {
                         }
                         unpack_opts.overwrite = false;
                     }
+                    "--allow-collisions" => {
+                        if inline.is_some() {
+                            usage_error("--allow-collisions does not take a value");
+                        }
+                        unpack_opts.allow_collisions = true;
+                    }
+                    "--allow-high-expansion" => {
+                        if inline.is_some() {
+                            usage_error("--allow-high-expansion does not take a value");
+                        }
+                        unpack_opts.allow_high_expansion = true;
+                    }
                     "--password" | "-p" | "--password-env" => {
                         if inline.is_none() {
                             let _ = flag_value(&args, i, name, None);
@@ -749,10 +761,17 @@ fn main() {
             if args.len() < 2 {
                 usage_error("verify requires <archive.pzm>");
             }
+            let mut allow_high_expansion = false;
             let mut i = 2;
             while i < args.len() {
                 let (name, inline) = split_flag_value(&args[i]);
                 match name {
+                    "--allow-high-expansion" => {
+                        if inline.is_some() {
+                            usage_error("--allow-high-expansion does not take a value");
+                        }
+                        allow_high_expansion = true;
+                    }
                     "--password" | "-p" | "--password-env" => {
                         if inline.is_none() {
                             let _ = flag_value(&args, i, name, None);
@@ -769,10 +788,15 @@ fn main() {
                 i += 1;
             }
             let pass = extract_passphrase(&args, 2);
+            let mut limits = ResourceLimits::default();
+            if allow_high_expansion {
+                limits.max_expansion_ratio = 0;
+            }
             let t0 = Instant::now();
-            match verify_path_with_passphrase(
+            match verify_path_with_limits(
                 Path::new(&args[1]),
                 pass.as_deref().map(|s| s.as_bytes()),
+                limits,
             ) {
                 Ok((n, healed)) => {
                     println!(
