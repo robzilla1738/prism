@@ -1,0 +1,25 @@
+timestamp_utc=2026-12-21T02:10:56Z
+git_sha=497a83dc0274843a4b0628bcd50a4070b47cb009
+git_describe=phase12-checkpoint
+git_dirty=0
+os=Linux kernel=7.0.0-1020-azure arch=x86_64
+--- lscpu ---
+Architecture:                            x86_64
+CPU(s):                                  4
+Vendor ID:                               AuthenticAMD
+Model name:                              AMD EPYC 9V74 80-Core Processor
+Thread(s) per core:                      2
+Core(s) per socket:                      2
+MemTotal:       16367496 kB
+rustc=rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo=cargo 1.100.1 (3acc79c0c 2026-11-05)
+libzstd=1.5.5
+libbrotlienc=1.1.0
+liblz4=1.9.4
+liblzma=5.4.5
+zstd_cli=*** Zstandard CLI (64-bit) v1.6.0, by Yann Collet ***
+brotli_cli=brotli 1.1.0
+lz4_cli=*** LZ4 command line interface 64-bits v1.9.4, by Yann Collet ***
+gzip_cli=gzip 1.12
+suite=all quick=0 mt_threads=4
+note=no -C target-cpu=native; portable release build

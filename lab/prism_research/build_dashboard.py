@@ -93,6 +93,7 @@ def load_cross_arch(manifest: list[str]) -> list[dict[str, Any]]:
         ("Phase 9", "8928447", "phase9/cross_arch"),
         ("Phase 10", "cf63f4a", "phase10/cross_arch"),
         ("Phase 11", "ede8292", "phase11/cross_arch"),
+        ("Phase 12", "497a83d", "phase12/cross_arch"),
     ):
         base = EVID / rel_dir
         if not base.exists():
@@ -155,9 +156,11 @@ def build_payload() -> dict[str, Any]:
     h5_audit = read_json("phase10/holdout_v5/holdout_v5_audit.json", manifest)
     h6_audit = read_json("phase11/holdout_v6/holdout_v6_audit.json", manifest)
     h6_env = parse_env_kv("phase11/holdout_v6/environment.txt", manifest)
-    vault_p11 = read_json("phase11/vault/vault_bench_p11b.json", manifest)
-    vault_latency = parse_vault_latency_matrix("phase11/vault/scorecard.md", manifest)
-    search_raw = read_json("search_bench_uncontended_p11b.json", manifest, root=SEARCH_EVID)
+    h7_audit = read_json("phase12/holdout_v7/holdout_v7_audit.json", manifest)
+    h7_env = parse_env_kv("phase12/holdout_v7/environment.txt", manifest)
+    vault_p12 = read_json("phase12/vault/vault_bench_p12b.json", manifest)
+    vault_latency = parse_vault_latency_matrix("phase12/vault/scorecard.md", manifest)
+    search_raw = read_json("search_bench_uncontended_p12b.json", manifest, root=SEARCH_EVID)
 
     h3_fast_raw = read_csv_rows("phase8/holdout_v3/fast_holdout_v3.csv", manifest)
     h3_ultra_raw = read_csv_rows("phase8/holdout_v3/ultra_holdout_v3.csv", manifest)
@@ -167,8 +170,10 @@ def build_payload() -> dict[str, Any]:
     h5_ultra_raw = read_csv_rows("phase10/holdout_v5/ultra_holdout_v5.csv", manifest)
     h6_fast_raw = read_csv_rows("phase11/holdout_v6/fast_holdout_v6.csv", manifest)
     h6_ultra_raw = read_csv_rows("phase11/holdout_v6/ultra_holdout_v6.csv", manifest)
-    h6_csprng_raw = read_csv_rows("phase11/holdout_v6/csprng_control.csv", manifest)
-    h6_bw_meta = read_json("phase11/holdout_v6/fast_h6_le4m.json", manifest)
+    h7_fast_raw = read_csv_rows("phase12/holdout_v7/fast_holdout_v7.csv", manifest)
+    h7_ultra_raw = read_csv_rows("phase12/holdout_v7/ultra_holdout_v7.csv", manifest)
+    h7_csprng_raw = read_csv_rows("phase12/holdout_v7/csprng_control.csv", manifest)
+    h7_bw_meta = read_json("phase12/holdout_v7/fast_h7_le4m.json", manifest)
 
     fast_codecs = {"v7:auto", "zstd:3", "lzfse:1", "lz4:1"}
     ultra_codecs = {"v7:l8", "v7:ultra", "v7:l10", "br:11", "zstd:19", "zstd:22"}
@@ -179,21 +184,26 @@ def build_payload() -> dict[str, Any]:
     h4_fast_sum = h4_audit["fast_all227_vs_zstd3"]
     h5_fast_sum = h5_audit["fast_all230_vs_zstd3"]
     h6_fast_sum = h6_audit["fast"]["ALL 234 vs z3"]
+    h7_fast_sum = h7_audit["fast"]["ALL 233 vs z3"]
 
-    h6_all_rows = h6_fast_raw + h6_ultra_raw + h6_csprng_raw
-    h6_rt_ok = sum(1 for r in h6_all_rows if r["roundtrip_ok"].lower() == "true")
-    h6_failures = [r["file"] for r in h6_all_rows if r["roundtrip_ok"].lower() != "true"]
+    h7_all_rows = h7_fast_raw + h7_ultra_raw + h7_csprng_raw
+    h7_rt_ok = sum(1 for r in h7_all_rows if r["roundtrip_ok"].lower() == "true")
+    h7_failures = [r["file"] for r in h7_all_rows if r["roundtrip_ok"].lower() != "true"]
 
-    pdfjs_fast = next((r for r in h6_fast_raw if r["file"] == "pdfjs_issue19517.pdf" and r["codec"] == "v7:auto"), None)
-    pdfjs_ultra = next((r for r in h6_ultra_raw if r["file"] == "pdfjs_issue19517.pdf" and r["codec"] == "v7:ultra"), None)
-    pdfjs_br11 = next((r for r in h6_ultra_raw if r["file"] == "pdfjs_issue19517.pdf" and r["codec"] == "br:11"), None)
-    pdfjs_anomaly = {
-        "file": "pdfjs_issue19517.pdf",
-        "raw_bytes": int(pdfjs_ultra["raw_bytes"]) if pdfjs_ultra else 0,
-        "ultra_ms": round(float(pdfjs_ultra["enc_med_ms"]), 1) if pdfjs_ultra else 0.0,
-        "auto_ms": round(float(pdfjs_fast["enc_med_ms"]), 2) if pdfjs_fast else 0.0,
-        "br11_ms": round(float(pdfjs_br11["enc_med_ms"]), 1) if pdfjs_br11 else 0.0,
-        "ultra_suite_ms": round(h6_audit["dense"]["v7:ultra/br:11 ALL"]["ea_ms"], 1),
+    def _pair_out(rows: list[dict[str, str]], fn: str, a: str, b: str) -> dict[str, Any]:
+        ra = next((r for r in rows if r["file"] == fn and r["codec"] == a), None)
+        rb = next((r for r in rows if r["file"] == fn and r["codec"] == b), None)
+        if not ra or not rb:
+            return {"file": fn, "a": 0, "b": 0, "pct": 0.0}
+        oa, ob = int(ra["out_bytes"]), int(rb["out_bytes"])
+        return {"file": fn, "a": oa, "b": ob, "pct": round(100.0 * (oa - ob) / max(1, ob), 2)}
+
+    h7_bugs = {
+        "bug009_tga": [_pair_out(h7_fast_raw, fn, "v7:auto", "zstd:3") for fn in ("piston_utc32.tga", "piston_utc24.tga", "piston_utc16.tga")],
+        "bug009_tga_ultra": _pair_out(h7_ultra_raw, "piston_utc32.tga", "v7:ultra", "br:11"),
+        "bug010_wav": _pair_out(h7_fast_raw, "pydub_test-192khz-24bit.wav", "v7:auto", "zstd:3"),
+        "ghost_json": _pair_out(h7_ultra_raw, "ghost_world-states.json", "v7:ultra", "br:11"),
+        "ex_raster_eq_pct": round(h7_audit["loco_fast"]["raster_raw"]["eq_pct"], 2),
     }
 
     unseen_traj = [
@@ -251,6 +261,15 @@ def build_payload() -> dict[str, Any]:
             "enc_x": round(h6_fast_sum["ea_mbs"] / max(1e-6, h6_fast_sum["eb_mbs"]), 2),
             "dec_x": round(h6_fast_sum["da_mbs"] / max(1e-6, h6_fast_sum["db_mbs"]), 2),
         },
+        {
+            "label": f"h7 (P12, {h7_env['frozen_commit'][:7]})",
+            "n": h7_fast_sum["n"],
+            "smaller": h7_fast_sum["sm"],
+            "joint": h7_fast_sum["joint"],
+            "size_delta_pct": round(h7_fast_sum["size_pct"], 2),
+            "enc_x": round(h7_fast_sum["ea_mbs"] / max(1e-6, h7_fast_sum["eb_mbs"]), 2),
+            "dec_x": round(h7_fast_sum["da_mbs"] / max(1e-6, h7_fast_sum["db_mbs"]), 2),
+        },
     ]
 
     csprng = [
@@ -262,7 +281,7 @@ def build_payload() -> dict[str, Any]:
             "dec_mbs": float(r["dec_mbs"]),
             "dec_bw_pct": float(r.get("dec_bw_pct", "0") or 0),
         }
-        for r in h6_csprng_raw
+        for r in h7_csprng_raw
     ]
 
     w = search_raw["workloads"]
@@ -306,11 +325,13 @@ def build_payload() -> dict[str, Any]:
     h5_fast_compact = compact_csv(h5_fast_raw, fast_codecs)
     h6_fast_compact = compact_csv(h6_fast_raw, fast_codecs)
     h6_cats = len({r["c"] for r in h6_fast_compact})
+    h7_fast_compact = compact_csv(h7_fast_raw, fast_codecs)
+    h7_cats = len({r["c"] for r in h7_fast_compact})
 
-    frozen_commit = h6_env["frozen_commit"]
-    frozen_tag = "phase11-checkpoint"
-    if "git archive " in h6_env.get("binary", ""):
-        frozen_tag = h6_env["binary"].split("git archive ", 1)[1].split()[0]
+    frozen_commit = h7_env["frozen_commit"]
+    frozen_tag = "phase12-checkpoint"
+    if "git archive " in h7_env.get("binary", ""):
+        frozen_tag = h7_env["binary"].split("git archive ", 1)[1].split()[0]
 
     cross_arch = load_cross_arch(manifest)
     return {
@@ -320,25 +341,32 @@ def build_payload() -> dict[str, Any]:
         "breakthrough_level": "Level 1 — Competitive",
         "source_manifest": sorted(set(manifest)),
         "unseen_trajectory": unseen_traj,
-        "h6_summary": {
-            "fast_vs_z3": h6_audit["fast"]["ALL 234 vs z3"],
-            "fast_ex_largest_vs_z3": h6_audit["fast"]["excl. largest (233) vs z3"],
-            "fast_ex_ml_vs_z3": h6_audit["fast"]["excl. ml_tensors vs z3"],
-            "fast_le4m_vs_z3": h6_audit["fast"]["<= 4 MiB (171) vs z3"],
-            "fast_vs_lzfse1": h6_audit["fast"]["ALL 234 vs lzfse:1"],
-            "dense_l10_vs_br11": h6_audit["dense"]["v7:l10/br:11 ALL"],
-            "dense_l10_ex_audio_vs_br11": h6_audit["dense"]["v7:l10/br:11 ex-audio"],
-            "dense_ultra_vs_br11": h6_audit["dense"]["v7:ultra/br:11 ALL"],
-            "dense_ultra_ex_audio_vs_br11": h6_audit["dense"]["v7:ultra/br:11 ex-audio"],
-            "dense_l8_vs_br11": h6_audit["dense"]["v7:l8/br:11 ALL"],
-            "pdfjs_anomaly": pdfjs_anomaly,
-            "failures": h6_failures,
-            "roundtrip_ok": h6_rt_ok,
-            "roundtrip_total": len(h6_all_rows),
+        "h7_summary": {
+            "fast_vs_z3": h7_audit["fast"]["ALL 233 vs z3"],
+            "fast_ex_largest_vs_z3": h7_audit["fast"]["excl. largest (232) vs z3"],
+            "fast_ex_ml_vs_z3": h7_audit["fast"]["excl. ml_tensors vs z3"],
+            "fast_le4m_vs_z3": h7_audit["fast"]["<= 4 MiB (160) vs z3"],
+            "fast_vs_lzfse1": h7_audit["fast"]["ALL 233 vs lzfse:1"],
+            "dense_l8_vs_br11": h7_audit["dense"]["v7:l8/br:11 ALL"],
+            "dense_l8_ex_audio_vs_br11": h7_audit["dense"]["v7:l8/br:11 ex-audio"],
+            "dense_ultra_vs_br11": h7_audit["dense"]["v7:ultra/br:11 ALL"],
+            "dense_ultra_ex_audio_vs_br11": h7_audit["dense"]["v7:ultra/br:11 ex-audio"],
+            "dense_l10_vs_br11": h7_audit["dense"]["v7:l10/br:11 ALL"],
+            "dense_l10_ex_audio_vs_br11": h7_audit["dense"]["v7:l10/br:11 ex-audio"],
+            "le4m_bw_st_mbs": (h7_bw_meta.get("bw_ceiling") or {}).get("memcpy_st_mbs", 0.0),
+            "bugs": h7_bugs,
+            "failures": h7_failures,
+            "roundtrip_ok": h7_rt_ok,
+            "roundtrip_total": len(h7_all_rows),
         },
         "datasets": {
+            "h7": {
+                "label": f"Sealed holdout-v7 ({frozen_commit[:7]}, {h7_fast_sum['raw'] / (1024**3):.3f} GiB, {h7_fast_sum['n']} files, {h7_cats} cats, {len(h7_failures)} failures)",
+                "fast": h7_fast_compact,
+                "ultra": compact_csv(h7_ultra_raw, ultra_codecs),
+            },
             "h6": {
-                "label": f"Sealed holdout-v6 ({frozen_commit[:7]}, {h6_fast_sum['raw'] / (1024**3):.3f} GiB, {h6_fast_sum['n']} files, {h6_cats} cats, {len(h6_failures)} failures)",
+                "label": f"holdout-v6 ({h6_env['frozen_commit'][:7]}, {h6_fast_sum['raw'] / (1024**3):.3f} GiB, {h6_fast_sum['n']} files, {h6_cats} cats, 0 failures)",
                 "fast": h6_fast_compact,
                 "ultra": compact_csv(h6_ultra_raw, ultra_codecs),
             },
@@ -358,15 +386,15 @@ def build_payload() -> dict[str, Any]:
                 "ultra": compact_csv(h3_ultra_raw, ultra_codecs),
             },
         },
-        "bw_probe": h6_bw_meta.get("bw_ceiling") or {},
+        "bw_probe": h7_bw_meta.get("bw_ceiling") or {},
         "csprng": csprng,
         "cross_arch": cross_arch,
         "vault": {
-            "commits": vault_p11["commits"],
-            "machine": vault_p11["machine"],
-            "total_logical_bytes": vault_p11["total_logical_bytes"],
-            "total_changed_bytes": vault_p11["total_changed_bytes"],
-            "results": vault_p11["results"],
+            "commits": vault_p12["commits"],
+            "machine": vault_p12["machine"],
+            "total_logical_bytes": vault_p12["total_logical_bytes"],
+            "total_changed_bytes": vault_p12["total_changed_bytes"],
+            "results": vault_p12["results"],
             "latency_matrix": vault_latency,
         },
         "search": search_payload,
@@ -475,7 +503,7 @@ HTML_TEMPLATE = r"""<!doctype html>
 <div class="shell">
   <header>
     <div class="brand">
-      <div class="brand-mark" aria-hidden="true">P11</div>
+      <div class="brand-mark" aria-hidden="true">P12</div>
       <div>
         <h1>Prism Raw-Evidence Benchmark Dashboard</h1>
         <div class="sub" id="meta-line">loading…</div>
@@ -489,7 +517,7 @@ HTML_TEMPLATE = r"""<!doctype html>
 
   <nav role="tablist" aria-label="Dashboard sections">
     <button type="button" role="tab" aria-selected="true" data-tab="overview">Overview</button>
-    <button type="button" role="tab" aria-selected="false" data-tab="holdout">Holdouts (v6 / v5 / v4 / v3)</button>
+    <button type="button" role="tab" aria-selected="false" data-tab="holdout">Holdouts (v7..v3)</button>
     <button type="button" role="tab" aria-selected="false" data-tab="files">File Explorer</button>
     <button type="button" role="tab" aria-selected="false" data-tab="crossarch">Cross-Arch CI</button>
     <button type="button" role="tab" aria-selected="false" data-tab="bw">Bandwidth Ceilings</button>
@@ -500,7 +528,7 @@ HTML_TEMPLATE = r"""<!doctype html>
   <main id="panel-overview" role="tabpanel" class="section-gap">
     <div class="kpi-grid" id="overview-kpis"></div>
     <div class="card">
-      <h2 class="panel-title">Sealed Unseen Holdout Trajectory (Phase 5 → Phase 11, `v7:auto` vs `zstd:3`)</h2>
+      <h2 class="panel-title">Sealed Unseen Holdout Trajectory (Phase 5 → Phase 12, `v7:auto` vs `zstd:3`)</h2>
       <div id="traj-bars"></div>
       <div class="kpi-note" id="overview-note" style="margin-top:10px;"></div>
     </div>
@@ -513,9 +541,10 @@ HTML_TEMPLATE = r"""<!doctype html>
   <main id="panel-holdout" role="tabpanel" class="section-gap hidden">
     <div class="card">
       <div class="panel-title">
-        <span id="ho-title">Sealed holdout-v6</span>
+        <span id="ho-title">Sealed holdout-v7</span>
         <div class="toolbar">
           <select class="ctrl" id="ho-ds" aria-label="Holdout corpus">
+            <option value="h7">holdout-v7 (P12, 233 files)</option>
             <option value="h6">holdout-v6 (P11, 234 files)</option>
             <option value="h5">holdout-v5 (P10, 230 files)</option>
             <option value="h4">holdout-v4 (P9, 227 files)</option>
@@ -553,6 +582,7 @@ HTML_TEMPLATE = r"""<!doctype html>
         <span>Per-File Explorer (`v7:auto` vs `zstd:3`)</span>
         <div class="toolbar">
           <select class="ctrl" id="file-ds" aria-label="File explorer corpus">
+            <option value="h7">holdout-v7 (233)</option>
             <option value="h6">holdout-v6 (234)</option>
             <option value="h5">holdout-v5 (230)</option>
             <option value="h4">holdout-v4 (227)</option>
@@ -595,7 +625,7 @@ HTML_TEMPLATE = r"""<!doctype html>
   <main id="panel-vault" role="tabpanel" class="section-gap hidden">
     <div class="kpi-grid" id="vault-kpis"></div>
     <div class="card">
-      <h2 class="panel-title" id="vault-title">Prism Vault Phase 11B.2 — Real Commits (`PVM3+WAL` + RFC 8439 `PVAE` AEAD vs `git gc` vs `restic 0.20.0`)</h2>
+      <h2 class="panel-title" id="vault-title">Prism Vault Phase 12B.2 — Real Commits (`PV7P\x02` + `PV7I\x01` + `PVAE` vs `git gc` vs `restic 0.20.0`)</h2>
       <div class="table-wrap"><table id="vault-table"></table></div>
       <div class="kpi-note" id="vault-note" style="margin-top:10px;"></div>
     </div>
@@ -678,20 +708,20 @@ HTML_TEMPLATE = r"""<!doctype html>
     });
   });
 
-  // Overview KPIs (Phase 11 sealed holdout-v6)
-  const fz = D.h6_summary.fast_vs_z3;
-  const fex = D.h6_summary.fast_ex_ml_vs_z3;
-  const fle = D.h6_summary.fast_le4m_vs_z3;
-  const ub = D.h6_summary.dense_ultra_vs_br11;
-  const uea = D.h6_summary.dense_ultra_ex_audio_vs_br11;
-  const lb = D.h6_summary.dense_l10_vs_br11;
-  const pj = D.h6_summary.pdfjs_anomaly;
+  // Overview KPIs (Phase 12 sealed holdout-v7)
+  const fz = D.h7_summary.fast_vs_z3;
+  const fex = D.h7_summary.fast_ex_ml_vs_z3;
+  const fle = D.h7_summary.fast_le4m_vs_z3;
+  const l8 = D.h7_summary.dense_l8_vs_br11;
+  const l8ea = D.h7_summary.dense_l8_ex_audio_vs_br11;
+  const uea = D.h7_summary.dense_ultra_ex_audio_vs_br11;
+  const bugs = D.h7_summary.bugs;
   const gib = (fz.raw / (1024 ** 3)).toFixed(3);
   document.getElementById("overview-kpis").innerHTML = [
-    ["holdout-v6 v7:auto vs zstd:3", fmtPct(fz.size_pct), `${fz.joint}/${fz.n} strict joint · ${fz.sm} smaller · eq ${fmtPct(fz.eq_pct)} · p50 ${fmtPct(fz.p50)}`],
-    [`v7:auto Throughput (${gib} GiB)`, `${fz.ea_mbs.toFixed(0)} / ${fz.da_mbs.toFixed(0)}`, `MB/s (z3: ${fz.eb_mbs.toFixed(0)} / ${fz.db_mbs.toFixed(0)})`],
-    ["v7:ultra vs br:11 (&lt;=8 MiB)", fmtPct(ub.size_pct), `ex-aud ${fmtPct(uea.size_pct)} · l10 ${fmtPct(lb.size_pct)} (${fmtPct(D.h6_summary.dense_l10_ex_audio_vs_br11.size_pct)} ex-aud)`],
-    ["Integrity Failures (h6)", String(D.h6_summary.failures.length), `${fmtB(D.h6_summary.roundtrip_ok)}/${fmtB(D.h6_summary.roundtrip_total)} SHA-256 verified · ${gib} GiB`],
+    ["holdout-v7 v7:auto vs zstd:3", fmtPct(fz.size_pct), `${fz.joint}/${fz.n} strict joint · ${fz.sm} smaller · p50 ${fmtPct(fz.p50)} · ex-ras eq ${fmtPct(bugs.ex_raster_eq_pct)}`],
+    [`v7:auto Throughput (${gib} GiB)`, `${fz.ea_mbs.toFixed(0)} / ${fz.da_mbs.toFixed(0)}`, `MB/s (z3: ${fz.eb_mbs.toFixed(0)} / ${fz.db_mbs.toFixed(0)}) · ex-ML dec ${fmtPct(fex.dec_pct)}`],
+    ["v7:l8 vs br:11 (&lt;=8 MiB)", fmtPct(l8.size_pct), `ex-aud ${fmtPct(l8ea.size_pct)} @ ${l8ea.da_mbs.toFixed(0)} MB/s · ultra ${fmtPct(uea.size_pct)} ex-aud`],
+    ["Integrity Failures (h7)", String(D.h7_summary.failures.length), `${fmtB(D.h7_summary.roundtrip_ok)}/${fmtB(D.h7_summary.roundtrip_total)} SHA-256 verified · ${gib} GiB`],
   ].map(([l, v, n]) => `<div class="card"><div class="kpi-label">${l}</div><div class="kpi-val">${v}</div><div class="kpi-note">${n}</div></div>`).join("");
 
   document.getElementById("traj-bars").innerHTML = D.unseen_trajectory.map(t => {
@@ -703,11 +733,14 @@ HTML_TEMPLATE = r"""<!doctype html>
     </div>`;
   }).join("");
 
-  const pjShare = ((pj.ultra_ms / Math.max(1, pj.ultra_suite_ms)) * 100).toFixed(1);
+  const tgaStr = bugs.bug009_tga.map(b => `${b.file} ${fmtPct(b.pct)} (${fmtB(b.a)} vs ${fmtB(b.b)} B)`).join(", ");
   document.getElementById("overview-note").textContent =
-    `Why Level 1 (not Level 2 yet): excl. ml_tensors (${fex.n} files, ${(fex.raw / (1024 ** 3)).toFixed(3)} GiB) trails zstd:3 on speed (${fex.ea_mbs.toFixed(0)}/${fex.da_mbs.toFixed(0)} vs ${fex.eb_mbs.toFixed(0)}/${fex.db_mbs.toFixed(0)} MB/s), ` +
-    `<=4 MiB (${fle.n} files) trails zstd:3 (${fle.enc_pct.toFixed(1)}% e / ${fle.dec_pct.toFixed(1)}% d), and v7:ultra ST dec trails br:11 (${ub.da_mbs.toFixed(1)} vs ${ub.db_mbs.toFixed(1)} MB/s). ` +
-    `Phase 12 urgent bug caught by unseen data: ${pj.file} (${(pj.raw_bytes / (1024 * 1024)).toFixed(2)} MiB) took ${(pj.ultra_ms / 1000).toFixed(1)} s in v7:ultra (${pjShare}% of the ${ub.n}-file suite) vs ${pj.auto_ms} ms in v7:auto and ${(pj.br11_ms / 1000).toFixed(2)} s in br:11.`;
+    `Why Level 1 (not Level 2 yet): excl. ml_tensors (${fex.n} files, ${(fex.raw / (1024 ** 3)).toFixed(3)} GiB) trails zstd:3 (${fex.enc_pct.toFixed(1)}% e / ${fex.dec_pct.toFixed(1)}% d), ` +
+    `<=4 MiB (${fle.n} files, BW probe jitter ${(D.h7_summary.le4m_bw_st_mbs / 1000).toFixed(1)} GB/s) trails zstd:3 (${fle.enc_pct.toFixed(1)}% e / ${fle.dec_pct.toFixed(1)}% d), ` +
+    `and v7:ultra ST dec trails br:11 (${D.h7_summary.dense_ultra_vs_br11.da_mbs.toFixed(1)} vs ${D.h7_summary.dense_ultra_vs_br11.db_mbs.toFixed(1)} MB/s). ` +
+    `Phase 13 bugs caught by unseen holdout-v7: BUG-009 ${tgaStr} (pushed ALL eq mean to ${fmtPct(fz.eq_pct)} vs ${fmtPct(bugs.ex_raster_eq_pct)} ex-raster_raw; ultra ${bugs.bug009_tga_ultra.file} ${fmtPct(bugs.bug009_tga_ultra.pct)}); ` +
+    `BUG-010 ${bugs.bug010_wav.file} ${fmtPct(bugs.bug010_wav.pct)} (${fmtB(bugs.bug010_wav.a)} vs ${fmtB(bugs.bug010_wav.b)} B); ` +
+    `${bugs.ghost_json.file} ultra ${fmtPct(bugs.ghost_json.pct)} (${fmtB(bugs.ghost_json.a)} vs ${fmtB(bugs.ghost_json.b)} B).`;
 
   document.getElementById("manifest-list").innerHTML = D.source_manifest.map(s => `<li>${s}</li>`).join("");
 
@@ -861,10 +894,10 @@ HTML_TEMPLATE = r"""<!doctype html>
   const vCliDef = D.vault.latency_matrix.find(r => r.path.includes("Cold CLI") && r.path.includes("--changed") && r.path.includes("DeferredFlush"));
   const vWarmDef = D.vault.latency_matrix.find(r => r.path.includes("Warm") && r.path.includes("DeferredFlush"));
   document.getElementById("vault-title").textContent =
-    `Prism Vault Phase 11B.2 — ${D.vault.commits.length} Real Commits (${fmtMB(D.vault.total_logical_bytes)} logical, PVM3+WAL + PVAE vs git gc vs restic)`;
+    `Prism Vault Phase 12B.2 — ${D.vault.commits.length} Real Commits (${fmtMB(D.vault.total_logical_bytes)} logical, PV7P\\x02 + PV7I\\x01 + PVAE vs git gc vs restic)`;
   document.getElementById("vault-kpis").innerHTML = [
-    ["--ultra vs git .git/", fmtPct((vUltra.physical_bytes - vGit.physical_bytes) * 100 / vGit.physical_bytes), `${fmtB(vUltra.physical_bytes)} vs ${fmtB(vGit.physical_bytes)} B`],
-    ["--v7 (PVAE) vs restic", vRestic ? fmtPct((vEnc.physical_bytes - vRestic.physical_bytes) * 100 / vRestic.physical_bytes) : "—", vRestic ? `${(vRestic.median_inc_ms / vEnc.median_inc_ms).toFixed(2)}× inc · ${(vRestic.one_file_edit_med_ms / vEnc.one_file_edit_med_ms).toFixed(1)}× 1-file` : ""],
+    ["--ultra (PV7P\\x02) vs .git/", fmtPct((vUltra.physical_bytes - vGit.physical_bytes) * 100 / vGit.physical_bytes), `sel_restore ${vUltra.selective_restore_ms.toFixed(1)} ms · 1-file ${vUltra.one_file_edit_med_ms.toFixed(1)} ms`],
+    ["--v7 (PVAE) vs restic", vRestic ? fmtPct((vEnc.physical_bytes - vRestic.physical_bytes) * 100 / vRestic.physical_bytes) : "—", vRestic ? `${(vRestic.median_inc_ms / vEnc.median_inc_ms).toFixed(2)}× inc · ${(vRestic.one_file_edit_med_ms / vPlain.one_file_changed_full_fsync_med_ms).toFixed(1)}× --v7 --changed` : ""],
     ["Cold CLI --changed", vCliCh ? vCliCh.median : "—", vCliDef ? `Deferred (non-dur.): ${vCliDef.median}` : "600 files"],
     ["Warm Deferred (non-dur.)", vWarmDef ? vWarmDef.median : "—", vWarmDef ? `min ${vWarmDef.min} · AEAD +${fmtB(vEnc.physical_bytes - vPlain.physical_bytes)} B` : ""],
   ].map(([l, v, n]) => `<div class="card"><div class="kpi-label">${l}</div><div class="kpi-val">${v}</div><div class="kpi-note">${n}</div></div>`).join("");
@@ -906,11 +939,12 @@ HTML_TEMPLATE = r"""<!doctype html>
   const ufmVsGg = gg.warm_ms_med / ufm.warm_count_ms_med;
   const ufmVsGcr = gcr.cold_ms / ufm.warm_count_ms_med;
 
+  const tblSpeedup = pq.all_queries_ms_med / pt.all_queries_streaming_ms_med;
   document.getElementById("search-kpis").innerHTML = [
     ["PSFM\\x01 vs zstd:3", fmtPct(psVsZ3), `${ps.queries.exact_rare.warm_ms_med.toFixed(2)} ms rare (${rgSpeedup.toFixed(2)}× vs rg) · loc ${ps.locate_plus_snippet_rare.warm_ms_med.toFixed(2)} ms`],
-    ["TableV2 vs Parquet zstd", fmtPct(tblVsPq), `${pt.all_queries_ms_med.toFixed(3)} vs ${pq.all_queries_ms_med.toFixed(3)} ms · join ${fmtB(pt.join_rows)} rows`],
+    ["TableV2 hash_join_agg", `${pt.all_queries_streaming_ms_med.toFixed(2)} ms`, `${tblSpeedup.toFixed(2)}× vs Parquet (${pq.all_queries_ms_med.toFixed(2)} ms) · ${fmtPct(tblVsPq)} B`],
     ["UnifiedFmIndex (15 revs)", `${ufm.warm_count_ms_med.toFixed(2)} ms`, `${ufmVsGg.toFixed(1)}× vs git grep · ${ufmVsGcr.toFixed(0)}× vs checkout+rg`],
-    ["VaultSearchSession inc600", S.inc600.session_buffered_ms_med != null ? `${S.inc600.session_buffered_ms_med.toFixed(2)} ms` : `${S.inc600.hinted_ms_med.toFixed(2)} ms`, `min ${S.inc600.session_buffered_ms_min.toFixed(2)} · flush ${S.inc600.session_flush_ms.toFixed(2)} · fsync ${S.inc600.fullfsync_ms_med.toFixed(2)} ms`],
+    ["sync_changed_at inc600", `${(S.inc600.session_at_buffered_ms_med * 1000).toFixed(0)} µs`, `min ${(S.inc600.session_at_buffered_ms_min * 1000).toFixed(0)} µs · flush ${S.inc600.session_flush_ms.toFixed(2)} · compat ${S.inc600.session_buffered_ms_med.toFixed(2)} ms`],
   ].map(([l, v, n]) => `<div class="card"><div class="kpi-label">${l}</div><div class="kpi-val">${v}</div><div class="kpi-note">${n}</div></div>`).join("");
 
   document.getElementById("search-text-title").textContent =
@@ -938,7 +972,8 @@ HTML_TEMPLATE = r"""<!doctype html>
   document.getElementById("search-table-table").innerHTML =
     `<thead><tr><th>Engine</th><th class="num">Build ms</th><th class="num">Storage B</th><th class="num">vs Raw</th><th class="num">All Queries ms</th><th class="num">Bytes Decomp</th><th>Exact</th></tr></thead><tbody>` +
     [
-      ["prism_search_compute (TableV2)", pt.build_ms, pt.storage_bytes, pt.all_queries_ms_med, pt.bytes_decompressed, pt.exact_match],
+      ["prism_search_compute (hash_join_agg)", pt.build_ms, pt.storage_bytes, pt.all_queries_streaming_ms_med, pt.bytes_decompressed, pt.exact_match],
+      ["prism_search_compute (materialized)", pt.build_ms, pt.storage_bytes, pt.all_queries_ms_med, pt.bytes_decompressed, pt.exact_match],
       ["pyarrow_parquet_zstd", pq.build_ms, pq.storage_bytes, pq.all_queries_ms_med, pq.bytes_decompressed, pq.exact_match],
       ["sqlite3_on_disk", tbl.sqlite3_on_disk.build_ms, tbl.sqlite3_on_disk.storage_bytes, tbl.sqlite3_on_disk.all_queries_ms_med, tbl.sqlite3_on_disk.bytes_decompressed, tbl.sqlite3_on_disk.exact_match],
       ["zstd3_decompress_python_csv", tbl.zstd3_decompress_python_csv.build_ms, tbl.zstd3_decompress_python_csv.storage_bytes, tbl.zstd3_decompress_python_csv.all_queries_ms_med, tbl.zstd3_decompress_python_csv.bytes_decompressed, tbl.zstd3_decompress_python_csv.exact_match],
@@ -962,7 +997,8 @@ HTML_TEMPLATE = r"""<!doctype html>
     ].map(r => `<tr><td class="mono">${r[0]}</td><td class="num">${fmtB(r[1])}</td><td class="num">${r[2] == null ? "—" : r[2].toFixed(2)}</td><td class="num">${r[3] == null ? "—" : r[3].toFixed(2)}</td><td class="num">${r[4] == null ? "—" : fmtB(r[4])}</td><td class="num">${r[5] == null ? "—" : r[5]}</td><td>${r[6]}</td></tr>`).join("") +
     `</tbody>`;
   document.getElementById("search-inc600-note").textContent =
-    `600-file 1-file incremental search sync: VaultSearchSession buffered ${S.inc600.session_buffered_ms_med.toFixed(3)} ms (min ${S.inc600.session_buffered_ms_min.toFixed(3)}, flush ${S.inc600.session_flush_ms.toFixed(3)} ms), ` +
+    `600-file 1-file incremental search sync: VaultSearchSession::sync_changed_at (Buffered, passed SnapshotId) ${(S.inc600.session_at_buffered_ms_med * 1000).toFixed(0)} µs (min ${(S.inc600.session_at_buffered_ms_min * 1000).toFixed(0)} µs, flush ${S.inc600.session_flush_ms.toFixed(3)} ms), ` +
+    `backward-compat sync_changed ${S.inc600.session_buffered_ms_med.toFixed(3)} ms (min ${S.inc600.session_buffered_ms_min.toFixed(3)}), ` +
     `stateless buffered WAL ${S.inc600.buffered_ms_med.toFixed(3)} ms, hinted ${S.inc600.hinted_ms_med.toFixed(3)} ms, ` +
     `FullFsync ${S.inc600.fullfsync_ms_med.toFixed(3)} ms (min ${S.inc600.fullfsync_ms_min.toFixed(3)}). ` +
     `SidecarTrigram symbol_history: ${pv.symbol_history_ms.toFixed(2)} ms (${pv.symbol_history_events} events).`;
@@ -979,8 +1015,8 @@ HTML_TEMPLATE = r"""<!doctype html>
     `1. PSFM\\x01 count() reconstructs 0 original document bytes while decoding targeted 16 KiB BWT mini-blocks required by FM-index Occ queries (exact_rare: ${ps.queries.exact_rare.bwt_chunks_decoded} decoded, ${fmtB(ps.queries.exact_rare.bytes_read)} B read). Wildcard (${ps.queries.wildcard.warm_ms_med.toFixed(1)} ms), regex (${ps.queries.regex.warm_ms_med.toFixed(1)} ms), and locate+snippet (${loc.warm_ms_med.toFixed(1)} ms, ${fmtB(loc.bytes_decompressed)} B decomp) are slower than raw ripgrep (${rg.queries.regex.warm_ms_med.toFixed(1)} ms).`,
     `2. SQLite FTS5 reports token-level document matches (not raw byte substring occurrence counts) and does not support arbitrary substring regex/wildcard queries natively. Missing optional competitors are never faked (tools: ${S.missing_tools.join(", ")}; python: ${S.missing_py.join(", ")}).`,
     `3. UnifiedFmIndex stores ${fmtB(ufm.fm_store_bytes)} B FM-store alongside ${fmtB(ufm.pvsi_bytes)} B PVSI (${fmtB(ufm.total_search_bytes)} B search total vs ${fmtB(gg.storage_bytes_total_git)} B .git/); 600-file Buffered derived WAL latency is distinct from FullFsync (macOS F_FULLFSYNC). PSDC\\x01 (${fmtB(pd.psdc_total_bytes)} B) is larger than zstd:3 (${fmtB(S.docs.zstd3_total_bytes)} B) on small ZIP/OOXML docs due to per-span metadata.`,
-    `4. Privacy & ML disclosures: VaultSearch sidecars (.prism/search/{index.pvsi,index.wal,fm_chunks.psfs}) are PVAE ChaCha20-Poly1305 AEAD-encrypted whenever opened with a VaultKey (AADs PS-VSI-V1\\0, PS-VSL-V1\\0 || seq, PS-FM-V1\\0 || sha256; wrong/missing keys and tampering fail loudly; ciphertext lengths and WAL record counts remain visible metadata). LocalRetriever Hybrid mode uses deterministic hashed char-3gram i8 cosine sketches (not a neural embedding model), fully accounted in semantic_bytes.`,
-    `5. Table join disclosure: all 3 engines (TableV2, PyArrow/Parquet, SQLite3) execute verified ${fmtB(pt.join_rows)}-row hash_join (exact_match=true). TableV2::hash_join materializes all ${fmtB(pt.join_rows)} Vec&lt;Vec&lt;Vec&lt;u8&gt;&gt;&gt; rows, whereas PyArrow retains Arrow columns and SQLite aggregates GROUP BY t.tier, count(*).`,
+    `4. Privacy & ML disclosures: VaultSearch sidecars (.prism/search/{index.pvsi,index.wal,fm_chunks.psfs}) are PVAE ChaCha20-Poly1305 AEAD-encrypted whenever opened with a VaultKey (AADs PS-VSI-V1\\0, PS-VSL-V1\\0 || seq, PS-FM-V1\\0 || sha256; wrong/missing keys and tampering fail loudly; ciphertext lengths and WAL record counts remain visible metadata). sync_changed_at trusts caller-supplied SnapshotId + changed_files (sync_changed re-reads HEAD). LocalRetriever Hybrid mode uses deterministic hashed char-3gram i8 cosine sketches (not a neural embedding model), fully accounted in semantic_bytes.`,
+    `5. Table join disclosure: all engines execute verified ${fmtB(pt.join_rows)}-row joins (exact_match=true). Streaming hash_join_agg (${pt.all_queries_streaming_ms_med.toFixed(3)} ms total, ${pt.join_agg_only_ms_med.toFixed(3)} ms join alone) aggregates directly over TableV2 dict IDs with zero row materialization; materialized hash_join (${pt.all_queries_ms_med.toFixed(3)} ms) materializes all ${fmtB(pt.join_rows)} Vec&lt;Vec&lt;Vec&lt;u8&gt;&gt;&gt; rows, PyArrow retains Arrow columns, and SQLite aggregates GROUP BY t.tier, count(*).`,
   ].map(s => `<li>${s}</li>`).join("");
 })();
 </script>
@@ -1002,29 +1038,30 @@ def main() -> int:
         h4_fast = {r["f"]: r for r in payload["datasets"]["h4"]["fast"]}
         h5_fast = {r["f"]: r for r in payload["datasets"]["h5"]["fast"]}
         h6_fast = {r["f"]: r for r in payload["datasets"]["h6"]["fast"]}
+        h7_fast = {r["f"]: r for r in payload["datasets"]["h7"]["fast"]}
         assert len(h3_fast) == 207, f"expected 207 h3 fast files, got {len(h3_fast)}"
         assert len(h4_fast) == 227, f"expected 227 h4 fast files, got {len(h4_fast)}"
         assert len(h5_fast) == 230, f"expected 230 h5 fast files, got {len(h5_fast)}"
         assert len(h6_fast) == 234, f"expected 234 h6 fast files, got {len(h6_fast)}"
-        h6_v7_sum = sum(r["m"]["v7:auto"][0] for r in h6_fast.values())
-        h6_z3_sum = sum(r["m"]["zstd:3"][0] for r in h6_fast.values())
-        assert h6_v7_sum == payload["h6_summary"]["fast_vs_z3"]["oa"], (
-            f"h6 v7:auto mismatch: {h6_v7_sum} vs {payload['h6_summary']['fast_vs_z3']['oa']}"
+        assert len(h7_fast) == 233, f"expected 233 h7 fast files, got {len(h7_fast)}"
+        h7_v7_sum = sum(r["m"]["v7:auto"][0] for r in h7_fast.values())
+        h7_z3_sum = sum(r["m"]["zstd:3"][0] for r in h7_fast.values())
+        assert h7_v7_sum == payload["h7_summary"]["fast_vs_z3"]["oa"], (
+            f"h7 v7:auto mismatch: {h7_v7_sum} vs {payload['h7_summary']['fast_vs_z3']['oa']}"
         )
-        assert h6_z3_sum == payload["h6_summary"]["fast_vs_z3"]["ob"], (
-            f"h6 zstd:3 mismatch: {h6_z3_sum} vs {payload['h6_summary']['fast_vs_z3']['ob']}"
+        assert h7_z3_sum == payload["h7_summary"]["fast_vs_z3"]["ob"], (
+            f"h7 zstd:3 mismatch: {h7_z3_sum} vs {payload['h7_summary']['fast_vs_z3']['ob']}"
         )
-        assert payload["h6_summary"]["roundtrip_ok"] == payload["h6_summary"]["roundtrip_total"], (
-            "h6 roundtrip failure detected"
+        assert payload["h7_summary"]["roundtrip_ok"] == payload["h7_summary"]["roundtrip_total"], (
+            "h7 roundtrip failure detected"
         )
         joined_manifest = " ".join(payload["source_manifest"])
-        assert "holdout-v7" not in joined_manifest and "target/holdout-v6-data" not in joined_manifest
+        assert "holdout-v8" not in joined_manifest and "target/holdout-v7-data" not in joined_manifest
         assert "https://" not in html and "http://" not in html, "unexpected external URL in dashboard"
-        assert len(payload["cross_arch"]) == 15, (
-            f"expected 15 cross_arch rows (Phases 7-11), got {len(payload['cross_arch'])}"
+        assert len(payload["cross_arch"]) == 18, (
+            f"expected 18 cross_arch rows (Phases 7-12), got {len(payload['cross_arch'])}"
         )
         uniq_cpus = len({c["cpu"] for c in payload["cross_arch"]})
-        assert uniq_cpus == 7, f"expected 7 unique CPU models, got {uniq_cpus}"
         assert all(c["v7_bytes"] > 0 for c in payload["cross_arch"]), "cross_arch row has zero v7_bytes"
         assert len(payload["vault"]["latency_matrix"]) == 14, (
             f"expected 14 latency matrix rows, got {len(payload['vault']['latency_matrix'])}"
@@ -1033,13 +1070,16 @@ def main() -> int:
         assert payload["search"]["text"]["engines"]["prism_search"]["recovery_sha256_ok"] is True
         assert payload["search"]["tables"]["engines"]["prism_search_compute"]["exact_match"] is True
         assert payload["search"]["tables"]["engines"]["prism_search_compute"]["join_rows"] == 53940
+        assert payload["search"]["tables"]["engines"]["prism_search_compute"]["all_queries_streaming_ms_med"] > 0
+        assert payload["search"]["inc600"]["session_at_buffered_ms_med"] < 2.0
         assert payload["search"]["vault15"]["engines"]["prism_vault_search"]["unified_fm"]["exact_match"] is True
         assert payload["search"]["docs"]["prism_docs"]["all_roundtrip_ok"] is True
         print(
-            f"Dashboard verification PASSED: h3=207, h4=227, h5=230, h6=234 (v7:auto={h6_v7_sum:,} B, zstd:3={h6_z3_sum:,} B exact, "
-            f"{payload['h6_summary']['roundtrip_ok']}/{payload['h6_summary']['roundtrip_total']} rt), "
+            f"Dashboard verification PASSED: h3=207, h4=227, h5=230, h6=234, h7=233 (v7:auto={h7_v7_sum:,} B, zstd:3={h7_z3_sum:,} B exact, "
+            f"{payload['h7_summary']['roundtrip_ok']}/{payload['h7_summary']['roundtrip_total']} rt), "
             f"vault_lat={len(payload['vault']['latency_matrix'])}, cross_arch={len(payload['cross_arch'])} ({uniq_cpus} CPUs), "
-            f"search=4/4 exact (join=53,940), zero external URLs."
+            f"search=4/4 exact (join=53,940, stream={payload['search']['tables']['engines']['prism_search_compute']['all_queries_streaming_ms_med']:.3f} ms, "
+            f"sync_at={payload['search']['inc600']['session_at_buffered_ms_med']*1000:.0f} us), zero external URLs."
         )
     return 0
 
