@@ -517,9 +517,6 @@ pub fn decompress_mt(frame: &[u8], max_output: usize, threads: usize) -> Result<
         return decompress_limited(frame, max_output);
     }
     let hdr = parse_header(frame)?;
-    if hdr.flags & FrameFlags::SEGMENTED == 0 {
-        return decompress_limited(frame, max_output);
-    }
     let has_crc = hdr.flags & FrameFlags::HAS_CHECKSUM != 0;
     let body_limit = if has_crc {
         frame
@@ -530,6 +527,52 @@ pub fn decompress_mt(frame: &[u8], max_output: usize, threads: usize) -> Result<
     } else {
         frame.len()
     };
+    if hdr.flags & FrameFlags::SEGMENTED == 0 {
+        // Fast multi-core path for single-block `TransformId::BwtCm` frames (e.g. multi-block
+        // `bwt_cm` streams or single >=128 KiB blocks with 32 independent inverse-BWT chains).
+        let mut pos = hdr.body_offset;
+        if let Ok(bhdr) = read_varint(frame, &mut pos) {
+            let tid_u8 = (bhdr & 0x0F) as u8;
+            let last = (bhdr & 0x10) != 0;
+            let csize_u64 = bhdr >> 5;
+            if tid_u8 == TransformId::BwtCm as u8 && last {
+                if let Ok(csize) = usize::try_from(csize_u64) {
+                    if pos.checked_add(csize) == Some(body_limit) {
+                        let body = &frame[pos..body_limit];
+                        let mut bp = 0usize;
+                        if let Ok(raw_len_u64) = read_varint(body, &mut bp) {
+                            if let Ok(raw_len) = usize::try_from(raw_len_u64) {
+                                if raw_len <= max_output {
+                                    if let Some(cs) = hdr.content_size {
+                                        if cs != raw_len as u64 {
+                                            return Err("PZS v7 content_size mismatch".to_string());
+                                        }
+                                    }
+                                    let decoded = bwt_cm::decompress_mt(&body[bp..], raw_len, threads)?;
+                                    if decoded.len() != raw_len {
+                                        return Err("transform decoded length mismatch".to_string());
+                                    }
+                                    if has_crc {
+                                        let want = u32::from_le_bytes(
+                                            frame[body_limit..body_limit + 4].try_into().unwrap(),
+                                        );
+                                        let got = crc32c(&decoded);
+                                        if got != want {
+                                            return Err(format!(
+                                                "PZS v7 CRC32C mismatch (expected 0x{want:08x}, got 0x{got:08x})"
+                                            ));
+                                        }
+                                    }
+                                    return Ok(decoded);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return decompress_limited(frame, max_output);
+    }
     let known_total = hdr
         .content_size
         .map(|cs| {

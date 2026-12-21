@@ -171,9 +171,9 @@ pub fn wrap_pzx(kind: u8, orig: &[u8], inner_frame: &[u8]) -> Option<Vec<u8>> {
 
 /// Decode a `PZX1` cluster frame by decoding its inner frame via `decode_inner`,
 /// running the matching bit-exact inverse transform, and verifying `orig_len` + `CRC32`.
-pub fn decode_pzx(
+pub fn decode_pzx_with(
     frame: &[u8],
-    decode_inner: fn(&[u8]) -> Result<Vec<u8>, IsaError>,
+    decode_inner: impl FnOnce(&[u8]) -> Result<Vec<u8>, IsaError>,
 ) -> Result<Vec<u8>, IsaError> {
     if frame.len() < PZX_HEADER_LEN || frame[..4] != PZX_MAGIC {
         return Err(IsaError::CorruptStream("invalid PZX1 header"));
@@ -185,7 +185,7 @@ pub fn decode_pzx(
         return Err(IsaError::CorruptStream("PZX1 orig_len exceeds resource limit"));
     }
     let restored = if kind == XFORM_C03_REPLAY {
-        crate::c03_replay::decode_c03_frame(&frame[PZX_HEADER_LEN..], orig_len, decode_inner)?
+        crate::c03_replay::decode_c03_frame_with(&frame[PZX_HEADER_LEN..], orig_len, decode_inner)?
     } else if kind == XFORM_PNG_RASTER_V2 {
         decode_png_raster_v2_payload(&frame[PZX_HEADER_LEN..], orig_len)?
     } else {

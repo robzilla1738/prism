@@ -524,11 +524,11 @@ pub fn encode_c03_parsed(
     crate::xforms::wrap_pzx(crate::xforms::XFORM_C03_REPLAY, raw_concat, &payload)
 }
 
-/// Exact inverse of [`encode_c03_parsed`], invoked via `decode_pzx`.
-pub fn decode_c03_frame(
+/// Exact inverse of [`encode_c03_parsed`], invoked via `decode_pzx_with`.
+pub fn decode_c03_frame_with(
     payload: &[u8],
     orig_len: usize,
-    decode_inner: fn(&[u8]) -> Result<Vec<u8>, IsaError>,
+    decode_inner: impl FnOnce(&[u8]) -> Result<Vec<u8>, IsaError>,
 ) -> Result<Vec<u8>, IsaError> {
     if payload.len() < 4 {
         return Err(IsaError::UnexpectedEof);

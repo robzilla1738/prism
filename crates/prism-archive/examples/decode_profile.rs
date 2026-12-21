@@ -64,10 +64,11 @@ fn main() {
     f.seek(SeekFrom::End(-28)).unwrap();
     let mut tail = [0u8; 28];
     f.read_exact(&mut tail).unwrap();
-    assert_eq!(&tail[20..28], &PZM_MAGIC_TAIL);
+    assert_eq!(&tail[24..28], &PZM_MAGIC_TAIL);
     let idx_off = u64::from_le_bytes(tail[0..8].try_into().unwrap());
     let idx_comp_len = u64::from_le_bytes(tail[8..16].try_into().unwrap());
     let idx_raw_len = u32::from_le_bytes(tail[16..20].try_into().unwrap()) as usize;
+    let _idx_crc = u32::from_le_bytes(tail[20..24].try_into().unwrap());
     f.seek(SeekFrom::Start(idx_off)).unwrap();
     let mut idx_frame = vec![0u8; idx_comp_len as usize];
     f.read_exact(&mut idx_frame).unwrap();

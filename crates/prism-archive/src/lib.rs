@@ -2784,10 +2784,14 @@ fn heal_cluster_from_disk(
 
 /// Shared cluster fetch/decode/LRU logic over explicit field borrows.
 /// Each cache miss reads exactly `compressed_len` bytes from disk.
-fn decode_cluster_frame_no_pzx(frame: &[u8]) -> Result<Vec<u8>, IsaError> {
+fn decode_cluster_frame_no_pzx_mt(frame: &[u8], threads: usize) -> Result<Vec<u8>, IsaError> {
     if frame.starts_with(&prism_lzx::v7::MAGIC) {
-        prism_lzx::v7::decompress_limited(frame, MAX_CLUSTER_UNCOMP_BYTES as usize)
-            .map_err(|_| IsaError::CorruptStream("corrupted PZS v7 cluster frame"))
+        let res = if threads > 1 {
+            prism_lzx::v7::decompress_mt(frame, MAX_CLUSTER_UNCOMP_BYTES as usize, threads)
+        } else {
+            prism_lzx::v7::decompress_limited(frame, MAX_CLUSTER_UNCOMP_BYTES as usize)
+        };
+        res.map_err(|_| IsaError::CorruptStream("corrupted PZS v7 cluster frame"))
     } else if frame.starts_with(&xforms::CMX_MAGIC) {
         xforms::decode_cmx(frame)
     } else {
@@ -2795,13 +2799,19 @@ fn decode_cluster_frame_no_pzx(frame: &[u8]) -> Result<Vec<u8>, IsaError> {
     }
 }
 
-/// Decode a v1 `DagRecipe`, a `PZS\x07` (`prism-lzx::v7`) frame, or a `PZX1` pre-transformed frame.
+/// Decode a v1 `DagRecipe`, a `PZS\x07` (`prism-lzx::v7`) frame, a `CMX1` frame, or a `PZX1` pre-transformed frame.
 /// Nested `PZX1` envelopes are rejected.
 pub fn decode_cluster_frame_any(frame: &[u8]) -> Result<Vec<u8>, IsaError> {
+    decode_cluster_frame_any_mt(frame, 1)
+}
+
+/// Multi-threaded variant of [`decode_cluster_frame_any`] (uses `bwt_cm::decompress_mt` /
+/// segmented `PZS\x07` worker threads when `threads > 1`).
+pub fn decode_cluster_frame_any_mt(frame: &[u8], threads: usize) -> Result<Vec<u8>, IsaError> {
     if frame.starts_with(&xforms::PZX_MAGIC) {
-        xforms::decode_pzx(frame, decode_cluster_frame_no_pzx)
+        xforms::decode_pzx_with(frame, |inner| decode_cluster_frame_no_pzx_mt(inner, threads))
     } else {
-        decode_cluster_frame_no_pzx(frame)
+        decode_cluster_frame_no_pzx_mt(frame, threads)
     }
 }
 
@@ -2849,9 +2859,9 @@ fn get_or_decode_cluster<'a>(
 
         let raw = if let Some(ref key) = aead_key {
             let plain = aead_open_frame(key, cluster_id as u32, b"PZM1-CLUSTER", &disk_frame)?;
-            decode_cluster_frame_any(&plain)?
+            decode_cluster_frame_any_mt(&plain, 8)?
         } else {
-            decode_cluster_frame_any(&disk_frame)?
+            decode_cluster_frame_any_mt(&disk_frame, 8)?
         };
         if raw.len() != cd.uncompressed_len as usize {
             return Err(IsaError::CorruptStream("cluster length mismatch"));
@@ -2946,66 +2956,128 @@ impl<'a> ClusterSource for PreloadedClusterSource<'a> {
     }
 }
 
-fn eval_file_parallel_aware(
+fn fetch_cluster_chunk<'a>(
     index: &ArchiveIndex,
-    entry: &FileEntry,
+    clusters: &'a [Vec<u8>],
+    cid: u32,
+) -> Result<&'a [u8], IsaError> {
+    let ch = *index
+        .chunks
+        .get(cid as usize)
+        .ok_or(IsaError::CorruptStream("chunk_id out of bounds"))?;
+    let cl = clusters
+        .get(ch.cluster_id as usize)
+        .ok_or(IsaError::CorruptStream("cluster_id out of bounds"))?;
+    let s = ch.offset_in_cluster as usize;
+    let e = s
+        .checked_add(ch.len as usize)
+        .ok_or(IsaError::CorruptStream("chunk slice overflow"))?;
+    if e > cl.len() {
+        return Err(IsaError::CorruptStream("chunk slice overrun"));
+    }
+    Ok(&cl[s..e])
+}
+
+fn eval_formula_par(
+    index: &ArchiveIndex,
+    formula: &FileFormula,
     clusters: &[Vec<u8>],
     workers: usize,
+    depth: usize,
     pred: &mut ReferenceLzPredictor,
 ) -> Result<Vec<u8>, IsaError> {
-    if workers > 1 {
-        if let FileFormula::PeeledPdf {
-            gap_blob_chunk,
-            ref segments,
-            suffix_offset,
-            suffix_len,
-            original_len,
-        } = entry.formula
-        {
-            if segments.len() >= 32 {
-                let fetch = |cid: u32| -> Result<&[u8], IsaError> {
-                    let ch = *index
-                        .chunks
-                        .get(cid as usize)
-                        .ok_or(IsaError::CorruptStream("chunk_id out of bounds"))?;
-                    let cl = clusters
-                        .get(ch.cluster_id as usize)
-                        .ok_or(IsaError::CorruptStream("cluster_id out of bounds"))?;
-                    let s = ch.offset_in_cluster as usize;
-                    let e = s + (ch.len as usize);
-                    if e > cl.len() {
-                        return Err(IsaError::CorruptStream("chunk slice overrun"));
-                    }
-                    Ok(&cl[s..e])
-                };
-
-                let gap_buf = fetch(gap_blob_chunk)?;
-                let mut replayed_segs: Vec<Result<Vec<u8>, IsaError>> =
-                    (0..segments.len()).map(|_| Ok(Vec::new())).collect();
-                let batch = (segments.len() + workers - 1) / workers;
-
+    if workers > 1 && depth < 16 {
+        match formula {
+            FileFormula::PeeledDeflateNested {
+                inner_formula,
+                recipe_chunk,
+                original_len,
+            } => {
+                let canonical = eval_formula_par(index, inner_formula, clusters, workers, depth + 1, pred)?;
+                let recipe = fetch_cluster_chunk(index, clusters, *recipe_chunk)?;
+                return replay_deflate_decode_with_scratch(&canonical, recipe, *original_len as usize, pred);
+            }
+            FileFormula::Spliced {
+                base,
+                inserts,
+                original_len,
+            } => {
+                let mut base_res: Result<Vec<u8>, IsaError> = Ok(Vec::new());
+                let mut ins_res: Vec<Result<Vec<u8>, IsaError>> =
+                    (0..inserts.len()).map(|_| Ok(Vec::new())).collect();
+                let sub_w = (workers / (inserts.len() + 1)).max(1);
+                let base_w = (workers.saturating_sub(inserts.len().min(workers / 2))).max(sub_w);
                 thread::scope(|s| {
-                    let mut seg_rem = segments.as_slice();
-                    let mut out_rem = replayed_segs.as_mut_slice();
-                    while !seg_rem.is_empty() {
-                        let take = batch.min(seg_rem.len());
-                        let (sh, st) = seg_rem.split_at(take);
-                        let (oh, ot) = out_rem.split_at_mut(take);
-                        seg_rem = st;
-                        out_rem = ot;
+                    let bh = s.spawn(|| {
+                        let mut lp = Box::new(ReferenceLzPredictor::new(0));
+                        eval_formula_par(index, base, clusters, base_w, depth + 1, &mut lp)
+                    });
+                    for (ins, slot) in inserts.iter().zip(ins_res.iter_mut()) {
+                        s.spawn(move || {
+                            let mut lp = Box::new(ReferenceLzPredictor::new(0));
+                            *slot = eval_formula_par(index, &ins.inner, clusters, sub_w, depth + 1, &mut lp);
+                        });
+                    }
+                    base_res = bh.join().unwrap_or(Err(IsaError::CorruptStream("splice worker panicked")));
+                });
+                let base_bytes = base_res?;
+                let mut out = Vec::with_capacity(*original_len as usize);
+                let mut prev = 0usize;
+                for (ins, data_r) in inserts.iter().zip(ins_res.into_iter()) {
+                    let at = ins.at as usize;
+                    if at < prev || at > base_bytes.len() {
+                        return Err(IsaError::CorruptStream("Spliced offset out of bounds"));
+                    }
+                    let data = data_r?;
+                    if data.len() != ins.expected_len as usize {
+                        return Err(IsaError::CorruptStream("Spliced insert length mismatch"));
+                    }
+                    out.extend_from_slice(&base_bytes[prev..at]);
+                    out.extend_from_slice(&data);
+                    prev = at;
+                }
+                out.extend_from_slice(&base_bytes[prev..]);
+                if out.len() != *original_len as usize {
+                    return Err(IsaError::CorruptStream("Spliced total length mismatch"));
+                }
+                return Ok(out);
+            }
+            FileFormula::PeeledPdf {
+                gap_blob_chunk,
+                segments,
+                suffix_offset,
+                suffix_len,
+                original_len,
+            } if segments.len() >= 8 => {
+                let gap_buf = fetch_cluster_chunk(index, clusters, *gap_blob_chunk)?;
+                let mut replayed: Vec<Result<Vec<u8>, IsaError>> =
+                    (0..segments.len()).map(|_| Ok(Vec::new())).collect();
+                let next_idx = std::sync::atomic::AtomicUsize::new(0);
+                let w = workers.min(segments.len());
+                let slots: Vec<std::sync::Mutex<Option<Result<Vec<u8>, IsaError>>>> =
+                    (0..segments.len()).map(|_| std::sync::Mutex::new(None)).collect();
+                thread::scope(|s| {
+                    for _ in 0..w {
+                        let next_ref = &next_idx;
+                        let slots_ref = &slots;
                         s.spawn(move || {
                             let mut local_pred = Box::new(ReferenceLzPredictor::new(0));
-                            for (seg, slot) in sh.iter().zip(oh.iter_mut()) {
+                            loop {
+                                let i = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if i >= segments.len() {
+                                    break;
+                                }
+                                let seg = &segments[i];
                                 let res = (|| -> Result<Vec<u8>, IsaError> {
                                     let mut total = 0usize;
                                     for &id in &seg.canonical_chunks {
-                                        total += fetch(id)?.len();
+                                        total += fetch_cluster_chunk(index, clusters, id)?.len();
                                     }
                                     let mut canonical = Vec::with_capacity(total);
                                     for &id in &seg.canonical_chunks {
-                                        canonical.extend_from_slice(fetch(id)?);
+                                        canonical.extend_from_slice(fetch_cluster_chunk(index, clusters, id)?);
                                     }
-                                    let recipe = fetch(seg.recipe_chunk)?;
+                                    let recipe = fetch_cluster_chunk(index, clusters, seg.recipe_chunk)?;
                                     replay_deflate_decode_with_scratch(
                                         &canonical,
                                         recipe,
@@ -3013,38 +3085,182 @@ fn eval_file_parallel_aware(
                                         &mut local_pred,
                                     )
                                 })();
-                                *slot = res;
+                                *slots_ref[i].lock().unwrap() = Some(res);
                             }
                         });
                     }
                 });
-
-                let mut out = Vec::with_capacity(original_len as usize);
-                for (seg, comp_res) in segments.iter().zip(replayed_segs.into_iter()) {
+                for (i, sl) in slots.into_iter().enumerate() {
+                    replayed[i] = sl.into_inner().unwrap().unwrap();
+                }
+                let mut out = Vec::with_capacity(*original_len as usize);
+                for (seg, comp_res) in segments.iter().zip(replayed.into_iter()) {
                     let ps = seg.prefix_offset as usize;
-                    let pe = ps + (seg.prefix_len as usize);
+                    let pe = ps.checked_add(seg.prefix_len as usize).ok_or(IsaError::CorruptStream("PDF gap slice overflow"))?;
                     if pe > gap_buf.len() {
                         return Err(IsaError::CorruptStream("PDF gap slice out of bounds"));
                     }
                     out.extend_from_slice(&gap_buf[ps..pe]);
                     out.extend_from_slice(&comp_res?);
                 }
-                let ss = suffix_offset as usize;
-                let se = ss + (suffix_len as usize);
+                let ss = *suffix_offset as usize;
+                let se = ss.checked_add(*suffix_len as usize).ok_or(IsaError::CorruptStream("PDF suffix slice overflow"))?;
                 if se > gap_buf.len() {
                     return Err(IsaError::CorruptStream("PDF suffix slice out of bounds"));
                 }
                 out.extend_from_slice(&gap_buf[ss..se]);
-                if out.len() != original_len as usize {
+                if out.len() != *original_len as usize {
                     return Err(IsaError::CorruptStream("PeeledPdf total length mismatch"));
                 }
                 return Ok(out);
             }
+            FileFormula::PeeledPdfNested {
+                gap_blob_chunk,
+                segments,
+                suffix_offset,
+                suffix_len,
+                original_len,
+            } if !segments.is_empty() => {
+                let gap_buf = fetch_cluster_chunk(index, clusters, *gap_blob_chunk)?;
+                let w = workers.min(segments.len());
+                let next_idx = std::sync::atomic::AtomicUsize::new(0);
+                let slots: Vec<std::sync::Mutex<Option<Result<Vec<u8>, IsaError>>>> =
+                    (0..segments.len()).map(|_| std::sync::Mutex::new(None)).collect();
+                let sub_w = if segments.len() == 1 { workers } else { 1 };
+                thread::scope(|s| {
+                    for _ in 0..w {
+                        let next_ref = &next_idx;
+                        let slots_ref = &slots;
+                        s.spawn(move || {
+                            let mut local_pred = Box::new(ReferenceLzPredictor::new(0));
+                            loop {
+                                let i = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if i >= segments.len() {
+                                    break;
+                                }
+                                let seg = &segments[i];
+                                let res = (|| -> Result<Vec<u8>, IsaError> {
+                                    let canonical = eval_formula_par(
+                                        index,
+                                        &seg.inner_formula,
+                                        clusters,
+                                        sub_w,
+                                        depth + 1,
+                                        &mut local_pred,
+                                    )?;
+                                    let recipe = fetch_cluster_chunk(index, clusters, seg.recipe_chunk)?;
+                                    replay_deflate_decode_with_scratch(
+                                        &canonical,
+                                        recipe,
+                                        seg.expected_compressed_len as usize,
+                                        &mut local_pred,
+                                    )
+                                })();
+                                *slots_ref[i].lock().unwrap() = Some(res);
+                            }
+                        });
+                    }
+                });
+                let mut out = Vec::with_capacity(*original_len as usize);
+                for (seg, sl) in segments.iter().zip(slots.into_iter()) {
+                    let ps = seg.prefix_offset as usize;
+                    let pe = ps.checked_add(seg.prefix_len as usize).ok_or(IsaError::CorruptStream("PDF gap slice overflow"))?;
+                    if pe > gap_buf.len() {
+                        return Err(IsaError::CorruptStream("PDF gap slice out of bounds"));
+                    }
+                    out.extend_from_slice(&gap_buf[ps..pe]);
+                    out.extend_from_slice(&sl.into_inner().unwrap().unwrap()?);
+                }
+                let ss = *suffix_offset as usize;
+                let se = ss.checked_add(*suffix_len as usize).ok_or(IsaError::CorruptStream("PDF suffix slice overflow"))?;
+                if se > gap_buf.len() {
+                    return Err(IsaError::CorruptStream("PDF suffix slice out of bounds"));
+                }
+                out.extend_from_slice(&gap_buf[ss..se]);
+                if out.len() != *original_len as usize {
+                    return Err(IsaError::CorruptStream("PeeledPdfNested total length mismatch"));
+                }
+                return Ok(out);
+            }
+            FileFormula::PeeledZip {
+                gap_blob_chunk,
+                entries,
+                suffix_offset,
+                suffix_len,
+                original_len,
+            } if entries.len() >= 4 => {
+                let gap_buf = fetch_cluster_chunk(index, clusters, *gap_blob_chunk)?;
+                let w = workers.min(entries.len());
+                let next_idx = std::sync::atomic::AtomicUsize::new(0);
+                let slots: Vec<std::sync::Mutex<Option<Result<Vec<u8>, IsaError>>>> =
+                    (0..entries.len()).map(|_| std::sync::Mutex::new(None)).collect();
+                thread::scope(|s| {
+                    for _ in 0..w {
+                        let next_ref = &next_idx;
+                        let slots_ref = &slots;
+                        s.spawn(move || {
+                            let mut local_pred = Box::new(ReferenceLzPredictor::new(0));
+                            loop {
+                                let i = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if i >= entries.len() {
+                                    break;
+                                }
+                                let e = &entries[i];
+                                let res = (|| -> Result<Vec<u8>, IsaError> {
+                                    let inner = eval_formula_par(index, &e.inner_formula, clusters, 1, depth + 1, &mut local_pred)?;
+                                    if e.is_deflated {
+                                        let rcid = e.deflate_recipe_chunk.ok_or(IsaError::CorruptStream("ZIP missing recipe"))?;
+                                        let recipe = fetch_cluster_chunk(index, clusters, rcid)?;
+                                        replay_deflate_decode_with_scratch(&inner, recipe, e.expected_compressed_len as usize, &mut local_pred)
+                                    } else {
+                                        if inner.len() != e.expected_compressed_len as usize {
+                                            return Err(IsaError::CorruptStream("ZIP stored len mismatch"));
+                                        }
+                                        Ok(inner)
+                                    }
+                                })();
+                                *slots_ref[i].lock().unwrap() = Some(res);
+                            }
+                        });
+                    }
+                });
+                let mut out = Vec::with_capacity(*original_len as usize);
+                for (e, sl) in entries.iter().zip(slots.into_iter()) {
+                    let ps = e.prefix_offset as usize;
+                    let pe = ps.checked_add(e.prefix_len as usize).ok_or(IsaError::CorruptStream("ZIP gap slice overflow"))?;
+                    if pe > gap_buf.len() {
+                        return Err(IsaError::CorruptStream("ZIP gap slice out of bounds"));
+                    }
+                    out.extend_from_slice(&gap_buf[ps..pe]);
+                    out.extend_from_slice(&sl.into_inner().unwrap().unwrap()?);
+                }
+                let ss = *suffix_offset as usize;
+                let se = ss.checked_add(*suffix_len as usize).ok_or(IsaError::CorruptStream("ZIP suffix slice overflow"))?;
+                if se > gap_buf.len() {
+                    return Err(IsaError::CorruptStream("ZIP suffix slice out of bounds"));
+                }
+                out.extend_from_slice(&gap_buf[ss..se]);
+                if out.len() != *original_len as usize {
+                    return Err(IsaError::CorruptStream("PeeledZip total length mismatch"));
+                }
+                return Ok(out);
+            }
+            _ => {}
         }
     }
 
     let mut src = PreloadedClusterSource { clusters };
-    eval_formula_with_scratch(index, &entry.formula, &mut src, pred)
+    eval_formula_with_scratch(index, formula, &mut src, pred)
+}
+
+fn eval_file_parallel_aware(
+    index: &ArchiveIndex,
+    entry: &FileEntry,
+    clusters: &[Vec<u8>],
+    workers: usize,
+    pred: &mut ReferenceLzPredictor,
+) -> Result<Vec<u8>, IsaError> {
+    eval_formula_par(index, &entry.formula, clusters, workers, 0, pred)
 }
 
 // ---------------------------------------------------------------------------
@@ -3710,6 +3926,32 @@ fn prepare_file_dest(dest: &Path, overwrite: bool) -> Result<(), String> {
 /// permission bits `0` likewise. On Unix, mode `& 0o7777` is applied. Failures are
 /// ignored by design (read-only media, filesystems without times) — content and
 /// SHA-256 verification are never affected.
+/// Write `bytes` and apply `mtime` + Unix permissions on the **same open file descriptor**
+/// before closing (eliminates macOS's ~1.38s XProtect/EDR stall when re-opening a closed `.js`
+/// file with `O_RDWR` just to call `set_times`).
+fn write_file_with_metadata(path: &Path, bytes: &[u8], mode: u32, mtime: u64) -> std::io::Result<()> {
+    let mut f = File::create(path)?;
+    f.write_all(bytes)?;
+    if mtime > 0 {
+        let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(mtime);
+        let times = std::fs::FileTimes::new().set_modified(when);
+        let _ = f.set_times(times);
+    }
+    let perms = mode & 0o7777;
+    if perms != 0 {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = f.set_permissions(fs::Permissions::from_mode(perms));
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = perms;
+        }
+    }
+    Ok(())
+}
+
 fn restore_metadata(path: &Path, mode: u32, mtime: u64, is_dir: bool) {
     if mtime > 0 {
         let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(mtime);
@@ -3980,133 +4222,157 @@ pub fn unpack_path_with_options(
     let mut deferred_links: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     let mut staged_files: Vec<PathBuf> = Vec::new();
 
-    if total_cluster_raw <= 64 * 1024 * 1024 && reader.archive_len <= 64 * 1024 * 1024 && !has_collisions {
-        // Fast multi-core parallel cluster decode + parallel file & PDF replay into staging!
+    if total_cluster_raw <= 384 * 1024 * 1024 && reader.archive_len <= 256 * 1024 * 1024 && !has_collisions {
+        // Fast multi-core work-stealing cluster decode (`<= 384 MiB` raw, well under `1 GiB` RSS)
+        // + multi-core `bwt_cm::decompress_mt` + recursive parallel file/PDF/ZIP replay!
         let archive_bytes = fs::read(input_pzm).map_err(|e| e.to_string())?;
         let mem_reader = MemoryArchiveReader::open_with_passphrase(&archive_bytes, passphrase)
             .map_err(|e| e.to_string())?;
         let n_cl = mem_reader.index.clusters.len();
-        let mut decoded_clusters: Vec<Result<Vec<u8>, IsaError>> =
-            (0..n_cl).map(|_| Ok(Vec::new())).collect();
+        let mut order: Vec<usize> = (0..n_cl).collect();
+        order.sort_by_key(|&cid| std::cmp::Reverse(mem_reader.index.clusters[cid].uncompressed_len));
+        let slots: Vec<std::sync::Mutex<Option<Result<Vec<u8>, IsaError>>>> =
+            (0..n_cl).map(|_| std::sync::Mutex::new(None)).collect();
 
         if n_cl <= 1 || workers == 1 {
-            for cid in 0..n_cl {
-                decoded_clusters[cid] = mem_reader.decode_cluster_with(cid, decode_cluster_frame_any);
+            let bwt_t = if workers > 1 { workers.min(8) } else { 1 };
+            for cid in order {
+                let res = mem_reader.decode_cluster_with(cid, |f| decode_cluster_frame_any_mt(f, bwt_t));
+                *slots[cid].lock().unwrap() = Some(res);
             }
         } else {
-            let batch = (n_cl + workers - 1) / workers;
+            let next_pos = std::sync::atomic::AtomicUsize::new(0);
+            let n_workers = workers.min(n_cl);
             thread::scope(|s| {
-                let mut start_id = 0usize;
-                let mut rem = decoded_clusters.as_mut_slice();
-                while !rem.is_empty() {
-                    let take = batch.min(rem.len());
-                    let (head, tail) = rem.split_at_mut(take);
-                    let base_cid = start_id;
-                    start_id += take;
-                    rem = tail;
+                for _ in 0..n_workers {
                     let mr = &mem_reader;
-                    s.spawn(move || {
-                        for (off, slot) in head.iter_mut().enumerate() {
-                            *slot = mr.decode_cluster_with(base_cid + off, decode_cluster_frame_any);
+                    let ord_ref = &order;
+                    let next_ref = &next_pos;
+                    let slots_ref = &slots;
+                    s.spawn(move || loop {
+                        let p = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if p >= n_cl {
+                            break;
                         }
+                        let cid = ord_ref[p];
+                        let ulen = mr.index.clusters[cid].uncompressed_len;
+                        let bwt_t = if n_cl <= 2 || ulen >= 16 * 1024 * 1024 {
+                            workers.min(8)
+                        } else if ulen >= 4 * 1024 * 1024 {
+                            4
+                        } else if n_cl < workers && ulen >= 512 * 1024 {
+                            2
+                        } else {
+                            1
+                        };
+                        let res = mr.decode_cluster_with(cid, |f| decode_cluster_frame_any_mt(f, bwt_t));
+                        *slots_ref[cid].lock().unwrap() = Some(res);
                     });
                 }
             });
         }
 
         let mut clusters = Vec::with_capacity(n_cl);
-        for res in decoded_clusters {
-            clusters.push(res.map_err(|e| e.to_string())?);
+        for sl in slots {
+            clusters.push(sl.into_inner().unwrap().unwrap().map_err(|e| e.to_string())?);
         }
 
         let files = &mem_reader.index.files;
-        let mut errs: Vec<Option<String>> = vec![None; files.len()];
-        let mut normal_indices: Vec<usize> = Vec::new();
         let mut scratch_pred = Box::new(ReferenceLzPredictor::new(0));
+        let mut reg_order: Vec<(bool, u64, usize)> = Vec::new();
+        let mut n_heavy = 0usize;
 
         for (f_idx, entry) in files.iter().enumerate() {
             if kinds[f_idx] != EntryKind::Regular {
                 continue;
             }
-            let is_heavy_pdf = matches!(
+            let is_heavy = matches!(
                 entry.formula,
-                FileFormula::PeeledPdf { ref segments, .. } if segments.len() >= 32
+                FileFormula::PeeledPdf { ref segments, .. } if segments.len() >= 8
+            ) || matches!(
+                entry.formula,
+                FileFormula::PeeledPdfNested { .. }
+                    | FileFormula::Spliced { .. }
+                    | FileFormula::PeeledDeflateNested { .. }
+            ) || matches!(
+                entry.formula,
+                FileFormula::PeeledZip { ref entries, .. } if entries.len() >= 4
             );
-            if is_heavy_pdf {
-                let bytes = eval_file_parallel_aware(
-                    &mem_reader.index,
-                    entry,
-                    &clusters,
-                    workers,
-                    &mut scratch_pred,
-                )
-                .map_err(|e| e.to_string())?;
-                if bytes.len() as u64 != entry.original_size || sha256(&bytes) != entry.sha256 {
-                    return Err(format!("SHA-256 verification failed on {}", entry.path));
-                }
-                let dest = staging_dir.join(&clean_rels[f_idx]);
-                fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
-                restore_metadata(&dest, entry.mode, entry.mtime, false);
-                staged_files.push(clean_rels[f_idx].clone());
-            } else {
-                normal_indices.push(f_idx);
+            if is_heavy {
+                n_heavy += 1;
             }
+            reg_order.push((is_heavy, entry.original_size, f_idx));
         }
 
-        if !normal_indices.is_empty() {
-            let batch = (normal_indices.len() + workers - 1) / workers;
+        // Largest heavy files start first; idle threads steal remaining heavy & normal files.
+        reg_order.sort_by_key(|&(is_heavy, sz, _)| (std::cmp::Reverse(is_heavy), std::cmp::Reverse(sz)));
+
+        if !reg_order.is_empty() {
+            let n_files = reg_order.len();
+            let n_fw = workers.min(n_files);
+            let next_pos = std::sync::atomic::AtomicUsize::new(0);
+            let first_err: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+            let order_ref = &reg_order;
+            let idx_ref = &mem_reader.index;
+            let cl_ref = &clusters;
             let clean_ref = &clean_rels;
             let stage_ref = &staging_dir;
+            let err_ref = &first_err;
             thread::scope(|s| {
-                let mut irem = normal_indices.as_slice();
-                let mut thread_errs: Vec<Option<String>> = Vec::new();
-                let mut handles = Vec::new();
-                while !irem.is_empty() {
-                    let take = batch.min(irem.len());
-                    let (ih, it) = irem.split_at(take);
-                    irem = it;
-                    let idx_ref = &mem_reader.index;
-                    let cl_ref = &clusters;
-                    handles.push(s.spawn(move || -> Result<(), String> {
+                for _ in 0..n_fw {
+                    let next_ref = &next_pos;
+                    s.spawn(move || {
                         let mut local_pred = Box::new(ReferenceLzPredictor::new(0));
-                        for &f_idx in ih {
-                            let entry = &idx_ref.files[f_idx];
-                            let bytes = eval_file_parallel_aware(
-                                idx_ref,
-                                entry,
-                                cl_ref,
-                                1,
-                                &mut local_pred,
-                            )
-                            .map_err(|e| e.to_string())?;
-                            if bytes.len() as u64 != entry.original_size
-                                || sha256(&bytes) != entry.sha256
-                            {
-                                return Err(format!(
-                                    "SHA-256 verification failed on {}",
-                                    entry.path
-                                ));
+                        loop {
+                            let p = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if p >= n_files || err_ref.lock().unwrap().is_some() {
+                                break;
                             }
-                            let dest = stage_ref.join(&clean_ref[f_idx]);
-                            fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
-                            restore_metadata(&dest, entry.mode, entry.mtime, false);
+                            let (is_heavy, _, f_idx) = order_ref[p];
+                            let entry = &idx_ref.files[f_idx];
+                            let sub_w = if is_heavy && n_heavy == 1 {
+                                workers
+                            } else if is_heavy && n_heavy * 2 <= workers {
+                                (workers / n_heavy).clamp(2, 4)
+                            } else {
+                                1
+                            };
+                            let res = (|| -> Result<(), String> {
+                                let bytes = eval_file_parallel_aware(
+                                    idx_ref,
+                                    entry,
+                                    cl_ref,
+                                    sub_w,
+                                    &mut local_pred,
+                                )
+                                .map_err(|e| e.to_string())?;
+                                if bytes.len() as u64 != entry.original_size
+                                    || sha256(&bytes) != entry.sha256
+                                {
+                                    return Err(format!(
+                                        "SHA-256 verification failed on {}",
+                                        entry.path
+                                    ));
+                                }
+                                let dest = stage_ref.join(&clean_ref[f_idx]);
+                                write_file_with_metadata(&dest, &bytes, entry.mode, entry.mtime)
+                                    .map_err(|e| e.to_string())
+                            })();
+                            if let Err(e) = res {
+                                let mut slot = err_ref.lock().unwrap();
+                                if slot.is_none() {
+                                    *slot = Some(e);
+                                }
+                                break;
+                            }
                         }
-                        Ok(())
-                    }));
-                }
-                for h in handles {
-                    if let Err(e) = h.join().unwrap() {
-                        thread_errs.push(Some(e));
-                    }
-                }
-                if let Some(Some(first_err)) = thread_errs.into_iter().next() {
-                    errs[0] = Some(first_err);
+                    });
                 }
             });
-            if let Some(ref e) = errs[0] {
-                return Err(e.clone());
+            if let Some(e) = first_err.into_inner().unwrap() {
+                return Err(e);
             }
-            for &f_idx in &normal_indices {
+            for &(_, _, f_idx) in &reg_order {
                 staged_files.push(clean_rels[f_idx].clone());
             }
         }
@@ -4169,8 +4435,7 @@ pub fn unpack_path_with_options(
                 continue;
             }
             let dest = staging_dir.join(&clean_rels[f_idx]);
-            fs::write(&dest, &bytes).map_err(|e| e.to_string())?;
-            restore_metadata(&dest, mode, mtime, false);
+            write_file_with_metadata(&dest, &bytes, mode, mtime).map_err(|e| e.to_string())?;
             if seen_staged.insert(clean_rels[f_idx].clone()) {
                 staged_files.push(clean_rels[f_idx].clone());
             }
