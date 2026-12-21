@@ -30,7 +30,7 @@ fn print_usage() {
         "Prism (.pzm) v{} — Zero-Wasm 21-Opcode Structural Dataflow & Post-Peel Canonical Archiver\n\
          Usage:\n\
          \x20 prism --version\n\
-         \x20 prism pack <input_path> <output.pzm> [--profile fast|balanced|dense|seekable|max | --level 1..9] [--work-budget N] [--time-budget SECS] [--max-ram MIB] [--ablate LIST] [--password-env VAR | --password <pass>] [--parity] [--verify]\n\
+         \x20 prism pack <input_path> <output.pzm> [--profile fast|balanced|dense|seekable|max | --level 1..9] [--work-budget N] [--time-budget SECS] [--max-ram MIB] [--enable-cm-max] [--ablate LIST] [--password-env VAR | --password <pass>] [--parity] [--verify]\n\
          \x20 prism unpack <archive.pzm> <output_dir> [--overwrite | --no-overwrite] [--allow-collisions] [--allow-high-expansion] [--password-env VAR | --password <pass>]\n\
          \x20 prism cat <archive.pzm> <entry_path> [-o <output_file>] [--range <start>:<len>|<start>-<end>] [--strict] [--password-env VAR | --password <pass>]\n\
          \x20 prism inspect <archive.pzm> [--json] [--password-env VAR | --password <pass>]\n\
@@ -422,6 +422,13 @@ fn main() {
                             i += 1;
                         }
                     }
+                    "--enable-cm-max" => {
+                        if inline.is_some() {
+                            usage_error("--enable-cm-max does not take a value");
+                        }
+                        max_cfg.enable_cm_max = true;
+                        has_max_flag = true;
+                    }
                     "--ablate" => {
                         let val = flag_value(&args, i, "--ablate", inline);
                         for raw_tok in val.split(',') {
@@ -432,9 +439,11 @@ fn main() {
                                 "no-ccst-vl" => max_cfg.enable_ccst_vl = false,
                                 "no-page-ccst" => max_cfg.enable_page_ccst = false,
                                 "no-bcj-bwt" => max_cfg.enable_bcj_bwt = false,
+                                "no-cm-max" => max_cfg.enable_cm_max = false,
+                                "no-peel" => max_cfg.enable_peel = false,
                                 "" => usage_error(&format!("empty token in --ablate '{val}'")),
                                 _ => usage_error(&format!(
-                                    "unknown --ablate flag '{tok}': expected comma-separated no-c03,no-ccst,no-ccst-vl,no-page-ccst,no-bcj-bwt"
+                                    "unknown --ablate flag '{tok}': expected comma-separated no-c03,no-ccst,no-ccst-vl,no-page-ccst,no-bcj-bwt,no-cm-max,no-peel"
                                 )),
                             }
                         }
@@ -494,7 +503,7 @@ fn main() {
             opts.passphrase = extract_passphrase(&args, 3);
             let t0 = Instant::now();
             if has_max_flag && resolved_profile != Some(PackProfile::Max) {
-                usage_error("--work-budget/--time-budget/--max-ram/--ablate require --profile max");
+                usage_error("--work-budget/--time-budget/--max-ram/--enable-cm-max/--ablate require --profile max");
             }
             let pack_res = match resolved_profile {
                 Some(PackProfile::Max) => {

@@ -27,10 +27,11 @@ use prism_isa::{
 };
 use prism_lzx::v7::router::{compress_with_route, is_incompressible_random, probe_route};
 use prism_lzx::v7::{self, RouteDecision};
-use prism_peel::jpeg_component_quant_tables;
+use prism_peel::{jpeg_component_quant_tables, peel_pdf_verified_capped};
 use prism_vm::archive_reader::{
     ArchiveIndex, ChunkDescriptor, ClusterDescriptor, FileEntry, FileFormula,
-    SegmentedStreamBinding, SpliceInsert, TarEntryBinding, ZipEntryBinding, PZM_PARITY_MAGIC,
+    NestedPdfSegmentBinding, SegmentedStreamBinding, SpliceInsert, TarEntryBinding,
+    ZipEntryBinding, PZM_PARITY_MAGIC,
 };
 use prism_vm::transforms::{paeth2d_encode, transpose_encode};
 
@@ -44,7 +45,7 @@ use crate::{
     DCT_ADAPTIVE_BAND_TARGET, MODE_TYPE_DIR, MODE_TYPE_SYMLINK, STREAMING_INGEST_THRESHOLD,
 };
 
-const MAX_PEEL_DEPTH: usize = 4;
+const MAX_PEEL_DEPTH: usize = 6;
 const DEFAULT_MAX_RAM_MIB: usize = 64;
 const MAX_ALLOWED_RAM_MIB: usize = (MAX_CLUSTER_UNCOMP_BYTES as usize) / (1024 * 1024);
 
@@ -63,12 +64,14 @@ pub struct MaxPackConfig {
     pub enable_ccst_vl: bool,
     pub enable_page_ccst: bool,
     pub enable_bcj_bwt: bool,
+    pub enable_cm_max: bool,
+    pub enable_peel: bool,
 }
 
 impl Default for MaxPackConfig {
     fn default() -> Self {
         Self {
-            work_budget: 128,
+            work_budget: 256,
             time_budget_secs: None,
             max_ram_mib: DEFAULT_MAX_RAM_MIB,
             enable_c03: true,
@@ -76,6 +79,10 @@ impl Default for MaxPackConfig {
             enable_ccst_vl: true,
             enable_page_ccst: true,
             enable_bcj_bwt: true,
+            // Symmetric bit-level CM (`cm_max.rs`) is an opt-in engineering comparator only
+            // (`--enable-cm-max`); keep `--profile max` fast-restore by default.
+            enable_cm_max: false,
+            enable_peel: true,
         }
     }
 }
@@ -250,7 +257,7 @@ fn fast_serialized_len(slice: &[u8], domain: MaxDomain) -> u64 {
     comp.len().min(slice.len() + 12) as u64
 }
 
-fn encode_v7_l22_bwt_or_dense(buf: &[u8]) -> Vec<u8> {
+fn encode_best_for_xform(buf: &[u8], max_ram_mib: usize, enable_cm_max: bool) -> Vec<u8> {
     let mut best = v7::compress(buf, 3);
     let id_cap = buf.len() + 12;
     if best.len() > id_cap {
@@ -266,6 +273,13 @@ fn encode_v7_l22_bwt_or_dense(buf: &[u8]) -> Vec<u8> {
     if let Some(d) = compress_with_route(buf, 22, RouteDecision::LzDense, true) {
         if d.len() < best.len() {
             best = d;
+        }
+    }
+    if enable_cm_max && buf.len() <= 32 * 1024 * 1024 {
+        if let Some(cmx) = crate::xforms::wrap_cmx(buf, max_ram_mib) {
+            if cmx.len() < best.len() {
+                best = cmx;
+            }
         }
     }
     best
@@ -395,6 +409,7 @@ struct MaxPackEngine {
     enable_c03: bool,
     enable_ccst_vl: bool,
     enable_page_ccst: bool,
+    enable_peel: bool,
     dedup_map: HashMap<[u8; 32], u32>,
     c03_recipes: HashMap<u32, crate::c03_replay::C03RecipeTokens>,
     chunk_descriptors: Vec<ChunkDescriptor>,
@@ -419,6 +434,7 @@ impl MaxPackEngine {
             enable_c03: cfg.enable_c03,
             enable_ccst_vl: cfg.enable_ccst_vl,
             enable_page_ccst: cfg.enable_page_ccst,
+            enable_peel: cfg.enable_peel,
             dedup_map: HashMap::new(),
             c03_recipes: HashMap::new(),
             chunk_descriptors: Vec::new(),
@@ -718,14 +734,17 @@ impl MaxPackEngine {
                     } else {
                         let f9 = estimate_domain_group_l9(MaxDomain::ReplayResiduals, &png.filters, f_len);
                         let r9 = estimate_domain_group_l9(MaxDomain::ReplayResiduals, &png.recipe, r_len);
+                        let rv2_est = crate::xforms::encode_png_raster_v2_payload(&png.pixels, png.bpp, png.stride_bytes)
+                            .map(|b| (14 + b.len()) as u64)
+                            .unwrap_or(u64::MAX);
                         let p9 = if stride > 0 && png.pixels.len() % stride == 0 {
                             let (pf, pr) = paeth2d_encode(&png.pixels, png.bpp as usize, stride);
                             let tr = transpose_encode(&pr, png.bpp as usize);
                             let pf_est = estimate_domain_group_l9(MaxDomain::ReplayResiduals, &pf, fast_serialized_len(&pf, MaxDomain::ReplayResiduals));
                             let tr_est = estimate_domain_group_l9(MaxDomain::Raster, &tr, fast_serialized_len(&tr, MaxDomain::Raster));
-                            p_len.min(pf_est + tr_est)
+                            p_len.min(pf_est + tr_est).min(rv2_est)
                         } else {
-                            estimate_domain_group_l9(MaxDomain::Raster, &png.pixels, p_len)
+                            estimate_domain_group_l9(MaxDomain::Raster, &png.pixels, p_len).min(rv2_est)
                         };
                         f9 + r9 + p9 < raw_bytes.len() as u64
                     }
@@ -863,7 +882,24 @@ impl MaxPackEngine {
                     });
                 }
             }
-            PrePeeledKind::Pdf(pdf) => {
+            PrePeeledKind::Pdf(mut pdf) => {
+                // Skip giant individual PDF streams (e.g. >8 MiB solid image masks) when total
+                // expansion exceeds 24 MiB so the remaining streams still peel under resource caps.
+                let sum_plain: usize = pdf.segments.iter().map(|s| s.peeled.plaintext.len()).sum();
+                if sum_plain > 24 * 1024 * 1024 && pdf.segments.iter().any(|s| s.peeled.plaintext.len() > 8 * 1024 * 1024) {
+                    if let Some(capped) = peel_pdf_verified_capped(raw_bytes, 8 * 1024 * 1024) {
+                        pdf = capped;
+                    }
+                }
+                let has_nested = depth < MAX_PEEL_DEPTH
+                    && pdf.segments.iter().any(|s| {
+                        let b = &s.peeled.plaintext;
+                        (b.len() >= 16 && b[..b.len().min(512)].windows(5).any(|w| w == b"%PDF-"))
+                            || b.starts_with(b"PK\x03\x04")
+                            || b.starts_with(&[0x1F, 0x8B, 0x08])
+                            || b.starts_with(b"\x89PNG\r\n\x1a\n")
+                            || (b.len() >= 64 && b[0] == 0xFF && b[1] == 0xD8)
+                    });
                 let mut parts: Vec<(&[u8], MaxDomain)> =
                     vec![(&pdf.gap_blob, MaxDomain::SourceCode(0))];
                 for seg in &pdf.segments {
@@ -873,11 +909,36 @@ impl MaxPackEngine {
                     ));
                     parts.push((&seg.peeled.recipe, MaxDomain::DeflateRecipes));
                 }
-                if self.peel_pays_exact(raw_bytes, &parts) {
+                // Also accept nested PDF containers (e.g. `obj 1` -> `%PDF-1.7` -> `.xlsx`/Flate)
+                // when peeling the top PDF exposes embedded containers even if flat estimate is close.
+                if has_nested || self.peel_pays_exact(raw_bytes, &parts) {
                     self.containers_peeled += 1;
                     self.pdf_streams_peeled += pdf.segments.len();
                     let gap_blob_chunk =
                         self.intern_atom(&pdf.gap_blob, MaxDomain::SourceCode(0), None)?;
+                    if has_nested {
+                        let mut seg_bindings = Vec::with_capacity(pdf.segments.len());
+                        for seg in pdf.segments {
+                            let inner_formula =
+                                Box::new(self.ingest_bytes(&seg.peeled.plaintext, "", depth + 1)?);
+                            let recipe_chunk =
+                                self.intern_deflate_recipe(&seg.peeled.recipe, &seg.peeled.plaintext)?;
+                            seg_bindings.push(NestedPdfSegmentBinding {
+                                prefix_offset: seg.prefix_offset,
+                                prefix_len: seg.prefix_len,
+                                inner_formula,
+                                recipe_chunk,
+                                expected_compressed_len: seg.compressed_len,
+                            });
+                        }
+                        return Ok(FileFormula::PeeledPdfNested {
+                            gap_blob_chunk,
+                            segments: seg_bindings,
+                            suffix_offset: pdf.suffix_offset,
+                            suffix_len: pdf.suffix_len,
+                            original_len: raw_bytes.len() as u32,
+                        });
+                    }
                     let mut seg_bindings = Vec::with_capacity(pdf.segments.len());
                     for seg in pdf.segments {
                         let dom = classify_max_domain(&seg.peeled.plaintext, "", true);
@@ -979,7 +1040,7 @@ impl MaxPackEngine {
     }
 
     fn ingest_bytes(&mut self, bytes: &[u8], hint_ext: &str, depth: usize) -> std::io::Result<FileFormula> {
-        let peeled = if depth < MAX_PEEL_DEPTH && !is_incompressible_random(bytes) {
+        let peeled = if self.enable_peel && depth < MAX_PEEL_DEPTH && !is_incompressible_random(bytes) {
             try_peel_top_level(bytes, hint_ext)
         } else {
             PrePeeledKind::Raw
@@ -1329,9 +1390,10 @@ pub fn pack_path_with_max_config(
         }
 
         let mut pre_results: Vec<PrePeeledKind> = Vec::with_capacity(batch_files.len());
+        let do_peel = cfg.enable_peel;
         if batch_files.len() == 1 || workers == 1 {
             for (_, ext, bytes, _, _) in &batch_files {
-                let p = if is_incompressible_random(bytes) {
+                let p = if !do_peel || is_incompressible_random(bytes) {
                     PrePeeledKind::Raw
                 } else {
                     try_peel_top_level(bytes, ext)
@@ -1352,7 +1414,7 @@ pub fn pack_path_with_max_config(
                     s_rem = st;
                     s.spawn(move || {
                         for ((_, ext, bytes, _, _), out_slot) in fh.iter().zip(sh.iter_mut()) {
-                            *out_slot = Some(if is_incompressible_random(bytes) {
+                            *out_slot = Some(if !do_peel || is_incompressible_random(bytes) {
                                 PrePeeledKind::Raw
                             } else {
                                 try_peel_top_level(bytes, ext)
@@ -1449,13 +1511,18 @@ pub fn pack_path_with_max_config(
             }
         }
 
-        // 1b. Existing prism-vm DAG transforms (`Paeth2D` per `(bpp, stride)`, `StitchMask`, `FloatPlane`, `FieldLz`).
+        // 1b. Existing prism-vm DAG transforms (`Paeth2D` per `(bpp, stride)`, `StitchMask`, `FloatPlane`, `FieldLz`) + PNG RasterV2.
         if !budget_exceeded(work_used) {
             work_used = work_used.saturating_add(1);
-            if let MaxDomain::PngPixels { .. } = cl.domain {
+            if let MaxDomain::PngPixels { bpp, stride } = cl.domain {
                 if let Some(hint) = cl.img_hint {
                     if let Some(paeth) = encode_paeth_png_dag(&cl.raw, hint) {
                         consider(paeth, None, true);
+                    }
+                }
+                if let Some(rv2) = crate::xforms::encode_png_raster_v2_payload(&cl.raw, bpp, stride) {
+                    if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_PNG_RASTER_V2, &cl.raw, &rv2) {
+                        consider(pzx, None, true);
                     }
                 }
             } else {
@@ -1472,7 +1539,22 @@ pub fn pack_path_with_max_config(
             }
         }
 
-        // 1c. Phase 2B pure-Rust PZX1 reversible pre-transforms (MDL-gated, strictly monotonic).
+        // 1b2. Phase 2C direct CmMax multi-context logistic mixer trial (bounded RAM, non-Audio/PNG/DCT/Random).
+        if !budget_exceeded(work_used)
+            && cfg.enable_cm_max
+            && !matches!(
+                cl.domain,
+                MaxDomain::Audio | MaxDomain::PngPixels { .. } | MaxDomain::JpegDctGrid | MaxDomain::RandomBypass
+            )
+            && cl.raw.len() <= 32 * 1024 * 1024
+        {
+            work_used = work_used.saturating_add(1);
+            if let Some(cmx) = crate::xforms::wrap_cmx(&cl.raw, cfg.max_ram_mib) {
+                consider(cmx, None, true);
+            }
+        }
+
+        // 1c. Phase 2B/2C pure-Rust PZX1 reversible pre-transforms (MDL-gated, strictly monotonic, chaining into CmMax/BwtCm/LzDense).
         if !budget_exceeded(work_used)
             && cfg.enable_ccst
             && matches!(
@@ -1483,8 +1565,9 @@ pub fn pack_path_with_max_config(
             && cl.raw.len() <= 32 * 1024 * 1024
         {
             work_used = work_used.saturating_add(1);
+            let allow_cmx = cfg.enable_cm_max && !matches!(cl.domain, MaxDomain::Audio);
             for xbuf in crate::ccst::try_encode_ccst_candidates(&cl.raw) {
-                let inner = encode_v7_l22_bwt_or_dense(&xbuf);
+                let inner = encode_best_for_xform(&xbuf, cfg.max_ram_mib, allow_cmx);
                 if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_CCST, &cl.raw, &inner) {
                     consider(pzx, None, true);
                 }
@@ -1496,7 +1579,7 @@ pub fn pack_path_with_max_config(
         {
             work_used = work_used.saturating_add(1);
             if let Some(xbuf) = crate::ccst_vl::try_encode_ccst_vl(&cl.raw) {
-                let inner = encode_v7_l22_bwt_or_dense(&xbuf);
+                let inner = encode_best_for_xform(&xbuf, cfg.max_ram_mib, cfg.enable_cm_max);
                 if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_CCST_VL, &cl.raw, &inner) {
                     consider(pzx, None, true);
                 }
@@ -1508,7 +1591,7 @@ pub fn pack_path_with_max_config(
         {
             work_used = work_used.saturating_add(1);
             if let Some(xbuf) = crate::page_ccst::try_encode_page_ccst(&cl.raw) {
-                let inner = encode_v7_l22_bwt_or_dense(&xbuf);
+                let inner = encode_best_for_xform(&xbuf, cfg.max_ram_mib, cfg.enable_cm_max);
                 if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_PAGE_CCST, &cl.raw, &inner) {
                     consider(pzx, None, true);
                 }
@@ -1520,9 +1603,18 @@ pub fn pack_path_with_max_config(
         {
             work_used = work_used.saturating_add(1);
             if let Some(xbuf) = crate::xforms::encode_bcj_payload(&cl.raw) {
-                if let Some(inner) = compress_with_route(&xbuf, 22, RouteDecision::BwtCm, true) {
-                    if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_BCJ, &cl.raw, &inner) {
-                        consider(pzx, None, true);
+                for route in [RouteDecision::BwtCm, RouteDecision::LzDense] {
+                    if let Some(inner) = compress_with_route(&xbuf, 22, route, true) {
+                        if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_BCJ, &cl.raw, &inner) {
+                            consider(pzx, None, true);
+                        }
+                    }
+                }
+                if cfg.enable_cm_max && xbuf.len() <= 32 * 1024 * 1024 {
+                    if let Some(inner) = crate::xforms::wrap_cmx(&xbuf, cfg.max_ram_mib) {
+                        if let Some(pzx) = crate::xforms::wrap_pzx(crate::xforms::XFORM_BCJ, &cl.raw, &inner) {
+                            consider(pzx, None, true);
+                        }
                     }
                 }
             }
@@ -1542,7 +1634,7 @@ pub fn pack_path_with_max_config(
                 if let Some(pzx) = crate::c03_replay::encode_c03_parsed(
                     &cl.raw,
                     &refs,
-                    encode_v7_l22_bwt_or_dense,
+                    |cols| encode_best_for_xform(cols, cfg.max_ram_mib, cfg.enable_cm_max),
                 ) {
                     consider(pzx, None, true);
                 }

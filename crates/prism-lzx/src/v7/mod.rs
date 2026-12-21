@@ -7,6 +7,7 @@ pub mod audio;
 pub mod bcj;
 pub mod bwt_cm;
 pub mod checksum;
+pub mod cm_max;
 pub mod col_entropy;
 pub mod dense;
 pub mod entropy;

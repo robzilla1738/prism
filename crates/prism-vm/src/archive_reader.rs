@@ -88,6 +88,15 @@ pub struct SegmentedStreamBinding {
     pub expected_compressed_len: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NestedPdfSegmentBinding {
+    pub prefix_offset: u32,
+    pub prefix_len: u32,
+    pub inner_formula: BoxFormula,
+    pub recipe_chunk: u32,
+    pub expected_compressed_len: u32,
+}
+
 /// Self-describing bit-exact reconstruction formula for each file in the `.pzm` Directory Index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileFormula {
@@ -161,6 +170,15 @@ pub enum FileFormula {
     PeeledDeflateNested {
         inner_formula: BoxFormula,
         recipe_chunk: u32,
+        original_len: u32,
+    },
+    /// `0x0A`: Multi-stream PDF container whose `/FlateDecode` payloads can
+    /// themselves be nested containers (`PDF -> PDF -> XLSX/JPEG/Flate`).
+    PeeledPdfNested {
+        gap_blob_chunk: u32,
+        segments: Vec<NestedPdfSegmentBinding>,
+        suffix_offset: u32,
+        suffix_len: u32,
         original_len: u32,
     },
 }
@@ -362,6 +380,27 @@ impl FileFormula {
                 out.push(9);
                 inner_formula.encode(out);
                 write_varint(*recipe_chunk as u64, out);
+                write_varint(*original_len as u64, out);
+            }
+            Self::PeeledPdfNested {
+                gap_blob_chunk,
+                segments,
+                suffix_offset,
+                suffix_len,
+                original_len,
+            } => {
+                out.push(10);
+                write_varint(*gap_blob_chunk as u64, out);
+                write_varint(segments.len() as u64, out);
+                for seg in segments {
+                    write_varint(seg.prefix_offset as u64, out);
+                    write_varint(seg.prefix_len as u64, out);
+                    seg.inner_formula.encode(out);
+                    write_varint(seg.recipe_chunk as u64, out);
+                    write_varint(seg.expected_compressed_len as u64, out);
+                }
+                write_varint(*suffix_offset as u64, out);
+                write_varint(*suffix_len as u64, out);
                 write_varint(*original_len as u64, out);
             }
         }
@@ -601,6 +640,35 @@ impl FileFormula {
                     original_len,
                 })
             }
+            10 => {
+                let gap_blob_chunk = read_varint_u32(buf, cur)?;
+                let n = checked_count(buf, cur, 5)?;
+                let mut segments = Vec::with_capacity(n.min(4096));
+                for _ in 0..n {
+                    let prefix_offset = read_varint_u32(buf, cur)?;
+                    let prefix_len = read_varint_u32(buf, cur)?;
+                    let inner_formula = Box::new(Self::decode_with_depth(buf, cur, depth + 1)?);
+                    let recipe_chunk = read_varint_u32(buf, cur)?;
+                    let expected_compressed_len = read_varint_u32(buf, cur)?;
+                    segments.push(NestedPdfSegmentBinding {
+                        prefix_offset,
+                        prefix_len,
+                        inner_formula,
+                        recipe_chunk,
+                        expected_compressed_len,
+                    });
+                }
+                let suffix_offset = read_varint_u32(buf, cur)?;
+                let suffix_len = read_varint_u32(buf, cur)?;
+                let original_len = read_varint_u32(buf, cur)?;
+                Ok(Self::PeeledPdfNested {
+                    gap_blob_chunk,
+                    segments,
+                    suffix_offset,
+                    suffix_len,
+                    original_len,
+                })
+            }
             _ => Err(IsaError::CorruptStream(
                 "unknown FileFormula tag (archive is corrupt or needs a newer Prism)",
             )),
@@ -695,6 +763,17 @@ impl FileFormula {
                 inner_formula.referenced_chunks(out);
                 out.push(*recipe_chunk);
             }
+            Self::PeeledPdfNested {
+                gap_blob_chunk,
+                segments,
+                ..
+            } => {
+                out.push(*gap_blob_chunk);
+                for seg in segments {
+                    seg.inner_formula.referenced_chunks(out);
+                    out.push(seg.recipe_chunk);
+                }
+            }
         }
     }
 
@@ -710,6 +789,7 @@ impl FileFormula {
             Self::PeeledTar { .. } => "PeeledTAR",
             Self::Spliced { .. } => "Spliced",
             Self::PeeledDeflateNested { .. } => "PeeledDeflate+Nested",
+            Self::PeeledPdfNested { .. } => "PeeledPDF+Nested",
         }
     }
 }
@@ -994,6 +1074,48 @@ fn eval_formula_depth<S: ClusterSource>(
             out.extend_from_slice(&gap_buf[ss..se]);
             if out.len() != *original_len as usize {
                 return Err(IsaError::CorruptStream("PeeledZip total length mismatch"));
+            }
+            Ok(out)
+        }
+        FileFormula::PeeledPdfNested {
+            gap_blob_chunk,
+            segments,
+            suffix_offset,
+            suffix_len,
+            original_len,
+        } => {
+            let gap_buf = fetch_chunk(*gap_blob_chunk, source)?;
+            let mut out = Vec::with_capacity((*original_len as usize).min(MAX_PREALLOC_BYTES));
+            for seg in segments {
+                let ps = seg.prefix_offset as usize;
+                let pe = ps
+                    .checked_add(seg.prefix_len as usize)
+                    .ok_or(IsaError::CorruptStream("PDF gap slice overflow"))?;
+                if pe > gap_buf.len() {
+                    return Err(IsaError::CorruptStream("PDF gap slice out of bounds"));
+                }
+                out.extend_from_slice(&gap_buf[ps..pe]);
+                let canonical =
+                    eval_formula_depth(index, &seg.inner_formula, source, pred, depth + 1)?;
+                let recipe = fetch_chunk(seg.recipe_chunk, source)?;
+                let comp = replay_deflate_decode_with_scratch(
+                    &canonical,
+                    &recipe,
+                    seg.expected_compressed_len as usize,
+                    pred,
+                )?;
+                out.extend_from_slice(&comp);
+            }
+            let ss = *suffix_offset as usize;
+            let se = ss
+                .checked_add(*suffix_len as usize)
+                .ok_or(IsaError::CorruptStream("PDF suffix slice overflow"))?;
+            if se > gap_buf.len() {
+                return Err(IsaError::CorruptStream("PDF suffix slice out of bounds"));
+            }
+            out.extend_from_slice(&gap_buf[ss..se]);
+            if out.len() != *original_len as usize {
+                return Err(IsaError::CorruptStream("PeeledPdfNested total length mismatch"));
             }
             Ok(out)
         }

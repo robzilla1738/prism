@@ -458,7 +458,7 @@ pub fn split_recipe_with_plaintext(recipe: &[u8], plaintext: &[u8]) -> Option<C0
 pub fn encode_c03_parsed(
     raw_concat: &[u8],
     recipes: &[&C03RecipeTokens],
-    encode_inner: fn(&[u8]) -> Vec<u8>,
+    encode_inner: impl FnOnce(&[u8]) -> Vec<u8>,
 ) -> Option<Vec<u8>> {
     if recipes.len() < 2 {
         return None;

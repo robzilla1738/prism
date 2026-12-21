@@ -215,18 +215,28 @@ fn max_profile_phase2b_pzx1_transforms_ablate_and_reject_corrupt_frames() {
         assert_eq!(fs::read(out.join(&fname)).unwrap(), fs::read(src.join(&fname)).unwrap());
     }
     let info = inspect_path_json(&p_all).unwrap();
-    assert!(info.contains("PZX1("), "expected PZX1 transform in inspect JSON: {info}");
+    assert!(info.contains("PZX1("), "default fast-restore max must use PZX1, not CmMax: {info}");
 
-    // Verify each ablation switch produces valid, bit-exact archives.
-    for cfg in [
+    // Verify each ablation switch + explicit CmMax comparator opt-in produce valid, bit-exact archives.
+    for (idx, cfg) in [
         MaxPackConfig { enable_c03: false, ..MaxPackConfig::default() },
         MaxPackConfig { enable_ccst: false, ..MaxPackConfig::default() },
         MaxPackConfig { enable_ccst_vl: false, ..MaxPackConfig::default() },
         MaxPackConfig { enable_page_ccst: false, ..MaxPackConfig::default() },
-    ] {
+        MaxPackConfig { enable_bcj_bwt: false, ..MaxPackConfig::default() },
+        MaxPackConfig { enable_cm_max: true, ..MaxPackConfig::default() },
+        MaxPackConfig { enable_peel: false, ..MaxPackConfig::default() },
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let p = dir.join("ablate.pzm");
         let _ = pack_path_with_max_config(&src, &p, &opts, &cfg, &MaxHooks::default()).unwrap();
         verify_path_with_passphrase(&p, None).unwrap();
+        if idx == 5 {
+            let cm_info = inspect_path_json(&p).unwrap();
+            assert!(cm_info.contains("CmMax"), "opt-in CmMax comparator should fire: {cm_info}");
+        }
     }
     assert!(st_all.archive_bytes > 0);
 

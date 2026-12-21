@@ -2477,6 +2477,9 @@ impl StreamArchiveReader {
         if head.starts_with(&xforms::PZX_MAGIC) {
             return Ok((1, xforms::describe_pzx(&head)));
         }
+        if head.starts_with(&xforms::CMX_MAGIC) {
+            return Ok((1, xforms::describe_cmx()));
+        }
         if head.starts_with(&prism_lzx::v7::MAGIC) {
             let desc = match prism_lzx::v7::frame::parse_header(&head) {
                 Ok(hdr) => {
@@ -2785,6 +2788,8 @@ fn decode_cluster_frame_no_pzx(frame: &[u8]) -> Result<Vec<u8>, IsaError> {
     if frame.starts_with(&prism_lzx::v7::MAGIC) {
         prism_lzx::v7::decompress_limited(frame, MAX_CLUSTER_UNCOMP_BYTES as usize)
             .map_err(|_| IsaError::CorruptStream("corrupted PZS v7 cluster frame"))
+    } else if frame.starts_with(&xforms::CMX_MAGIC) {
+        xforms::decode_cmx(frame)
     } else {
         execute_cluster_frame(frame)
     }

@@ -12,12 +12,122 @@ use crate::limits::MAX_CLUSTER_UNCOMP_BYTES;
 
 pub const PZX_MAGIC: [u8; 4] = *b"PZX1";
 pub const PZX_HEADER_LEN: usize = 13;
+/// Self-describing `CMX1` frame wrapping `prism-lzx::v7::cm_max` (byte 0 = `0x43 = 67 > 64`).
+/// Layout: `b"CMX1" (4B) || orig_len:u32le || orig_crc32:u32le || cm_max_payload`
+pub const CMX_MAGIC: [u8; 4] = *b"CMX1";
+pub const CMX_HEADER_LEN: usize = 12;
 
 pub const XFORM_CCST: u8 = 1;
 pub const XFORM_CCST_VL: u8 = 2;
 pub const XFORM_PAGE_CCST: u8 = 3;
 pub const XFORM_C03_REPLAY: u8 = 4;
 pub const XFORM_BCJ: u8 = 5;
+pub const XFORM_PNG_RASTER_V2: u8 = 7;
+
+/// Wrap `orig` in a self-describing `CMX1` frame using `prism-lzx::v7::cm_max`.
+pub fn wrap_cmx(orig: &[u8], max_ram_mib: usize) -> Option<Vec<u8>> {
+    let orig_len = u32::try_from(orig.len()).ok()?;
+    let payload = prism_lzx::v7::cm_max::compress(orig, max_ram_mib)?;
+    if CMX_HEADER_LEN + payload.len() >= orig.len() {
+        return None;
+    }
+    let crc = crc32_ieee(orig);
+    let mut out = Vec::with_capacity(CMX_HEADER_LEN + payload.len());
+    out.extend_from_slice(&CMX_MAGIC);
+    out.extend_from_slice(&orig_len.to_le_bytes());
+    out.extend_from_slice(&crc.to_le_bytes());
+    out.extend_from_slice(&payload);
+    Some(out)
+}
+
+/// Decode a `CMX1` cluster frame and verify `orig_len` + `CRC32`.
+pub fn decode_cmx(frame: &[u8]) -> Result<Vec<u8>, IsaError> {
+    if frame.len() < CMX_HEADER_LEN || frame[..4] != CMX_MAGIC {
+        return Err(IsaError::CorruptStream("invalid CMX1 header"));
+    }
+    let orig_len = u32::from_le_bytes([frame[4], frame[5], frame[6], frame[7]]) as usize;
+    let want_crc = u32::from_le_bytes([frame[8], frame[9], frame[10], frame[11]]);
+    if orig_len as u64 > MAX_CLUSTER_UNCOMP_BYTES {
+        return Err(IsaError::CorruptStream("CMX1 orig_len exceeds resource limit"));
+    }
+    let out = prism_lzx::v7::cm_max::decompress(&frame[CMX_HEADER_LEN..], orig_len)
+        .map_err(|_| IsaError::CorruptStream("corrupted CMX1 payload"))?;
+    if out.len() != orig_len || crc32_ieee(&out) != want_crc {
+        return Err(IsaError::CorruptStream("CMX1 length or CRC32 mismatch"));
+    }
+    Ok(out)
+}
+
+pub fn describe_cmx() -> String {
+    "CmMax".to_string()
+}
+
+/// Build a synthetic `P5`/`P6`/`BM` header around peeled PNG pixel planes and feed
+/// `prism-lzx::v7::raster_v2` (lossless MED/Paeth/YCoCg/Golomb-Rice).
+pub fn encode_png_raster_v2_payload(raw: &[u8], bpp: u8, stride: u32) -> Option<Vec<u8>> {
+    let st = stride as usize;
+    if st == 0 || raw.is_empty() || raw.len() % st != 0 || !matches!(bpp, 1 | 3 | 4) {
+        return None;
+    }
+    if st % (bpp as usize) != 0 {
+        return None;
+    }
+    let w = st / (bpp as usize);
+    let h = raw.len() / st;
+    if w == 0 || h == 0 || w > 65536 || h > 65536 {
+        return None;
+    }
+    let mut wrapped = Vec::with_capacity(64 + raw.len());
+    let hdr_len = match bpp {
+        1 => {
+            let hdr = format!("P5\n{w} {h}\n255\n");
+            wrapped.extend_from_slice(hdr.as_bytes());
+            hdr.len()
+        }
+        3 => {
+            let hdr = format!("P6\n{w} {h}\n255\n");
+            wrapped.extend_from_slice(hdr.as_bytes());
+            hdr.len()
+        }
+        4 => {
+            let file_sz = u32::try_from(54 + raw.len()).ok()?;
+            wrapped.extend_from_slice(b"BM");
+            wrapped.extend_from_slice(&file_sz.to_le_bytes());
+            wrapped.extend_from_slice(&0u32.to_le_bytes());
+            wrapped.extend_from_slice(&54u32.to_le_bytes());
+            wrapped.extend_from_slice(&40u32.to_le_bytes());
+            wrapped.extend_from_slice(&(w as i32).to_le_bytes());
+            wrapped.extend_from_slice(&(-(h as i32)).to_le_bytes());
+            wrapped.extend_from_slice(&1u16.to_le_bytes());
+            wrapped.extend_from_slice(&32u16.to_le_bytes());
+            wrapped.extend_from_slice(&0u32.to_le_bytes());
+            wrapped.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+            wrapped.extend_from_slice(&[0u8; 16]);
+            54
+        }
+        _ => return None,
+    };
+    wrapped.extend_from_slice(raw);
+    let comp = prism_lzx::v7::raster_v2::compress(&wrapped, 9)?;
+    let mut out = Vec::with_capacity(1 + comp.len());
+    out.push(hdr_len as u8);
+    out.extend_from_slice(&comp);
+    Some(out)
+}
+
+fn decode_png_raster_v2_payload(transformed: &[u8], orig_len: usize) -> Result<Vec<u8>, IsaError> {
+    if transformed.len() < 2 {
+        return Err(IsaError::UnexpectedEof);
+    }
+    let hdr_len = transformed[0] as usize;
+    let total = orig_len.checked_add(hdr_len).ok_or(IsaError::CorruptStream("PngRasterV2 len overflow"))?;
+    let full = prism_lzx::v7::raster_v2::decompress(&transformed[1..], total)
+        .map_err(|_| IsaError::CorruptStream("PngRasterV2 decode failed"))?;
+    if full.len() != total || hdr_len > full.len() {
+        return Err(IsaError::CorruptStream("PngRasterV2 length mismatch"));
+    }
+    Ok(full[hdr_len..].to_vec())
+}
 
 /// Wrap `prism-lzx::v7::bcj::forward` output + metadata so `max_pack` can feed it into `BwtCm`.
 pub fn encode_bcj_payload(raw: &[u8]) -> Option<Vec<u8>> {
@@ -76,6 +186,8 @@ pub fn decode_pzx(
     }
     let restored = if kind == XFORM_C03_REPLAY {
         crate::c03_replay::decode_c03_frame(&frame[PZX_HEADER_LEN..], orig_len, decode_inner)?
+    } else if kind == XFORM_PNG_RASTER_V2 {
+        decode_png_raster_v2_payload(&frame[PZX_HEADER_LEN..], orig_len)?
     } else {
         let transformed = decode_inner(&frame[PZX_HEADER_LEN..])?;
         match kind {
@@ -102,6 +214,7 @@ pub fn describe_pzx(frame: &[u8]) -> String {
         XFORM_PAGE_CCST => "PageCCST",
         XFORM_C03_REPLAY => "C03Replay",
         XFORM_BCJ => "BCJ",
+        XFORM_PNG_RASTER_V2 => return "PZX1(RasterV2)".to_string(),
         _ => "Unknown",
     };
     let inner = if frame[4] == XFORM_C03_REPLAY && frame.len() >= PZX_HEADER_LEN + 4 {
@@ -116,6 +229,9 @@ pub fn describe_pzx(frame: &[u8]) -> String {
     } else {
         &frame[PZX_HEADER_LEN..]
     };
+    if inner.starts_with(&CMX_MAGIC) {
+        return format!("PZX1({name})+CmMax");
+    }
     if inner.starts_with(&prism_lzx::v7::MAGIC) {
         if let Ok(hdr) = prism_lzx::v7::frame::parse_header(inner) {
             let mut p = hdr.body_offset;
@@ -289,5 +405,30 @@ mod tests {
         let frame = wrap_pzx(XFORM_BCJ, &bin, &inner).unwrap();
         assert_eq!(crate::decode_cluster_frame_any(&frame).unwrap(), bin);
         assert!(describe_pzx(&frame).starts_with("PZX1(BCJ)+PzsV7("));
+    }
+
+    #[test]
+    fn cmx1_and_png_raster_v2_roundtrip_and_reject_corrupt() {
+        let txt = b"{\"id\":1,\"name\":\"alpha\",\"role\":\"eng\",\"ok\":true}\n".repeat(120);
+        let cmx = wrap_cmx(&txt, 32).expect("cmx shrinks");
+        assert_eq!(crate::decode_cluster_frame_any(&cmx).unwrap(), txt);
+        let mut bad = cmx.clone();
+        bad[10] ^= 0xFF;
+        assert!(crate::decode_cluster_frame_any(&bad).is_err());
+        assert!(prism_vm::execute_cluster_frame(&cmx).is_err());
+
+        // Synthetic 64x64 3-bpp gradient image (PNG RasterV2 path).
+        let mut rgb = Vec::with_capacity(64 * 64 * 3);
+        for y in 0..64u8 {
+            for x in 0..64u8 {
+                rgb.push(x.wrapping_mul(3));
+                rgb.push(y.wrapping_mul(3));
+                rgb.push(x.wrapping_add(y).wrapping_mul(2));
+            }
+        }
+        let rv2 = encode_png_raster_v2_payload(&rgb, 3, 64 * 3).expect("rv2 encodes");
+        let pzx = wrap_pzx(XFORM_PNG_RASTER_V2, &rgb, &rv2).unwrap();
+        assert_eq!(crate::decode_cluster_frame_any(&pzx).unwrap(), rgb);
+        assert_eq!(describe_pzx(&pzx), "PZX1(RasterV2)");
     }
 }

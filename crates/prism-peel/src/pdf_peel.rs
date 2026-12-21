@@ -37,10 +37,51 @@ fn find_subslice(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     None
 }
 
+fn parse_pdf_dict_length(pdf: &[u8], st_kw: usize) -> Option<usize> {
+    let win_start = st_kw.saturating_sub(512);
+    let head = &pdf[win_start..st_kw];
+    let mut best: Option<usize> = None;
+    let mut p = 0usize;
+    while let Some(rel) = find_subslice(head, b"/Length", p) {
+        p = rel + 7;
+        let mut q = p;
+        if q < head.len() && head[q].is_ascii_whitespace() {
+            while q < head.len() && head[q].is_ascii_whitespace() {
+                q += 1;
+            }
+            let d0 = q;
+            while q < head.len() && head[q].is_ascii_digit() {
+                q += 1;
+            }
+            if q > d0 {
+                let mut r = q;
+                while r < head.len() && head[r].is_ascii_whitespace() {
+                    r += 1;
+                }
+                // Skip indirect references like `/Length 12 0 R`.
+                if !(r < head.len() && head[r].is_ascii_digit()) {
+                    if let Ok(s) = core::str::from_utf8(&head[d0..q]) {
+                        if let Ok(n) = s.parse::<usize>() {
+                            best = Some(n);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    best
+}
+
 /// Scan any `%PDF-` document for internal `zlib` `/FlateDecode` streams, peel every bit-exact
 /// verified `zlib` payload into the global Canonical FastCDC & Homology Pool, and record the
 /// exact non-stream PDF framing bytes into `gap_blob` for 100% bit-identical PDF reconstruction.
 pub fn peel_pdf_verified(pdf: &[u8]) -> Option<PeeledPdfContainer> {
+    peel_pdf_verified_capped(pdf, usize::MAX)
+}
+
+/// Same as [`peel_pdf_verified`], but skips individual streams whose decoded plaintext exceeds
+/// `max_seg_plain` (leaving their compressed bytes verbatim in `gap_blob`).
+pub fn peel_pdf_verified_capped(pdf: &[u8], max_seg_plain: usize) -> Option<PeeledPdfContainer> {
     if pdf.len() < 128 || pdf.len() > u32::MAX as usize {
         return None;
     }
@@ -119,18 +160,41 @@ pub fn peel_pdf_verified(pdf: &[u8]) -> Option<PeeledPdfContainer> {
             }
         }
 
+        if matched.is_none() {
+            // Fallback for streams containing literal `endstream` bytes (e.g. embedded PDFs):
+            // honor an explicit direct `/Length N` dictionary entry when verified byte-exact.
+            if let Some(decl_len) = parse_pdf_dict_length(pdf, st_kw) {
+                if decl_len >= 8 {
+                    if let Some(end_pos) = data_start.checked_add(decl_len) {
+                        if end_pos <= pdf.len() {
+                            let slice = &pdf[data_start..end_pos];
+                            let cmf = slice[0];
+                            let flg = slice[1];
+                            if (cmf & 0x0F) == 8 && (((cmf as u16) << 8 | (flg as u16)) % 31) == 0 {
+                                if let Some(peeled) = peel_zlib_with_scratch(slice, &mut pred_scratch) {
+                                    matched = Some((end_pos, peeled));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if let Some((data_end, peeled)) = matched {
-            let prefix_offset = gap_blob.len() as u32;
-            let prefix_len = (data_start - prev_end) as u32;
-            gap_blob.extend_from_slice(&pdf[prev_end..data_start]);
-            segments.push(PeeledPdfSegment {
-                prefix_offset,
-                prefix_len,
-                peeled,
-                compressed_len: (data_end - data_start) as u32,
-            });
-            prev_end = data_end;
-            search_cur = end_kw + 9;
+            if peeled.plaintext.len() <= max_seg_plain {
+                let prefix_offset = gap_blob.len() as u32;
+                let prefix_len = (data_start - prev_end) as u32;
+                gap_blob.extend_from_slice(&pdf[prev_end..data_start]);
+                segments.push(PeeledPdfSegment {
+                    prefix_offset,
+                    prefix_len,
+                    peeled,
+                    compressed_len: (data_end - data_start) as u32,
+                });
+                prev_end = data_end;
+            }
+            search_cur = data_end.max(end_kw.saturating_add(9));
         } else {
             search_cur = end_kw + 9;
         }
