@@ -249,3 +249,39 @@ fn max_profile_phase2b_pzx1_transforms_ablate_and_reject_corrupt_frames() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn large_single_file_shards_and_respects_dag_working_set() {
+    let dir = std::env::temp_dir().join(format!("prism_max_shard_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    let big = dir.join("big.bin");
+    let mut data = Vec::with_capacity(36 * 1024 * 1024);
+    data.extend_from_slice(b"\x7fELF\x02\x01\x01\x00");
+    // Mix deterministic PRNG bytes with structured records (~4x ratio, staying under the 100x bomb cap).
+    let mut s = 0xDEAD_BEEF_CAFE_BABEu64;
+    while data.len() < 36 * 1024 * 1024 {
+        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        data.extend_from_slice(&(s >> 32).to_le_bytes());
+        data.extend_from_slice(&[0x00, 0x00, 0x80, 0xD2]); // ARM64-like padding word
+    }
+    data.truncate(36 * 1024 * 1024);
+    fs::write(&big, &data).unwrap();
+
+    let pzm = dir.join("big.pzm");
+    let cfg = MaxPackConfig {
+        work_budget: 2,
+        max_ram_mib: 128,
+        ..MaxPackConfig::default()
+    };
+    pack_path_with_max_config(&big, &pzm, &PackOptions::default(), &cfg, &MaxHooks::default())
+        .expect("pack 36 MiB file");
+    let info = inspect_path_json(&pzm).unwrap();
+    assert!(info.contains("\"id\":1"), "expected >=2 shards even with max_ram_mib=128: {info}");
+    verify_path_with_passphrase(&pzm, None).expect("verify 36 MiB sharded archive");
+    let out = dir.join("out");
+    unpack_path_with_options(&pzm, &out, None, UnpackOptions::default())
+        .expect("unpack 36 MiB sharded archive");
+    assert_eq!(fs::read(out.join("big.bin")).unwrap(), data);
+    let _ = fs::remove_dir_all(&dir);
+}

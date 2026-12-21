@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 use prism_isa::crypto::aead_seal_frame;
 use prism_isa::{
     crc32_ieee, parse_header_v1, sha256, write_header_v1, DagNode, DagRecipe, InputRef, Opcode,
-    Sha256, PZM_ARGON2_DEFAULT, PZM_FLAG_ENCRYPTED, PZM_FLAG_EXT_FS_METADATA, PZM_FLAG_KDF_ARGON2ID,
-    PZM_FLAG_PARITY, PZM_MAGIC_TAIL,
+    Sha256, PZM_ARGON2_DEFAULT, PZM_FLAG_ENCRYPTED, PZM_FLAG_EXT_FS_METADATA,
+    PZM_FLAG_KDF_ARGON2ID, PZM_FLAG_PARITY, PZM_MAGIC_TAIL,
 };
 use prism_lzx::v7::router::{compress_with_route, is_incompressible_random, probe_route};
 use prism_lzx::v7::{self, RouteDecision};
@@ -48,6 +48,20 @@ use crate::{
 const MAX_PEEL_DEPTH: usize = 6;
 const DEFAULT_MAX_RAM_MIB: usize = 64;
 const MAX_ALLOWED_RAM_MIB: usize = (MAX_CLUSTER_UNCOMP_BYTES as usize) / (1024 * 1024);
+/// Keep non-random clusters <= 32 MiB so even 2-3 node v1 DAGs stay strictly under
+/// `MAX_CLUSTER_WORKING_SET` (128 MiB) and large single files decode in parallel shards.
+const MAX_V1_DAG_SHARD_BYTES: usize = 32 * 1024 * 1024;
+
+#[inline]
+fn is_unpackable_cluster_frame(frame: &[u8]) -> bool {
+    if frame.starts_with(b"PZS\x07") || frame.starts_with(b"PZX1") || frame.starts_with(b"CMX1") {
+        return true;
+    }
+    let mut cur = 0usize;
+    DagRecipe::decode(frame, &mut cur)
+        .and_then(|r| r.verify(frame.len().saturating_sub(cur)))
+        .is_ok()
+}
 
 /// Configuration for [`pack_path_with_max_config`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1141,7 +1155,7 @@ impl MaxPackEngine {
             let target = if it.domain.is_random() {
                 self.cluster_target.min(16 * 1024 * 1024)
             } else {
-                self.cluster_target
+                self.cluster_target.min(MAX_V1_DAG_SHARD_BYTES)
             };
             // Keep Audio (WAV/AIFF), Raster (BMP/PGM/PPM/TIFF), CSV/TSV (when CCST-VL enabled),
             // and SQLite DBs (when Page-CCST enabled) per-file so container headers/tables remain clean.
@@ -1228,7 +1242,7 @@ fn encode_baseline_frame(cl: &MaxCluster) -> (Vec<u8>, Option<RouteDecision>) {
     }
     if cl.domain.is_dct() {
         if let Some(dct) = build_dct_cluster_frame(&cl.raw, &cl.chunk_lens, &cl.dct_hints) {
-            if dct.len() < id_frame.len() {
+            if dct.len() < id_frame.len() && is_unpackable_cluster_frame(&dct) {
                 return (dct, None);
             }
         }
@@ -1570,7 +1584,7 @@ pub fn pack_path_with_max_config(
             continue;
         }
         let mut consider = |cand: Vec<u8>, route: Option<RouteDecision>, clear_v7: bool| {
-            if cand.len() < cl.best_frame.len() {
+            if cand.len() < cl.best_frame.len() && is_unpackable_cluster_frame(&cand) {
                 cl.best_frame = cand;
                 if clear_v7 {
                     cl.best_winning_v7 = None;
@@ -1849,7 +1863,7 @@ pub fn pack_path_with_max_config(
                 }
             }
         }
-        if cand.len() < cur_sum.saturating_add(saved_idx) {
+        if cand.len() < cur_sum.saturating_add(saved_idx) && is_unpackable_cluster_frame(&cand) {
             for cl in clusters.drain(..) {
                 merged_items.extend(cl.items);
             }
