@@ -3,14 +3,16 @@
 C ABI (`libprism_ffi`) for embedding Prism (`.pzm`) archives in
 C, C++, Python, .NET, Go, or any language with a C FFI.
 
-The [C header](include/prism.h) covers [v1 archives through format 1.2](../../SPEC.md).
-Use `prism_pack_path` to create an archive and `prism_open_file` or
-`prism_open_memory` to read one. The Python example uses the same ABI.
-`prism_ffi_version()` reports the Cargo package version. The ABI has no
-functions for [standalone streams](../../docs/STREAMS.md) or Vault snapshots.
+The [C header](include/prism.h) covers [v1 archives through format 1.2](../../SPEC.md)
+**and** the single-stream [`PZS\x07` C ABI](src/v7.rs) (`PRISM_V7_ABI_VERSION = 1`,
+see also [`bindings/`](../../bindings/README.md)). Use `prism_pack_path` to
+create a `.pzm` archive and `prism_open_file` or `prism_open_memory` to read
+one. The Python example uses the same ABI. `prism_ffi_version()` reports the
+Cargo package version (`1.1.0`). The ABI has no functions for Vault snapshots
+or legacy `PZS\x01–v6` streams.
 
 - Zero external (non-workspace) dependencies (depends only on `prism-isa`,
-  `prism-vm`, and `prism-archive`).
+  `prism-vm`, `prism-archive`, and `prism-lzx`).
 - `#![deny(unsafe_op_in_unsafe_fn)]`: all `unsafe` code is confined to thin FFI
   boundary validation wrappers.
 - Status-returning functions catch unwinding Rust panics via `std::panic::catch_unwind` and

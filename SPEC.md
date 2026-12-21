@@ -144,6 +144,10 @@ destination by these entries. Conforming v1.1.0 unpackers recreate
 directories (with mode/mtime, applied after contents), regular files
 (mode/mtime restored best-effort), and symlinks last; they reject absolute
 and `..` paths and refuse symlink traversal in parent components.
+Extended attributes (`xattrs`), resource forks, ACLs, `uid`/`gid` ownership,
+sub-second timestamps (`atime`/`birthtime`/nanoseconds), BSD flags, hardlinks,
+and special files (FIFOs/sockets/devices) are **not** stored in `.pzm` v1.0–1.2.
+See [`README.md`](README.md) and [`docs/RESEARCH-INDEX.md`](docs/RESEARCH-INDEX.md).
 
 ### 5.3 Reader API contract (not wire)
 

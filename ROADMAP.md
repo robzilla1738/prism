@@ -1,8 +1,8 @@
 # Prism Roadmap
 
-Prism is an open-source (Apache-2.0) lossless compression engine and content-addressed storage workspace organized around five products: **Prism Core**, **Prism Vault**, **Prism Drive**, **Prism Search**, and **Prism Research**. The long-term research charter lives in [`docs/MOONSHOT.md`](docs/MOONSHOT.md).
+Prism is an open-source (Apache-2.0) **public source preview** (no tagged release, no signed binaries, no independent security audit). Current primary focus is **Prism Archive (`.pzm`)** — producing the smallest trustworthy, byte-exact copy of a real folder. The workspace also houses **Prism Vault**, **Prism Drive** (prototype), **Prism Search**, and the **`PZS\x07` stream codec** (`lab/prism_research/`). [`docs/MOONSHOT.md`](docs/MOONSHOT.md) is preserved as a **superseded historical research charter**; **Living Weights** MLX/Metal research is **suspended on separate branches** (see [`docs/RESEARCH-INDEX.md`](docs/RESEARCH-INDEX.md)).
 
-## Current Status: **Level 1 — Competitive** *(Phase 12 + Prism Search v3 Frozen & Evaluated on Sealed 51/49 `5.258 GiB` `holdout-v7`)*
+## Current Status: **Level 1 — Competitive** *(`PZS\x07` stream codec — Phase 12 + Prism Search v3 evaluated on sealed 51/49 `5.258 GiB` `holdout-v7`; not `.pzm` archive scores)*
 
 Verified baseline: **`497a83d` (`phase12-checkpoint`)** — `Verify` `50710971901` PASS, `bench_v7.yml` `50712410950` PASS (`310/310` strict `out_bytes` bit-exact across AMD EPYC 9V74 ×2 / ARM Neoverse-N2 — **7 cumulative CPU gens**, `276/276` CLI SHA-256), sealed 51/49 `holdout-v7` (`233` files, `5.258 GiB`, `2,155/2,155` `0` fail). See [`docs/BREAKTHROUGHS.md`](docs/BREAKTHROUGHS.md) and [`lab/realworld/v7_bench/evidence/phase12/holdout_v7/scorecard.md`](lab/realworld/v7_bench/evidence/phase12/holdout_v7/scorecard.md).
 

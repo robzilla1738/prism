@@ -18,20 +18,25 @@
 ```text
 vault_dir/
   HEAD                          # current snapshot id (64-char hex + '\n')
+  cdc.conf                      # optional CLI FastCDC avg_kb config (plaintext)
   vault.keymeta                 # optional 64 B PVKM\x01 key-check metadata (present iff encrypted; CRC32C)
-  pins.manifest                 # durable legal holds / GC roots
+  pins.manifest                 # durable legal holds / GC roots (plaintext)
   commit.wal                    # PVCJ\x01 single-inode atomic commit journal (auto-checkpointed at 64 KiB)
   manifests/<snapshot-id>.manifest
                                 # V1 text, V2 text (PVZ\x01), or V3 binary Base/Delta (PVM3\x01 / PV3Z\x01),
                                 # optionally wrapped in PVAE\x01 (RFC 8439 ChaCha20-Poly1305)
-  packs/<pack-id>.pzm           # immutable PZM\x01 or PV7P\x01 (PZS\x07) content-addressed chunk packs,
+  packs/<pack-id>.pzm           # immutable PZM\x01 or PV7P\x01 / PV7P\x02 (PZS\x07) content-addressed chunk packs,
                                 # optionally wrapped in PVAE\x01 (requires V7Auto or V7Ultra)
   index/
-    chunks.idx                  # PVCI\x01 rebuildable chunk location index (CRC32 + SHA-256)
+    chunks.idx                  # PVCI\x01 rebuildable chunk location index (PV7I\x01 / PVZ\x01-wrapped; CRC32 + SHA-256)
     chunks.wal                  # PVCW\x01 append-only chunk location delta WAL (compacts at 64 KiB / 256 entries)
     stat_cache.bin              # PVSC\x02 compact local stat cache (omits unused chunk lists; accepts PVSC\x01)
     stat_cache.wal              # PVSW\x01 append-only stat-cache delta WAL (compacts at 64 KiB)
     sim.idx                     # PVSM\x01 rolling superfeature similarity index (rebuildable, CRC32C)
+  .prism/search/                # optional Prism Vault Search sidecars (PVAE\x01-sealed when Vault is keyed)
+    index.pvsi                  # PVSI\x01 deduplicated multi-revision trigram/seam index
+    index.wal                   # PVSL\x01 (plaintext) or PVSE\x01 (PVAE-wrapped) incremental search WAL
+    fm_chunks.psfs              # optional per-chunk PSFM\x01 store (UnifiedFmIndex mode)
 ```
 
 ### Key Phase 8 Upgrades
@@ -107,10 +112,23 @@ vault_dir/
      safe Rust cannot guarantee the compiler never leaves copies in temporary
      stack/register frames; decrypted plaintext buffers are also not mlocked.
    - Plaintext packs are verified in memory and then sealed **before** entering
-     `commit.wal` (zero plaintext leak in WAL). Works end-to-end across
+     `commit.wal` (zero pack/manifest plaintext leak in WAL; note `commit.wal`'s
+     `index_entries` still record `entry_path` strings). Works end-to-end across
      `init`, `snapshot`, `--changed`, `list`, `stats`, `verify`, `restore`,
      `restore-file`, `pin`, `unpin`, `pins`, `gc`, `compact` (seals repacked
      packs & 36 B empty stubs with per-`pack_id` AAD), and `rebuild-index`.
+   - **Exact encryption scope (what `--key-file` protects vs leaves plaintext):**
+     CLI `--key-file` takes a raw 32-byte or 64-hex-char file (no passphrase
+     prompt/KDF yet) and **requires `--v7` or `--ultra`** (`LegacyPzm` rejects
+     encryption). Sealed with `PVAE\x01`: `packs/*.pzm`, `manifests/*`, and
+     `.prism/search/{index.pvsi,index.wal (PVSE\x01),fm_chunks.psfs}`. **Remain
+     unencrypted on disk even with `--key-file`:** `index/stat_cache.{bin,wal}`
+     (relative filenames, stats, SHA-256s), `index/chunks.{idx,wal}` (includes
+     relative filenames for single-chunk raw files), `index/sim.idx`,
+     `commit.wal` framing & `index_entries` (`entry_path`), `pins.manifest`
+     (snapshot IDs + `--reason`), `HEAD`, `cdc.conf`, `vault.keymeta`,
+     `PrismDrive` (`hot/` + `meta/`), and `prism vault export` `.pzm` output
+     (`passphrase: None`). See [`SECURITY.md`](../SECURITY.md).
    - Verified against official RFC 8439 test vectors: Sec. 2.3.2 ChaCha20
      block, Sec. 2.5.2 Poly1305 MAC, Sec. 2.8.2 AEAD seal/open, every-byte-flip
      tamper loop, AAD-swap, wrong-key, truncation/trailing, and 256-nonce
@@ -252,8 +270,7 @@ Read-only OS-aware storage accounting engine (`prism vault inspect <dir>
 
 ## 5. CLI Subcommands (`crates/prism-cli/src/vault_cmd.rs`)
 
-Already dispatched via `"vault"` in `crates/prism-cli/src/main.rs` (no `main.rs`
-logic change required; usage text update optional):
+Already dispatched via `"vault"` in `crates/prism-cli/src/main.rs` (note: top-level `prism --help` currently omits `flush` and several `vault snapshot` flags such as `--v7`, `--ultra`, `--key-file`, `--changed`, `--changed-paths`, `--sync-data`, `--deferred-flush`, and `--no-stat-cache`; run `prism vault snapshot` with no arguments for the subcommand usage line):
 - **Cold-open `--changed` reuse & `DurabilityMode::DeferredFlush` (Phase 10A):**
   - `recover_commit_wal_with_index` returns any already-decoded `ChunkIndex` and
     parsed `HEAD` straight into `Vault::open_and_snapshot_paths` /

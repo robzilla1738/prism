@@ -1,5 +1,7 @@
 # Competitive Analysis & Baseline Matrix
 
+> **Scope:** Single-stream **`PZS\x07`**, multi-commit **`prism-vault`**, and **`prism search`** baselines — **not** `.pzm` archive scores. See [`docs/RESEARCH-INDEX.md`](RESEARCH-INDEX.md).
+
 Prism compares against native, optimized builds of established compressors on identical inputs, identical thread counts, and charged framing/checksums. Library-vs-library benchmarks (`inmem_bench`) and CLI-vs-CLI benchmarks (`bench_v7.py`) are always kept separate.
 
 ## Installed Baseline Versions

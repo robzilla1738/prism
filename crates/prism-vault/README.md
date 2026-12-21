@@ -1,23 +1,46 @@
 # prism-vault
 
-Vault stores immutable snapshots in local [Prism archives](../../SPEC.md).
-A v2 manifest records which chunks and replay recipes reconstruct each file.
-Vault also reads v1 whole-file manifests. Both use `PZM\x01` packs.
-The manifest version is independent of the [v2 archive draft](../../docs/V2-SPEC.md)
+Vault stores immutable snapshots in local content-addressed packs. Legacy
+defaults write `PZM\x01` packs with v2 text manifests (`PRISM_VAULT_MANIFEST_V2`),
+while modern modes (`--v7` / `--ultra`) write `PV7P\x01` / `PV7P\x02` (`PZS\x07`)
+solid packs, compact binary `PVM3\x01` base/delta manifests, `commit.wal`,
+`PV7I\x01` chunk indexes, `PVSC\x02` stat cache, `PVSM\x01` similarity index,
+and optional `PVAE\x01` encryption. See [`docs/VAULT.md`](../../docs/VAULT.md)
+for the complete current architecture and Phase 12B.2 benchmarks; the sections
+below retain original v2 text-manifest details for reference. The manifest
+version is independent of the [v2 archive draft](../../docs/V2-SPEC.md)
 and the [standalone stream formats](../../docs/STREAMS.md).
 
-**Storage limits.** Vault assumes a single writer. It stores packs and
-metadata without encryption at rest. Keep a separate recovery copy.
+**Storage & encryption limits.** Vault assumes a single writer and has no
+independent security audit — keep a separate recovery copy. Without
+`--key-file`, snapshots are stored unencrypted. With `--key-file` (requires
+`--v7` or `--ultra`; `LegacyPzm` rejects encryption), `PVAE\x01`
+ChaCha20-Poly1305 seals `packs/*.pzm`, `manifests/*`, and `.prism/search/*`
+sidecars; auxiliary files (`index/stat_cache.{bin,wal}`, `index/chunks.{idx,wal}`,
+`index/sim.idx`, `commit.wal` framing & `index_entries` paths, `pins.manifest`,
+`HEAD`, `cdc.conf`, `vault.keymeta`), `PrismDrive` (`hot/` + `meta/`), and
+`prism vault export` `.pzm` output remain **unencrypted** on disk. See
+[`SECURITY.md`](../../SECURITY.md).
 
 ## Layout
+
+Current Vault layout (legacy v2 vaults omit `vault.keymeta`, `commit.wal`,
+`*.wal`, `stat_cache.bin`, and `sim.idx`):
 
 ```text
 vault_dir/
   HEAD                          current snapshot id (hex + '\n'), updated last
+  cdc.conf                      optional CLI FastCDC avg_kb config
+  vault.keymeta                 optional 64 B PVKM\x01 key check (present iff encrypted)
   pins.manifest                 durable legal holds / snapshot pins (GC roots)
+  commit.wal                    PVCJ\x01 atomic commit journal (--v7 / --ultra)
   manifests/<snapshot-id>.manifest
-  packs/<pack-id>.pzm           immutable Prism-compressed chunk packs
-  index/chunks.idx              rebuildable binary chunk location index (PVCI\x01)
+  packs/<pack-id>.pzm           immutable PZM\x01 or PV7P\x01 / PV7P\x02 chunk packs
+  index/chunks.idx              rebuildable chunk location index (PVCI\x01 / PV7I\x01 / PVZ\x01)
+  index/chunks.wal              append-only chunk location WAL (PVCW\x01)
+  index/stat_cache.bin          local stat cache (PVSC\x02 / PVSC\x01)
+  index/stat_cache.wal          append-only stat-cache WAL (PVSW\x01)
+  index/sim.idx                 rolling superfeature similarity index (PVSM\x01)
 ```
 
 ## How a v2 snapshot works
@@ -221,14 +244,20 @@ rev), 360 KiB multi-stream PDF (annotation edited per rev), 200 KiB GZIP
 
 ## Explicit remaining limitations
 
-- **No encryption at rest**: packs, manifests, pins, and the chunk index are
-  unencrypted on disk.
+- **Partial encryption scope (`--key-file`):** Encryption is opt-in and
+  requires `--v7` or `--ultra` with a raw 32-byte or 64-hex-char key file (no
+  passphrase prompt/KDF on CLI). Even with `--key-file`, auxiliary metadata
+  (`index/stat_cache.{bin,wal}`, `index/chunks.{idx,wal}`, `index/sim.idx`,
+  `commit.wal` framing & `index_entries` paths, `pins.manifest`, `HEAD`,
+  `cdc.conf`, `vault.keymeta`), `PrismDrive` (`hot/` + `meta/`), and
+  `prism vault export` `.pzm` output (`passphrase: None`) remain unencrypted.
+  Unencrypted vaults store all packs and metadata in plaintext.
 - **Single writer**: no inter-process locking or concurrent writer coordination.
 - **No remote sync / replication**: local filesystem store only.
-- **No pack compaction/repacking**: when unpinning a snapshot leaves unreachable
-  chunks inside a pack shared with a retained snapshot, `gc_dry_run_detailed()`
-  reports `unreachable_chunks_in_retained_packs` honestly, but the pack is
-  retained intact.
+- **Compaction implemented (`Vault::compact` / `prism vault compact`):**
+  Unreachable chunks inside retained mixed packs can now be reclaimed via
+  `compact` (dry-run by default; pass `--apply` to repack and replace mixed
+  packs with 36-byte stubs). See [`docs/VAULT.md`](../../docs/VAULT.md).
 - **In-memory index**: `ChunkIndex` is loaded into a `BTreeMap` during active
   operations (compact binary format on disk; not yet paged/mmapped for billions
   of chunks).

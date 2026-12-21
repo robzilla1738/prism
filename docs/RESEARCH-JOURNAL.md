@@ -1,5 +1,7 @@
 # Prism Research Journal
 
+> **Provenance note:** Append-only experimental log for earlier `PZS\x07` stream research phases (separate from `.pzm` folder-archive claims; see [`docs/RESEARCH-INDEX.md`](RESEARCH-INDEX.md)). Earlier log lines may describe pre-Phase-11A states (for example, plaintext `.prism/search/` prior to `PVAE\x01` sealing — see [`SECURITY.md`](../SECURITY.md) for current behavior). Original entries are preserved verbatim.
+
 Append-only experimental record for Prism lossless compression research. Negative results, regressions, and strongest counterexamples are always retained.
 
 ## Pre-Registered Publication Targets

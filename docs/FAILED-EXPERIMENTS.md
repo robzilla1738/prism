@@ -1,5 +1,7 @@
 # Failed Experiments, Regressions & Real-Data Bugs
 
+> **Scope:** Preserves all negative results and bugs across Prism Archive, `PZS\x07` streams, and research phases. [`docs/MOONSHOT.md`](MOONSHOT.md) is a superseded historical directive whose failure-preservation rule remains honored. See [`docs/RESEARCH-INDEX.md`](RESEARCH-INDEX.md).
+
 Permanent record of hypotheses that failed, negative results, and real bugs caught on production/holdout data. Never delete or rewrite entries — preserve original failures publicly per [`docs/MOONSHOT.md`](MOONSHOT.md) §8.
 
 ## 1. Real-Data Production & Holdout Bugs Caught
