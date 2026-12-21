@@ -1,0 +1,25 @@
+timestamp_utc=2026-12-20T23:55:33Z
+git_sha=cf63f4a2230190a03e6f65ac9cc511fd78bee1a9
+git_describe=cf63f4a
+git_dirty=0
+os=Linux kernel=7.0.0-1020-azure arch=aarch64
+--- lscpu ---
+Architecture:                            aarch64
+CPU(s):                                  4
+Vendor ID:                               ARM
+Model name:                              Neoverse-V3
+Thread(s) per core:                      1
+Core(s) per socket:                      4
+MemTotal:       16324036 kB
+rustc=rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo=cargo 1.100.1 (3acc79c0c 2026-11-05)
+libzstd=1.5.5
+libbrotlienc=1.1.0
+liblz4=1.9.4
+liblzma=5.4.5
+zstd_cli=*** Zstandard CLI (64-bit) v1.6.0, by Yann Collet ***
+brotli_cli=brotli 1.1.0
+lz4_cli=*** LZ4 command line interface 64-bits v1.9.4, by Yann Collet ***
+gzip_cli=gzip 1.12
+suite=all quick=0 mt_threads=4
+note=no -C target-cpu=native; portable release build

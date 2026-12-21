@@ -1,0 +1,14 @@
+timestamp_utc=2026-12-20T23:56:03Z
+frozen_commit=cf63f4a2230190a03e6f65ac9cc511fd78bee1a9
+frozen_tag_object=142df1224ba688c05f50be9936f4d35d6921b8ea
+load_before={ 2.97 4.27 5.97 }
+active_rustc_cargo=0
+cpu=Apple M5 Max
+cores=18
+ram_bytes=137438953472
+macos=27.2.1
+corpus=lab/realworld/holdout-v5/manifest.tsv (230 real files, 5,758,324,690 B, 22 cats, 201 source_groups, 95 providers, 2.197 GiB ex-ML)
+binary=compiled strictly from git archive phase10-checkpoint crates/prism-lzx/src lab/realworld/v7_bench/inmem_bench.rs
+note_overlap=4 incompressible .tar.gz release archives share URLs with their extracted bin_x86_64 members within holdout-v5 (zero cross-split leakage).
+load_after={ 3.04 3.53 4.80 }
+active_rustc_cargo_after=0
