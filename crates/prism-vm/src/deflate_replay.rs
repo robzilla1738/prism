@@ -655,11 +655,292 @@ pub fn encode_dist_sym(dist: u16) -> (usize, u32, u8) {
     }
 }
 
+/// Deterministic canonical length-limited Huffman code lengths (`max_bits <= 15`)
+/// from empirical symbol frequencies (`C03 v3` empirical-tree predictor).
+/// Tie-break: `(-freq, sym)`; Kraft overflow step preserves leaf count and
+/// terminates strictly in `O(kraft - 2^max_bits)`.
+pub fn predict_huffman_lengths(freqs: &[u32], max_bits: u8) -> Vec<u8> {
+    let n = freqs.len();
+    let mut lens = vec![0u8; n];
+    let mut active: Vec<(u32, usize)> = freqs
+        .iter()
+        .enumerate()
+        .filter_map(|(sym, &f)| if f > 0 { Some((f, sym)) } else { None })
+        .collect();
+    if active.is_empty() {
+        return lens;
+    }
+    if active.len() == 1 {
+        lens[active[0].1] = 1;
+        return lens;
+    }
+    // Build Huffman tree over active leaves using min-heap simulation on small sorted vec (<= 286).
+    let mut left: Vec<usize> = vec![usize::MAX; active.len()];
+    let mut right: Vec<usize> = vec![usize::MAX; active.len()];
+    let mut leaf_sym: Vec<usize> = active.iter().map(|&(_, s)| s).collect();
+    // (freq, tie_id, node_idx), sorted ascending so pop from end gets smallest by negating? Keep min at end.
+    let mut queue: Vec<(u64, u32, usize)> = active
+        .iter()
+        .enumerate()
+        .map(|(i, &(f, s))| (f as u64, s as u32, i))
+        .collect();
+    let mut next_tie = (n as u32).saturating_add(1);
+    while queue.len() > 1 {
+        queue.sort_unstable_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
+        let (f1, _, n1) = queue.pop().unwrap();
+        let (f2, _, n2) = queue.pop().unwrap();
+        let id = left.len();
+        left.push(n1);
+        right.push(n2);
+        leaf_sym.push(usize::MAX);
+        queue.push((f1 + f2, next_tie, id));
+        next_tie = next_tie.saturating_add(1);
+    }
+    let root = queue[0].2;
+    let max_b = max_bits as usize;
+    let mut bl_count = [0u32; 16];
+    let mut stack: Vec<(usize, usize)> = vec![(root, 0)];
+    while let Some((node, depth)) = stack.pop() {
+        let l = left[node];
+        if l == usize::MAX {
+            let d = depth.max(1).min(max_b);
+            bl_count[d] += 1;
+        } else {
+            stack.push((l, depth + 1));
+            stack.push((right[node], depth + 1));
+        }
+    }
+    let limit = 1u64 << max_b;
+    let mut kraft: u64 = (1..=max_b)
+        .map(|b| (bl_count[b] as u64) << (max_b - b))
+        .sum();
+    while kraft > limit && bl_count[max_b] > 0 {
+        let mut b = max_b - 1;
+        while b >= 1 && bl_count[b] == 0 {
+            b -= 1;
+        }
+        if b == 0 {
+            break;
+        }
+        bl_count[b] -= 1;
+        bl_count[b + 1] += 2;
+        bl_count[max_b] -= 1;
+        kraft -= 1;
+    }
+    // Assign shortest code lengths to highest-frequency symbols (`(-freq, sym)`).
+    active.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut ai = 0usize;
+    for len in 1..=max_b {
+        for _ in 0..bl_count[len] {
+            if ai >= active.len() {
+                break;
+            }
+            lens[active[ai].1] = len as u8;
+            ai += 1;
+        }
+    }
+    lens
+}
+
+/// Deterministic greedy RFC 1951 CL-RLE encoder (`18/17/16/lit`) over `ll_lens || d_lens`.
+pub fn encode_greedy_cl_rle(all_lens: &[u8]) -> Vec<(u8, u8)> {
+    let mut ops = Vec::with_capacity(all_lens.len() / 2 + 4);
+    let mut i = 0usize;
+    let n = all_lens.len();
+    while i < n {
+        let v = all_lens[i];
+        let mut run = 1usize;
+        while i + run < n && all_lens[i + run] == v {
+            run += 1;
+        }
+        if v == 0 {
+            let mut rem = run;
+            while rem >= 11 {
+                let take = rem.min(138);
+                ops.push((18, (take - 11) as u8));
+                rem -= take;
+            }
+            while rem >= 3 {
+                let take = rem.min(10);
+                ops.push((17, (take - 3) as u8));
+                rem -= take;
+            }
+            while rem > 0 {
+                ops.push((0, 0));
+                rem -= 1;
+            }
+        } else {
+            ops.push((v, 0));
+            let mut rem = run - 1;
+            while rem >= 3 {
+                let take = rem.min(6);
+                ops.push((16, (take - 3) as u8));
+                rem -= take;
+            }
+            while rem > 0 {
+                ops.push((v, 0));
+                rem -= 1;
+            }
+        }
+        i += run;
+    }
+    ops
+}
+
+fn read_replay_token_stream(
+    plaintext: &[u8],
+    recipe: &[u8],
+    cur: &mut usize,
+    predictor: &mut ReferenceLzPredictor,
+    block_end: usize,
+    out_tokens: &mut Vec<DeflateToken>,
+) -> Result<(), IsaError> {
+    let mut pending_hits = usize::try_from(read_varint(recipe, cur)?)
+        .map_err(|_| IsaError::CorruptStream("ReplayDeflate pending_hits overflow"))?;
+    while predictor.pos() < block_end {
+        let pred = predictor.predict(plaintext, block_end);
+        let tok = if pending_hits > 0 {
+            pending_hits -= 1;
+            pred
+        } else {
+            if *cur >= recipe.len() {
+                return Err(IsaError::UnexpectedEof);
+            }
+            let tag = recipe[*cur];
+            *cur += 1;
+            let actual = match tag {
+                0 => DeflateToken::Literal(plaintext[predictor.pos()]),
+                1 => {
+                    let dlen = zig_zag_decode(read_varint(recipe, cur)?);
+                    if let DeflateToken::Match { len, dist, .. } = pred {
+                        let new_len = (len as i64)
+                            .checked_add(dlen)
+                            .ok_or(IsaError::CorruptStream("ReplayDeflate tag 1 length overflow"))?;
+                        if !(3..=258).contains(&new_len) {
+                            return Err(IsaError::CorruptStream("ReplayDeflate tag 1 length out of range"));
+                        }
+                        DeflateToken::Match {
+                            len: new_len as u16,
+                            dist,
+                            alt_258: false,
+                        }
+                    } else {
+                        return Err(IsaError::CorruptStream("ReplayDeflate tag 1 on literal"));
+                    }
+                }
+                2 | 3 => {
+                    if *cur >= recipe.len() {
+                        return Err(IsaError::UnexpectedEof);
+                    }
+                    let len = (recipe[*cur] as u16) + 3;
+                    *cur += 1;
+                    let dist_raw = read_varint(recipe, cur)?;
+                    let dist = u16::try_from(dist_raw)
+                        .ok()
+                        .and_then(|v| v.checked_add(1))
+                        .ok_or(IsaError::CorruptStream("ReplayDeflate dist overflow"))?;
+                    DeflateToken::Match {
+                        len,
+                        dist,
+                        alt_258: tag == 3,
+                    }
+                }
+                4 => {
+                    if *cur >= recipe.len() {
+                        return Err(IsaError::UnexpectedEof);
+                    }
+                    let packed = recipe[*cur];
+                    *cur += 1;
+                    let rank = packed >> 4;
+                    let len_code = packed & 0x0F;
+                    let len = if len_code < 15 {
+                        3 + (len_code as u16)
+                    } else {
+                        let ex = u16::try_from(read_varint(recipe, cur)?)
+                            .map_err(|_| IsaError::CorruptStream("ReplayDeflate len overflow"))?;
+                        18u16
+                            .checked_add(ex)
+                            .ok_or(IsaError::CorruptStream("ReplayDeflate len overflow"))?
+                    };
+                    let dist = predictor.dist_at_chain_rank(plaintext, rank)?;
+                    DeflateToken::Match {
+                        len,
+                        dist,
+                        alt_258: false,
+                    }
+                }
+                _ => return Err(IsaError::CorruptStream("unknown ReplayDeflate residual tag")),
+            };
+            if predictor.pos() + token_byte_len(actual) < block_end {
+                pending_hits = usize::try_from(read_varint(recipe, cur)?)
+                    .map_err(|_| IsaError::CorruptStream("ReplayDeflate pending_hits overflow"))?;
+            }
+            actual
+        };
+        predictor.advance(plaintext, token_byte_len(tok));
+        out_tokens.push(tok);
+    }
+    Ok(())
+}
+
+fn emit_tokens(
+    bw: &mut BitWriter,
+    tokens: &[DeflateToken],
+    lit_codes: &[(u16, u8)],
+    dist_codes: &[(u16, u8)],
+) -> Result<(), IsaError> {
+    for &tok in tokens {
+        match tok {
+            DeflateToken::Literal(b) => {
+                let (code, clen) = lit_codes[b as usize];
+                if clen == 0 {
+                    return Err(IsaError::CorruptStream("missing Huffman code for literal"));
+                }
+                bw.write_bits(code as u32, clen);
+            }
+            DeflateToken::Match { len, dist, alt_258 } => {
+                let (lsym, lextra, lbits) = encode_len_sym(len, alt_258);
+                let &(lc, ll) = lit_codes
+                    .get(lsym)
+                    .ok_or(IsaError::CorruptStream("missing Huffman code for length"))?;
+                if ll == 0 {
+                    return Err(IsaError::CorruptStream("missing Huffman code for length"));
+                }
+                bw.write_bits((lc as u32) | (lextra << ll), ll + lbits);
+                let (dsym, dextra, dbits) = encode_dist_sym(dist);
+                let &(dc, dl) = dist_codes
+                    .get(dsym)
+                    .ok_or(IsaError::CorruptStream("missing Huffman code for distance"))?;
+                if dl == 0 {
+                    return Err(IsaError::CorruptStream("missing Huffman code for distance"));
+                }
+                bw.write_bits((dc as u32) | (dextra << dl), dl + dbits);
+            }
+        }
+    }
+    let (eob_c, eob_l) = lit_codes[256];
+    if eob_l == 0 {
+        return Err(IsaError::CorruptStream("missing EOB 256 Huffman code"));
+    }
+    bw.write_bits(eob_c as u32, eob_l);
+    Ok(())
+}
+
 pub fn replay_raw_deflate_with_scratch(
     plaintext: &[u8],
     recipe: &[u8],
     cur: &mut usize,
     predictor: &mut ReferenceLzPredictor,
+) -> Result<Vec<u8>, IsaError> {
+    replay_raw_deflate_inner(plaintext, recipe, cur, predictor, false)
+}
+
+fn replay_raw_deflate_inner(
+    plaintext: &[u8],
+    recipe: &[u8],
+    cur: &mut usize,
+    predictor: &mut ReferenceLzPredictor,
+    emp_tree: bool,
 ) -> Result<Vec<u8>, IsaError> {
     if *cur >= recipe.len() {
         return Err(IsaError::UnexpectedEof);
@@ -711,6 +992,152 @@ pub fn replay_raw_deflate_with_scratch(
 
         let mut dyn_lit_codes = [(0u16, 0u8); 288];
         let mut dyn_dist_codes = [(0u16, 0u8); 32];
+        if btype == 2 && emp_tree {
+            if cur.checked_add(3).map_or(true, |e| e > recipe.len()) {
+                return Err(IsaError::UnexpectedEof);
+            }
+            let hlit = (recipe[*cur] as usize) + 257;
+            let hdist = (recipe[*cur + 1] as usize) + 1;
+            let hclen = (recipe[*cur + 2] as usize) + 4;
+            *cur += 3;
+            if hlit > 286 || hdist > 32 || hclen > 19 {
+                return Err(IsaError::CorruptStream("invalid dynamic Huffman counts"));
+            }
+            let max_lens = hlit + hdist;
+            let d_end = cur.checked_add(max_lens).ok_or(IsaError::UnexpectedEof)?;
+            if d_end > recipe.len() {
+                return Err(IsaError::UnexpectedEof);
+            }
+            let ll_d_deltas = &recipe[*cur..d_end];
+            *cur = d_end;
+            if *cur >= recipe.len() {
+                return Err(IsaError::UnexpectedEof);
+            }
+            let exact_rle = recipe[*cur];
+            *cur += 1;
+            let mut fb_ops: Vec<(u8, u8)> = Vec::new();
+            match exact_rle {
+                1 => {}
+                0 => {
+                    let n_rle = usize::try_from(read_varint(recipe, cur)?)
+                        .map_err(|_| IsaError::CorruptStream("ReplayDeflate fb n_rle overflow"))?;
+                    fb_ops.reserve(n_rle.min(512));
+                    for _ in 0..n_rle {
+                        if *cur >= recipe.len() {
+                            return Err(IsaError::UnexpectedEof);
+                        }
+                        let sym = recipe[*cur];
+                        *cur += 1;
+                        let ex = if sym >= 16 {
+                            if *cur >= recipe.len() {
+                                return Err(IsaError::UnexpectedEof);
+                            }
+                            let e = recipe[*cur];
+                            *cur += 1;
+                            e
+                        } else {
+                            0
+                        };
+                        fb_ops.push((sym, ex));
+                    }
+                }
+                _ => return Err(IsaError::CorruptStream("invalid C03 v3 exact_rle flag")),
+            }
+            let cl_end = cur.checked_add(hclen).ok_or(IsaError::UnexpectedEof)?;
+            if cl_end > recipe.len() {
+                return Err(IsaError::UnexpectedEof);
+            }
+            let cl_deltas = &recipe[*cur..cl_end];
+            *cur = cl_end;
+
+            let mut tokens = Vec::with_capacity(block_plain_len / 2 + 16);
+            read_replay_token_stream(plaintext, recipe, cur, predictor, block_end, &mut tokens)?;
+
+            let mut freq_ll = [0u32; 286];
+            freq_ll[256] = 1;
+            let mut freq_d = [0u32; 32];
+            for &tok in &tokens {
+                match tok {
+                    DeflateToken::Literal(b) => freq_ll[b as usize] += 1,
+                    DeflateToken::Match { len, dist, alt_258 } => {
+                        let (lsym, _, _) = encode_len_sym(len, alt_258);
+                        if lsym < hlit {
+                            freq_ll[lsym] += 1;
+                        }
+                        let (dsym, _, _) = encode_dist_sym(dist);
+                        if dsym < hdist {
+                            freq_d[dsym] += 1;
+                        }
+                    }
+                }
+            }
+            let pred_ll = predict_huffman_lengths(&freq_ll[..hlit], 15);
+            let pred_d = predict_huffman_lengths(&freq_d[..hdist], 15);
+            let mut all_lens = [0u8; 318];
+            for i in 0..hlit {
+                let d = ll_d_deltas[i];
+                if d > 16 {
+                    return Err(IsaError::CorruptStream("C03 v3 ll delta out of range"));
+                }
+                all_lens[i] = if d == 0 { pred_ll[i] } else { d - 1 };
+            }
+            for i in 0..hdist {
+                let d = ll_d_deltas[hlit + i];
+                if d > 16 {
+                    return Err(IsaError::CorruptStream("C03 v3 dist delta out of range"));
+                }
+                all_lens[hlit + i] = if d == 0 { pred_d[i] } else { d - 1 };
+            }
+            let use_ops = if exact_rle == 1 {
+                encode_greedy_cl_rle(&all_lens[..max_lens])
+            } else {
+                fb_ops
+            };
+            let mut cl_freq = [0u32; 19];
+            for &(sym, _) in &use_ops {
+                if (sym as usize) >= 19 {
+                    return Err(IsaError::CorruptStream("C03 v3 CL sym out of range"));
+                }
+                cl_freq[sym as usize] += 1;
+            }
+            let pred_cl = predict_huffman_lengths(&cl_freq, 7);
+            let mut cl_lens = [0u8; 19];
+            for i in 0..hclen {
+                let d = cl_deltas[i];
+                if d > 8 {
+                    return Err(IsaError::CorruptStream("C03 v3 CL delta out of range"));
+                }
+                let sym = CL_ORDER[i];
+                cl_lens[sym] = if d == 0 { pred_cl[sym] } else { d - 1 };
+            }
+            let mut cl_codes = [(0u16, 0u8); 19];
+            build_canonical_enc_codes_into(&cl_lens, &mut cl_codes)?;
+            build_canonical_enc_codes_into(&all_lens[..hlit], &mut dyn_lit_codes[..hlit])?;
+            build_canonical_enc_codes_into(&all_lens[hlit..max_lens], &mut dyn_dist_codes[..hdist])?;
+
+            bw.write_bits((hlit - 257) as u32, 5);
+            bw.write_bits((hdist - 1) as u32, 5);
+            bw.write_bits((hclen - 4) as u32, 4);
+            for i in 0..hclen {
+                bw.write_bits(cl_lens[CL_ORDER[i]] as u32, 3);
+            }
+            for &(sym, ex) in &use_ops {
+                let (c, cl) = cl_codes[sym as usize];
+                if cl == 0 {
+                    return Err(IsaError::CorruptStream("invalid CL RLE symbol"));
+                }
+                bw.write_bits(c as u32, cl);
+                match sym {
+                    16 => bw.write_bits(ex as u32, 2),
+                    17 => bw.write_bits(ex as u32, 3),
+                    18 => bw.write_bits(ex as u32, 7),
+                    _ => {}
+                }
+            }
+            emit_tokens(&mut bw, &tokens, &dyn_lit_codes[..hlit], &dyn_dist_codes[..hdist])?;
+            continue;
+        }
+
         let (lit_codes, dist_codes): (&[(u16, u8)], &[(u16, u8)]) = if btype == 1 {
             (&FIXED_LIT_CODES, &FIXED_DIST_CODES)
         } else if btype == 2 {
@@ -988,8 +1415,14 @@ pub fn replay_deflate_decode_with_scratch(
     let mut cur = 1usize;
 
     let out = match env {
-        1 => replay_raw_deflate_with_scratch(canonical_plaintext, recipe, &mut cur, predictor)?,
-        2 => {
+        1 | 6 => replay_raw_deflate_inner(
+            canonical_plaintext,
+            recipe,
+            &mut cur,
+            predictor,
+            env == 6,
+        )?,
+        2 | 7 => {
             let hdr_len = usize::try_from(read_varint(recipe, &mut cur)?)
                 .map_err(|_| IsaError::CorruptStream("ReplayDeflate hdr_len overflow"))?;
             let hdr_end = cur.checked_add(hdr_len).ok_or(IsaError::UnexpectedEof)?;
@@ -998,14 +1431,20 @@ pub fn replay_deflate_decode_with_scratch(
             }
             let hdr = &recipe[cur..hdr_end];
             cur = hdr_end;
-            let raw = replay_raw_deflate_with_scratch(canonical_plaintext, recipe, &mut cur, predictor)?;
+            let raw = replay_raw_deflate_inner(
+                canonical_plaintext,
+                recipe,
+                &mut cur,
+                predictor,
+                env == 7,
+            )?;
             let mut z = Vec::with_capacity(hdr.len() + raw.len() + 4);
             z.extend_from_slice(hdr);
             z.extend_from_slice(&raw);
             z.extend_from_slice(&adler32(canonical_plaintext).to_be_bytes());
             z
         }
-        3 => {
+        3 | 8 => {
             let hdr_len = usize::try_from(read_varint(recipe, &mut cur)?)
                 .map_err(|_| IsaError::CorruptStream("ReplayDeflate hdr_len overflow"))?;
             let hdr_end = cur.checked_add(hdr_len).ok_or(IsaError::UnexpectedEof)?;
@@ -1014,7 +1453,13 @@ pub fn replay_deflate_decode_with_scratch(
             }
             let hdr = &recipe[cur..hdr_end];
             cur = hdr_end;
-            let raw = replay_raw_deflate_with_scratch(canonical_plaintext, recipe, &mut cur, predictor)?;
+            let raw = replay_raw_deflate_inner(
+                canonical_plaintext,
+                recipe,
+                &mut cur,
+                predictor,
+                env == 8,
+            )?;
             let trail_len = usize::try_from(read_varint(recipe, &mut cur)?)
                 .map_err(|_| IsaError::CorruptStream("ReplayDeflate trail_len overflow"))?;
             let trail_end = cur.checked_add(trail_len).ok_or(IsaError::UnexpectedEof)?;

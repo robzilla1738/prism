@@ -205,11 +205,73 @@ pub struct FileEntry {
     pub formula: FileFormula,
 }
 
+pub const PMX1_MAGIC: [u8; 4] = *b"PMX1";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtXattr {
+    pub name: String,
+    pub value: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SparseExtent {
+    pub offset: u64,
+    pub len: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExtFileMeta {
+    pub file_idx: u32,
+    pub mtime_ns: Option<(i64, u32)>,
+    pub hardlink_target_idx: Option<u32>,
+    pub sparse: Option<(u64, Vec<SparseExtent>)>,
+    pub xattrs: Vec<ExtXattr>,
+}
+
+impl ExtFileMeta {
+    pub fn is_empty(&self) -> bool {
+        self.mtime_ns.is_none()
+            && self.hardlink_target_idx.is_none()
+            && self.sparse.is_none()
+            && self.xattrs.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtDirMeta {
+    pub path: String,
+    pub mode: u32,
+    pub mtime_sec: i64,
+    pub mtime_nsec: u32,
+    pub xattrs: Vec<ExtXattr>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExtMetadataTable {
+    pub files: Vec<ExtFileMeta>,
+    pub dirs: Vec<ExtDirMeta>,
+}
+
+impl ExtMetadataTable {
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.dirs.is_empty()
+    }
+
+    pub fn find_file(&self, file_idx: usize) -> Option<&ExtFileMeta> {
+        let target = file_idx as u32;
+        self.files
+            .binary_search_by_key(&target, |f| f.file_idx)
+            .ok()
+            .map(|i| &self.files[i])
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ArchiveIndex {
     pub clusters: Vec<ClusterDescriptor>,
     pub chunks: Vec<ChunkDescriptor>,
     pub files: Vec<FileEntry>,
+    pub ext_meta: Option<ExtMetadataTable>,
 }
 
 impl FileFormula {
@@ -824,6 +886,72 @@ impl ArchiveIndex {
             out.extend_from_slice(&f.sha256);
             f.formula.encode(&mut out);
         }
+        if let Some(ref ext) = self.ext_meta {
+            if !ext.is_empty() {
+                out.extend_from_slice(&PMX1_MAGIC);
+                out.push(1u8); // version
+                write_varint(ext.files.len() as u64, &mut out);
+                for ef in &ext.files {
+                    write_varint(ef.file_idx as u64, &mut out);
+                    let mut mask = 0u8;
+                    if ef.mtime_ns.is_some() {
+                        mask |= 1;
+                    }
+                    if ef.hardlink_target_idx.is_some() {
+                        mask |= 2;
+                    }
+                    if ef.sparse.is_some() {
+                        mask |= 4;
+                    }
+                    if !ef.xattrs.is_empty() {
+                        mask |= 8;
+                    }
+                    out.push(mask);
+                    if let Some((sec, nsec)) = ef.mtime_ns {
+                        write_varint(prism_isa::zig_zag_encode(sec), &mut out);
+                        write_varint(nsec as u64, &mut out);
+                    }
+                    if let Some(tgt) = ef.hardlink_target_idx {
+                        write_varint(tgt as u64, &mut out);
+                    }
+                    if let Some((logical_sz, ref exts)) = ef.sparse {
+                        write_varint(logical_sz, &mut out);
+                        write_varint(exts.len() as u64, &mut out);
+                        for ex in exts {
+                            write_varint(ex.offset, &mut out);
+                            write_varint(ex.len, &mut out);
+                        }
+                    }
+                    if !ef.xattrs.is_empty() {
+                        write_varint(ef.xattrs.len() as u64, &mut out);
+                        for xa in &ef.xattrs {
+                            let nb = xa.name.as_bytes();
+                            write_varint(nb.len() as u64, &mut out);
+                            out.extend_from_slice(nb);
+                            write_varint(xa.value.len() as u64, &mut out);
+                            out.extend_from_slice(&xa.value);
+                        }
+                    }
+                }
+                write_varint(ext.dirs.len() as u64, &mut out);
+                for ed in &ext.dirs {
+                    let pb = ed.path.as_bytes();
+                    write_varint(pb.len() as u64, &mut out);
+                    out.extend_from_slice(pb);
+                    write_varint(ed.mode as u64, &mut out);
+                    write_varint(prism_isa::zig_zag_encode(ed.mtime_sec), &mut out);
+                    write_varint(ed.mtime_nsec as u64, &mut out);
+                    write_varint(ed.xattrs.len() as u64, &mut out);
+                    for xa in &ed.xattrs {
+                        let nb = xa.name.as_bytes();
+                        write_varint(nb.len() as u64, &mut out);
+                        out.extend_from_slice(nb);
+                        write_varint(xa.value.len() as u64, &mut out);
+                        out.extend_from_slice(&xa.value);
+                    }
+                }
+            }
+        }
         out
     }
 
@@ -899,10 +1027,168 @@ impl ArchiveIndex {
             });
         }
 
+        let ext_meta = if cur + 4 <= buf.len() && buf[cur..cur + 4] == PMX1_MAGIC {
+            cur += 4;
+            if cur >= buf.len() {
+                return Err(IsaError::UnexpectedEof);
+            }
+            let ver = buf[cur];
+            cur += 1;
+            if ver != 1 {
+                return Err(IsaError::CorruptStream("unsupported PMX1 version"));
+            }
+            let n_ef = checked_count(buf, &mut cur, 2)?;
+            let mut efiles = Vec::with_capacity(n_ef.min(131072));
+            let mut prev_idx: Option<u32> = None;
+            for _ in 0..n_ef {
+                let file_idx = read_varint_u32(buf, &mut cur)?;
+                if file_idx as usize >= files.len() || prev_idx.is_some_and(|p| file_idx <= p) {
+                    return Err(IsaError::CorruptStream("PMX1 file_idx out of bounds or unsorted"));
+                }
+                prev_idx = Some(file_idx);
+                if cur >= buf.len() {
+                    return Err(IsaError::UnexpectedEof);
+                }
+                let mask = buf[cur];
+                cur += 1;
+                if (mask & !0x0F) != 0 {
+                    return Err(IsaError::CorruptStream("PMX1 unknown file metadata bit"));
+                }
+                let mtime_ns = if (mask & 1) != 0 {
+                    let sec = prism_isa::zig_zag_decode(read_varint(buf, &mut cur)?);
+                    let nsec = read_varint_u32(buf, &mut cur)?;
+                    if nsec >= 1_000_000_000 {
+                        return Err(IsaError::CorruptStream("PMX1 mtime_nsec out of range"));
+                    }
+                    Some((sec, nsec))
+                } else {
+                    None
+                };
+                let hardlink_target_idx = if (mask & 2) != 0 {
+                    let tgt = read_varint_u32(buf, &mut cur)?;
+                    if tgt >= file_idx {
+                        return Err(IsaError::CorruptStream("PMX1 hardlink target must precede link"));
+                    }
+                    Some(tgt)
+                } else {
+                    None
+                };
+                let sparse = if (mask & 4) != 0 {
+                    let logical_sz = read_varint(buf, &mut cur)?;
+                    let n_ext = checked_count(buf, &mut cur, 2)?;
+                    let mut exts = Vec::with_capacity(n_ext.min(65536));
+                    let mut prev_end = 0u64;
+                    for _ in 0..n_ext {
+                        let offset = read_varint(buf, &mut cur)?;
+                        let len = read_varint(buf, &mut cur)?;
+                        let end = offset
+                            .checked_add(len)
+                            .ok_or(IsaError::CorruptStream("PMX1 sparse extent overflow"))?;
+                        if offset < prev_end || end > logical_sz {
+                            return Err(IsaError::CorruptStream("PMX1 invalid sparse extent range"));
+                        }
+                        prev_end = end;
+                        exts.push(SparseExtent { offset, len });
+                    }
+                    Some((logical_sz, exts))
+                } else {
+                    None
+                };
+                let mut xattrs = Vec::new();
+                if (mask & 8) != 0 {
+                    let n_xa = checked_count(buf, &mut cur, 2)?;
+                    xattrs.reserve(n_xa.min(4096));
+                    for _ in 0..n_xa {
+                        let nlen = read_varint_usize(buf, &mut cur)?;
+                        let nend = cur.checked_add(nlen).ok_or(IsaError::UnexpectedEof)?;
+                        if nend > buf.len() {
+                            return Err(IsaError::UnexpectedEof);
+                        }
+                        let name = core::str::from_utf8(&buf[cur..nend])
+                            .map_err(|_| IsaError::CorruptStream("PMX1 non-UTF8 xattr name"))?;
+                        cur = nend;
+                        let vlen = read_varint_usize(buf, &mut cur)?;
+                        let vend = cur.checked_add(vlen).ok_or(IsaError::UnexpectedEof)?;
+                        if vend > buf.len() {
+                            return Err(IsaError::UnexpectedEof);
+                        }
+                        let value = buf[cur..vend].to_vec();
+                        cur = vend;
+                        xattrs.push(ExtXattr {
+                            name: String::from(name),
+                            value,
+                        });
+                    }
+                }
+                efiles.push(ExtFileMeta {
+                    file_idx,
+                    mtime_ns,
+                    hardlink_target_idx,
+                    sparse,
+                    xattrs,
+                });
+            }
+            let n_ed = checked_count(buf, &mut cur, 4)?;
+            let mut edirs = Vec::with_capacity(n_ed.min(131072));
+            for _ in 0..n_ed {
+                let plen = read_varint_usize(buf, &mut cur)?;
+                let pend = cur.checked_add(plen).ok_or(IsaError::UnexpectedEof)?;
+                if pend > buf.len() {
+                    return Err(IsaError::UnexpectedEof);
+                }
+                let path = core::str::from_utf8(&buf[cur..pend])
+                    .map_err(|_| IsaError::CorruptStream("PMX1 non-UTF8 dir path"))?;
+                cur = pend;
+                let mode = read_varint_u32(buf, &mut cur)?;
+                let mtime_sec = prism_isa::zig_zag_decode(read_varint(buf, &mut cur)?);
+                let mtime_nsec = read_varint_u32(buf, &mut cur)?;
+                if mtime_nsec >= 1_000_000_000 {
+                    return Err(IsaError::CorruptStream("PMX1 dir mtime_nsec out of range"));
+                }
+                let n_xa = checked_count(buf, &mut cur, 2)?;
+                let mut xattrs = Vec::with_capacity(n_xa.min(4096));
+                for _ in 0..n_xa {
+                    let nlen = read_varint_usize(buf, &mut cur)?;
+                    let nend = cur.checked_add(nlen).ok_or(IsaError::UnexpectedEof)?;
+                    if nend > buf.len() {
+                        return Err(IsaError::UnexpectedEof);
+                    }
+                    let name = core::str::from_utf8(&buf[cur..nend])
+                        .map_err(|_| IsaError::CorruptStream("PMX1 non-UTF8 dir xattr name"))?;
+                    cur = nend;
+                    let vlen = read_varint_usize(buf, &mut cur)?;
+                    let vend = cur.checked_add(vlen).ok_or(IsaError::UnexpectedEof)?;
+                    if vend > buf.len() {
+                        return Err(IsaError::UnexpectedEof);
+                    }
+                    let value = buf[cur..vend].to_vec();
+                    cur = vend;
+                    xattrs.push(ExtXattr {
+                        name: String::from(name),
+                        value,
+                    });
+                }
+                edirs.push(ExtDirMeta {
+                    path: String::from(path),
+                    mode,
+                    mtime_sec,
+                    mtime_nsec,
+                    xattrs,
+                });
+            }
+            Some(ExtMetadataTable {
+                files: efiles,
+                dirs: edirs,
+            })
+        } else {
+            None
+        };
+
         Ok(Self {
             clusters,
             chunks,
             files,
+            ext_meta,
         })
     }
 }
@@ -1571,6 +1857,7 @@ mod tests {
                 len: 0,
             }],
             files: Vec::new(),
+            ext_meta: None,
         };
         let mut src = DummySource(Vec::new());
         // Forged u32::MAX original_len must NOT OOM-panic.
@@ -1645,6 +1932,7 @@ mod tests {
             }],
             chunks: vec![ChunkDescriptor { cluster_id: 0, offset_in_cluster: 0, len: 0 }],
             files: Vec::new(),
+            ext_meta: None,
         };
         let mut src = DummySource(Vec::new());
         let empty = || Box::new(FileFormula::DirectChunks(vec![0]));

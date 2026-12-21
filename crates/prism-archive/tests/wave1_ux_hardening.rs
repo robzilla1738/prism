@@ -188,6 +188,7 @@ fn m2_guard_and_resource_limits_reject_crafted_bounds() {
         clusters: vec![],
         chunks: vec![],
         files: vec![make_entry(long_path, 0, 0o100644)],
+        ext_meta: None,
     };
     assert!(limits.validate_index(&idx_path, 1000).unwrap_err().contains("path length"));
 
@@ -195,6 +196,7 @@ fn m2_guard_and_resource_limits_reject_crafted_bounds() {
         clusters: vec![],
         chunks: vec![],
         files: vec![make_entry("lnk".into(), limits.max_symlink_target_bytes + 1, MODE_TYPE_SYMLINK | 0o777)],
+        ext_meta: None,
     };
     assert!(limits.validate_index(&idx_sym, 1000).unwrap_err().contains("symlink"));
 
@@ -207,6 +209,7 @@ fn m2_guard_and_resource_limits_reject_crafted_bounds() {
         clusters: vec![],
         chunks: vec![],
         files: vec![make_entry("a".into(), 10, 0o100644), make_entry("b".into(), 10, 0o100644)],
+        ext_meta: None,
     };
     assert!(tight.validate_index(&idx_files, 1000).unwrap_err().contains("file count"));
 
@@ -214,6 +217,7 @@ fn m2_guard_and_resource_limits_reject_crafted_bounds() {
         clusters: vec![],
         chunks: vec![],
         files: vec![make_entry("a".into(), 60, 0o100644)],
+        ext_meta: None,
     };
     assert!(tight.validate_index(&idx_total, 1000).unwrap_err().contains("total uncompressed"));
 
@@ -227,6 +231,7 @@ fn m2_guard_and_resource_limits_reject_crafted_bounds() {
         }],
         chunks: vec![],
         files: vec![],
+        ext_meta: None,
     };
     assert!(limits.validate_index(&idx_cluster, 100).unwrap_err().contains("out of archive bounds"));
 

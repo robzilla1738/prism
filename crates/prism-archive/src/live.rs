@@ -267,6 +267,7 @@ mod tests {
                     formula: FileFormula::DirectChunks(vec![2]),
                 },
             ],
+            ext_meta: None,
         }
     }
 

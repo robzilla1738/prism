@@ -43,7 +43,9 @@ mod ccst_vl;
 pub mod export;
 pub mod limits;
 pub mod live;
+mod mac_meta;
 pub mod max_pack;
+pub use mac_meta::check_strict_mac_meta;
 mod page_ccst;
 pub mod stream;
 mod unicode_norm;
@@ -1994,7 +1996,16 @@ impl<W: Write> StreamingPackEngine<W> {
         ))
     }
 
-    fn finish(mut self, files: Vec<FileEntry>, raw_input_bytes: u64) -> std::io::Result<(W, PackStats)> {
+    fn finish(self, files: Vec<FileEntry>, raw_input_bytes: u64) -> std::io::Result<(W, PackStats)> {
+        self.finish_with_ext(files, raw_input_bytes, None)
+    }
+
+    fn finish_with_ext(
+        mut self,
+        files: Vec<FileEntry>,
+        raw_input_bytes: u64,
+        ext_meta: Option<prism_vm::archive_reader::ExtMetadataTable>,
+    ) -> std::io::Result<(W, PackStats)> {
         for c_id in 0..StreamClass::COUNT {
             self.seal_bucket(StreamClass::from_u8(c_id as u8))?;
         }
@@ -2018,6 +2029,7 @@ impl<W: Write> StreamingPackEngine<W> {
             clusters: self.cluster_descriptors,
             chunks: self.chunk_descriptors,
             files,
+            ext_meta,
         };
         let index_raw = index.encode();
         let index_plain_frame = encode_basic_frame(&index_raw, self.chain_limit.min(64));
@@ -2565,6 +2577,153 @@ impl StreamArchiveReader {
                 .ok_or_else(|| "file index out of bounds".to_string())?;
             (entry.original_size, entry.sha256, entry.path.clone())
         };
+        let formula = &self.index.files[file_idx].formula;
+        let is_heavy = matches!(
+            formula,
+            FileFormula::PeeledPdf { ref segments, .. } if segments.len() >= 8
+        ) || matches!(
+            formula,
+            FileFormula::PeeledPdfNested { .. }
+                | FileFormula::Spliced { .. }
+                | FileFormula::PeeledDeflateNested { .. }
+        ) || matches!(
+            formula,
+            FileFormula::PeeledZip { ref entries, .. } if entries.len() >= 4
+        );
+        let workers = thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
+        if workers > 1 {
+            let mut ch_ids = Vec::new();
+            formula.referenced_chunks(&mut ch_ids);
+            let mut uniq_cids: Vec<usize> = ch_ids
+                .into_iter()
+                .filter_map(|chid| self.index.chunks.get(chid as usize).map(|c| c.cluster_id as usize))
+                .collect();
+            uniq_cids.sort_unstable();
+            uniq_cids.dedup();
+            let total_need: u64 = uniq_cids
+                .iter()
+                .filter_map(|&cid| self.index.clusters.get(cid).map(|c| c.uncompressed_len as u64))
+                .sum();
+            let n_uncached = uniq_cids.iter().filter(|cid| !self.lru_map.contains_key(cid)).count();
+            if total_need <= 256 * 1024 * 1024 && (n_uncached >= 2 || is_heavy) {
+                // Read raw needed frames sequentially (fast seek+read), then decode all uncached
+                // referenced clusters in parallel and run recursive `eval_formula_par`!
+                let mut raw_frames: Vec<(usize, Vec<u8>)> = Vec::with_capacity(n_uncached);
+                let mut cached_only: Vec<usize> = Vec::new();
+                for &cid in &uniq_cids {
+                    if self.lru_map.contains_key(&cid) {
+                        cached_only.push(cid);
+                        continue;
+                    }
+                    let cd = *self
+                        .index
+                        .clusters
+                        .get(cid)
+                        .ok_or_else(|| "cluster_id out of bounds".to_string())?;
+                    if (cd.compressed_len as u64) > MAX_CLUSTER_COMP_BYTES
+                        || (cd.uncompressed_len as u64) > MAX_CLUSTER_UNCOMP_BYTES
+                    {
+                        return Err("cluster exceeds resource limits".to_string());
+                    }
+                    self.file
+                        .seek(SeekFrom::Start(cd.file_offset))
+                        .map_err(|e| e.to_string())?;
+                    let mut disk_frame = vec![0u8; cd.compressed_len as usize];
+                    self.file
+                        .read_exact(&mut disk_frame)
+                        .map_err(|e| e.to_string())?;
+                    self.disk_bytes_read += cd.compressed_len as u64;
+                    if crc32_ieee(&disk_frame) != cd.crc32 {
+                        disk_frame = heal_cluster_from_disk(
+                            &self.index,
+                            &mut self.file,
+                            self.parity_offset_and_len,
+                            &mut self.disk_bytes_read,
+                            &mut self.clusters_healed,
+                            cid,
+                        )
+                        .map_err(|e| e.to_string())?;
+                    }
+                    raw_frames.push((cid, disk_frame));
+                }
+                raw_frames.sort_by_key(|(cid, _)| {
+                    std::cmp::Reverse(self.index.clusters[*cid].uncompressed_len)
+                });
+                let decoded_slots: Vec<std::sync::Mutex<Option<Result<(usize, Vec<u8>), IsaError>>>> =
+                    (0..raw_frames.len()).map(|_| std::sync::Mutex::new(None)).collect();
+                let next_pos = std::sync::atomic::AtomicUsize::new(0);
+                let n_rf = raw_frames.len();
+                let n_cw = workers.min(n_rf.max(1));
+                let aead_ref = &self.aead_key;
+                let idx_ref = &self.index;
+                let rf_ref = &raw_frames;
+                let ds_ref = &decoded_slots;
+                if n_rf > 0 {
+                    thread::scope(|s| {
+                        for _ in 0..n_cw {
+                            let next_ref = &next_pos;
+                            s.spawn(move || loop {
+                                let p = next_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if p >= n_rf {
+                                    break;
+                                }
+                                let (cid, ref frame) = rf_ref[p];
+                                let ulen = idx_ref.clusters[cid].uncompressed_len;
+                                let bwt_t = if n_rf <= 2 || ulen >= 16 * 1024 * 1024 {
+                                    workers.min(8)
+                                } else if ulen >= 4 * 1024 * 1024 {
+                                    4
+                                } else {
+                                    1
+                                };
+                                let res = if let Some(ref key) = aead_ref {
+                                    aead_open_frame(key, cid as u32, b"PZM1-CLUSTER", frame)
+                                        .and_then(|plain| decode_cluster_frame_any_mt(&plain, bwt_t))
+                                } else {
+                                    decode_cluster_frame_any_mt(frame, bwt_t)
+                                }
+                                .map(|raw| (cid, raw));
+                                *ds_ref[p].lock().unwrap() = Some(res);
+                            });
+                        }
+                    });
+                }
+                let mut pre_clusters: Vec<Vec<u8>> = vec![Vec::new(); self.index.clusters.len()];
+                for cid in cached_only {
+                    if let Some(buf) = self.lru_map.get(&cid) {
+                        pre_clusters[cid] = buf.clone();
+                    }
+                }
+                for sl in decoded_slots {
+                    let (cid, raw) = sl.into_inner().unwrap().unwrap().map_err(|e| e.to_string())?;
+                    self.clusters_decoded += 1;
+                    if self.max_cached_clusters > 0 && !self.lru_map.contains_key(&cid) {
+                        while self.lru_order.len() >= self.max_cached_clusters {
+                            if let Some(old) = self.lru_order.pop_front() {
+                                self.lru_map.remove(&old);
+                            } else {
+                                break;
+                            }
+                        }
+                        self.lru_order.push_back(cid);
+                        self.lru_map.insert(cid, raw.clone());
+                    }
+                    pre_clusters[cid] = raw;
+                }
+                let bytes = eval_formula_par(
+                    &self.index,
+                    &self.index.files[file_idx].formula,
+                    &pre_clusters,
+                    workers.min(16),
+                    0,
+                    &mut self.lz_pred,
+                )
+                .map_err(|e| e.to_string())?;
+                return Ok((bytes, original_size, expected_sha, path));
+            }
+        }
         let mut src = StreamClusterSource {
             index: &self.index,
             file: &mut self.file,
@@ -2588,6 +2747,31 @@ impl StreamArchiveReader {
     }
 
     pub fn extract_file_by_index(&mut self, file_idx: usize) -> Result<Vec<u8>, String> {
+        if let Some(ef) = self.index.ext_meta.as_ref().and_then(|m| m.find_file(file_idx)) {
+            if let Some(tgt) = ef.hardlink_target_idx {
+                if (tgt as usize) >= file_idx {
+                    return Err("invalid hardlink target index".to_string());
+                }
+                let data = self.extract_file_by_index(tgt as usize)?;
+                let entry = &self.index.files[file_idx];
+                if data.len() as u64 != entry.original_size || sha256(&data) != entry.sha256 {
+                    return Err(format!("SHA-256 verification failed on hardlink {}", entry.path));
+                }
+                return Ok(data);
+            }
+            if let Some((logical_size, ref exts)) = ef.sparse {
+                let exts_owned = exts.clone();
+                let (packed, original_size, expected_sha, path) = self.eval_entry(file_idx)?;
+                if logical_size != original_size {
+                    return Err(format!("sparse logical size mismatch on {path}"));
+                }
+                let bytes = mac_meta::expand_sparse_bytes(logical_size, &exts_owned, &packed)?;
+                if bytes.len() as u64 != original_size || sha256(&bytes) != expected_sha {
+                    return Err(format!("SHA-256 verification failed on {path}"));
+                }
+                return Ok(bytes);
+            }
+        }
         let (bytes, original_size, expected_sha, path) = self.eval_entry(file_idx)?;
         if bytes.len() as u64 != original_size || sha256(&bytes) != expected_sha {
             return Err(format!("SHA-256 verification failed on {path}"));
@@ -3441,9 +3625,12 @@ fn pack_path_inner(
 ) -> Result<PackStats, String> {
     let mut paths: Vec<CollectedEntry> = Vec::new();
     collect_paths_sorted(input, input, &mut paths).map_err(|e| e.to_string())?;
+    let base_ext_col = mac_meta::ExtCollector::scan(input, false)?;
     let ext_fs = paths
         .iter()
-        .any(|c| c.kind != CollectedKind::Regular);
+        .any(|c| c.kind != CollectedKind::Regular)
+        || base_ext_col.has_data()
+        || !base_ext_col.xattr_map.is_empty();
 
     if let Some(parent) = output_pzm.parent() {
         if !parent.as_os_str().is_empty() {
@@ -3451,6 +3638,12 @@ fn pack_path_inner(
         }
     }
     let pack_into = |out_path: &Path, force_raw: bool| -> Result<PackStats, String> {
+        let mut ext_col = mac_meta::ExtCollector {
+            xattr_map: base_ext_col.xattr_map.clone(),
+            ext_dirs: base_ext_col.ext_dirs.clone(),
+            seen_inodes: HashMap::new(),
+            ext_files: Vec::new(),
+        };
         let out_file = File::create(out_path).map_err(|e| e.to_string())?;
         let buf_writer = BufWriter::with_capacity(512 * 1024, out_file);
         let mut engine = StreamingPackEngine::new_with_options_and_target(
@@ -3474,6 +3667,8 @@ fn pack_path_inner(
             let item = paths[idx].clone();
             let meta0 = fs::symlink_metadata(&item.disk).map_err(|e| e.to_string())?;
             let (mode0, mtime0) = metadata_mode_mtime(&meta0);
+            let (_, msec0, mnsec0) = mac_meta::metadata_mode_mtime_ns(&meta0);
+            let f_idx = entries.len() as u32;
             match item.kind {
                 CollectedKind::Symlink => {
                     let target = symlink_target_bytes(&item.disk).map_err(|e| e.to_string())?;
@@ -3481,6 +3676,7 @@ fn pack_path_inner(
                     let formula = engine
                         .ingest_pre_peeled(&target, "", PrePeeledKind::Raw, 0)
                         .map_err(|e| e.to_string())?;
+                    ext_col.record_file(f_idx, &item.rel, msec0, mnsec0, true, None, None);
                     entries.push(FileEntry {
                         path: item.rel.clone(),
                         original_size: target.len() as u64,
@@ -3496,6 +3692,7 @@ fn pack_path_inner(
                     let formula = engine
                         .ingest_pre_peeled(b"", "", PrePeeledKind::Raw, 0)
                         .map_err(|e| e.to_string())?;
+                    ext_col.record_file(f_idx, &item.rel, msec0, mnsec0, false, None, None);
                     entries.push(FileEntry {
                         path: item.rel.clone(),
                         original_size: 0,
@@ -3510,6 +3707,54 @@ fn pack_path_inner(
                 CollectedKind::Regular => {}
             }
 
+            if let Some(canon_idx) = ext_col.lookup_hardlink(&meta0) {
+                let canon_sha = entries[canon_idx as usize].sha256;
+                raw_input_bytes += meta0.len();
+                ext_col.record_file(f_idx, &item.rel, msec0, mnsec0, false, Some(canon_idx), None);
+                entries.push(FileEntry {
+                    path: item.rel.clone(),
+                    original_size: meta0.len(),
+                    mode: mode0,
+                    mtime: mtime0,
+                    sha256: canon_sha,
+                    formula: FileFormula::DirectChunks(Vec::new()),
+                });
+                idx += 1;
+                continue;
+            }
+
+            if mac_meta::is_likely_sparse(&meta0) {
+                if let Some((exts, packed, logical_sha)) =
+                    mac_meta::read_sparse_extents(&item.disk, meta0.len())
+                        .map_err(|e| e.to_string())?
+                {
+                    let formula = engine
+                        .ingest_pre_peeled(&packed, "", PrePeeledKind::Raw, 0)
+                        .map_err(|e| e.to_string())?;
+                    raw_input_bytes += meta0.len();
+                    ext_col.register_inode(&meta0, f_idx);
+                    ext_col.record_file(
+                        f_idx,
+                        &item.rel,
+                        msec0,
+                        mnsec0,
+                        false,
+                        None,
+                        Some((meta0.len(), exts)),
+                    );
+                    entries.push(FileEntry {
+                        path: item.rel.clone(),
+                        original_size: meta0.len(),
+                        mode: mode0,
+                        mtime: mtime0,
+                        sha256: logical_sha,
+                        formula,
+                    });
+                    idx += 1;
+                    continue;
+                }
+            }
+
             if meta0.len() > STREAMING_INGEST_THRESHOLD && !peel_in_memory(&item.disk, meta0.len()) {
                 let ext0 = item
                     .disk
@@ -3521,6 +3766,8 @@ fn pack_path_inner(
                     .ingest_large_file_streaming(&item.disk, &ext0)
                     .map_err(|e| e.to_string())?;
                 raw_input_bytes += orig_sz;
+                ext_col.register_inode(&meta0, f_idx);
+                ext_col.record_file(f_idx, &item.rel, msec0, mnsec0, false, None, None);
                 entries.push(FileEntry {
                     path: item.rel.clone(),
                     original_size: orig_sz,
@@ -3534,7 +3781,8 @@ fn pack_path_inner(
             }
 
             // Bounded batch of small regular files, peeled in parallel.
-            let mut batch_files: Vec<(String, String, Vec<u8>, u32, u64)> = Vec::new();
+            let mut batch_files: Vec<(String, String, Vec<u8>, u32, u64, i64, u32, fs::Metadata)> =
+                Vec::new();
             let mut batch_bytes = 0usize;
             while idx < paths.len() {
                 let it = &paths[idx];
@@ -3542,6 +3790,11 @@ fn pack_path_inner(
                     break;
                 }
                 let m = fs::symlink_metadata(&it.disk).map_err(|e| e.to_string())?;
+                if (mac_meta::hardlink_key(&m).is_some() || mac_meta::is_likely_sparse(&m))
+                    && !batch_files.is_empty()
+                {
+                    break;
+                }
                 if m.len() > STREAMING_INGEST_THRESHOLD && !peel_in_memory(&it.disk, m.len()) {
                     break;
                 }
@@ -3549,6 +3802,7 @@ fn pack_path_inner(
                     break;
                 }
                 let (md_mode, md_mtime) = metadata_mode_mtime(&m);
+                let (_, md_sec, md_nsec) = mac_meta::metadata_mode_mtime_ns(&m);
                 let ext = it
                     .disk
                     .extension()
@@ -3557,13 +3811,17 @@ fn pack_path_inner(
                     .to_ascii_lowercase();
                 let bytes = fs::read(&it.disk).map_err(|e| e.to_string())?;
                 batch_bytes += bytes.len();
-                batch_files.push((it.rel.clone(), ext, bytes, md_mode, md_mtime));
+                let is_hl_cand = mac_meta::hardlink_key(&m).is_some();
+                batch_files.push((it.rel.clone(), ext, bytes, md_mode, md_mtime, md_sec, md_nsec, m));
                 idx += 1;
+                if is_hl_cand {
+                    break;
+                }
             }
 
             let mut pre_results: Vec<PrePeeledKind> = Vec::with_capacity(batch_files.len());
             if batch_files.len() == 1 || workers == 1 {
-                for (_, ext, bytes, _, _) in &batch_files {
+                for (_, ext, bytes, _, _, _, _, _) in &batch_files {
                     let peeled = if force_raw {
                         PrePeeledKind::Raw
                     } else {
@@ -3585,7 +3843,9 @@ fn pack_path_inner(
                         f_rem = ft;
                         s_rem = st;
                         s.spawn(move || {
-                            for ((_, ext, bytes, _, _), out_slot) in fh.iter().zip(sh.iter_mut()) {
+                            for ((_, ext, bytes, _, _, _, _, _), out_slot) in
+                                fh.iter().zip(sh.iter_mut())
+                            {
                                 *out_slot = Some(if force_raw {
                                     PrePeeledKind::Raw
                                 } else {
@@ -3600,15 +3860,18 @@ fn pack_path_inner(
                 }
             }
 
-            for ((rel_path, ext, bytes, md_mode, md_mtime), peeled) in
+            for ((rel_path, ext, bytes, md_mode, md_mtime, md_sec, md_nsec, md), peeled) in
                 batch_files.into_iter().zip(pre_results)
             {
+                let cur_idx = entries.len() as u32;
                 let orig_sz = bytes.len() as u64;
                 raw_input_bytes += orig_sz;
                 let digest = sha256(&bytes);
                 let formula = engine
                     .ingest_pre_peeled(&bytes, &ext, peeled, 0)
                     .map_err(|e| e.to_string())?;
+                ext_col.register_inode(&md, cur_idx);
+                ext_col.record_file(cur_idx, &rel_path, md_sec, md_nsec, false, None, None);
                 entries.push(FileEntry {
                     path: rel_path,
                     original_size: orig_sz,
@@ -3620,7 +3883,9 @@ fn pack_path_inner(
             }
         }
 
-        let (writer, stats) = engine.finish(entries, raw_input_bytes).map_err(|e| e.to_string())?;
+        let (writer, stats) = engine
+            .finish_with_ext(entries, raw_input_bytes, ext_col.into_table())
+            .map_err(|e| e.to_string())?;
         writer
             .into_inner()
             .map_err(|e| e.to_string())?
@@ -3929,54 +4194,80 @@ fn prepare_file_dest(dest: &Path, overwrite: bool) -> Result<(), String> {
 /// Write `bytes` and apply `mtime` + Unix permissions on the **same open file descriptor**
 /// before closing (eliminates macOS's ~1.38s XProtect/EDR stall when re-opening a closed `.js`
 /// file with `O_RDWR` just to call `set_times`).
-fn write_file_with_metadata(path: &Path, bytes: &[u8], mode: u32, mtime: u64) -> std::io::Result<()> {
+fn write_file_with_metadata_ns(
+    path: &Path,
+    bytes: &[u8],
+    mode: u32,
+    mtime_sec: i64,
+    mtime_nsec: u32,
+) -> std::io::Result<()> {
     let mut f = File::create(path)?;
     f.write_all(bytes)?;
-    if mtime > 0 {
-        let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(mtime);
-        let times = std::fs::FileTimes::new().set_modified(when);
-        let _ = f.set_times(times);
-    }
-    let perms = mode & 0o7777;
-    if perms != 0 {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = f.set_permissions(fs::Permissions::from_mode(perms));
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = perms;
-        }
+    mac_meta::stamp_open_file(&f, mode, mtime_sec, mtime_nsec);
+    Ok(())
+}
+
+fn write_ext_file_single_fd(
+    dest: &Path,
+    bytes: &[u8],
+    mode: u32,
+    mtime: u64,
+    ef: Option<&prism_vm::archive_reader::ExtFileMeta>,
+) -> Result<(), String> {
+    let (msec, mnsec) = ef
+        .and_then(|e| e.mtime_ns)
+        .unwrap_or((mtime as i64, 0));
+    let xattrs = ef.map(|e| e.xattrs.as_slice()).unwrap_or(&[]);
+    if let Some((logical_size, ref exts)) = ef.and_then(|e| e.sparse.as_ref()) {
+        mac_meta::write_sparse_file_with_metadata(
+            dest,
+            *logical_size,
+            exts,
+            bytes,
+            mode,
+            msec,
+            mnsec,
+            xattrs,
+        )?;
+    } else if xattrs.is_empty() {
+        write_file_with_metadata_ns(dest, bytes, mode, msec, mnsec).map_err(|e| e.to_string())?;
+    } else {
+        let mut f = File::create(dest).map_err(|e| e.to_string())?;
+        f.write_all(bytes).map_err(|e| e.to_string())?;
+        f.flush().map_err(|e| e.to_string())?;
+        mac_meta::write_xattrs(dest, xattrs, false)?;
+        // Stamp after writing ResourceFork/xattrs on the same open fd so mtime_ns stays exact.
+        mac_meta::stamp_open_file(&f, mode, msec, mnsec);
     }
     Ok(())
 }
 
-fn restore_metadata(path: &Path, mode: u32, mtime: u64, is_dir: bool) {
-    if mtime > 0 {
-        let when = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(mtime);
-        let times = std::fs::FileTimes::new().set_modified(when);
-        let opened = if is_dir {
-            File::open(path)
-        } else {
-            std::fs::OpenOptions::new().write(true).open(path)
-        };
-        if let Ok(f) = opened {
-            let _ = f.set_times(times);
+fn restore_ext_dirs(
+    output_dir: &Path,
+    ext_dirs: &[prism_vm::archive_reader::ExtDirMeta],
+) -> Result<(), String> {
+    for ed in ext_dirs {
+        let rel = validated_rel_path(&ed.path)?;
+        let dir_path = output_dir.join(rel);
+        if !dir_path.is_dir() {
+            continue;
+        }
+        let perms = ed.mode & 0o7777;
+        if perms != 0 {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&dir_path, fs::Permissions::from_mode(perms));
+            }
+        }
+        if !ed.xattrs.is_empty() {
+            mac_meta::write_xattrs(&dir_path, &ed.xattrs, false)?;
+        }
+        if let Ok(f) = File::open(&dir_path) {
+            mac_meta::stamp_open_file(&f, ed.mode, ed.mtime_sec, ed.mtime_nsec);
         }
     }
-    let perms = mode & 0o7777;
-    if perms != 0 {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(path, fs::Permissions::from_mode(perms));
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = perms;
-        }
-    }
+    Ok(())
 }
 
 fn create_symlink_dest(
@@ -4021,19 +4312,6 @@ fn create_symlink_dest(
     }
 }
 
-/// Apply stored dir modes/mtimes deepest-first, after all children are written.
-fn restore_dir_metadata(
-    output_dir: &Path,
-    dirs: &[(PathBuf, u32, u64)],
-) -> Result<(), String> {
-    let mut ordered: Vec<&(PathBuf, u32, u64)> = dirs.iter().collect();
-    ordered.sort_by_key(|(rel, _, _)| std::cmp::Reverse(rel.components().count()));
-    for (rel, mode, mtime) in ordered {
-        restore_metadata(&output_dir.join(rel), *mode, *mtime, true);
-    }
-    Ok(())
-}
-
 pub fn unpack_path_with_passphrase(
     input_pzm: &Path,
     output_dir: &Path,
@@ -4073,12 +4351,19 @@ pub fn unpack_path_with_options(
     let mut clean_rels: Vec<PathBuf> = Vec::with_capacity(file_count);
     let mut norm_paths: Vec<String> = Vec::with_capacity(file_count);
     let mut kinds: Vec<EntryKind> = Vec::with_capacity(file_count);
-    let mut dir_metas: Vec<(PathBuf, u32, u64)> = Vec::new();
-    for entry in &reader.index.files {
+    let mut dir_metas: Vec<(PathBuf, u32, i64, u32, usize)> = Vec::new();
+    for (f_idx, entry) in reader.index.files.iter().enumerate() {
         let rel = validated_rel_path(&entry.path)?;
         let kind = classify_entry(&entry.path, entry.mode);
         if kind == EntryKind::Dir {
-            dir_metas.push((rel.clone(), entry.mode, entry.mtime));
+            let (ms, mn) = reader
+                .index
+                .ext_meta
+                .as_ref()
+                .and_then(|m| m.find_file(f_idx))
+                .and_then(|e| e.mtime_ns)
+                .unwrap_or((entry.mtime as i64, 0));
+            dir_metas.push((rel.clone(), entry.mode, ms, mn, f_idx));
         }
         norm_paths.push(rel.to_string_lossy().replace('\\', "/"));
         clean_rels.push(rel);
@@ -4219,8 +4504,11 @@ pub fn unpack_path_with_options(
         }
     }
 
-    let mut deferred_links: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut deferred_links: Vec<(PathBuf, Vec<u8>, Option<(i64, u32)>, Vec<prism_vm::archive_reader::ExtXattr>)> =
+        Vec::new();
+    let mut deferred_hardlinks: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut staged_files: Vec<PathBuf> = Vec::new();
+    let ext_meta_owned = reader.index.ext_meta.clone();
 
     if total_cluster_raw <= 384 * 1024 * 1024 && reader.archive_len <= 256 * 1024 * 1024 && !has_collisions {
         // Fast multi-core work-stealing cluster decode (`<= 384 MiB` raw, well under `1 GiB` RSS)
@@ -4286,6 +4574,20 @@ pub fn unpack_path_with_options(
             if kinds[f_idx] != EntryKind::Regular {
                 continue;
             }
+            if let Some(tgt) = mem_reader
+                .index
+                .ext_meta
+                .as_ref()
+                .and_then(|m| m.find_file(f_idx))
+                .and_then(|e| e.hardlink_target_idx)
+            {
+                let ti = tgt as usize;
+                if ti >= f_idx || kinds[ti] != EntryKind::Regular {
+                    return Err(format!("invalid hardlink target for {}", entry.path));
+                }
+                deferred_hardlinks.push((clean_rels[f_idx].clone(), clean_rels[ti].clone()));
+                continue;
+            }
             let is_heavy = matches!(
                 entry.formula,
                 FileFormula::PeeledPdf { ref segments, .. } if segments.len() >= 8
@@ -4346,7 +4648,23 @@ pub fn unpack_path_with_options(
                                     &mut local_pred,
                                 )
                                 .map_err(|e| e.to_string())?;
-                                if bytes.len() as u64 != entry.original_size
+                                let ef = idx_ref.ext_meta.as_ref().and_then(|m| m.find_file(f_idx));
+                                if let Some((logical_size, ref exts)) =
+                                    ef.and_then(|e| e.sparse.as_ref())
+                                {
+                                    if *logical_size != entry.original_size {
+                                        return Err(format!(
+                                            "sparse logical size mismatch on {}",
+                                            entry.path
+                                        ));
+                                    }
+                                    mac_meta::verify_sparse_sha256(
+                                        *logical_size,
+                                        exts,
+                                        &bytes,
+                                        &entry.sha256,
+                                    )?;
+                                } else if bytes.len() as u64 != entry.original_size
                                     || sha256(&bytes) != entry.sha256
                                 {
                                     return Err(format!(
@@ -4355,8 +4673,7 @@ pub fn unpack_path_with_options(
                                     ));
                                 }
                                 let dest = stage_ref.join(&clean_ref[f_idx]);
-                                write_file_with_metadata(&dest, &bytes, entry.mode, entry.mtime)
-                                    .map_err(|e| e.to_string())
+                                write_ext_file_single_fd(&dest, &bytes, entry.mode, entry.mtime, ef)
                             })();
                             if let Err(e) = res {
                                 let mut slot = err_ref.lock().unwrap();
@@ -4392,7 +4709,13 @@ pub fn unpack_path_with_options(
             if bytes.len() as u64 != entry.original_size || sha256(&bytes) != entry.sha256 {
                 return Err(format!("SHA-256 verification failed on {}", entry.path));
             }
-            deferred_links.push((clean_rels[f_idx].clone(), bytes));
+            let ef = mem_reader.index.ext_meta.as_ref().and_then(|m| m.find_file(f_idx));
+            deferred_links.push((
+                clean_rels[f_idx].clone(),
+                bytes,
+                ef.and_then(|e| e.mtime_ns),
+                ef.map(|e| e.xattrs.clone()).unwrap_or_default(),
+            ));
         }
     } else {
         // Sequential / bounded-RAM streaming unpack into staging (also used when
@@ -4425,17 +4748,54 @@ pub fn unpack_path_with_options(
             if kinds[f_idx] == EntryKind::Dir {
                 continue;
             }
-            let (mode, mtime) = {
+            if kinds[f_idx] == EntryKind::Regular {
+                if let Some(tgt) = reader
+                    .index
+                    .ext_meta
+                    .as_ref()
+                    .and_then(|m| m.find_file(f_idx))
+                    .and_then(|e| e.hardlink_target_idx)
+                {
+                    let ti = tgt as usize;
+                    if ti >= f_idx || kinds[ti] != EntryKind::Regular {
+                        return Err("invalid hardlink target".to_string());
+                    }
+                    deferred_hardlinks.push((clean_rels[f_idx].clone(), clean_rels[ti].clone()));
+                    continue;
+                }
+            }
+            let (mode, mtime, orig_sz, exp_sha, epath) = {
                 let e = &reader.index.files[f_idx];
-                (e.mode, e.mtime)
+                (e.mode, e.mtime, e.original_size, e.sha256, e.path.clone())
             };
-            let bytes = reader.extract_file_by_index(f_idx)?;
+            let ef = reader
+                .index
+                .ext_meta
+                .as_ref()
+                .and_then(|m| m.find_file(f_idx))
+                .cloned();
             if kinds[f_idx] == EntryKind::Symlink {
-                deferred_links.push((clean_rels[f_idx].clone(), bytes));
+                let bytes = reader.extract_file_by_index(f_idx)?;
+                deferred_links.push((
+                    clean_rels[f_idx].clone(),
+                    bytes,
+                    ef.as_ref().and_then(|e| e.mtime_ns),
+                    ef.map(|e| e.xattrs).unwrap_or_default(),
+                ));
                 continue;
             }
             let dest = staging_dir.join(&clean_rels[f_idx]);
-            write_file_with_metadata(&dest, &bytes, mode, mtime).map_err(|e| e.to_string())?;
+            if let Some((logical_size, ref exts)) = ef.as_ref().and_then(|e| e.sparse.as_ref()) {
+                let (packed, _, _, _) = reader.eval_entry(f_idx)?;
+                if *logical_size != orig_sz {
+                    return Err(format!("sparse logical size mismatch on {epath}"));
+                }
+                mac_meta::verify_sparse_sha256(*logical_size, exts, &packed, &exp_sha)?;
+                write_ext_file_single_fd(&dest, &packed, mode, mtime, ef.as_ref())?;
+            } else {
+                let bytes = reader.extract_file_by_index(f_idx)?;
+                write_ext_file_single_fd(&dest, &bytes, mode, mtime, ef.as_ref())?;
+            }
             if seen_staged.insert(clean_rels[f_idx].clone()) {
                 staged_files.push(clean_rels[f_idx].clone());
             }
@@ -4443,11 +4803,54 @@ pub fn unpack_path_with_options(
     }
 
     // Commit phase: every entry passed full size + SHA-256 verification.
-    if !out_existed {
-        for (rel, target) in &deferred_links {
-            create_symlink_dest(&staging_dir, rel, target, opts.overwrite)?;
+    let apply_links_and_dirs = |base_dir: &Path| -> Result<(), String> {
+        for (link_rel, target_rel) in &deferred_hardlinks {
+            if let Some(parent) = link_rel.parent() {
+                if !parent.as_os_str().is_empty() {
+                    ensure_real_dir(base_dir, parent)?;
+                }
+            }
+            let link_dest = base_dir.join(link_rel);
+            prepare_file_dest(&link_dest, opts.overwrite)?;
+            let target_path = base_dir.join(target_rel);
+            fs::hard_link(&target_path, &link_dest).map_err(|e| e.to_string())?;
         }
-        restore_dir_metadata(&staging_dir, &dir_metas)?;
+        for (rel, target, mtime_ns, xattrs) in &deferred_links {
+            create_symlink_dest(base_dir, rel, target, opts.overwrite)?;
+            let sym_path = base_dir.join(rel);
+            if !xattrs.is_empty() {
+                mac_meta::write_xattrs(&sym_path, xattrs, true)?;
+            }
+            if let Some((sec, nsec)) = *mtime_ns {
+                mac_meta::set_symlink_mtime(&sym_path, sec, nsec);
+            }
+        }
+        let mut ordered: Vec<&(PathBuf, u32, i64, u32, usize)> = dir_metas.iter().collect();
+        ordered.sort_by_key(|(rel, _, _, _, _)| std::cmp::Reverse(rel.components().count()));
+        for (rel, mode, msec, mnsec, f_idx) in ordered {
+            let dp = base_dir.join(rel);
+            if let Some(xa) = ext_meta_owned
+                .as_ref()
+                .and_then(|m| m.find_file(*f_idx))
+                .map(|e| &e.xattrs)
+                .filter(|v| !v.is_empty())
+            {
+                mac_meta::write_xattrs(&dp, xa, false)?;
+            }
+            if let Ok(f) = File::open(&dp) {
+                mac_meta::stamp_open_file(&f, *mode, *msec, *mnsec);
+            }
+        }
+        if let Some(ref ext) = ext_meta_owned {
+            if !ext.dirs.is_empty() {
+                restore_ext_dirs(base_dir, &ext.dirs)?;
+            }
+        }
+        Ok(())
+    };
+
+    if !out_existed {
+        apply_links_and_dirs(&staging_dir)?;
         fs::rename(&staging_dir, output_dir).map_err(|e| e.to_string())?;
         guard.staging_dir = None;
         guard.created_dirs.clear();
@@ -4478,15 +4881,7 @@ pub fn unpack_path_with_options(
             prepare_file_dest(&dest, opts.overwrite)?;
             fs::rename(&src, &dest).map_err(|e| e.to_string())?;
         }
-        for (rel, target) in &deferred_links {
-            if let Some(parent) = rel.parent() {
-                if !parent.as_os_str().is_empty() {
-                    ensure_real_dir_tracked(output_dir, parent, &mut guard.created_dirs)?;
-                }
-            }
-            create_symlink_dest(output_dir, rel, target, opts.overwrite)?;
-        }
-        restore_dir_metadata(output_dir, &dir_metas)?;
+        apply_links_and_dirs(output_dir)?;
         guard.created_dirs.clear();
     }
 

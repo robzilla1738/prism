@@ -22,18 +22,19 @@ use prism_isa::{read_varint, write_varint, IsaError};
 const RC_ALPHA: usize = 5;
 const RC_TOP: u32 = 1 << 24;
 const RC_MAX_TOTAL: u16 = 4096;
+pub const C03_V3_MAGIC: [u8; 4] = *b"C03\x03";
 
 #[derive(Clone, Copy)]
-struct CtxModel5 {
-    freq: [u16; RC_ALPHA],
+struct CtxModel<const N: usize> {
+    freq: [u16; N],
     total: u16,
 }
 
-impl CtxModel5 {
+impl<const N: usize> CtxModel<N> {
     fn new() -> Self {
         Self {
-            freq: [1; RC_ALPHA],
-            total: RC_ALPHA as u16,
+            freq: [1; N],
+            total: N as u16,
         }
     }
 
@@ -47,14 +48,14 @@ impl CtxModel5 {
 
     fn lookup(&self, target: u16) -> (usize, u16, u16) {
         let mut acc = 0u16;
-        for s in 0..RC_ALPHA {
+        for s in 0..N {
             let f = self.freq[s];
             if target < acc + f {
                 return (s, acc, f);
             }
             acc += f;
         }
-        (RC_ALPHA - 1, self.total - self.freq[RC_ALPHA - 1], self.freq[RC_ALPHA - 1])
+        (N - 1, self.total - self.freq[N - 1], self.freq[N - 1])
     }
 
     fn update(&mut self, sym: usize) {
@@ -70,6 +71,8 @@ impl CtxModel5 {
         }
     }
 }
+
+type CtxModel5 = CtxModel<RC_ALPHA>;
 
 struct RangeEnc {
     low: u64,
@@ -166,7 +169,7 @@ impl<'a> RangeDec<'a> {
         }
     }
 
-    fn decode(&mut self, model: &CtxModel5) -> Result<usize, IsaError> {
+    fn decode<const N: usize>(&mut self, model: &CtxModel<N>) -> Result<usize, IsaError> {
         let step = self.range / model.total as u32;
         if step == 0 {
             return Err(IsaError::CorruptStream("C03 range coder underflow"));
@@ -260,6 +263,15 @@ fn rc_decode_tags(encoded: &[u8], meta_tags: &[(u8, u64)]) -> Result<Vec<u8>, Is
 /// Per-recipe pre-parsed token stream record collected at peel time by `max_pack.rs`
 /// (exact token boundaries without guessing block ends!).
 #[derive(Clone, Debug)]
+pub struct TreeDeltaBlock {
+    pub hlit: usize,
+    pub hdist: usize,
+    pub ll_d_deltas: Vec<u8>,
+    pub exact_rle: u8,
+    pub cl_deltas: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
 pub struct C03RecipeTokens {
     pub meta: Vec<u8>,
     pub profile_id: u8,
@@ -270,6 +282,392 @@ pub struct C03RecipeTokens {
     pub rank_lens: Vec<u8>,
     pub fallbacks: Vec<u8>,
     pub trailer: Vec<u8>,
+    pub tree_blocks: Vec<TreeDeltaBlock>,
+}
+
+#[inline]
+fn tree_ll_d_ctx(is_dist: bool, prev_val: u8, idx: usize) -> usize {
+    (usize::from(is_dist) << 5)
+        | (prev_val as usize & 15)
+        | if prev_val == 0 && idx < 256 { 16 } else { 0 }
+}
+
+fn rc_encode_tree_blocks(blocks: &[&TreeDeltaBlock]) -> Vec<u8> {
+    let mut m_lld = [CtxModel::<17>::new(); 64];
+    let mut m_rle = [CtxModel::<2>::new(); 2];
+    let mut m_cl = [CtxModel::<9>::new(); 8];
+    let mut enc = RangeEnc::new();
+    let mut prev_rle = 1usize;
+    for blk in blocks {
+        let mut pv = 0u8;
+        for i in 0..blk.hlit {
+            let sym = blk.ll_d_deltas[i] as usize;
+            let ci = tree_ll_d_ctx(false, pv, i);
+            let (lo, fr, tot) = m_lld[ci].cdf(sym);
+            enc.encode(lo, fr, tot);
+            m_lld[ci].update(sym);
+            pv = blk.ll_d_deltas[i];
+        }
+        pv = 0;
+        for i in 0..blk.hdist {
+            let sym = blk.ll_d_deltas[blk.hlit + i] as usize;
+            let ci = tree_ll_d_ctx(true, pv, i);
+            let (lo, fr, tot) = m_lld[ci].cdf(sym);
+            enc.encode(lo, fr, tot);
+            m_lld[ci].update(sym);
+            pv = blk.ll_d_deltas[blk.hlit + i];
+        }
+        let rsym = usize::from(blk.exact_rle != 0);
+        let (lo, fr, tot) = m_rle[prev_rle].cdf(rsym);
+        enc.encode(lo, fr, tot);
+        m_rle[prev_rle].update(rsym);
+        prev_rle = rsym;
+        pv = 0;
+        for &d in &blk.cl_deltas {
+            let sym = d as usize;
+            let ci = pv as usize & 7;
+            let (lo, fr, tot) = m_cl[ci].cdf(sym);
+            enc.encode(lo, fr, tot);
+            m_cl[ci].update(sym);
+            pv = d;
+        }
+    }
+    enc.finish()
+}
+
+/// Convert an `env = 1/2/3` `prism-peel` recipe to an empirical-tree delta recipe
+/// (`env = 6/7/8`) using `#261` §1's exact canonical Huffman + greedy CL-RLE predictor.
+/// Returns `None` if no dynamic (`btype == 2`) block is present or on any parse/bound mismatch.
+pub fn convert_recipe_to_c03_v3(recipe: &[u8], plaintext: &[u8]) -> Option<Vec<u8>> {
+    use prism_vm::deflate_replay::{
+        encode_dist_sym, encode_greedy_cl_rle, encode_len_sym, predict_huffman_lengths, CL_ORDER,
+        DeflateToken,
+    };
+    let mut pred = Box::new(prism_vm::deflate_replay::ReferenceLzPredictor::new(0));
+    let mut cur = 0usize;
+    let mut out = Vec::with_capacity(recipe.len());
+    let kind = *recipe.get(cur)?;
+    cur += 1;
+    if !(1..=3).contains(&kind) {
+        return None;
+    }
+    out.push(kind + 5);
+    match kind {
+        1 => {}
+        2 | 3 => {
+            let hlen = usize::try_from(read_raw_varint(recipe, &mut cur, &mut out)?).ok()?;
+            let hend = cur.checked_add(hlen)?;
+            if hend > recipe.len() {
+                return None;
+            }
+            out.extend_from_slice(&recipe[cur..hend]);
+            cur = hend;
+        }
+        _ => return None,
+    }
+    let profile_id = *recipe.get(cur)?;
+    if (profile_id as usize) >= prism_vm::deflate_replay::PREDICTOR_PROFILES.len() {
+        return None;
+    }
+    cur += 1;
+    out.push(profile_id);
+    pred.reset(profile_id);
+    let n_blocks = read_raw_varint(recipe, &mut cur, &mut out)? as usize;
+    let mut converted_dyn = 0usize;
+
+    for _ in 0..n_blocks {
+        let bhdr = *recipe.get(cur)?;
+        cur += 1;
+        out.push(bhdr);
+        let btype = (bhdr >> 1) & 3;
+        let plain_len = read_raw_varint(recipe, &mut cur, &mut out)? as usize;
+        let block_end = pred.pos().checked_add(plain_len)?;
+        if block_end > plaintext.len() {
+            return None;
+        }
+        if btype == 0 {
+            if cur + 3 > recipe.len() {
+                return None;
+            }
+            out.extend_from_slice(&recipe[cur..cur + 3]);
+            cur += 3;
+            pred.advance(plaintext, plain_len);
+            continue;
+        }
+        if btype == 1 {
+            let tok_start = cur;
+            let mut pending_hits = read_varint(recipe, &mut cur).ok()? as usize;
+            while pred.pos() < block_end {
+                let g = pred.predict(plaintext, block_end);
+                let step = if pending_hits > 0 {
+                    pending_hits -= 1;
+                    match g {
+                        DeflateToken::Literal(_) => 1,
+                        DeflateToken::Match { len, .. } => len as usize,
+                    }
+                } else {
+                    let tag = *recipe.get(cur)?;
+                    cur += 1;
+                    let s = match tag {
+                        0 => 1,
+                        1 => {
+                            let plen = match g {
+                                DeflateToken::Match { len, .. } => len as i64,
+                                _ => return None,
+                            };
+                            let len = (plen + prism_isa::zig_zag_decode(read_varint(recipe, &mut cur).ok()?)) as usize;
+                            if !(3..=258).contains(&len) {
+                                return None;
+                            }
+                            len
+                        }
+                        2 | 3 => {
+                            let len_m3 = *recipe.get(cur)?;
+                            cur += 1;
+                            let _ = read_varint(recipe, &mut cur).ok()?;
+                            len_m3 as usize + 3
+                        }
+                        4 => {
+                            let packed = *recipe.get(cur)?;
+                            cur += 1;
+                            if (packed & 15) < 15 {
+                                (packed & 15) as usize + 3
+                            } else {
+                                read_varint(recipe, &mut cur).ok()? as usize + 18
+                            }
+                        }
+                        _ => return None,
+                    };
+                    if pred.pos() + s < block_end {
+                        pending_hits = read_varint(recipe, &mut cur).ok()? as usize;
+                    }
+                    s
+                };
+                pred.advance(plaintext, step);
+            }
+            if pred.pos() != block_end {
+                return None;
+            }
+            out.extend_from_slice(&recipe[tok_start..cur]);
+            continue;
+        }
+        if btype != 2 || cur + 3 > recipe.len() {
+            return None;
+        }
+        let hlit_m257 = recipe[cur];
+        let hdist_m1 = recipe[cur + 1];
+        let hclen_m4 = recipe[cur + 2];
+        let hlit = hlit_m257 as usize + 257;
+        let hdist = hdist_m1 as usize + 1;
+        let hclen = hclen_m4 as usize + 4;
+        cur += 3;
+        if hlit > 286 || hdist > 32 || hclen > 19 || cur + hclen > recipe.len() {
+            return None;
+        }
+        let mut cl_lens = [0u8; 19];
+        for i in 0..hclen {
+            let l = recipe[cur + i];
+            if l > 7 {
+                return None;
+            }
+            cl_lens[CL_ORDER[i]] = l;
+        }
+        cur += hclen;
+        let n_rle = read_varint(recipe, &mut cur).ok()? as usize;
+        let mut raw_rle_ops: Vec<(u8, u8)> = Vec::with_capacity(n_rle.min(512));
+        let mut all_lens = vec![0u8; hlit + hdist];
+        let mut all_len = 0usize;
+        for _ in 0..n_rle {
+            let sym = *recipe.get(cur)?;
+            cur += 1;
+            if sym >= 19 {
+                return None;
+            }
+            let ex = match sym {
+                0..=15 => {
+                    if all_len >= all_lens.len() {
+                        return None;
+                    }
+                    all_lens[all_len] = sym;
+                    all_len += 1;
+                    0
+                }
+                16 => {
+                    let e = *recipe.get(cur)?;
+                    cur += 1;
+                    if all_len == 0 {
+                        return None;
+                    }
+                    let prev = all_lens[all_len - 1];
+                    let rep = 3 + e as usize;
+                    if all_len + rep > all_lens.len() {
+                        return None;
+                    }
+                    all_lens[all_len..all_len + rep].fill(prev);
+                    all_len += rep;
+                    e
+                }
+                17 => {
+                    let e = *recipe.get(cur)?;
+                    cur += 1;
+                    let rep = 3 + e as usize;
+                    if all_len + rep > all_lens.len() {
+                        return None;
+                    }
+                    all_lens[all_len..all_len + rep].fill(0);
+                    all_len += rep;
+                    e
+                }
+                18 => {
+                    let e = *recipe.get(cur)?;
+                    cur += 1;
+                    let rep = 11 + e as usize;
+                    if all_len + rep > all_lens.len() {
+                        return None;
+                    }
+                    all_lens[all_len..all_len + rep].fill(0);
+                    all_len += rep;
+                    e
+                }
+                _ => return None,
+            };
+            raw_rle_ops.push((sym, ex));
+        }
+        if all_len != all_lens.len() {
+            return None;
+        }
+        let tok_start = cur;
+        let mut freq_ll = [0u32; 286];
+        freq_ll[256] = 1;
+        let mut freq_d = [0u32; 32];
+        let mut pending_hits = read_varint(recipe, &mut cur).ok()? as usize;
+        while pred.pos() < block_end {
+            let g = pred.predict(plaintext, block_end);
+            let tok = if pending_hits > 0 {
+                pending_hits -= 1;
+                g
+            } else {
+                let tag = *recipe.get(cur)?;
+                cur += 1;
+                let actual = match tag {
+                    0 => DeflateToken::Literal(plaintext[pred.pos()]),
+                    1 => {
+                        let (plen, pdist) = match g {
+                            DeflateToken::Match { len, dist, .. } => (len as i64, dist),
+                            _ => return None,
+                        };
+                        let len = (plen + prism_isa::zig_zag_decode(read_varint(recipe, &mut cur).ok()?)) as u16;
+                        if !(3..=258).contains(&len) {
+                            return None;
+                        }
+                        DeflateToken::Match { len, dist: pdist, alt_258: false }
+                    }
+                    2 | 3 => {
+                        let len = *recipe.get(cur)? as u16 + 3;
+                        cur += 1;
+                        let dist = u16::try_from(read_varint(recipe, &mut cur).ok()?).ok()?.checked_add(1)?;
+                        DeflateToken::Match { len, dist, alt_258: tag == 3 }
+                    }
+                    4 => {
+                        let packed = *recipe.get(cur)?;
+                        cur += 1;
+                        let rank = packed >> 4;
+                        let len_code = packed & 15;
+                        let len = if len_code < 15 {
+                            len_code as u16 + 3
+                        } else {
+                            u16::try_from(read_varint(recipe, &mut cur).ok()?).ok()?.checked_add(18)?
+                        };
+                        let dist = pred.dist_at_chain_rank(plaintext, rank).ok()?;
+                        DeflateToken::Match { len, dist, alt_258: false }
+                    }
+                    _ => return None,
+                };
+                let step = match actual {
+                    DeflateToken::Literal(_) => 1,
+                    DeflateToken::Match { len, .. } => len as usize,
+                };
+                if pred.pos() + step < block_end {
+                    pending_hits = read_varint(recipe, &mut cur).ok()? as usize;
+                }
+                actual
+            };
+            match tok {
+                DeflateToken::Literal(b) => {
+                    freq_ll[b as usize] += 1;
+                    pred.advance(plaintext, 1);
+                }
+                DeflateToken::Match { len, dist, alt_258 } => {
+                    let (lsym, _, _) = encode_len_sym(len, alt_258);
+                    if lsym < hlit {
+                        freq_ll[lsym] += 1;
+                    }
+                    let (dsym, _, _) = encode_dist_sym(dist);
+                    if dsym < hdist {
+                        freq_d[dsym] += 1;
+                    }
+                    pred.advance(plaintext, len as usize);
+                }
+            }
+        }
+        if pred.pos() != block_end {
+            return None;
+        }
+        let tok_end = cur;
+
+        let pred_ll = predict_huffman_lengths(&freq_ll[..hlit], 15);
+        let pred_d = predict_huffman_lengths(&freq_d[..hdist], 15);
+        out.push(hlit_m257);
+        out.push(hdist_m1);
+        out.push(hclen_m4);
+        for i in 0..hlit {
+            let act = all_lens[i];
+            if act > 15 {
+                return None;
+            }
+            out.push(if act == pred_ll[i] { 0 } else { act + 1 });
+        }
+        for i in 0..hdist {
+            let act = all_lens[hlit + i];
+            if act > 15 {
+                return None;
+            }
+            out.push(if act == pred_d[i] { 0 } else { act + 1 });
+        }
+        let greedy = encode_greedy_cl_rle(&all_lens);
+        let is_exact = greedy == raw_rle_ops;
+        out.push(u8::from(is_exact));
+        let use_ops: &[(u8, u8)] = if is_exact {
+            &greedy
+        } else {
+            write_varint(raw_rle_ops.len() as u64, &mut out);
+            for &(sym, ex) in &raw_rle_ops {
+                out.push(sym);
+                if sym >= 16 {
+                    out.push(ex);
+                }
+            }
+            &raw_rle_ops
+        };
+        let mut cl_freq = [0u32; 19];
+        for &(sym, _) in use_ops {
+            cl_freq[sym as usize] += 1;
+        }
+        let pred_cl = predict_huffman_lengths(&cl_freq, 7);
+        for i in 0..hclen {
+            let sym = CL_ORDER[i];
+            let act = cl_lens[sym];
+            out.push(if act == pred_cl[sym] { 0 } else { act + 1 });
+        }
+        out.extend_from_slice(&recipe[tok_start..tok_end]);
+        converted_dyn += 1;
+    }
+
+    if converted_dyn == 0 {
+        return None;
+    }
+    out.extend_from_slice(&recipe[cur..]);
+    Some(out)
 }
 
 /// Parse one raw `prism-peel` recipe **with its exact plaintext** (exact block boundary!).
@@ -281,9 +679,9 @@ pub fn split_recipe_with_plaintext(recipe: &[u8], plaintext: &[u8]) -> Option<C0
     cur += 1;
     meta.push(kind);
     match kind {
-        1 => {} // raw deflate
-        2 | 3 => {
-            // zlib (2) or gzip (3): varint header length + raw header bytes
+        1 | 6 => {} // raw deflate (v2=1, v3 emp-tree=6)
+        2 | 3 | 7 | 8 => {
+            // zlib (2/7) or gzip (3/8): varint header length + raw header bytes
             let hlen = usize::try_from(read_raw_varint(recipe, &mut cur, &mut meta)?).ok()?;
             let hend = cur.checked_add(hlen)?;
             if hend > recipe.len() {
@@ -294,6 +692,7 @@ pub fn split_recipe_with_plaintext(recipe: &[u8], plaintext: &[u8]) -> Option<C0
         }
         _ => return None,
     }
+    let emp_tree = kind >= 6;
     let profile_id = *recipe.get(cur)?;
     if (profile_id as usize) >= prism_vm::deflate_replay::PREDICTOR_PROFILES.len() {
         return None;
@@ -309,6 +708,7 @@ pub fn split_recipe_with_plaintext(recipe: &[u8], plaintext: &[u8]) -> Option<C0
     let mut len_diffs = Vec::new();
     let mut rank_lens = Vec::new();
     let mut fallbacks = Vec::new();
+    let mut tree_blocks = Vec::new();
 
     for _ in 0..n_blocks {
         let bhdr = *recipe.get(cur)?;
@@ -330,7 +730,51 @@ pub fn split_recipe_with_plaintext(recipe: &[u8], plaintext: &[u8]) -> Option<C0
             block_op_counts.push(0);
             continue;
         }
-        if btype == 2 {
+        if btype == 2 && emp_tree {
+            if cur + 3 > recipe.len() {
+                return None;
+            }
+            let hlit = recipe[cur] as usize + 257;
+            let hdist = recipe[cur + 1] as usize + 1;
+            let hclen = recipe[cur + 2] as usize + 4;
+            meta.extend_from_slice(&recipe[cur..cur + 3]);
+            cur += 3;
+            let n_lld = hlit + hdist;
+            if hlit > 286 || hdist > 32 || hclen > 19 || cur + n_lld >= recipe.len() {
+                return None;
+            }
+            let ll_d_deltas = recipe[cur..cur + n_lld].to_vec();
+            cur += n_lld;
+            let exact_rle = recipe[cur];
+            cur += 1;
+            if exact_rle == 0 {
+                let n_rle = read_raw_varint(recipe, &mut cur, &mut meta)? as usize;
+                for _ in 0..n_rle {
+                    let sym = *recipe.get(cur)?;
+                    cur += 1;
+                    meta.push(sym);
+                    if sym >= 16 {
+                        let ex = *recipe.get(cur)?;
+                        cur += 1;
+                        meta.push(ex);
+                    }
+                }
+            } else if exact_rle != 1 {
+                return None;
+            }
+            if cur + hclen > recipe.len() {
+                return None;
+            }
+            let cl_deltas = recipe[cur..cur + hclen].to_vec();
+            cur += hclen;
+            tree_blocks.push(TreeDeltaBlock {
+                hlit,
+                hdist,
+                ll_d_deltas,
+                exact_rle,
+                cl_deltas,
+            });
+        } else if btype == 2 {
             if cur + 3 > recipe.len() {
                 return None;
             }
@@ -450,6 +894,7 @@ pub fn split_recipe_with_plaintext(recipe: &[u8], plaintext: &[u8]) -> Option<C0
         rank_lens,
         fallbacks,
         trailer,
+        tree_blocks,
     })
 }
 
@@ -509,6 +954,14 @@ pub fn encode_c03_parsed(
     }
 
     let rc_tags = rc_encode_tags(&tag_tuples);
+    let has_v3_trees = recipes.iter().any(|r| !r.tree_blocks.is_empty());
+    let rc_tree = if has_v3_trees {
+        let all_tb: Vec<&TreeDeltaBlock> =
+            recipes.iter().flat_map(|r| r.tree_blocks.iter()).collect();
+        Some(rc_encode_tree_blocks(&all_tb))
+    } else {
+        None
+    };
     for slice in [&all_meta, &all_hr, &all_end_flags, &all_ld, &all_rl, &all_fb, &all_tr] {
         write_varint(slice.len() as u64, &mut columns);
     }
@@ -517,19 +970,64 @@ pub fn encode_c03_parsed(
     }
 
     let inner_frame = encode_inner(&columns);
-    let mut payload = Vec::with_capacity(4 + rc_tags.len() + inner_frame.len());
-    payload.extend_from_slice(&(rc_tags.len() as u32).to_le_bytes());
-    payload.extend_from_slice(&rc_tags);
-    payload.extend_from_slice(&inner_frame);
+    let payload = if let Some(rt) = rc_tree {
+        let mut p = Vec::with_capacity(4 + 4 + rc_tags.len() + 4 + rt.len() + inner_frame.len());
+        p.extend_from_slice(&C03_V3_MAGIC);
+        p.extend_from_slice(&(rc_tags.len() as u32).to_le_bytes());
+        p.extend_from_slice(&rc_tags);
+        p.extend_from_slice(&(rt.len() as u32).to_le_bytes());
+        p.extend_from_slice(&rt);
+        p.extend_from_slice(&inner_frame);
+        p
+    } else {
+        let mut p = Vec::with_capacity(4 + rc_tags.len() + inner_frame.len());
+        p.extend_from_slice(&(rc_tags.len() as u32).to_le_bytes());
+        p.extend_from_slice(&rc_tags);
+        p.extend_from_slice(&inner_frame);
+        p
+    };
     crate::xforms::wrap_pzx(crate::xforms::XFORM_C03_REPLAY, raw_concat, &payload)
 }
 
 /// Exact inverse of [`encode_c03_parsed`], invoked via `decode_pzx_with`.
+/// Supports both `C03 v3` (`C03\x03` magic + persistent empirical-tree RC) and legacy `C03 v2`.
 pub fn decode_c03_frame_with(
     payload: &[u8],
     orig_len: usize,
     decode_inner: impl FnOnce(&[u8]) -> Result<Vec<u8>, IsaError>,
 ) -> Result<Vec<u8>, IsaError> {
+    if payload.starts_with(&C03_V3_MAGIC) {
+        let mut off = 4usize;
+        if off + 4 > payload.len() {
+            return Err(IsaError::UnexpectedEof);
+        }
+        let rc_len = u32::from_le_bytes([
+            payload[off],
+            payload[off + 1],
+            payload[off + 2],
+            payload[off + 3],
+        ]) as usize;
+        off += 4;
+        if off.checked_add(rc_len).is_none_or(|e| e + 4 > payload.len()) {
+            return Err(IsaError::CorruptStream("C03 v3 rc_len out of bounds"));
+        }
+        let rc_tags = &payload[off..off + rc_len];
+        off += rc_len;
+        let tree_len = u32::from_le_bytes([
+            payload[off],
+            payload[off + 1],
+            payload[off + 2],
+            payload[off + 3],
+        ]) as usize;
+        off += 4;
+        if off.checked_add(tree_len).is_none_or(|e| e > payload.len()) {
+            return Err(IsaError::CorruptStream("C03 v3 tree_len out of bounds"));
+        }
+        let rc_tree = &payload[off..off + tree_len];
+        off += tree_len;
+        let columns = decode_inner(&payload[off..])?;
+        return decode_c03_columns(columns.as_slice(), rc_tags, Some(rc_tree), orig_len);
+    }
     if payload.len() < 4 {
         return Err(IsaError::UnexpectedEof);
     }
@@ -539,10 +1037,15 @@ pub fn decode_c03_frame_with(
     }
     let rc_tags = &payload[4..4 + rc_len];
     let columns = decode_inner(&payload[4 + rc_len..])?;
-    decode_c03_columns(columns.as_slice(), rc_tags, orig_len)
+    decode_c03_columns(columns.as_slice(), rc_tags, None, orig_len)
 }
 
-fn decode_c03_columns(columns: &[u8], rc_tags: &[u8], orig_len: usize) -> Result<Vec<u8>, IsaError> {
+fn decode_c03_columns(
+    columns: &[u8],
+    rc_tags: &[u8],
+    rc_tree: Option<&[u8]>,
+    orig_len: usize,
+) -> Result<Vec<u8>, IsaError> {
     let mut cur = 0usize;
     let n_recipes = usize::try_from(read_varint(columns, &mut cur)?)
         .map_err(|_| IsaError::CorruptStream("C03 n_recipes overflow"))?;
@@ -603,8 +1106,8 @@ fn decode_c03_columns(columns: &[u8], rc_tags: &[u8], orig_len: usize) -> Result
         let kind = *meta.get(mc).ok_or(IsaError::UnexpectedEof)?;
         mc += 1;
         match kind {
-            1 => {}
-            2 | 3 => {
+            1 | 6 => {}
+            2 | 3 | 7 | 8 => {
                 let hlen = usize::try_from(read_varint(meta, &mut mc)?)
                     .map_err(|_| IsaError::CorruptStream("C03 hdr len overflow"))?;
                 mc = mc.checked_add(hlen).ok_or(IsaError::UnexpectedEof)?;
@@ -626,6 +1129,11 @@ fn decode_c03_columns(columns: &[u8], rc_tags: &[u8], orig_len: usize) -> Result
         }
     }
     let decoded_tags = rc_decode_tags(rc_tags, &tag_ctx)?;
+    let mut tree_dec = rc_tree.map(RangeDec::new);
+    let mut m_lld = [CtxModel::<17>::new(); 64];
+    let mut m_rle = [CtxModel::<2>::new(); 2];
+    let mut m_cl = [CtxModel::<9>::new(); 8];
+    let mut prev_rle = 1usize;
 
     // Second pass: rebuild exact concatenated `prism-peel` recipes byte-for-byte!
     let mut out = Vec::with_capacity(orig_len);
@@ -646,11 +1154,12 @@ fn decode_c03_columns(columns: &[u8], rc_tags: &[u8], orig_len: usize) -> Result
         mp = mend;
         let mut mc = 0usize;
         let kind = *meta.get(mc).ok_or(IsaError::UnexpectedEof)?;
+        let emp_tree = kind >= 6;
         out.push(kind);
         mc += 1;
         match kind {
-            1 => {}
-            2 | 3 => {
+            1 | 6 => {}
+            2 | 3 | 7 | 8 => {
                 let hstart = mc;
                 let hlen = usize::try_from(read_varint(meta, &mut mc)?)
                     .map_err(|_| IsaError::CorruptStream("C03 hdr len overflow"))?;
@@ -688,7 +1197,65 @@ fn decode_c03_columns(columns: &[u8], rc_tags: &[u8], orig_len: usize) -> Result
                 mc += 3;
                 continue;
             }
-            if btype == 2 {
+            if btype == 2 && emp_tree {
+                let tdec = tree_dec
+                    .as_mut()
+                    .ok_or(IsaError::CorruptStream("C03 v3 missing tree RC stream"))?;
+                if mc + 3 > meta.len() {
+                    return Err(IsaError::UnexpectedEof);
+                }
+                let hlit = meta[mc] as usize + 257;
+                let hdist = meta[mc + 1] as usize + 1;
+                let hclen = meta[mc + 2] as usize + 4;
+                out.extend_from_slice(&meta[mc..mc + 3]);
+                mc += 3;
+                if hlit > 286 || hdist > 32 || hclen > 19 {
+                    return Err(IsaError::CorruptStream("C03 v3 invalid dynamic counts"));
+                }
+                let mut pv = 0u8;
+                for i in 0..hlit {
+                    let ci = tree_ll_d_ctx(false, pv, i);
+                    let sym = tdec.decode(&m_lld[ci])?;
+                    m_lld[ci].update(sym);
+                    out.push(sym as u8);
+                    pv = sym as u8;
+                }
+                pv = 0;
+                for i in 0..hdist {
+                    let ci = tree_ll_d_ctx(true, pv, i);
+                    let sym = tdec.decode(&m_lld[ci])?;
+                    m_lld[ci].update(sym);
+                    out.push(sym as u8);
+                    pv = sym as u8;
+                }
+                let exact_rle = tdec.decode(&m_rle[prev_rle])?;
+                m_rle[prev_rle].update(exact_rle);
+                prev_rle = exact_rle;
+                out.push(exact_rle as u8);
+                if exact_rle == 0 {
+                    let nr_start = mc;
+                    let n_rle = read_varint(meta, &mut mc)? as usize;
+                    out.extend_from_slice(&meta[nr_start..mc]);
+                    for _ in 0..n_rle {
+                        let sym = *meta.get(mc).ok_or(IsaError::UnexpectedEof)?;
+                        out.push(sym);
+                        mc += 1;
+                        if sym >= 16 {
+                            let ex = *meta.get(mc).ok_or(IsaError::UnexpectedEof)?;
+                            out.push(ex);
+                            mc += 1;
+                        }
+                    }
+                }
+                pv = 0;
+                for _ in 0..hclen {
+                    let ci = pv as usize & 7;
+                    let sym = tdec.decode(&m_cl[ci])?;
+                    m_cl[ci].update(sym);
+                    out.push(sym as u8);
+                    pv = sym as u8;
+                }
+            } else if btype == 2 {
                 if mc + 3 > meta.len() {
                     return Err(IsaError::UnexpectedEof);
                 }

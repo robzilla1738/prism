@@ -60,6 +60,7 @@ pub struct MaxPackConfig {
     pub max_ram_mib: usize,
     /// Phase 2B ablation switches (all enabled by default under `--profile max`).
     pub enable_c03: bool,
+    pub enable_c03_tree: bool,
     pub enable_ccst: bool,
     pub enable_ccst_vl: bool,
     pub enable_page_ccst: bool,
@@ -75,6 +76,7 @@ impl Default for MaxPackConfig {
             time_budget_secs: None,
             max_ram_mib: DEFAULT_MAX_RAM_MIB,
             enable_c03: true,
+            enable_c03_tree: true,
             enable_ccst: true,
             enable_ccst_vl: true,
             enable_page_ccst: true,
@@ -407,6 +409,7 @@ struct MaxPackEngine {
     cluster_target: usize,
     workers: usize,
     enable_c03: bool,
+    enable_c03_tree: bool,
     enable_ccst_vl: bool,
     enable_page_ccst: bool,
     enable_peel: bool,
@@ -432,6 +435,7 @@ impl MaxPackEngine {
             cluster_target: cluster_target.clamp(64 * 1024, MAX_CLUSTER_UNCOMP_BYTES as usize),
             workers,
             enable_c03: cfg.enable_c03,
+            enable_c03_tree: cfg.enable_c03_tree,
             enable_ccst_vl: cfg.enable_ccst_vl,
             enable_page_ccst: cfg.enable_page_ccst,
             enable_peel: cfg.enable_peel,
@@ -449,9 +453,15 @@ impl MaxPackEngine {
     }
 
     fn intern_deflate_recipe(&mut self, recipe: &[u8], plaintext: &[u8]) -> std::io::Result<u32> {
-        let cid = self.intern_atom(recipe, MaxDomain::DeflateRecipes, None)?;
+        let converted = if self.enable_c03_tree {
+            crate::c03_replay::convert_recipe_to_c03_v3(recipe, plaintext)
+        } else {
+            None
+        };
+        let stored = converted.as_deref().unwrap_or(recipe);
+        let cid = self.intern_atom(stored, MaxDomain::DeflateRecipes, None)?;
         if self.enable_c03 && !self.c03_recipes.contains_key(&cid) {
-            if let Some(tok) = crate::c03_replay::split_recipe_with_plaintext(recipe, plaintext) {
+            if let Some(tok) = crate::c03_replay::split_recipe_with_plaintext(stored, plaintext) {
                 self.c03_recipes.insert(cid, tok);
             }
         }
@@ -1285,7 +1295,10 @@ pub fn pack_path_with_max_config(
 
     let mut paths = Vec::new();
     collect_paths_sorted(input, input, &mut paths).map_err(|e| e.to_string())?;
-    let ext_fs = paths.iter().any(|c| c.kind != CollectedKind::Regular);
+    let mut ext_col = crate::mac_meta::ExtCollector::scan(input, false)?;
+    let ext_fs = paths.iter().any(|c| c.kind != CollectedKind::Regular)
+        || ext_col.has_data()
+        || !ext_col.xattr_map.is_empty();
     if let Some(parent) = output_pzm.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -1304,6 +1317,8 @@ pub fn pack_path_with_max_config(
         let item = paths[idx].clone();
         let meta0 = fs::symlink_metadata(&item.disk).map_err(|e| e.to_string())?;
         let (mode0, mtime0) = metadata_mode_mtime(&meta0);
+        let (_, msec0, mnsec0) = crate::mac_meta::metadata_mode_mtime_ns(&meta0);
+        let f_idx = entries.len() as u32;
         match item.kind {
             CollectedKind::Symlink => {
                 let target = symlink_target_bytes(&item.disk).map_err(|e| e.to_string())?;
@@ -1311,6 +1326,7 @@ pub fn pack_path_with_max_config(
                 let formula = engine
                     .ingest_pre_peeled(&target, "", PrePeeledKind::Raw, 0)
                     .map_err(|e| e.to_string())?;
+                ext_col.record_file(f_idx, &item.rel, msec0, mnsec0, true, None, None);
                 entries.push(FileEntry {
                     path: item.rel,
                     original_size: target.len() as u64,
@@ -1326,6 +1342,7 @@ pub fn pack_path_with_max_config(
                 let formula = engine
                     .ingest_pre_peeled(b"", "", PrePeeledKind::Raw, 0)
                     .map_err(|e| e.to_string())?;
+                ext_col.record_file(f_idx, &item.rel, msec0, mnsec0, false, None, None);
                 entries.push(FileEntry {
                     path: item.rel,
                     original_size: 0,
@@ -1339,6 +1356,52 @@ pub fn pack_path_with_max_config(
             }
             CollectedKind::Regular => {}
         }
+        if let Some(canon_idx) = ext_col.lookup_hardlink(&meta0) {
+            let canon_sha = entries[canon_idx as usize].sha256;
+            raw_input_bytes += meta0.len();
+            ext_col.record_file(f_idx, &item.rel, msec0, mnsec0, false, Some(canon_idx), None);
+            entries.push(FileEntry {
+                path: item.rel,
+                original_size: meta0.len(),
+                mode: mode0,
+                mtime: mtime0,
+                sha256: canon_sha,
+                formula: FileFormula::DirectChunks(Vec::new()),
+            });
+            idx += 1;
+            continue;
+        }
+        if crate::mac_meta::is_likely_sparse(&meta0) {
+            if let Some((exts, packed, logical_sha)) =
+                crate::mac_meta::read_sparse_extents(&item.disk, meta0.len())
+                    .map_err(|e| e.to_string())?
+            {
+                let formula = engine
+                    .ingest_pre_peeled(&packed, "", PrePeeledKind::Raw, 0)
+                    .map_err(|e| e.to_string())?;
+                raw_input_bytes += meta0.len();
+                ext_col.register_inode(&meta0, f_idx);
+                ext_col.record_file(
+                    f_idx,
+                    &item.rel,
+                    msec0,
+                    mnsec0,
+                    false,
+                    None,
+                    Some((meta0.len(), exts)),
+                );
+                entries.push(FileEntry {
+                    path: item.rel,
+                    original_size: meta0.len(),
+                    mode: mode0,
+                    mtime: mtime0,
+                    sha256: logical_sha,
+                    formula,
+                });
+                idx += 1;
+                continue;
+            }
+        }
         if meta0.len() > STREAMING_INGEST_THRESHOLD && !peel_in_memory(&item.disk, meta0.len()) {
             let ext0 = item
                 .disk
@@ -1350,6 +1413,8 @@ pub fn pack_path_with_max_config(
                 .ingest_large_file_streaming(&item.disk, &ext0)
                 .map_err(|e| e.to_string())?;
             raw_input_bytes += orig_sz;
+            ext_col.register_inode(&meta0, f_idx);
+            ext_col.record_file(f_idx, &item.rel, msec0, mnsec0, false, None, None);
             entries.push(FileEntry {
                 path: item.rel,
                 original_size: orig_sz,
@@ -1370,6 +1435,11 @@ pub fn pack_path_with_max_config(
                 break;
             }
             let m = fs::symlink_metadata(&it.disk).map_err(|e| e.to_string())?;
+            if (crate::mac_meta::hardlink_key(&m).is_some() || crate::mac_meta::is_likely_sparse(&m))
+                && !batch_files.is_empty()
+            {
+                break;
+            }
             if m.len() > STREAMING_INGEST_THRESHOLD && !peel_in_memory(&it.disk, m.len()) {
                 break;
             }
@@ -1377,6 +1447,7 @@ pub fn pack_path_with_max_config(
                 break;
             }
             let (md_mode, md_mtime) = metadata_mode_mtime(&m);
+            let (_, md_sec, md_nsec) = crate::mac_meta::metadata_mode_mtime_ns(&m);
             let ext = it
                 .disk
                 .extension()
@@ -1385,14 +1456,18 @@ pub fn pack_path_with_max_config(
                 .to_ascii_lowercase();
             let bytes = fs::read(&it.disk).map_err(|e| e.to_string())?;
             batch_bytes += bytes.len();
-            batch_files.push((it.rel.clone(), ext, bytes, md_mode, md_mtime));
+            let is_hl_cand = crate::mac_meta::hardlink_key(&m).is_some();
+            batch_files.push((it.rel.clone(), ext, bytes, md_mode, md_mtime, md_sec, md_nsec, m));
             idx += 1;
+            if is_hl_cand {
+                break;
+            }
         }
 
         let mut pre_results: Vec<PrePeeledKind> = Vec::with_capacity(batch_files.len());
         let do_peel = cfg.enable_peel;
         if batch_files.len() == 1 || workers == 1 {
-            for (_, ext, bytes, _, _) in &batch_files {
+            for (_, ext, bytes, _, _, _, _, _) in &batch_files {
                 let p = if !do_peel || is_incompressible_random(bytes) {
                     PrePeeledKind::Raw
                 } else {
@@ -1413,7 +1488,9 @@ pub fn pack_path_with_max_config(
                     f_rem = ft;
                     s_rem = st;
                     s.spawn(move || {
-                        for ((_, ext, bytes, _, _), out_slot) in fh.iter().zip(sh.iter_mut()) {
+                        for ((_, ext, bytes, _, _, _, _, _), out_slot) in
+                            fh.iter().zip(sh.iter_mut())
+                        {
                             *out_slot = Some(if !do_peel || is_incompressible_random(bytes) {
                                 PrePeeledKind::Raw
                             } else {
@@ -1428,14 +1505,17 @@ pub fn pack_path_with_max_config(
             }
         }
 
-        for ((rel_path, ext, bytes, md_mode, md_mtime), peeled) in
+        for ((rel_path, ext, bytes, md_mode, md_mtime, md_sec, md_nsec, md), peeled) in
             batch_files.into_iter().zip(pre_results)
         {
+            let cur_idx = entries.len() as u32;
             raw_input_bytes += bytes.len() as u64;
             let digest = sha256(&bytes);
             let formula = engine
                 .ingest_pre_peeled(&bytes, &ext, peeled, 0)
                 .map_err(|e| e.to_string())?;
+            ext_col.register_inode(&md, cur_idx);
+            ext_col.record_file(cur_idx, &rel_path, md_sec, md_nsec, false, None, None);
             entries.push(FileEntry {
                 path: rel_path,
                 original_size: bytes.len() as u64,
@@ -1789,6 +1869,7 @@ pub fn pack_path_with_max_config(
             clusters: cluster_descriptors,
             chunks: engine.chunk_descriptors,
             files: entries,
+            ext_meta: ext_col.into_table(),
         };
         let index_raw = index.encode();
         let index_plain_frame = encode_basic_frame(&index_raw, 64);

@@ -30,7 +30,7 @@ fn print_usage() {
         "Prism (.pzm) v{} — Zero-Wasm 21-Opcode Structural Dataflow & Post-Peel Canonical Archiver\n\
          Usage:\n\
          \x20 prism --version\n\
-         \x20 prism pack <input_path> <output.pzm> [--profile fast|balanced|dense|seekable|max | --level 1..9] [--work-budget N] [--time-budget SECS] [--max-ram MIB] [--enable-cm-max] [--ablate LIST] [--password-env VAR | --password <pass>] [--parity] [--verify]\n\
+         \x20 prism pack <input_path> <output.pzm> [--profile fast|balanced|dense|seekable|max | --level 1..9] [--work-budget N] [--time-budget SECS] [--max-ram MIB] [--enable-cm-max] [--strict-mac-meta] [--ablate LIST] [--password-env VAR | --password <pass>] [--parity] [--verify]\n\
          \x20 prism unpack <archive.pzm> <output_dir> [--overwrite | --no-overwrite] [--allow-collisions] [--allow-high-expansion] [--password-env VAR | --password <pass>]\n\
          \x20 prism cat <archive.pzm> <entry_path> [-o <output_file>] [--range <start>:<len>|<start>-<end>] [--strict] [--password-env VAR | --password <pass>]\n\
          \x20 prism inspect <archive.pzm> [--json] [--password-env VAR | --password <pass>]\n\
@@ -375,6 +375,7 @@ fn main() {
             let mut explicit_level: Option<u8> = None;
             let mut max_cfg = MaxPackConfig::default();
             let mut has_max_flag = false;
+            let mut strict_mac_meta = false;
             let mut i = 3;
             while i < args.len() {
                 let (name, inline) = split_flag_value(&args[i]);
@@ -429,12 +430,19 @@ fn main() {
                         max_cfg.enable_cm_max = true;
                         has_max_flag = true;
                     }
+                    "--strict-mac-meta" => {
+                        if inline.is_some() {
+                            usage_error("--strict-mac-meta does not take a value");
+                        }
+                        strict_mac_meta = true;
+                    }
                     "--ablate" => {
                         let val = flag_value(&args, i, "--ablate", inline);
                         for raw_tok in val.split(',') {
                             let tok = raw_tok.trim().to_ascii_lowercase();
                             match tok.as_str() {
                                 "no-c03" => max_cfg.enable_c03 = false,
+                                "no-c03-tree" => max_cfg.enable_c03_tree = false,
                                 "no-ccst" => max_cfg.enable_ccst = false,
                                 "no-ccst-vl" => max_cfg.enable_ccst_vl = false,
                                 "no-page-ccst" => max_cfg.enable_page_ccst = false,
@@ -443,7 +451,7 @@ fn main() {
                                 "no-peel" => max_cfg.enable_peel = false,
                                 "" => usage_error(&format!("empty token in --ablate '{val}'")),
                                 _ => usage_error(&format!(
-                                    "unknown --ablate flag '{tok}': expected comma-separated no-c03,no-ccst,no-ccst-vl,no-page-ccst,no-bcj-bwt,no-cm-max,no-peel"
+                                    "unknown --ablate flag '{tok}': expected comma-separated no-c03,no-c03-tree,no-ccst,no-ccst-vl,no-page-ccst,no-bcj-bwt,no-cm-max,no-peel"
                                 )),
                             }
                         }
@@ -504,6 +512,12 @@ fn main() {
             let t0 = Instant::now();
             if has_max_flag && resolved_profile != Some(PackProfile::Max) {
                 usage_error("--work-budget/--time-budget/--max-ram/--enable-cm-max/--ablate require --profile max");
+            }
+            if strict_mac_meta {
+                if let Err(e) = prism_archive::check_strict_mac_meta(input) {
+                    eprintln!("error: {e}");
+                    process::exit(EXIT_DATA_ERROR);
+                }
             }
             let pack_res = match resolved_profile {
                 Some(PackProfile::Max) => {
