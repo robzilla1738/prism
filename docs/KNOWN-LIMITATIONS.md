@@ -1,6 +1,6 @@
 # Known Limitations
 
-Honest inventory of current Prism gaps as of `497a83d` (`phase12-checkpoint` + sealed 51/49 `5.258 GiB` `holdout-v7`). Sections 1–3 describe the **`PZS\x07` single-stream codec** — **not** `.pzm` archive scores. Every item links to measured evidence rather than speculation. See [`docs/RESEARCH-INDEX.md`](RESEARCH-INDEX.md).
+Honest inventory of current Prism gaps as of `497a83d` (`phase12-checkpoint` + sealed 51/49 `5.258 GiB` `holdout-v7`). Sections 1–3 describe the **`PZS\x07` single-stream codec** — **not** `.pzm` archive scores. Every item links to measured evidence rather than speculation. Separate experimental Prism Archive `RC2` (`b338510` / `32d3074f`) gaps and patent-counsel caveats live on **`archive/research`** — see [`docs/RESEARCH-INDEX.md`](RESEARCH-INDEX.md).
 
 ## 1. General-Purpose Speed, New Regressions & Peak RSS (Primary Barrier to Level 2)
 

@@ -10,7 +10,35 @@ Central map separating **shipped source-preview work on `main`** from **historic
 | **`PZS\x07` single-stream codec** | `main` (`7449e62814cbc996643c446136405082ecd00993`) / `phase12-checkpoint` (`497a83dc0274843a4b0628bcd50a4070b47cb009`) | Separate `--v7` / `--ultra` stream mode inside `prism compress`; **not** `.pzm` archive scores | **Active development / frozen Phase 12 baseline** |
 | **Prism Vault & Prism Search** | `main` (`7449e62814cbc996643c446136405082ecd00993`) | `prism vault` (incl. `PrismDrive` prototype) and `prism search`; **not** single-archive `.pzm` scores | **Source preview** |
 | **Living Weights (MLX / Metal)** | Separate branches (`270b6d7f...`, `461ad6f6...`, `d34cc532...`) | **Zero code in `main` or `prism` CLI** | **Suspended & checkpointed** |
+| **Prism Archive research (`RC2`)** | `archive/research` (`b3385103...` / evidence `32d3074f...`) | **Not in `main`** (`--profile max` / `PMX1` / `C03 v3` / `A06+A12` / `CVNA` / `CVN3` / `FLC4` live only on `archive/research`) | **Evaluated research branch** *(kept off `main`)* |
 | **Archive v2 (`PZM\x02`), Token Tape, OS VFS mount** | Draft docs on `main` | Not implemented; `PZM\x02` rejected by current readers | **Proposed** |
+
+---
+
+## Prism Archive Research Branch (`archive/research` — Not on `main`)
+
+`archive/research` evaluates experimental Prism Archive codecs, Mac metadata (`PMX1`), and fast-restore optimizations **separately from `main`**. It stays off `main` because of an open patent-counsel awareness flag (`US 8,010,510 B1` on progressive column sorting), a `10.341×` small-file unpack regression on unseen code/doc repos, and `CONTENDED` host timings.
+
+- **Frozen `RC2` code commit:** [`b3385103ef7cce3c03d740b33bde55aa81b24b05`](https://github.com/robzilla1738/prism/tree/b3385103ef7cce3c03d740b33bde55aa81b24b05) *(superseded `RC1 c9c67f7` was vetoed on `G1` for `duckdb_arm64` DAG working-set overflow; row preserved transparently in `rc1_audit.json`)*
+- **Verified evidence commit:** [`32d3074f630b9a660af82b7174d6852058b3dea0`](https://github.com/robzilla1738/prism/tree/32d3074f630b9a660af82b7174d6852058b3dea0) *(`247` files, `0` AI model weights, `0` external Cargo crates)*
+
+| Artifact | Immutable Link (`32d3074f`) | Purpose |
+| --- | --- | --- |
+| **Final release-gate report** | [`FINAL_EVALUATION_REPORT.md`](https://github.com/robzilla1738/prism/blob/32d3074f630b9a660af82b7174d6852058b3dea0/lab/archive/verifier/FINAL_EVALUATION_REPORT.md) | `G1`–`G7` gate verdicts, Starter/Desktop/Unseen repos, sealed `panel_a`/`panel_b` |
+| **Plain-English decision record** | [`DECISION_RECORD.md`](https://github.com/robzilla1738/prism/blob/32d3074f630b9a660af82b7174d6852058b3dea0/lab/archive/verifier/DECISION_RECORD.md) | Key takeaways, open gaps, next falsification test |
+| **Claim ledger** | [`CLAIM_LEDGER.md`](https://github.com/robzilla1738/prism/blob/32d3074f630b9a660af82b7174d6852058b3dea0/lab/archive/verifier/CLAIM_LEDGER.md) | Every headline figure mapped to raw JSON rows and reproduction commands |
+| **Mac metadata matrix (`RC2`)** | [`mac_fidelity_matrix_rc2.md`](https://github.com/robzilla1738/prism/blob/32d3074f630b9a660af82b7174d6852058b3dea0/lab/archive/verifier/mac_fidelity_matrix_rc2.md) | `12/15` `SUPPORTED_EXACT`, `08_acls` honest drop + `--strict-mac-meta` `rc=1`, `14` rejected, `15` pack failed |
+| **Provenance, prior art & IP audit** | [`FINAL_PROVENANCE_AND_ORIGINALITY.md`](https://github.com/robzilla1738/prism/blob/32d3074f630b9a660af82b7174d6852058b3dea0/lab/archive/prior_art/FINAL_PROVENANCE_AND_ORIGINALITY.md) | `C01`–`C14` / `B01`–`B04` / `E01`–`E03` / `A01`–`A20`, licenses, `unsafe` audit, patent flags *(NOT legal FTO)* |
+| **Invention report & reference decoder** | [`INVENTION_REPORT.md`](https://github.com/robzilla1738/prism/blob/32d3074f630b9a660af82b7174d6852058b3dea0/lab/archive/invention/INVENTION_REPORT.md) | Mechanism proofs, falsifications, dual denominators, `ref_decoder/` (`4/4` PASS) |
+| **Reproducibility guide** | [`REPRODUCE.md`](https://github.com/robzilla1738/prism/blob/32d3074f630b9a660af82b7174d6852058b3dea0/lab/archive/rivals/REPRODUCE.md) | Pinned rival setup, `public_fixture/`, `repro_all4.py`, `repro_worst_loss.py` |
+
+**Honest status summary (`RC2 b338510`, `2026-12-21`):**
+- **`G1` Exactness & Safety — PASS (`RC2` only):** `55/55` adversarial PASS, `12/15` Mac fidelity `SUPPORTED_EXACT`, `5/5` backward compat, `4/4` `ref_decode_pzx1`, `11/11` full-manifest eval + `60/60` sealed + `30/30` random-member `exact=True`.
+- **Measured wins vs `7zz-fb273` / `ZPAQ -m5`:** Sealed `panel_a` (`30×10`, `8–24 KiB`): `+4.79%` vs `7zz` (`25/30`), `+4.31%` vs `ZPAQ` (`20/30`). Sealed `panel_b` (`30×10`): `+5.85%` vs `7zz` (`24/30`), `+3.88%` vs `ZPAQ` (`18/30`). Mixed desktop `desk_large_folder` (`75.53 MB`, `103` files): `+12.40%` vs `7zz` (`cat p95 = 50.16 ms`). `starter_ordinary_folder`: `+11.50%` vs `7zz` (`0.720× T7`). `starter_hard_single_file` (`blob.bin`): `+9.96%` vs `7zz`, `-2.15%` below `PAQ8PX -8` (`0.536× T7`). `starter_already_compressed`: `+22.27%` vs `7zz`, `-288,890 B` below `precomp+cjxl+7zz-fb273` (`3.508×` slower).
+- **`G2`/`G3`/`G5` All-Four — FAIL (`cmix` `60/60` coverage `OPEN`, `3/60` spot-checked):** On sealed `panel_a`/`panel_b`, `Prism RC2` loses **`0/30` & `0/30`** to `PAQ8PX -8` (`-49.47%` / `-48.18%`) and **`0/3`** to `cmix -c` (`-43.62%`).
+- **`G4` Speed & `G6` Desktop — FAIL / PARTIAL (`CONTENDED`, `loadavg1 = 4.9–46.5`):** Peak dec RSS `<= 469.34 MiB` (PASS) and random-member `p95 = 50.16 ms` (PASS); however, timings were recorded under background OS/managed-endpoint daemon load, and on **6 unseen everyday code/doc repos (`42.09 MB`, `1,958` files)** `Prism RC2` is `+2.67%` vs `7zz-fb273` (`2/6`), `-1.87%` vs `ZPAQ -m5` (`1/6`), and **`10.341×` slower to unpack** (`7.42s` vs `0.72s`; `28.405×` on `preact`).
+- **`G7` Originality — `NOT_MET_AT_SCALE`:** Sole `SURVIVES_PRELIMINARY_REVIEW` narrow delta is `A14` / `C03 v3` (cross-stream pooled `θ*` + persistent state-conditioned residual coding); pinned `RC2` `already_compressed` (`--max-ram 8`) shows `-106,903 B` (`-0.55%`) vs `no-c03` and `-193,143 B` (`-0.98%`) vs `no-c03-tree`; `>= 100 KB` pure-doc collections show `-0.56%` to `-1.06%` full-file vs `indep_v3`.
+- **Patent & `unsafe` caveats (NOT legal FTO):** **`US 8,010,510 B1`** (`RadixZip`, Google Inc., nominal ~`2028`) requires patent counsel review before commercial shipping of progressive zero-permutation column sorting (`a06_a12.rs`, `ccst.rs`, `ccst_vl.rs`, `page_ccst.rs`, `cvna_v3.rs`); zero-sort `c03_replay.rs`, `cvna_tiny.rs` (`CVN3`), `wav_flac.rs` (`FLC4`), `PzsV7`, `pdf_peel.rs`, and `mac_meta.rs` do not use progressive column sorting. `8` of `11` workspace crates enforce `#![forbid(unsafe_code)]`; pre-existing `unsafe` remains in `prism-lzx` legacy/v7 fast paths, thin `extern "C"` in `prism-ffi`, and no forbid attribute in `prism-wasm`.
 
 ---
 
@@ -66,4 +94,4 @@ Living Weights explored lossless/adaptive GPU weight representation on Apple Sil
   - [`SPEC-APPENDIX.md`](SPEC-APPENDIX.md) (pre-1.2 review appendix; proposed §4 header never adopted)
   - [`TOKEN-TAPE.md`](TOKEN-TAPE.md) (unimplemented `TokenTapeDeflate` candidate note)
 
-*Verification note:* `phase4-checkpoint`–`phase12-checkpoint` tags, `main` (`7449e62`), `claude/festive-hamilton-22sdc6` (`270b6d7`), `living-weights` (`461ad6f`), and `living-weights-adaptive` (`d34cc53`) were verified against `git ls-remote origin`.
+*Verification note:* `phase4-checkpoint`–`phase12-checkpoint` tags, `main` (`7449e62`), `archive/research` (`b338510` / `32d3074f`), `claude/festive-hamilton-22sdc6` (`270b6d7`), `living-weights` (`461ad6f`), and `living-weights-adaptive` (`d34cc53`) were verified against `git ls-remote origin`.

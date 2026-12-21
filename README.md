@@ -59,11 +59,13 @@ Pass `--password-env VAR` (or `PRISM_PASSPHRASE`) to `pack`, `verify`, `cat`, `u
 | **Prism Search (`prism search`)** | **Working source preview** | `PSFM\x01`, `PSGS\x01`, `TableV2` `compute`, `PSDC\x01`, and `PVSI\x01`/`PVSL\x01`/`PVSE\x01` Vault search ([`docs/PRISM-SEARCH.md`](docs/PRISM-SEARCH.md)). Separate from `.pzm`. |
 | **Prism Drive (`prism vault drive`)** | **Prototype (userspace only)** | Temp-fixture dual-tier VFS engine ([`docs/PRISM-DRIVE.md`](docs/PRISM-DRIVE.md)). No OS kernel mount (FileProvider / FUSE3 / ProjFS). |
 | **Archive v2 (`PZM\x02`), `TokenTapeDeflate`, Vault passphrase prompt** | **Proposed / not implemented** | Drafts only ([`docs/V2-SPEC.md`](docs/V2-SPEC.md), [`docs/TOKEN-TAPE.md`](docs/TOKEN-TAPE.md)); current readers reject `PZM\x02`. |
+| **Prism Archive research (`archive/research`)** | **Separate research branch (not on `main`)** | `RC2` (`b338510`) + verified evidence (`32d3074f`) in [`docs/RESEARCH-INDEX.md`](docs/RESEARCH-INDEX.md); kept off `main` pending counsel review (`US 8,010,510 B1`), small-file repo unpack speed, and quiet-host timing. |
 | **Living Weights (MLX / Metal)** | **Suspended on separate branches** | Not in `main` or the `prism` CLI. Pinned archive links in [`docs/RESEARCH-INDEX.md`](docs/RESEARCH-INDEX.md). |
 
 ## Repository branches & research index
 
 - **`main`**: Prism Archive (`.pzm` formats 1.0–1.2), Phase 12 `PZS\x07` stream codec, `prism-vault`, `prism-search`, `prism-ffi`, `prism-wasm`, `web/`, and reproducible benchmark evidence.
+- **`archive/research`**: Experimental Prism Archive `RC2` (`b338510`) and verified sealed evaluation evidence (`32d3074f`) — separate from `main`; see [`docs/RESEARCH-INDEX.md`](docs/RESEARCH-INDEX.md) for gate verdicts, worst losses, and patent-counsel caveats.
 - **`living-weights` / `living-weights-adaptive` / `claude/festive-hamilton-22sdc6`**: Suspended Living Weights MLX/Metal research branches.
 
 See **[`docs/RESEARCH-INDEX.md`](docs/RESEARCH-INDEX.md)** for immutable commit-pinned GitHub links to all historic stream checkpoints (`phase4-checkpoint`–`phase12-checkpoint`), suspended Living Weights branches, superseded directives, and preserved failed experiments.
